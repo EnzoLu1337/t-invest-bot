@@ -938,7 +938,7 @@ code comments); user-facing docs in Russian (`README.md`, `docs/policy.md`). Bot
 
 ## 23. Deployment and security
 
-- `docker-compose.yml`: `app` (`bootBuildImage`) + `postgres:17` with a named volume; healthchecks,
+- `docker-compose.yml`: `app` (Dockerfile with the prebuilt boot jar) + `postgres:17` with a named volume; healthchecks,
   `restart: unless-stopped`. Telegram long polling, no open ports.
 - Secrets in `.env` (git-ignored), `.env.example` committed: `TINVEST_TOKEN`, `TELEGRAM_BOT_TOKEN`,
   `TELEGRAM_CHAT_ID`, `OMNIROUTE_URL`, `OMNIROUTE_KEY`, `OMNIROUTE_MANAGEMENT_TOKEN`.
