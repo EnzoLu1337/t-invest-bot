@@ -1,0 +1,20 @@
+spring:
+  application:
+    name: invest
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/invest}
+    username: ${DB_USER:invest}
+    password: ${DB_PASSWORD:invest}
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+
+server:
+  port: 8080
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health

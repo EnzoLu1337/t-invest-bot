@@ -13,3 +13,4 @@ rootProject.name = "invest"
 
 include(":domain")
 include(":storage")
+include(":app")
