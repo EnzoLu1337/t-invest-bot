@@ -160,11 +160,14 @@ are, so stage 2 compares the bot's digests, not ad-hoc chat advice.
 
 ## 10. Cost tracking & budget
 
-- The bot uses a **dedicated OmniRoute API key with a monthly budget limit** — the hard cap is
-  enforced by the router.
+- The bot uses a **dedicated OmniRoute API key**. Initially the key has **no budget limit**: the
+  user observes real spend via `/cost` and later sets a monthly limit on the key matching it.
 - Total spend and limits are read from OmniRoute `GET /api/usage/budget`
-  (`totalCostToday`, `totalCostMonth`). At 80 % the bot warns in Telegram; when the router
-  rejects requests for budget reasons the bot reports it in plain text.
+  (`totalCostToday`, `totalCostMonth`). If a limit is set: at 80 % the bot warns in Telegram;
+  when the router rejects requests for budget reasons the bot reports it in plain text. If no
+  limit is set, no warnings are sent — `/cost` still works.
+- Until the router limit exists, spend is bounded only by the fixed digest pipeline (4–5 LLM
+  calls/day) and the per-question tool-call limit (§9).
 - Per-task breakdown is recorded by the bot in `llm_call` (task, tier, model, tokens from
   `usage`). Cost per call: taken from the router response if it provides it (to verify at
   planning time with a real request, e.g. `X-OmniRoute-*` headers), otherwise computed from
@@ -254,6 +257,10 @@ prompts are tuned by comparison.
   the user as default).
 
 ## 16. Project hygiene deliverables
+
+Documentation language: **AI-facing docs in English** (`CLAUDE.md`, `.claude/rules/`, specs,
+plans, code comments); **user-facing docs in Russian** (`README.md`, `docs/policy.md`).
+Bot output (digests, Telegram answers) is in Russian.
 
 - `CLAUDE.md` (build/run commands, module map, dependency rules) and `.claude/rules/`
   (Kotlin/Spring conventions, Liquibase conventions, testing conventions) — written once the
