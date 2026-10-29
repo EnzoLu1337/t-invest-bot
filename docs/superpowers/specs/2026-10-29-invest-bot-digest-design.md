@@ -27,6 +27,10 @@ MOEX ISS, OmniRoute, Telegram) and changes:
 - LLM usage revised (§12): no per-message classifier; web search through OmniRoute
   `/v1/search` + page fetch instead of a search model; one decision call per run.
 - Stack versions corrected: Spring AI 2.0.x requires Spring Boot 4.x (§4).
+- Instrument data for limits (issuer group, tags, ratings, structured flag, fund underlying) is
+  collected automatically (§7.5); no manual instrument file.
+- Ideas outside the portfolio: weekly need-driven screening of a defined universe, watchlist,
+  capped research (§8.8).
 
 ## 1. Goal and quality criterion
 
@@ -68,7 +72,7 @@ reports.
 - No web dashboard, no morning digest.
 - No database backups inside the project (the home server has automated backups).
 - No empirical correlation matrix (factor tags cover correlated risk in stage 1, §7.4).
-- No automatic credit-rating ingestion (ratings maintained manually, §7.3).
+- No paid data feeds (ratings, fundamentals): only T-API, MOEX ISS, CBR and verified web sources.
 
 ## 4. Technology stack
 
@@ -95,7 +99,8 @@ invest/
 │                   DecisionSet; ports: BrokerPort, MarketDataPort, SearchPort, LlmPort,
 │                   repository ports
 ├── analytics       pure Kotlin: portfolio metrics, returns (XIRR, TWR), bond math, pro-forma
-│                   engine, policy checks, event detection, FactSheet building
+│                   engine, policy checks, event detection, screening,
+│                   FactSheet building
 ├── broker-tinvest  T-Invest SDK adapter → BrokerPort (read-only)
 ├── market-data     MOEX ISS + CBR adapters → MarketDataPort
 ├── llm             OmniRoute adapter: Spring AI ChatClients per tier → LlmPort; /v1/search and
@@ -158,7 +163,8 @@ Verification (by code, §8.3):
 | `CONTESTED` | another claim with the same `metricKey` and a different value |
 
 Source tiers are configured by domain: `PRIMARY` (cbr.ru, minfin.gov.ru, moex.com,
-rosstat.gov.ru, e-disclosure.ru, issuers' IR domains from `instruments.yaml`), `REPUTABLE`
+rosstat.gov.ru, e-disclosure.ru, rating agencies acra-ratings.ru, raexpert.ru, nkr-rating.ru,
+ra-national.ru), `REPUTABLE`
 (e.g. interfax.ru, rbc.ru, vedomosti.ru, kommersant.ru, finmarket.ru), `OTHER` (everything else).
 
 Freshness: `publishedAt` and `eventDate` are kept separately. A claim can be a "what changed"
@@ -233,8 +239,8 @@ the event, as an `ESTIMATE`.
 | YTM (to maturity or to the nearest offer), Macaulay and modified duration | M (fixed coupon) | computed from cash flows and price; cross-checked with MOEX ISS YIELD/DURATION if available |
 | Floaters | M | YTM not computed; flagged `FLOATER`, duration ≈ time to next reset |
 | Spread to G-curve at equal duration | A | computed |
-| Flags: floating, amortizing, perpetual, subordinated, structured/securitized | M | T-API flags + `instruments.yaml` |
-| Credit rating | A | `instruments.yaml` (manual); claims may *suggest* an update, code never applies it |
+| Flags: floating, amortizing, perpetual, subordinated, structured/securitized, default | M | T-API flags + MOEX ISS `BOND_TYPE`, `BOND_SUBTYPE`, `HASDEFAULT`, `HASTECHNICALDEFAULT` |
+| Credit rating | A | instrument profile (§7.5), from rating agencies' sites |
 | Issuer credit news | E | claims |
 
 ### 7.4 Portfolio
@@ -242,20 +248,42 @@ the event, as an `ESTIMATE`.
 | Metric | Tier | Source |
 |---|---|---|
 | Value, cash, allocation by asset class / sector / issuer / currency | M | computed |
-| Factor exposure by tags (e.g. `banks`, `oil_exporters`, `rate_sensitive`) | M | `instruments.yaml` tags, computed |
+| Factor exposure by tags (e.g. `banks`, `oil_exporters`, `rate_sensitive`) | M | profile tags (§7.5), computed |
 | Unrealized P&L (per position, vs average price) | M | T-API portfolio |
 | Realized P&L, received coupons and dividends, taxes, commissions | M | operations |
 | Money-weighted return (XIRR) since inception, with deposits/withdrawals | M | operations |
 | Time-weighted return since the first bot snapshot; vs MCFTR and policy benchmark | A | daily snapshots + MOEX ISS |
 | Drawdown from peak (TWR series) | A | snapshots |
 | Rate sensitivity: value change for +1 p.p. on bonds (−D_mod × value) | M | computed |
-| FX exposure | M | instrument currency + `instruments.yaml` underlying currency for funds |
+| FX exposure | M | instrument currency + fund underlying currency from the profile (§7.5) |
 | Coupons, dividends, maturities, offers in the next 14 days | M | computed |
 | Cash opportunity cost (key rate as proxy, labelled as proxy) | M | computed |
 | Policy deviations | M | computed (§11) |
 
 Policy benchmark = target weights × (MCFTR for shares and funds, RGBITR for bonds, key-rate
 accrual for cash). It is labelled as a simplified benchmark.
+
+### 7.5 Instrument profile (automatic)
+
+Instrument data the limits depend on is collected automatically; the user does not maintain it.
+Stored in `instrument.profile` (jsonb); every field has `value`, `source`, `verification`, `asOf`.
+Refreshed weekly for held, watched and shortlisted instruments, and on demand when a decision
+needs a missing field.
+
+| Field | Source | If unavailable |
+|---|---|---|
+| Issuer group | MOEX ISS `EMITTER_ID` (verified: SBER and SBERP share one id) | instrument is its own issuer; `WARN` |
+| Sector | T-API instrument `sector` | `unknown` sector bucket |
+| Factor tags | built-in mapping sector → tags (resource file shipped with the code, not edited by the user) + rules: bonds, banks and real estate are `rate_sensitive`; exporters by sector | no tags |
+| Bond type, structured, default | T-API flags + MOEX ISS `BOND_TYPE`, `BOND_SUBTYPE`, `HASDEFAULT`, `HASTECHNICALDEFAULT` | treated as structured → no new BUY |
+| Qualified-investor only | MOEX ISS `ISQUALIFIEDINVESTORS`, T-API flag | excluded from ideas |
+| Credit rating (corporate bonds) | research restricted to rating-agency domains; accepted only if `CONFIRMED` on the agency's own page; value, agency and date stored; the latest rating among agencies is used | unknown → no new BUY; a held bond is flagged |
+| Fund underlying asset and currency | T-API fund data (fields to verify, §19), otherwise a claim from the fund manager's page | FX exposure "не определена"; no block |
+
+Ratings are refreshed every 90 days, and immediately when a credit-related claim about the issuer
+appears (downgrade, technical default). A rating change produces a `RATING_CHANGE` trigger for
+held and watched bonds. An optional `instrument-overrides.yaml` can correct a wrong value; it is
+never required and empty by default.
 
 ## 8. Digest pipeline
 
@@ -308,10 +336,13 @@ factor (held > watched > universe):
 | `MACRO_CALENDAR` | CBR meeting day, Wednesday CPI release, Wednesday OFZ auctions (calendar in config) |
 | `MACRO_MOVE` | key rate change; USD/RUB > 2 %; Brent > 4 %; RGBI > 1 %; IMOEX > 2 % |
 | `POLICY_BREACH` / `DRAWDOWN` | from policy checks |
+| `RATING_CHANGE` | rating of a held or watched bond changed (§7.5) |
+| `CANDIDATE` | watchlist candidate not yet researched (§8.8) |
 | `MACRO_SCAN` | always: one query on sanctions, geopolitics, budget, market-wide news |
 
-**Research plan (code).** Take triggers by score within caps: `max-queries-per-run` (8),
-`max-pages-per-run` (24), `max-extraction-calls-per-run` (8); a deep dive (2 queries) only for
+**Research plan (code).** Take triggers by score within caps: `max-queries-per-run` (10, of
+them ≤ 2 for candidates), `max-pages-per-run` (30), `max-extraction-calls-per-run` (10);
+profile research (ratings, fund data) has its own cap of 10 queries per week; a deep dive (2 queries) only for
 the top 2 triggers. Each trigger maps to a query template (e.g. `REPORT_DUE` →
 "<issuer> результаты МСФО <period>"). Instruments without a trigger are not researched that day;
 their theses are carried forward.
@@ -404,7 +435,8 @@ Target 400–700 words of narrative (tables not counted):
 1. **Главный вывод дня** — 2–3 sentences.
 2. **Что изменилось и почему** — at most 5 material items, each with a source footnote.
 3. **Действия по портфелю** — only changed recommendations with the reason for the change; a
-   one-line status for the rest ("без изменений: …").
+   one-line status for the rest ("без изменений: …"). Includes "Идеи вне портфеля" (§8.8) when
+   there are new or changed ideas.
 4. **План** — table: instrument, action, condition, lots, budget; total budget, cash share
    after the plan.
 5. **Условия изменения вывода** — positive / negative conditions.
@@ -416,6 +448,42 @@ Header: data timestamp and price basis ("Данные на 19:15 мск; оце�
 If there are no material changes and no recommendation changes, the digest says so directly
 (≈ 150–250 words: headline, portfolio status, "рекомендации без изменений"); the model is not
 asked to invent new ones (`noMaterialChange = true` is a valid outcome).
+
+### 8.8 Ideas outside the portfolio
+
+Goal: propose instruments the user does not hold when the portfolio needs them, without daily
+deep research of the whole market.
+
+**Universe** (`policy.universe`, §11.2):
+- shares: MOEXBMI constituents (MOEX ISS index analytics, ≈ 100 shares, verified);
+- OFZ: all TQOB bonds;
+- corporate bonds: TQCB (≈ 3000), pre-filtered by code;
+- funds: MOEX-traded funds available in T-API;
+- excluded: qualified-investor-only (unless the user is qualified), defaulted, policy-forbidden
+  flags, below liquidity minimums, non-RUB, the user's `exclude` list.
+
+**Weekly screening** (code, first trading day of the week, before the digest):
+1. Needs from the policy: under-allocated asset classes, sectors or factors; cash above target;
+   bonds maturing within 60 days to replace. No need → no new ideas that week.
+2. Deterministic scores within each needed bucket, breakdown stored:
+   - shares: valuation vs sector median (multiples and dividend yield from T-API fundamentals),
+     quality (ROE, debt load), liquidity, drawdown from the 250-day high;
+   - bonds: spread to the G-curve at equal duration, duration fit, liquidity; rating is looked up
+     only for the top 10 per bucket (profile research, §7.5);
+   - funds: asset class fills the gap, liquidity, fee where available.
+3. Top candidates (≤ `max_new_candidates_per_week`) enter `watchlist` as `CANDIDATE`. Rejected
+   instruments are skipped until their cooldown ends.
+
+**Daily:** up to 2 research queries per run for candidates (§8.3 caps). After research the
+decision call gives each candidate `NEW` with `WATCH` or `BUY`, or rejects it with a reason
+(→ `REJECTED`, cooldown). BUY of an instrument not held additionally requires at least one
+research round, a valuation fact, support not only from `UNVERIFIED` claims, a complete profile
+(rating for corporate bonds) and the pro-forma check.
+
+Scores are inputs, not decisions: the model sees the score breakdown as `DERIVED` facts.
+
+**Digest:** "Идеи вне портфеля" inside section 3, at most `max_new_ideas_per_digest` items, only
+new or changed ones, each stating which portfolio need it addresses.
 
 ## 9. Decision schema
 
@@ -539,12 +607,11 @@ Index histories are available from MOEX ISS at any time, so they are not stored.
   The file has `status: draft | approved`; while `draft` the digest header says
   "политика не утверждена" and every BUY/SELL is marked "по черновику политики"; validation is
   the same as for an approved policy.
-- `instruments.yaml` — manual instrument data not available from confirmed APIs: credit rating
-  (with agency and date), `structured` flag, fund underlying asset and currency, factor tags,
-  issuer IR domain, issuer grouping (e.g. bank + its subsidiaries). Missing data blocks only what
-  depends on it (e.g. a new corporate bond BUY without a rating).
-- Both files are mounted into the container, versioned in git, re-read on every run, validated
-  at load (`BLOCK_RUN` if invalid). Fields are documented in Russian in `docs/policy.md`.
+- The file is mounted into the container, versioned in git, re-read on every run, validated at
+  load (`BLOCK_RUN` if invalid). Fields are documented in Russian in `docs/policy.md`.
+- Instrument data needed by the limits (issuer group, factor tags, credit rating, structured
+  flag, fund underlying) is collected automatically into the instrument profile (§7.5); the user
+  does not maintain it.
 
 ### 11.2 Structure
 
@@ -568,9 +635,9 @@ limits:
   #   soft — may be exceeded only with a justified override (§11.4), shown in the digest;
   #   hard — never exceeded.
   position_share:  { soft: 0.08, hard: 0.12 }
-  issuer_share:    { soft: 0.12, hard: 0.18 }   # issuer grouping from instruments.yaml
+  issuer_share:    { soft: 0.12, hard: 0.18 }   # issuer = MOEX ISS EMITTER_ID (§7.5)
   sector_share:    { soft: 0.25, hard: 0.35 }
-  factor_share:    { banks: { soft: 0.20, hard: 0.30 } }   # factor tags from instruments.yaml
+  factor_share:    { banks: { soft: 0.20, hard: 0.30 } }   # factor tags from the profile (§7.5)
   tranche_share_of_cash: { soft: 0.10, hard: 0.20 }
   # Hard-only limits:
   min_cash_share_after_plan: 0.05
@@ -578,8 +645,8 @@ limits:
     shares_min_avg_daily_value_rub: 10000000
     bonds_min_avg_daily_value_rub: 1000000
   credit:
-    corporate_min_rating: "A-"         # from instruments.yaml; missing rating → no new BUY
-    forbidden: [subordinated, perpetual, structured]
+    corporate_min_rating: "A-"         # from the profile (§7.5); unknown rating → no new BUY
+    forbidden: [subordinated, perpetual, structured, defaulted]
     max_floater_share_of_bonds: 0.30
     max_corporate_issuer_share: 0.05
   commission_rate: 0.0004              # 0.04 % tariff for shares, bonds, funds (API orders may
@@ -596,6 +663,17 @@ tactical:
     thesis_confirmed_within_days: 30
     max_times_per_position: 2
   thesis_review: { on: [report, dividend_change, invalidation, review_due] }
+
+universe:                              # ideas outside the portfolio (§8.8)
+  qualified_investor: false
+  shares: MOEXBMI
+  bonds: [ofz, corporate]
+  funds: true
+  currencies: [RUB]
+  max_new_candidates_per_week: 5
+  max_new_ideas_per_digest: 2
+  candidate_cooldown_days: 60
+  exclude: []                          # tickers never to propose (optional)
 
 rules:                                 # free text, model guidance only
   - "Не усреднять убыточные позиции без нового фундаментального повода"
@@ -649,12 +727,13 @@ rules:                                 # free text, model guidance only
 
 | Tier | Used for | Calls per digest |
 |---|---|---|
-| CHEAP | claim extraction from fetched pages | 0–8 |
+| CHEAP | claim extraction from fetched pages | 0–10 |
 | MEDIUM | Telegram questions (default) | — |
 | STRONG | digest decision; `/deep` questions | 1 (+ ≤ 1 schema retry, + ≤ 1 semantic repair) |
-| SEARCH | fallback only: candidate URLs if `/v1/search` is unsuitable | 0 (fallback: ≤ 8) |
+| SEARCH | fallback only: candidate URLs if `/v1/search` is unsuitable | 0 (fallback: ≤ 10) |
 
-Typical digest: 3–6 CHEAP + 1 STRONG; maximum 8 CHEAP + 3 STRONG. Each tier is configured as
+Typical digest: 3–6 CHEAP + 1 STRONG; maximum 10 CHEAP + 3 STRONG. Weekly profile research adds
+≤ 10 CHEAP calls per week. Each tier is configured as
 a model name on the OmniRoute base URL.
 
 ### 12.2 Structured output
@@ -689,6 +768,8 @@ instructions + validation. Semantic validation (§8.5) is separate and runs afte
 
 ### 13.1 Commands (no LLM)
 
+`/ideas` — watchlist with scores and status; `/watch <ticker>` / `/unwatch <ticker>` — add or remove
+a candidate manually (research follows the normal caps);
 `/portfolio` — snapshot table; `/digest [fresh]` — run now (§13.4); `/why <n>` — evidence,
 claims with sources, calculations and validation result for recommendation `n`; `/cost` —
 spend by task and model; `/help`.
@@ -699,7 +780,7 @@ spend by task and model; `/help`.
   a call and latency without improving answers; the user chooses depth explicitly).
 - Read-only tools: `getPortfolio`, `getPosition(ticker)`, `getQuote(ticker)`, `getBondInfo(ticker)`,
   `getMarketOverview`, `getUpcomingEvents(days)`, `getLatestDigest`, `getRecommendations(days)`,
-  `getThesis(ticker)`, `research(query)`.
+  `getThesis(ticker)`, `getWatchlist`, `research(query)`.
 - `research` uses the same search → fetch → extract → verify path as the digest (§8.3) and returns
   claims with verification status; raw page text never reaches the agent.
 - Tickers are resolved to `instrument_uid`; ambiguity is returned to the model as a list.
@@ -744,7 +825,8 @@ Money `numeric(24,9)`; time `timestamptz` (UTC); all enums as `text` with check 
 | Table | Purpose and key fields |
 |---|---|
 | `account` | `broker_account_id`, `kind` (`REAL`/`SANDBOX_SHADOW`/`SANDBOX_AUTO`), `name`, `active`, `operations_cursor` |
-| `instrument` | `uid` (PK), `figi`, `ticker`, `class_code`, `isin`, `type` (`SHARE`/`BOND`/`ETF`/`CURRENCY`), `sector`, `lot`, `currency`, `nominal`, `flags` jsonb (floating, amortizing, perpetual, subordinated), `details` jsonb, `updated_at` |
+| `instrument` | `uid` (PK), `figi`, `ticker`, `class_code`, `isin`, `type` (`SHARE`/`BOND`/`ETF`/`CURRENCY`), `sector`, `lot`, `currency`, `nominal`, `flags` jsonb (floating, amortizing, perpetual, subordinated), `details` jsonb, `emitter_id`, `profile` jsonb (§7.5), `profile_refreshed_at`, `updated_at` |
+| `watchlist` (new) | `instrument_uid` unique, `origin` (`SCREEN`/`USER`), `bucket` (e.g. `bonds.corporate`, `sector.metals`), `need` (which policy need it addresses), `score`, `score_breakdown` jsonb, `status` (`CANDIDATE`/`WATCHED`/`REJECTED`/`HELD`), `reason`, `added_at`, `last_screened_at`, `last_researched_at`, `cooldown_until` |
 | `portfolio_snapshot` | `account_id`, `trading_date`, `taken_at`, `total_value`, `cash`, `positions` jsonb, `metrics` jsonb, `fx` jsonb; unique (`account_id`, `trading_date`) |
 | `operation` | `broker_op_id` unique, `account_id`, `ts`, `type`, `instrument_uid`, `qty`, `price`, `amount`, `currency`, `commission`, `state` |
 | `digest_run` | `trading_date`, `kind` (`SCHEDULED`/`MANUAL`), `role` (`OFFICIAL`/`PREVIEW`), `status` (`RUNNING`/`RENDERED`/`SENT`/`FAILED`), `stage`, `started_at`, `finished_at`, `fact_sheet` jsonb, `claims` jsonb, `triggers` jsonb, `decision_input` text, `decision_raw` jsonb, `decision` jsonb, `validation` jsonb, `rendered_html` text, `telegram_message_ids` jsonb, `prompt_version`; partial unique index on `trading_date` where `role = 'OFFICIAL' and status <> 'FAILED'` |
@@ -753,7 +835,8 @@ Money `numeric(24,9)`; time `timestamptz` (UTC); all enums as `text` with check 
 | `llm_call` | `ts`, `run_id`, `task`, `tier`, `model`, `prompt_version`, `tokens_in`, `tokens_out`, `tokens_cached`, `cost`, `cost_source`, `latency_ms`, `success`, `error`, `request` jsonb, `response` jsonb |
 | `SPRING_AI_CHAT_MEMORY` | Spring AI schema, created by Liquibase; `spring.ai.chat.memory.repository.jdbc.initialize-schema=never` |
 
-Changes vs revision 1: `digest` → `digest_run`; `thesis` added; `recommendation` extended.
+Changes vs revision 1: `digest` → `digest_run`; `thesis` and `watchlist` added; `recommendation`
+and `instrument` extended.
 Liquibase layout: `storage/src/main/resources/db/changelog/db.changelog-master.yaml` including
 formatted-SQL changesets under `db/changelog/changes/`, one table per changeset.
 
@@ -818,6 +901,9 @@ Stored decision inputs allow replaying a past run with a new prompt version.
 4. OmniRoute: `/v1/search` request/response format, result quality for Russian financial news;
    cost headers; budget API auth.
 5. Telegram starter compatibility with Spring Boot 4.
+6. Screening inputs: `GetAssetFundamentals` batch size and coverage of MOEXBMI; T-API fund fields
+   for underlying asset; T-API sector names for the sector → tags mapping; MOEX ISS `BOND_SUBTYPE`
+   values for structured bonds; whether rating agencies' pages are fetchable (no bot blocking).
 
 Any item that fails changes the corresponding fallback already described (metric tier `A` → absent,
 SEARCH fallback, config-based cost), not the architecture.
@@ -827,15 +913,18 @@ SEARCH fallback, config-based cost), not the architecture.
 - Shadow portfolio, recommendation evaluation reports (stage 2).
 - `risk` module, autonomous trading, kill-switch (stage 3).
 - Intraday alerts on triggers; empirical correlations; peer valuation beyond T-API fundamentals;
-  automatic rating ingestion; native Anthropic prompt caching; morning digest.
+  native Anthropic prompt caching; morning digest; screening of foreign-currency and
+  qualified-investor instruments.
 
 ## 21. Open questions for the user
 
-1. `instruments.yaml` maintained manually (ratings, fund underlying, factor tags) — pending the
-   user's decision after explanation.
+1. Is the user a qualified investor? (default `false`: qualified-only instruments are excluded.)
+2. Asset classes for ideas outside the portfolio: shares, OFZ, corporate bonds, funds — all
+   enabled by default; any to exclude?
 
 Resolved: draft policy allows marked BUY/SELL (§11.1); commission 0.04 % + actual-fee check
-(§11.5); limit breaches use soft/hard levels with justified overrides (§11.4).
+(§11.5); limit breaches use soft/hard levels with justified overrides (§11.4);
+instrument data collected automatically (§7.5); ideas outside the portfolio added (§8.8).
 
 ## 22. Project hygiene deliverables
 
@@ -844,7 +933,7 @@ code comments); user-facing docs in Russian (`README.md`, `docs/policy.md`). Bot
 
 - `CLAUDE.md` (build/run, module map, dependency rules) and `.claude/rules/` (Kotlin/Spring,
   Liquibase, testing, provenance rules) once the module skeleton exists.
-- `docs/policy.md` — `policy.yaml` and `instruments.yaml` field reference.
+- `docs/policy.md` — `policy.yaml` field reference.
 - `README.md` rewritten: what the bot does, setup, `.env`, docker-compose.
 
 ## 23. Deployment and security
@@ -853,7 +942,7 @@ code comments); user-facing docs in Russian (`README.md`, `docs/policy.md`). Bot
   `restart: unless-stopped`. Telegram long polling, no open ports.
 - Secrets in `.env` (git-ignored), `.env.example` committed: `TINVEST_TOKEN`, `TELEGRAM_BOT_TOKEN`,
   `TELEGRAM_CHAT_ID`, `OMNIROUTE_URL`, `OMNIROUTE_KEY`, `OMNIROUTE_MANAGEMENT_TOKEN`.
-- `policy.yaml`, `instruments.yaml` mounted read-only.
+- `policy.yaml` mounted read-only.
 - `BrokerPort` has no trading methods; the T-Invest token is read-only.
 - Only `TELEGRAM_CHAT_ID` is served; others ignored and logged. Tokens masked in logs.
 - Portfolio data is sent to LLM providers through OmniRoute (accepted by the user).
