@@ -21,7 +21,7 @@ MOEX ISS, OmniRoute, Telegram) and changes:
   "3 fixed searches".
 - Theses and recommendations have a lifecycle and the data needed to evaluate them later
   (§10). A new `thesis` table; `digest` becomes `digest_run`.
-- `policy.yaml` is split into strategic / hard limits / tactical rules. Hard limits are
+- `policy.yaml` is split into strategic / limits (soft + hard) / tactical rules. Limits are
   checked on the pro-forma portfolio after all proposed trades, with lots and commissions
   (§11).
 - LLM usage revised (§12): no per-message classifier; web search through OmniRoute
@@ -368,7 +368,7 @@ state only, plus the reason ("решения не сформированы: …"
 - BUY that repeats a purchase the user already executed under the previous recommendation
   (matched by operations) without a new reason;
 - lots not an integer, or `lots × lot × priceMax × (1 + commission)` exceeds `maxBudgetRub`;
-- hard-limit breach in the pro-forma portfolio that cannot be resolved by reducing lots (§11.4);
+- limit breach in the pro-forma portfolio that cannot be resolved by reducing lots (§11.4);
 - violation of a tactical rule enforced by code (§11.3).
 
 **`REPAIR`** — one repair call with the list of errors (STRONG, same input + errors):
@@ -428,6 +428,7 @@ DecisionSet
     drivers[]:       { text, evidence[] }
     contradictions[]:{ text, evidence[] }  // e.g. index up while yields rise
   decisions[]: InstrumentDecision
+  tranchePlanOverride: LimitOverride?      // only for tranche_share_of_cash above soft
   narrative:
     headline: Text                         // 2–3 sentences
     changes[≤5]: { text, evidence[] }
@@ -457,6 +458,12 @@ InstrumentDecision
   confidence: LOW | MEDIUM | HIGH
   uncertainty: Text                        // what is unknown and how it would change the view
   priority: Int                            // order for the pro-forma check
+  limitOverrides[]: LimitOverride          // only when the pro-forma exceeds a soft limit
+
+LimitOverride
+  limit: String                            // e.g. "position_share", "factor_share.banks"
+  justification: { text, evidence[] }
+  whyRiskAcceptable: Text                  // what offsets the extra concentration
 ```
 
 `evidence[]` are fact/claim ids. How each field is used:
@@ -470,6 +477,7 @@ InstrumentDecision
 | `entry`, `sizing` | pro-forma check, plan table, daily trigger tracking |
 | `invalidation` | daily tracking → `REC_INVALIDATED` trigger next day |
 | `confidence` | policy minimums per action (§11.3) |
+| `limitOverrides`, `tranchePlanOverride` | pro-forma soft/hard check (§11.4); rendered in "Действия" and plan |
 | `uncertainty` | rendered in "Действия" for changed decisions; thesis record |
 | `validUntil` | expiry → `REC_EXPIRING` / `EXPIRED` |
 | `thesis` | `thesis` table version; carried into future decision inputs |
@@ -529,7 +537,8 @@ Index histories are available from MOEX ISS at any time, so they are not stored.
 
 - `policy.yaml` — the user's rules. **All values below are placeholders, not an agreed policy.**
   The file has `status: draft | approved`; while `draft` the digest header says
-  "политика не утверждена" (behaviour of BUY/SELL under a draft policy — open question §21).
+  "политика не утверждена" and every BUY/SELL is marked "по черновику политики"; validation is
+  the same as for an approved policy.
 - `instruments.yaml` — manual instrument data not available from confirmed APIs: credit rating
   (with agency and date), `structured` flag, fund underlying asset and currency, factor tags,
   issuer IR domain, issuer grouping (e.g. bank + its subsidiaries). Missing data blocks only what
@@ -554,14 +563,17 @@ strategic:
   max_drawdown_alert: 0.15             # from TWR peak; alert and review, no forced selling
   rebalancing: { method: contributions_first, trigger: band_breach }
 
-hard_limits:
-  max_position_share: 0.10
-  max_issuer_share: 0.15               # issuer grouping from instruments.yaml
-  max_sector_share: 0.25
-  max_factor_share: { banks: 0.25 }    # factor tags from instruments.yaml
-  concentrated_position_share: 0.08    # above: adding needs confidence HIGH, never above max
+limits:
+  # Concentration limits have two levels:
+  #   soft — may be exceeded only with a justified override (§11.4), shown in the digest;
+  #   hard — never exceeded.
+  position_share:  { soft: 0.08, hard: 0.12 }
+  issuer_share:    { soft: 0.12, hard: 0.18 }   # issuer grouping from instruments.yaml
+  sector_share:    { soft: 0.25, hard: 0.35 }
+  factor_share:    { banks: { soft: 0.20, hard: 0.30 } }   # factor tags from instruments.yaml
+  tranche_share_of_cash: { soft: 0.10, hard: 0.20 }
+  # Hard-only limits:
   min_cash_share_after_plan: 0.05
-  max_tranche_share_of_cash: 0.10
   liquidity:
     shares_min_avg_daily_value_rub: 10000000
     bonds_min_avg_daily_value_rub: 1000000
@@ -570,7 +582,8 @@ hard_limits:
     forbidden: [subordinated, perpetual, structured]
     max_floater_share_of_bonds: 0.30
     max_corporate_issuer_share: 0.05
-  commission_rate: 0.003               # tariff; checked against recent operations
+  commission_rate: 0.0004              # 0.04 % tariff for shares, bonds, funds (API orders may
+                                       # be cheaper; not relied upon); checked against actual fees
 
 tactical:
   min_confidence: { BUY: MEDIUM, SELL: MEDIUM }
@@ -593,7 +606,7 @@ rules:                                 # free text, model guidance only
 | Section | Enforced by |
 |---|---|
 | `strategic.allocation` bands, `max_drawdown_alert`, `rebalancing` | code → policy deviations and triggers; model decides how to react |
-| `hard_limits.*` | code, pro-forma (§11.4) → reduce lots or `BLOCK_DECISION` |
+| `limits.*` (soft and hard), credit, liquidity | code, pro-forma (§11.4) → accept with override, reduce lots or `BLOCK_DECISION` |
 | `tactical.min_confidence`, `pre_catalyst_buy`, `averaging_down`, `staged_buying.min_days_between_buys` | code → `BLOCK_DECISION` |
 | `tactical.buy_on_dips`, `staged_buying.tranches`, `thesis_review` | model guidance; derived facts (drawdown from 20-day high) supplied |
 | `rules` | model guidance only |
@@ -604,10 +617,31 @@ rules:                                 # free text, model guidance only
 2. Assume all BUY/SELL decisions execute at once (conditions are independent, so the worst case
    is all of them), in `priority` order: BUY at `priceMax`, SELL at `priceMin`, quantity
    = lots × lot size, bond cost includes accrued interest, commission added.
-3. After each decision check all `hard_limits` on the resulting portfolio. If breached, reduce
-   lots to the maximum compliant number (≥ 1, marked "уменьшено лимитом"), otherwise block.
-4. Check `min_cash_share_after_plan` and `max_tranche_share_of_cash` on the total.
-5. The plan table shows the final lots, budgets and cash share after the plan.
+3. After each decision check all limits on the resulting portfolio:
+   - **within soft** → accepted;
+   - **between soft and hard** → accepted only with a valid `limitOverride` for that limit (§9):
+     a justification citing `OBSERVED`/`DERIVED` facts or `CONFIRMED` claims (not only
+     `ESTIMATE`s), confidence `HIGH`, and an explanation why the concentration risk is acceptable
+     (e.g. what diversifies it). Accepted overrides are shown in "Действия" as
+     "превышение мягкого лимита <limit>: <обоснование>". Without a valid override, lots are reduced
+     to the soft level (marked "уменьшено до лимита");
+   - **above hard** → lots reduced to the hard level if an override is valid, otherwise to the
+     soft level; if fewer than 1 lot remains → `BLOCK_DECISION`.
+   Hard-only limits (cash after plan, credit, liquidity) are never overridden.
+4. Check `min_cash_share_after_plan` and `tranche_share_of_cash` on the total; the tranche limit
+   uses the same soft/hard rule with `DecisionSet.tranchePlanOverride`; without a valid override,
+   lower-priority BUY decisions are reduced or blocked until the total fits.
+5. The plan table shows the final lots, budgets, cash share after the plan and any overrides.
+
+### 11.5 Commissions
+
+- The pro-forma check uses `commission_rate` from the policy (0.04 %).
+- `analytics` computes the **actual** commission from broker-fee operations linked to trades
+  (sum of fees / sum of trade amounts, per instrument type, last 90 days) and total commissions
+  paid per month and since inception (`/portfolio`, digest only when changed materially).
+- If the actual rate differs from the configured one by more than 10 % relative, the digest shows
+  a `WARN` suggesting to update `commission_rate`; the configured value stays in use, so a cheaper
+  API tariff is never assumed.
 
 ## 12. LLM usage
 
@@ -774,7 +808,8 @@ Stored decision inputs allow replaying a past run with a new prompt version.
 1. T-API: `GetClosePrices` session (main vs evening); `GetLastPrices` time field; fields of
    `GetAssetFundamentals`, `GetAssetReports`, `GetConsensusForecasts`, `GetBondEvents`,
    `GetDividends`; `TradingSchedules` coverage of holidays/shortened/weekend sessions; operation
-   type enum; whether the SDK version works with Java 21+/Kotlin 2.2.
+   type enum; whether the SDK version works with Java 21+/Kotlin 2.2. Broker-fee operations: link to the
+   parent trade (e.g. parent operation id) and fee amount fields.
 2. MOEX ISS: field names for current index values, breadth computation over TQBR, bond
    YIELD/DURATION columns, FORTS front-month selection, MCFTR/RGBITR history, data completeness
    at 19:15.
@@ -796,10 +831,11 @@ SEARCH fallback, config-based cost), not the architecture.
 
 ## 21. Open questions for the user
 
-1. While `policy.yaml` is `draft`: allow BUY/SELL recommendations (marked) or only HOLD/WATCH?
-2. `instruments.yaml` is maintained manually (ratings, fund underlying, factor tags) — acceptable?
-3. Commission rate of the user's tariff.
-4. Pro-forma breach: reduce lots (current design) or block the whole decision?
+1. `instruments.yaml` maintained manually (ratings, fund underlying, factor tags) — pending the
+   user's decision after explanation.
+
+Resolved: draft policy allows marked BUY/SELL (§11.1); commission 0.04 % + actual-fee check
+(§11.5); limit breaches use soft/hard levels with justified overrides (§11.4).
 
 ## 22. Project hygiene deliverables
 
