@@ -1,0 +1,17 @@
+---
+paths:
+  - "domain/**"
+  - "analytics/**"
+---
+
+# Domain value types (spec §6.4)
+
+- Money is `Money(BigDecimal, CurrencyCode)`, scale 9, HALF_EVEN. Never use `Double`/`Float` for money, prices, yields or shares.
+- Mixing currencies throws; convert only through `FxRate.convert`.
+- Fractions are `Ratio` (0.175 = 17.5 %); differences of percentage-valued quantities are `Pp`. Never return a raw
+  `BigDecimal` "percent" from analytics.
+- Bond prices are `BondPrice` in percent of the current nominal; cash value = `cleanValue(nominal)` + accrued interest.
+- Prices carry `PriceBasis` and `asOf`; code that compares prices must check both.
+- Instrument identity is `InstrumentUid` (T-Invest instrument_uid). Tickers are display data and may be ambiguous.
+- Trading dates are Moscow dates: use `Instant.moscowDate()`.
+- Rounding for display happens only in rendering code.

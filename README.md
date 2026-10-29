@@ -1,23 +1,30 @@
-# invest
+# Invest Bot
 
-This project uses [Gradle](https://gradle.org/).
-To build and run the application, use the *Gradle* tool window by clicking the Gradle icon in the right-hand toolbar,
-or run it directly from the terminal:
+Личный бот для T-Bank Инвестиций: вечерняя сводка по рынку с точными данными портфеля,
+ответы на вопросы в Telegram, в дальнейшем — торговля в песочнице и на отдельном счёте.
 
-* Run `./gradlew run` to build and run the application.
-* Run `./gradlew build` to only build the application.
-* Run `./gradlew check` to run all checks, including tests.
-* Run `./gradlew clean` to clean all build outputs.
+Дизайн первого этапа: `docs/superpowers/specs/2026-10-29-invest-bot-digest-design.md`.
 
-Note the usage of the Gradle Wrapper (`./gradlew`).
-This is the suggested way to use Gradle in production projects.
+## Что нужно
 
-[Learn more about the Gradle Wrapper](https://docs.gradle.org/current/userguide/gradle_wrapper.html).
+- JDK 25 (Gradle скачает сам через toolchain)
+- Docker (через Colima: `colima start`)
 
-[Learn more about Gradle tasks](https://docs.gradle.org/current/userguide/command_line_interface.html#common_tasks).
+## Сборка и тесты
 
-This project follows the suggested multi-module setup and consists of the `app` and `utils` subprojects.
-The shared build logic was extracted to a convention plugin located in `buildSrc`.
+```bash
+export DOCKER_HOST="unix://$HOME/.colima/default/docker.sock"
+export TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE=/var/run/docker.sock
+./gradlew build
+```
 
-This project uses a version catalog (see `gradle/libs.versions.toml`) to declare and version dependencies
-and both a build cache and a configuration cache (see `gradle.properties`).
+## Запуск на сервере
+
+```bash
+cp .env.example .env      # заполнить пароли
+./gradlew :app:bootJar
+docker compose up -d --build
+docker compose ps         # оба сервиса должны быть healthy
+```
+
+Данные PostgreSQL хранятся в Docker volume `pgdata`; резервное копирование — средствами сервера.

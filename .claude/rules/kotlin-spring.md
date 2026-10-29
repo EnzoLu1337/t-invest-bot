@@ -1,0 +1,19 @@
+---
+paths:
+  - "**/*.kt"
+  - "**/*.gradle.kts"
+---
+
+# Kotlin and Spring conventions
+
+- Package `ru.enzolu.invest.<module>.<area>`; one responsibility per file, small related types may share a file.
+- `domain` and (later) `analytics` must not import Spring, Jakarta Persistence or kotlinx.serialization.
+- Spring beans use constructor injection; no field injection, no `lateinit` for dependencies.
+- Repository adapters are named `Jpa<Port>` and implement the port from `ru.enzolu.invest.domain.port`;
+  Spring Data interfaces are named `<Entity>JpaRepository` and stay inside `storage`.
+- JPA entities are mapping classes only; convert with `toDomain()` / `from(domain)`, never expose entities outside `storage`.
+- jsonb columns: `String` property with `@JdbcTypeCode(SqlTypes.JSON)`; (de)serialize with kotlinx DTOs in `storage/json`.
+- Upserts use native `insert ... on conflict ... do update` queries with `@Modifying(clearAutomatically = true, flushAutomatically = true)`.
+- `spring.jpa.hibernate.ddl-auto=validate`; Hibernate never creates or alters tables.
+- Hibernate needs a JSON FormatMapper for `SqlTypes.JSON` even for `String` attributes: `storage` has `runtimeOnly("tools.jackson.core:jackson-databind")` (Jackson 3, Boot 4 default). Do not add Jackson 2 (`com.fasterxml`).
+- Spring Data needs `kotlin-reflect` at runtime; the `kotlin-jvm` convention adds it. Tests pass without it (test deps pull it transitively), so only the boot jar fails — verify Docker startup after dependency changes.
