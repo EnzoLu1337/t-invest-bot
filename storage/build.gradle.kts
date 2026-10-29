@@ -14,7 +14,8 @@ dependencies {
     implementation("org.springframework.boot:spring-boot-starter-data-jpa")
     implementation("org.springframework.boot:spring-boot-starter-liquibase")
     implementation(libs.kotlinxSerializationJson)
-    implementation("com.fasterxml.jackson.core:jackson-databind")
+    // Hibernate needs a JSON FormatMapper for SqlTypes.JSON, even for String attributes.
+    runtimeOnly("tools.jackson.core:jackson-databind")
     runtimeOnly("org.postgresql:postgresql")
 
     testFixturesImplementation(platform(libs.springBootDependencies))

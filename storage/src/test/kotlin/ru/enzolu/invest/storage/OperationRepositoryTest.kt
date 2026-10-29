@@ -53,6 +53,15 @@ class OperationRepositoryTest @Autowired constructor(
     }
 
     @Test
+    fun `quantity ten round-trips without negative scale`() {
+        val accountId = accounts.upsert(Account(null, "2000123456", AccountKind.REAL, "Счёт", true, null)).id!!
+        val operation = buy(accountId, OperationState.EXECUTED).copy(quantity = BigDecimal("10"))
+        repository.saveAll(listOf(operation))
+
+        repository.findSince(accountId, Instant.parse("2026-10-28T00:00:00Z")) shouldContainExactly listOf(operation)
+    }
+
+    @Test
     fun `findSince excludes older operations`() {
         val accountId = accounts.upsert(Account(null, "2000123456", AccountKind.REAL, "Счёт", true, null)).id!!
         repository.saveAll(listOf(buy(accountId, OperationState.EXECUTED), fee(accountId)))

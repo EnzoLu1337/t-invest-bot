@@ -3,6 +3,7 @@ package ru.enzolu.invest.storage
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.nulls.shouldNotBeNull
 import io.kotest.matchers.shouldBe
+import jakarta.persistence.EntityManager
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
@@ -15,7 +16,10 @@ import ru.enzolu.invest.domain.portfolio.AccountKind
 @SpringBootTest(classes = [StorageTestApplication::class])
 @Import(PostgresTestcontainer::class)
 @Transactional
-class AccountRepositoryTest @Autowired constructor(private val repository: AccountRepository) {
+class AccountRepositoryTest @Autowired constructor(
+    private val repository: AccountRepository,
+    private val entityManager: EntityManager,
+) {
 
     private fun account(name: String = "Брокерский счёт", active: Boolean = true) =
         Account(null, "2000123456", AccountKind.REAL, name, active, null)
@@ -25,6 +29,8 @@ class AccountRepositoryTest @Autowired constructor(private val repository: Accou
         val saved = repository.upsert(account())
 
         saved.id.shouldNotBeNull()
+        entityManager.flush()
+        entityManager.clear()
         repository.findByBrokerAccountId("2000123456") shouldBe saved
     }
 
@@ -44,6 +50,8 @@ class AccountRepositoryTest @Autowired constructor(private val repository: Accou
     fun `findAllActive skips inactive accounts`() {
         val active = repository.upsert(account())
         repository.upsert(Account(null, "2000999999", AccountKind.SANDBOX_SHADOW, "Тень", false, null))
+        entityManager.flush()
+        entityManager.clear()
 
         repository.findAllActive() shouldContainExactly listOf(active)
     }

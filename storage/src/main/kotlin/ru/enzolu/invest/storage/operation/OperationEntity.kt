@@ -44,8 +44,8 @@ class OperationEntity(
         rawType = rawType,
         state = OperationState.valueOf(state),
         instrumentUid = instrumentUid?.let(::InstrumentUid),
-        // numeric(24,9) returns scale 9; strip it so 5 round-trips as 5, not 5.000000000.
-        quantity = quantity?.stripTrailingZeros(),
+        // numeric(24,9) returns scale 9; strip it but avoid negative scale so 10 remains 10, not 1E+1.
+        quantity = quantity?.stripTrailingZeros()?.let { if (it.scale() < 0) it.setScale(0) else it },
         price = price?.let { Money(it, CurrencyCode(priceCurrency!!)) },
         amount = Money(amount, CurrencyCode(amountCurrency)),
     )

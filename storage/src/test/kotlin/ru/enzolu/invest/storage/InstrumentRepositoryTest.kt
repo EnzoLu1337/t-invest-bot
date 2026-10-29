@@ -2,6 +2,7 @@ package ru.enzolu.invest.storage
 
 import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
 import io.kotest.matchers.shouldBe
+import jakarta.persistence.EntityManager
 import java.time.Instant
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
@@ -19,7 +20,10 @@ import ru.enzolu.invest.domain.port.InstrumentRepository
 @SpringBootTest(classes = [StorageTestApplication::class])
 @Import(PostgresTestcontainer::class)
 @Transactional
-class InstrumentRepositoryTest @Autowired constructor(private val repository: InstrumentRepository) {
+class InstrumentRepositoryTest @Autowired constructor(
+    private val repository: InstrumentRepository,
+    private val entityManager: EntityManager,
+) {
 
     private val share = Instrument(
         uid = InstrumentUid("share-uid"), figi = "BBG004730N88", ticker = "SBER", classCode = "TQBR",
@@ -40,6 +44,8 @@ class InstrumentRepositoryTest @Autowired constructor(private val repository: In
     fun `round-trips a share and a bond with flags and nominal`() {
         repository.upsert(share)
         repository.upsert(floater)
+        entityManager.flush()
+        entityManager.clear()
 
         repository.findByUid(share.uid) shouldBe share
         repository.findByUid(floater.uid) shouldBe floater
@@ -51,6 +57,8 @@ class InstrumentRepositoryTest @Autowired constructor(private val repository: In
         val renamed = share.copy(name = "Сбер", updatedAt = Instant.parse("2026-10-29T16:00:00Z"))
 
         repository.upsert(renamed)
+        entityManager.flush()
+        entityManager.clear()
 
         repository.findByUid(share.uid) shouldBe renamed
     }
@@ -59,6 +67,8 @@ class InstrumentRepositoryTest @Autowired constructor(private val repository: In
     fun `finds several instruments by uid`() {
         repository.upsert(share)
         repository.upsert(floater)
+        entityManager.flush()
+        entityManager.clear()
 
         repository.findByUids(listOf(share.uid, floater.uid, InstrumentUid("missing"))) shouldContainExactlyInAnyOrder
             listOf(share, floater)
