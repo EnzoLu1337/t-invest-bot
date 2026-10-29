@@ -2,7 +2,7 @@
 
 Date: 2026-10-29
 Revision: 2 (critical review of revision 1)
-Status: revision 2 written, pending user review
+Status: approved by the user, ready for implementation planning
 
 ## 0. Revision 2 summary
 
@@ -918,13 +918,13 @@ SEARCH fallback, config-based cost), not the architecture.
 
 ## 21. Open questions for the user
 
-1. Is the user a qualified investor? (default `false`: qualified-only instruments are excluded.)
-2. Asset classes for ideas outside the portfolio: shares, OFZ, corporate bonds, funds — all
-   enabled by default; any to exclude?
+None.
 
 Resolved: draft policy allows marked BUY/SELL (§11.1); commission 0.04 % + actual-fee check
 (§11.5); limit breaches use soft/hard levels with justified overrides (§11.4);
-instrument data collected automatically (§7.5); ideas outside the portfolio added (§8.8).
+instrument data collected automatically (§7.5); ideas outside the portfolio added (§8.8);
+the user is not a qualified investor (`universe.qualified_investor: false`); all asset classes are
+enabled for ideas.
 
 ## 22. Project hygiene deliverables
 
