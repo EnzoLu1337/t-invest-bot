@@ -7,12 +7,13 @@
 
 ## Что нужно
 
-- JDK 25 (Gradle скачает сам через toolchain)
-- Docker (через Colima: `colima start`)
+- Установленный JDK 25, указанный в `JAVA_HOME`
+- Docker (через Colima: `colima start`, только для macOS)
 
 ## Сборка и тесты
 
 ```bash
+# Только macOS с Colima
 export DOCKER_HOST="unix://$HOME/.colima/default/docker.sock"
 export TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE=/var/run/docker.sock
 ./gradlew build
@@ -21,7 +22,7 @@ export TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE=/var/run/docker.sock
 ## Запуск на сервере
 
 ```bash
-cp .env.example .env      # заполнить пароли
+cp -n .env.example .env  # заполнить пароли
 ./gradlew :app:bootJar
 docker compose up -d --build
 docker compose ps         # оба сервиса должны быть healthy

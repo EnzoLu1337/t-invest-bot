@@ -21,6 +21,7 @@ Docker runs through Colima. Integration tests (Testcontainers) need:
 `TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE=/var/run/docker.sock`.
 
 - Commit with explicit paths (`git add <paths>`), not `git add -A`: IntelliJ writes `.idea/*` files that must not be committed.
+- Tests use JUnit Jupiter (version from the Boot BOM, 6.x).
 
 ## Modules
 
@@ -33,7 +34,8 @@ Docker runs through Colima. Integration tests (Testcontainers) need:
 Planned modules (spec §5): `analytics`, `broker-tinvest`, `market-data`, `llm`, `digest`, `assistant`, `telegram`.
 
 Dependency rules: `domain` → nothing; `analytics` → `domain`; adapters → `domain`;
-`digest` → `domain`, `analytics`; `assistant` → + `digest`; `telegram` → + `assistant`; only `app` depends on adapters.
+`digest` → `domain`, `analytics`; `assistant` → `domain`, `analytics`, `digest`;
+`telegram` → `domain`, `digest`, `assistant`; only `app` depends on adapters.
 
 ## Versions
 
