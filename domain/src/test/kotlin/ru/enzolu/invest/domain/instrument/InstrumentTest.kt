@@ -1,6 +1,7 @@
 package ru.enzolu.invest.domain.instrument
 
 import io.kotest.assertions.throwables.shouldThrow
+import io.kotest.matchers.shouldBe
 import java.time.Instant
 import org.junit.jupiter.api.Test
 import ru.enzolu.invest.domain.money.CurrencyCode
@@ -42,6 +43,10 @@ class InstrumentTest {
 
     @Test
     fun `valid share is created`() {
-        share()
+        val instrument = share()
+        instrument.lot shouldBe 10
+        instrument.type shouldBe InstrumentType.SHARE
+        instrument.nominal shouldBe null
+        instrument.currency shouldBe CurrencyCode.RUB
     }
 }
