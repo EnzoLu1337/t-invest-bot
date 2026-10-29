@@ -1,0 +1,66 @@
+package ru.enzolu.invest.storage
+
+import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
+import io.kotest.matchers.shouldBe
+import java.time.Instant
+import org.junit.jupiter.api.Test
+import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.boot.test.context.SpringBootTest
+import org.springframework.context.annotation.Import
+import org.springframework.transaction.annotation.Transactional
+import ru.enzolu.invest.domain.instrument.BondFlag
+import ru.enzolu.invest.domain.instrument.Instrument
+import ru.enzolu.invest.domain.instrument.InstrumentType
+import ru.enzolu.invest.domain.instrument.InstrumentUid
+import ru.enzolu.invest.domain.money.CurrencyCode
+import ru.enzolu.invest.domain.money.Money
+import ru.enzolu.invest.domain.port.InstrumentRepository
+
+@SpringBootTest(classes = [StorageTestApplication::class])
+@Import(PostgresTestcontainer::class)
+@Transactional
+class InstrumentRepositoryTest @Autowired constructor(private val repository: InstrumentRepository) {
+
+    private val share = Instrument(
+        uid = InstrumentUid("share-uid"), figi = "BBG004730N88", ticker = "SBER", classCode = "TQBR",
+        isin = "RU0009029540", type = InstrumentType.SHARE, name = "Сбербанк", sector = "financial", lot = 10,
+        currency = CurrencyCode.RUB, nominal = null, flags = emptySet(), emitterId = "484",
+        updatedAt = Instant.parse("2026-10-28T16:00:00Z"),
+    )
+
+    private val floater = Instrument(
+        uid = InstrumentUid("bond-uid"), figi = "TCS00A0000", ticker = "SU29014RMFS6", classCode = "TQOB",
+        isin = "RU000A101N52", type = InstrumentType.BOND, name = "ОФЗ 29014", sector = "government", lot = 1,
+        currency = CurrencyCode.RUB, nominal = Money.of("1000", CurrencyCode.RUB),
+        flags = setOf(BondFlag.FLOATING, BondFlag.AMORTIZING), emitterId = "1",
+        updatedAt = Instant.parse("2026-10-28T16:00:00Z"),
+    )
+
+    @Test
+    fun `round-trips a share and a bond with flags and nominal`() {
+        repository.upsert(share)
+        repository.upsert(floater)
+
+        repository.findByUid(share.uid) shouldBe share
+        repository.findByUid(floater.uid) shouldBe floater
+    }
+
+    @Test
+    fun `upsert replaces fields of an existing instrument`() {
+        repository.upsert(share)
+        val renamed = share.copy(name = "Сбер", updatedAt = Instant.parse("2026-10-29T16:00:00Z"))
+
+        repository.upsert(renamed)
+
+        repository.findByUid(share.uid) shouldBe renamed
+    }
+
+    @Test
+    fun `finds several instruments by uid`() {
+        repository.upsert(share)
+        repository.upsert(floater)
+
+        repository.findByUids(listOf(share.uid, floater.uid, InstrumentUid("missing"))) shouldContainExactlyInAnyOrder
+            listOf(share, floater)
+    }
+}
