@@ -39,12 +39,23 @@ class RestTelegramApiTest {
         .body("""{"ok":false,"error_code":429,"description":"Too Many Requests: retry after 2","parameters":{"retry_after":2}}""")
 
     @Test
-    fun `getUpdates posts offset and parses updates`() {
+    fun `getUpdates long-polls and parses messages`() {
         server.expect(requestTo("$base/getUpdates"))
             .andExpect(method(HttpMethod.POST))
             .andExpect(content().json("""{"offset":42,"timeout":50,"allowed_updates":["message"]}"""))
-            .andRespond(json("""{"ok":true,"result":[{"update_id":43,"message":{"message_id":8,"chat":{"id":1001,"type":"private"},"text":"Hi"}}]}"""))
-        api.getUpdates(42, 50) shouldContainExactly listOf(Update(43, Message(8, Chat(1001), "Hi")))
+            .andRespond(json(
+                """
+                {"ok":true,"result":[
+                  {"update_id":42,"message":{"message_id":7,"date":1,"chat":{"id":1001,"type":"private"},"text":"/portfolio"}},
+                  {"update_id":43,"edited_message":{"message_id":8,"date":1,"chat":{"id":1001,"type":"private"},"text":"x"}}
+                ]}
+                """,
+            ))
+
+        api.getUpdates(offset = 42, timeoutSeconds = 50) shouldContainExactly listOf(
+            Update(42, Message(7, Chat(1001), "/portfolio")),
+            Update(43, null),
+        )
     }
 
     @Test
