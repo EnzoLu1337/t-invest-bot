@@ -11,6 +11,10 @@ paths:
 - Persistence: `@SpringBootTest` + `@Import(PostgresTestcontainer::class)` + `@Transactional`, real PostgreSQL 17,
   Liquibase applied, `ddl-auto=validate`. No H2, no mocked repositories.
 - Other modules reuse the container through `testImplementation(testFixtures(project(":storage")))`.
-- HTTP adapters (later plans): WireMock with recorded real responses.
+- HTTP adapters: `MockRestServiceServer` bound to the `RestClient.Builder` (Telegram); later HTTP sources
+  (MOEX ISS, CBR) use WireMock with recorded real responses.
+- gRPC adapters: in-process server with fake service implementations.
+- App-level tests set `invest.tinvest.token=test-token` and `invest.telegram.enabled=false` unless they test
+  Telegram wiring; nothing in tests calls T-Invest or Telegram.
 - Write the failing test first, run it, then implement.
 - Persistence tests that read back what they wrote call `EntityManager.flush()` and `clear()` first; otherwise the read is served from the Hibernate first-level cache and never hits PostgreSQL.

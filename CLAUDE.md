@@ -15,6 +15,8 @@ Implementation plans: `docs/superpowers/plans/`.
 - One module: `./gradlew :storage:test`
 - Run locally (needs PostgreSQL on localhost:5432): `./gradlew :app:bootRun`
 - Docker stack: `./gradlew :app:bootJar && docker compose up -d --build`
+- The app needs `TINVEST_TOKEN` (read-only), `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` in `.env`;
+  `TELEGRAM_ENABLED=false` starts it without the bot. Never create or overwrite `.env`.
 
 Docker runs through Colima. Integration tests (Testcontainers) need:
 `colima start`, `DOCKER_HOST=unix://$HOME/.colima/default/docker.sock`,
@@ -27,11 +29,15 @@ Docker runs through Colima. Integration tests (Testcontainers) need:
 
 | Module | Responsibility |
 |---|---|
-| `domain` | Pure Kotlin value types, model, ports. No Spring. |
+| `domain` | Pure Kotlin value types, model, ports (`BrokerPort`, repositories). No Spring. |
+| `analytics` | Pure deterministic calculations (portfolio consistency check). No Spring. |
 | `storage` | JPA adapters for repository ports, Liquibase changelogs, `PostgresTestcontainer` test fixture |
-| `app` | The only Spring Boot application: wiring, configuration, Docker |
+| `broker-tinvest` | Read-only `BrokerPort` over the T-Invest gRPC contract jar and grpc-java. No Spring. |
+| `digest` | Collect step (`PortfolioSync`) and Telegram HTML rendering. No Spring. |
+| `telegram` | Bot API client (`RestClient`, long polling), commands, owner-chat whitelist |
+| `app` | The only Spring Boot application: wiring, configuration, scheduling, Docker |
 
-Planned modules (spec §5): `analytics`, `broker-tinvest`, `market-data`, `llm`, `digest`, `assistant`, `telegram`.
+Planned modules (spec §5): `market-data`, `llm`, `assistant`.
 
 Dependency rules: `domain` → nothing; `analytics` → `domain`; adapters → `domain`;
 `digest` → `domain`, `analytics`; `assistant` → `domain`, `analytics`, `digest`;
