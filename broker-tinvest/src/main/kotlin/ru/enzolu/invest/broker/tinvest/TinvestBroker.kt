@@ -1,0 +1,103 @@
+package ru.enzolu.invest.broker.tinvest
+
+import io.grpc.Channel
+import io.grpc.Status
+import io.grpc.StatusRuntimeException
+import java.time.Clock
+import java.time.Instant
+import java.util.concurrent.TimeUnit
+import ru.enzolu.invest.domain.instrument.Instrument
+import ru.enzolu.invest.domain.instrument.InstrumentType
+import ru.enzolu.invest.domain.instrument.InstrumentUid
+import ru.enzolu.invest.domain.operation.Operation
+import ru.enzolu.invest.domain.port.BrokerAccount
+import ru.enzolu.invest.domain.port.BrokerException
+import ru.enzolu.invest.domain.port.BrokerPort
+import ru.enzolu.invest.domain.portfolio.Account
+import ru.enzolu.invest.domain.portfolio.PortfolioSnapshot
+import ru.tinkoff.piapi.contract.v1.AccessLevel
+import ru.tinkoff.piapi.contract.v1.AccountStatus
+import ru.tinkoff.piapi.contract.v1.GetAccountsRequest
+import ru.tinkoff.piapi.contract.v1.GetOperationsByCursorRequest
+import ru.tinkoff.piapi.contract.v1.InstrumentIdType
+import ru.tinkoff.piapi.contract.v1.InstrumentRequest
+import ru.tinkoff.piapi.contract.v1.InstrumentsServiceGrpc
+import ru.tinkoff.piapi.contract.v1.OperationItem
+import ru.tinkoff.piapi.contract.v1.OperationsServiceGrpc
+import ru.tinkoff.piapi.contract.v1.PortfolioRequest
+import ru.tinkoff.piapi.contract.v1.UsersServiceGrpc
+
+class TinvestBroker(
+    channel: Channel,
+    private val clock: Clock,
+    private val retry: GrpcRetry = GrpcRetry(),
+) : BrokerPort {
+    private val users = UsersServiceGrpc.newBlockingStub(channel)
+    private val ops = OperationsServiceGrpc.newBlockingStub(channel)
+    private val instruments = InstrumentsServiceGrpc.newBlockingStub(channel)
+
+    override fun accounts(): List<BrokerAccount> = call {
+        users.deadline().getAccounts(GetAccountsRequest.newBuilder().setStatus(AccountStatus.ACCOUNT_STATUS_OPEN).build())
+    }.accountsList.filter { it.accessLevel != AccessLevel.ACCOUNT_ACCESS_LEVEL_NO_ACCESS }
+        .map { BrokerAccount(it.id, it.name, if (it.hasOpenedDate()) it.openedDate.toInstant() else null) }
+
+    override fun portfolio(account: Account): PortfolioSnapshot {
+        val id = account.persistedId()
+        val request = PortfolioRequest.newBuilder().setAccountId(account.brokerAccountId)
+            .setCurrency(PortfolioRequest.CurrencyRequest.RUB).build()
+        return call { ops.deadline().getPortfolio(request) }.toSnapshot(id, clock.instant())
+    }
+
+    override fun operations(account: Account, from: Instant, to: Instant): List<Operation> {
+        val id = account.persistedId()
+        val items = mutableListOf<OperationItem>()
+        var cursor = ""
+        do {
+            val request = GetOperationsByCursorRequest.newBuilder().setAccountId(account.brokerAccountId)
+                .setFrom(from.toTimestamp()).setTo(to.toTimestamp()).setLimit(PAGE_SIZE).setWithoutTrades(true)
+                .also { if (cursor.isNotEmpty()) it.cursor = cursor }.build()
+            val page = call { ops.deadline().getOperationsByCursor(request) }
+            items += page.itemsList
+            check(!page.hasNext || page.nextCursor.isNotEmpty()) { "T-Invest returned has_next without next_cursor" }
+            cursor = page.nextCursor
+        } while (page.hasNext)
+        return items.map { it.toOperation(id) }.sortedBy { it.ts }
+    }
+
+    override fun instrument(uid: InstrumentUid): Instrument? {
+        val request = InstrumentRequest.newBuilder().setIdType(InstrumentIdType.INSTRUMENT_ID_TYPE_UID).setId(uid.value).build()
+        val base = callOrNull { instruments.deadline().getInstrumentBy(request) }?.instrument ?: return null
+        val type = base.instrumentKind.toDomainType() ?: return null
+        val updated = clock.instant()
+        return when (type) {
+            InstrumentType.SHARE -> callOrNull { instruments.deadline().shareBy(request) }?.instrument
+                ?.let { base.toDomain(type, it.sector, null, emptySet(), updated) }
+            InstrumentType.ETF -> callOrNull { instruments.deadline().etfBy(request) }?.instrument
+                ?.let { base.toDomain(type, it.sector, null, emptySet(), updated) }
+            InstrumentType.BOND -> callOrNull { instruments.deadline().bondBy(request) }?.instrument
+                ?.let { base.toDomain(type, it.sector, it.currentNominal(), it.bondFlags(), updated) }
+            InstrumentType.CURRENCY -> base.toDomain(type, null, null, emptySet(), updated)
+        }
+    }
+
+    private fun Account.persistedId(): Long = requireNotNull(id) { "Account $brokerAccountId is not persisted" }
+
+    private fun <T> call(block: () -> T): T = try {
+        retry.call(block)
+    } catch (e: StatusRuntimeException) {
+        throw BrokerException("T-Invest ${e.status.code}: ${e.status.description ?: ""}".trim(), e)
+    }
+
+    private fun <T> callOrNull(block: () -> T): T? = try {
+        call(block)
+    } catch (e: BrokerException) {
+        if ((e.cause as? StatusRuntimeException)?.status?.code == Status.Code.NOT_FOUND) null else throw e
+    }
+
+    private fun <S : io.grpc.stub.AbstractStub<S>> S.deadline(): S = withDeadlineAfter(DEADLINE_SECONDS, TimeUnit.SECONDS)
+
+    private companion object {
+        const val DEADLINE_SECONDS = 30L
+        const val PAGE_SIZE = 1000
+    }
+}
