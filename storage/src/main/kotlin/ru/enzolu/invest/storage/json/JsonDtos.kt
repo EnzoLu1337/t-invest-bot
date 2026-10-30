@@ -7,6 +7,7 @@ import ru.enzolu.invest.domain.instrument.InstrumentUid
 import ru.enzolu.invest.domain.money.CurrencyCode
 import ru.enzolu.invest.domain.money.Money
 import ru.enzolu.invest.domain.portfolio.Position
+import ru.enzolu.invest.domain.portfolio.normalizeQuantity
 
 /** JSON used for jsonb columns. Decimals are strings to keep exact values. */
 internal val storageJson = Json { ignoreUnknownKeys = true }
@@ -41,7 +42,7 @@ internal fun Position.toJson() = PositionJson(
 
 internal fun PositionJson.toDomain() = Position(
     instrumentUid = InstrumentUid(instrumentUid),
-    quantity = BigDecimal(quantity),
+    quantity = BigDecimal(quantity).normalizeQuantity(),
     marketValue = marketValue.toDomain(),
     currentPrice = currentPrice?.toDomain(),
     averagePrice = averagePrice?.toDomain(),

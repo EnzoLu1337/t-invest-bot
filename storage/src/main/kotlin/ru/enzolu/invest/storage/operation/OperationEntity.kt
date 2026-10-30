@@ -14,6 +14,7 @@ import ru.enzolu.invest.domain.money.Money
 import ru.enzolu.invest.domain.operation.Operation
 import ru.enzolu.invest.domain.operation.OperationState
 import ru.enzolu.invest.domain.operation.OperationType
+import ru.enzolu.invest.domain.portfolio.normalizeQuantity
 
 @Entity
 @Table(name = "operation")
@@ -44,8 +45,7 @@ class OperationEntity(
         rawType = rawType,
         state = OperationState.valueOf(state),
         instrumentUid = instrumentUid?.let(::InstrumentUid),
-        // numeric(24,9) returns scale 9; strip it but avoid negative scale so 10 remains 10, not 1E+1.
-        quantity = quantity?.stripTrailingZeros()?.let { if (it.scale() < 0) it.setScale(0) else it },
+        quantity = quantity?.normalizeQuantity(),
         price = price?.let { Money(it, CurrencyCode(priceCurrency!!)) },
         amount = Money(amount, CurrencyCode(amountCurrency)),
     )

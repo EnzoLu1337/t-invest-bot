@@ -19,7 +19,11 @@ data class Account(
     val operationsCursor: String?,
 )
 
-/** One holding as reported by the broker. Monetary values are in the instrument's currency. */
+/**
+ * One holding as reported by the broker, in the instrument's currency. [currentPrice] and [averagePrice] are per
+ * unit; [marketValue] (quantity × current price, clean for bonds), [accruedInterest] and [expectedYield] are for
+ * the whole position. [quantity] is normalized (see [normalizeQuantity]).
+ */
 data class Position(
     val instrumentUid: InstrumentUid,
     val quantity: BigDecimal,
@@ -28,7 +32,11 @@ data class Position(
     val averagePrice: Money?,
     val accruedInterest: Money?,
     val expectedYield: Money?,
-)
+) {
+    init {
+        requireNormalizedQuantity(quantity)
+    }
+}
 
 /** Portfolio state of one account on one trading date; at most one snapshot per account and date. */
 data class PortfolioSnapshot(

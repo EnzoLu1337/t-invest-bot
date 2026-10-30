@@ -4,6 +4,7 @@ import java.math.BigDecimal
 import java.time.Instant
 import ru.enzolu.invest.domain.instrument.InstrumentUid
 import ru.enzolu.invest.domain.money.Money
+import ru.enzolu.invest.domain.portfolio.requireNormalizedQuantity
 
 enum class OperationType { BUY, SELL, COUPON, DIVIDEND, AMORTIZATION, REPAYMENT, BROKER_FEE, TAX, INPUT, OUTPUT, OTHER }
 
@@ -26,4 +27,8 @@ data class Operation(
     val price: Money?,
     /** Signed cash effect: negative for outflows (buys, fees, taxes). */
     val amount: Money,
-)
+) {
+    init {
+        quantity?.let(::requireNormalizedQuantity)
+    }
+}
