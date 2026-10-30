@@ -12,7 +12,10 @@ import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.context.annotation.Import
 import ru.enzolu.invest.storage.PostgresTestcontainer
 
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@SpringBootTest(
+    webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
+    properties = ["invest.tinvest.token=test-token", "invest.telegram.enabled=false"],
+)
 @Import(PostgresTestcontainer::class)
 class InvestApplicationTest(@Value("\${local.server.port}") private val port: Int) {
 

@@ -1,0 +1,28 @@
+package ru.enzolu.invest
+
+import io.kotest.matchers.shouldNotBe
+import org.junit.jupiter.api.Test
+import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.boot.test.context.SpringBootTest
+import org.springframework.context.ApplicationContext
+import org.springframework.context.annotation.Import
+import ru.enzolu.invest.storage.PostgresTestcontainer
+import ru.enzolu.invest.telegram.TelegramPoller
+
+/** Telegram beans are created when enabled; the poller targets a closed port and just backs off. */
+@SpringBootTest(
+    properties = [
+        "invest.tinvest.token=test-token",
+        "invest.telegram.bot-token=123456:test-token",
+        "invest.telegram.chat-id=1001",
+        "invest.telegram.base-url=http://127.0.0.1:9",
+    ],
+)
+@Import(PostgresTestcontainer::class)
+class TelegramWiringTest @Autowired constructor(private val context: ApplicationContext) {
+
+    @Test
+    fun `telegram poller is wired and started`() {
+        context.getBean(TelegramPoller::class.java) shouldNotBe null
+    }
+}

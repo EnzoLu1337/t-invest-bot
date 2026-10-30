@@ -18,3 +18,16 @@ management:
     web:
       exposure:
         include: health
+
+invest:
+  tinvest:
+    token: ${TINVEST_TOKEN:}
+  telegram:
+    enabled: ${TELEGRAM_ENABLED:true}
+    bot-token: ${TELEGRAM_BOT_TOKEN:}
+    chat-id: ${TELEGRAM_CHAT_ID:0}
+
+logging:
+  level:
+    # DEBUG on this logger prints gRPC headers, including the T-Invest authorization token.
+    io.grpc.netty.shaded.io.grpc.netty.NettyClientHandler: INFO

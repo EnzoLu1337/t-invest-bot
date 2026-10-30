@@ -1,0 +1,41 @@
+package ru.enzolu.invest.config
+
+import java.net.http.HttpClient
+import java.time.Duration
+import org.springframework.boot.autoconfigure.condition.ConditionalOnBooleanProperty
+import org.springframework.context.annotation.Bean
+import org.springframework.context.annotation.Configuration
+import org.springframework.http.client.JdkClientHttpRequestFactory
+import org.springframework.web.client.RestClient
+import ru.enzolu.invest.digest.collect.PortfolioSync
+import ru.enzolu.invest.digest.render.PortfolioRenderer
+import ru.enzolu.invest.telegram.CommandRouter
+import ru.enzolu.invest.telegram.PortfolioCommand
+import ru.enzolu.invest.telegram.TelegramPoller
+import ru.enzolu.invest.telegram.api.RestTelegramApi
+import ru.enzolu.invest.telegram.api.TelegramApi
+
+@Configuration(proxyBeanMethods = false)
+@ConditionalOnBooleanProperty(name = ["invest.telegram.enabled"], matchIfMissing = true)
+class TelegramConfig {
+    @Bean
+    fun telegramApi(properties: TelegramProperties): TelegramApi {
+        val http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build()
+        val requestFactory = JdkClientHttpRequestFactory(http).apply {
+            // Must exceed the long-poll timeout, or every idle poll ends in a read timeout.
+            setReadTimeout(Duration.ofSeconds(POLL_TIMEOUT_SECONDS + 20L))
+        }
+        return RestTelegramApi(RestClient.builder().requestFactory(requestFactory), properties.baseUrl, properties.botToken)
+    }
+    @Bean
+    fun commandRouter(sync: PortfolioSync, renderer: PortfolioRenderer) =
+        CommandRouter(PortfolioCommand(sync::syncAll, sync::latestStored, renderer))
+
+    @Bean(initMethod = "start", destroyMethod = "close")
+    fun telegramPoller(api: TelegramApi, router: CommandRouter, properties: TelegramProperties): TelegramPoller {
+        require(properties.botToken.isNotBlank()) { "TELEGRAM_BOT_TOKEN is not set" }
+        require(properties.chatId != 0L) { "TELEGRAM_CHAT_ID is not set" }
+        return TelegramPoller(api, router::handle, properties.chatId, POLL_TIMEOUT_SECONDS)
+    }
+    private companion object { const val POLL_TIMEOUT_SECONDS = 50 }
+}

@@ -1,0 +1,24 @@
+package ru.enzolu.invest.config
+
+import io.grpc.ManagedChannel
+import java.time.Clock
+import org.springframework.context.annotation.Bean
+import org.springframework.context.annotation.Configuration
+import ru.enzolu.invest.broker.tinvest.TinvestBroker
+import ru.enzolu.invest.broker.tinvest.TinvestChannels
+import ru.enzolu.invest.domain.port.BrokerPort
+
+@Configuration(proxyBeanMethods = false)
+class BrokerConfig {
+
+    @Bean
+    fun clock(): Clock = Clock.systemUTC()
+
+    /** Connects lazily on the first call; fails fast here only when the token is missing. */
+    @Bean(destroyMethod = "shutdownNow")
+    fun tinvestChannel(properties: TinvestProperties): ManagedChannel =
+        TinvestChannels.create(properties.target, properties.token)
+
+    @Bean
+    fun broker(tinvestChannel: ManagedChannel, clock: Clock): BrokerPort = TinvestBroker(tinvestChannel, clock)
+}
