@@ -1,6 +1,8 @@
 package ru.enzolu.invest.storage
 
+import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.matchers.collections.shouldContainExactly
+import io.kotest.matchers.shouldBe
 import java.math.BigDecimal
 import java.time.Instant
 import org.junit.jupiter.api.Test
@@ -43,7 +45,7 @@ class OperationRepositoryTest @Autowired constructor(
 
     @Test
     fun `saving the same operations twice is idempotent and updates state`() {
-        val accountId = accounts.upsert(Account(null, "2000123456", AccountKind.REAL, "Счёт", true, null)).id!!
+        val accountId = accounts.upsert(Account(null, "2000123456", AccountKind.REAL, "Счёт", true)).id!!
         repository.saveAll(listOf(buy(accountId, OperationState.PROGRESS), fee(accountId)))
 
         repository.saveAll(listOf(buy(accountId, OperationState.EXECUTED), fee(accountId)))
@@ -54,7 +56,7 @@ class OperationRepositoryTest @Autowired constructor(
 
     @Test
     fun `quantity ten round-trips without negative scale`() {
-        val accountId = accounts.upsert(Account(null, "2000123456", AccountKind.REAL, "Счёт", true, null)).id!!
+        val accountId = accounts.upsert(Account(null, "2000123456", AccountKind.REAL, "Счёт", true)).id!!
         val operation = buy(accountId, OperationState.EXECUTED).copy(quantity = BigDecimal("10"))
         repository.saveAll(listOf(operation))
 
@@ -63,9 +65,68 @@ class OperationRepositoryTest @Autowired constructor(
 
     @Test
     fun `findSince excludes older operations`() {
-        val accountId = accounts.upsert(Account(null, "2000123456", AccountKind.REAL, "Счёт", true, null)).id!!
+        val accountId = accounts.upsert(Account(null, "2000123456", AccountKind.REAL, "Счёт", true)).id!!
         repository.saveAll(listOf(buy(accountId, OperationState.EXECUTED), fee(accountId)))
 
         repository.findSince(accountId, Instant.parse("2026-10-28T10:00:01Z")) shouldContainExactly listOf(fee(accountId))
+    }
+
+    @Test
+    fun `the same broker operation id is stored separately per account`() {
+        val first = accounts.upsert(Account(null, "2000123456", AccountKind.REAL, "Счёт", true)).id!!
+        val second = accounts.upsert(Account(null, "2000999999", AccountKind.SANDBOX_SHADOW, "Тень", true)).id!!
+
+        repository.saveAll(listOf(buy(first, OperationState.EXECUTED), buy(second, OperationState.PROGRESS)))
+
+        val from = Instant.parse("2026-10-28T00:00:00Z")
+        repository.findSince(first, from) shouldContainExactly listOf(buy(first, OperationState.EXECUTED))
+        repository.findSince(second, from) shouldContainExactly listOf(buy(second, OperationState.PROGRESS))
+    }
+
+    @Test
+    fun `findSince orders operations with equal time by insertion`() {
+        val accountId = accounts.upsert(Account(null, "2000123456", AccountKind.REAL, "Счёт", true)).id!!
+        val trade = buy(accountId, OperationState.EXECUTED)
+        val sameTimeFee = fee(accountId).copy(ts = trade.ts)
+
+        repository.saveAll(listOf(trade, sameTimeFee))
+
+        repository.findSince(accountId, trade.ts) shouldContainExactly listOf(trade, sameTimeFee)
+    }
+
+    @Test
+    fun `latestTs returns null when account has no operations`() {
+        val accountId = accounts.upsert(Account(null, "2000123456", AccountKind.REAL, "Счёт", true)).id!!
+
+        repository.latestTs(accountId) shouldBe null
+    }
+
+    @Test
+    fun `latestTs returns newest operation timestamp`() {
+        val accountId = accounts.upsert(Account(null, "2000123456", AccountKind.REAL, "Счёт", true)).id!!
+        repository.saveAll(listOf(buy(accountId, OperationState.EXECUTED), fee(accountId)))
+
+        repository.latestTs(accountId) shouldBe fee(accountId).ts
+    }
+
+    @Test
+    fun `replaceSince replaces the window and keeps older operations`() {
+        val accountId = accounts.upsert(Account(null, "2000123456", AccountKind.REAL, "Счёт", true)).id!!
+        val old = buy(accountId, OperationState.EXECUTED).copy(brokerOpId = "op-old", ts = Instant.parse("2026-10-20T10:00:00Z"))
+        repository.saveAll(listOf(old, buy(accountId, OperationState.PROGRESS)))
+        val renamed = buy(accountId, OperationState.EXECUTED).copy(brokerOpId = "op-1-final")
+
+        repository.replaceSince(accountId, Instant.parse("2026-10-25T00:00:00Z"), listOf(renamed, fee(accountId)))
+
+        repository.findSince(accountId, Instant.EPOCH) shouldContainExactly listOf(old, renamed, fee(accountId))
+    }
+
+    @Test
+    fun `replaceSince rejects operations before the window`() {
+        val accountId = accounts.upsert(Account(null, "2000123456", AccountKind.REAL, "Счёт", true)).id!!
+
+        shouldThrow<org.springframework.dao.InvalidDataAccessApiUsageException> {
+            repository.replaceSince(accountId, Instant.parse("2026-10-29T00:00:00Z"), listOf(buy(accountId, OperationState.EXECUTED)))
+        }
     }
 }

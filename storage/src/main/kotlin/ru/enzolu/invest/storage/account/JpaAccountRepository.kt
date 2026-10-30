@@ -21,7 +21,6 @@ class JpaAccountRepository(private val jpa: AccountJpaRepository) : AccountRepos
                 kind = account.kind.name,
                 name = account.name,
                 active = account.active,
-                operationsCursor = account.operationsCursor,
             )
         return jpa.save(entity).toDomain()
     }
@@ -33,7 +32,4 @@ class JpaAccountRepository(private val jpa: AccountJpaRepository) : AccountRepos
     @Transactional(readOnly = true)
     override fun findAllActive(): List<Account> = jpa.findAllByActiveTrueOrderById().map { it.toDomain() }
 
-    override fun updateOperationsCursor(accountId: Long, cursor: String?) {
-        jpa.getReferenceById(accountId).operationsCursor = cursor
-    }
 }

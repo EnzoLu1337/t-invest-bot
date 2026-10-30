@@ -32,5 +32,17 @@ class JpaOperationRepository(private val jpa: OperationJpaRepository) : Operatio
 
     @Transactional(readOnly = true)
     override fun findSince(accountId: Long, from: Instant): List<Operation> =
-        jpa.findAllByAccountIdAndTsGreaterThanEqualOrderByTs(accountId, from).map { it.toDomain() }
+        jpa.findAllByAccountIdAndTsGreaterThanEqualOrderByTsAscIdAsc(accountId, from).map { it.toDomain() }
+
+    @Transactional(readOnly = true)
+    override fun latestTs(accountId: Long): Instant? = jpa.latestTs(accountId)
+
+    /** Invalid replacement input may surface as InvalidDataAccessApiUsageException via @Repository translation. */
+    override fun replaceSince(accountId: Long, from: Instant, operations: List<Operation>) {
+        require(operations.all { it.accountId == accountId && it.ts >= from }) {
+            "All replacement operations must belong to account $accountId and have ts >= $from"
+        }
+        jpa.deleteSince(accountId, from)
+        saveAll(operations)
+    }
 }

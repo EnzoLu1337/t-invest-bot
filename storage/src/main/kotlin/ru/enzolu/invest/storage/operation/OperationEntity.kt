@@ -22,7 +22,7 @@ class OperationEntity(
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     var id: Long? = null,
-    @Column(name = "broker_op_id", nullable = false, unique = true) var brokerOpId: String,
+    @Column(name = "broker_op_id", nullable = false) var brokerOpId: String,
     @Column(name = "account_id", nullable = false) var accountId: Long,
     @Column(name = "parent_broker_op_id") var parentBrokerOpId: String?,
     @Column(nullable = false) var ts: Instant,

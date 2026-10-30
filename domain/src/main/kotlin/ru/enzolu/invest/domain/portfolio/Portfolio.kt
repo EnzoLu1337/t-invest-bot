@@ -15,8 +15,6 @@ data class Account(
     val kind: AccountKind,
     val name: String,
     val active: Boolean,
-    /** T-API operations cursor for incremental sync. */
-    val operationsCursor: String?,
 )
 
 /**

@@ -51,7 +51,7 @@ class PortfolioSnapshotRepositoryTest @Autowired constructor(
 
     @Test
     fun `saves and reads the latest snapshot with positions`() {
-        val accountId = accounts.upsert(Account(null, "2000123456", AccountKind.REAL, "Счёт", true, null)).id!!
+        val accountId = accounts.upsert(Account(null, "2000123456", AccountKind.REAL, "Счёт", true)).id!!
         repository.save(snapshot(accountId, "2026-10-27", "150000"))
         val latest = snapshot(accountId, "2026-10-28", "155145.89")
         repository.save(latest)
@@ -61,7 +61,7 @@ class PortfolioSnapshotRepositoryTest @Autowired constructor(
 
     @Test
     fun `saving twice for the same date replaces the snapshot`() {
-        val accountId = accounts.upsert(Account(null, "2000123456", AccountKind.REAL, "Счёт", true, null)).id!!
+        val accountId = accounts.upsert(Account(null, "2000123456", AccountKind.REAL, "Счёт", true)).id!!
         repository.save(snapshot(accountId, "2026-10-28", "150000"))
         val replacement = snapshot(accountId, "2026-10-28", "155145.89")
 

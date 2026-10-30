@@ -7,3 +7,7 @@ databaseChangeLog:
       file: db/changelog/changes/003-portfolio-snapshot.sql
   - include:
       file: db/changelog/changes/004-operation.sql
+  - include:
+      file: db/changelog/changes/005-account-drop-operations-cursor.sql
+  - include:
+      file: db/changelog/changes/006-operation-unique-per-account.sql

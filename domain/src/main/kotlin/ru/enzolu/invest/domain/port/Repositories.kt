@@ -9,11 +9,10 @@ import ru.enzolu.invest.domain.portfolio.Account
 import ru.enzolu.invest.domain.portfolio.PortfolioSnapshot
 
 interface AccountRepository {
-    /** Inserts or updates by brokerAccountId; returns the account with its database id. Keeps the stored cursor. */
+    /** Inserts or updates by brokerAccountId; returns the account with its database id. */
     fun upsert(account: Account): Account
     fun findByBrokerAccountId(brokerAccountId: String): Account?
     fun findAllActive(): List<Account>
-    fun updateOperationsCursor(accountId: Long, cursor: String?)
 }
 
 interface InstrumentRepository {
@@ -30,7 +29,18 @@ interface PortfolioSnapshotRepository {
 }
 
 interface OperationRepository {
-    /** Inserts new operations and updates state/amount of known ones (idempotent by brokerOpId). */
+    /** Inserts new operations and updates state/amount of known ones (idempotent by accountId + brokerOpId). */
     fun saveAll(operations: List<Operation>)
+
+    /** Operations at or after [from], ordered by time, then by insertion order. */
     fun findSince(accountId: Long, from: Instant): List<Operation>
+
+    /** Time of the newest stored operation of the account; null when there is none. */
+    fun latestTs(accountId: Long): Instant?
+
+    /**
+     * Replaces all stored operations of the account with `ts >= from` by [operations], in one transaction.
+     * T-API operation ids may change over time, so a sync window is replaced rather than merged.
+     */
+    fun replaceSince(accountId: Long, from: Instant, operations: List<Operation>)
 }

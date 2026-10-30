@@ -8,7 +8,14 @@ import org.springframework.data.jpa.repository.Query
 
 interface OperationJpaRepository : JpaRepository<OperationEntity, Long> {
 
-    fun findAllByAccountIdAndTsGreaterThanEqualOrderByTs(accountId: Long, from: Instant): List<OperationEntity>
+    fun findAllByAccountIdAndTsGreaterThanEqualOrderByTsAscIdAsc(accountId: Long, from: Instant): List<OperationEntity>
+
+    @Query("select max(o.ts) from OperationEntity o where o.accountId = :accountId")
+    fun latestTs(accountId: Long): Instant?
+
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
+    @Query("delete from OperationEntity o where o.accountId = :accountId and o.ts >= :from")
+    fun deleteSince(accountId: Long, from: Instant): Int
 
     @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query(
@@ -20,7 +27,7 @@ interface OperationJpaRepository : JpaRepository<OperationEntity, Long> {
             values
                 (:brokerOpId, :accountId, :parentBrokerOpId, :ts, :type, :rawType, :state, :instrumentUid,
                  :quantity, :price, :priceCurrency, :amount, :amountCurrency)
-            on conflict (broker_op_id) do update set
+            on conflict (account_id, broker_op_id) do update set
                 state = excluded.state,
                 quantity = excluded.quantity,
                 price = excluded.price,

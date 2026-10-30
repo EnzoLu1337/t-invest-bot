@@ -23,8 +23,6 @@ class AccountEntity(
     var name: String,
     @Column(nullable = false)
     var active: Boolean,
-    @Column(name = "operations_cursor")
-    var operationsCursor: String?,
 ) {
-    fun toDomain() = Account(id, brokerAccountId, AccountKind.valueOf(kind), name, active, operationsCursor)
+    fun toDomain() = Account(id, brokerAccountId, AccountKind.valueOf(kind), name, active)
 }

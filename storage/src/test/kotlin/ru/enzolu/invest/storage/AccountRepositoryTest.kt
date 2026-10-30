@@ -22,7 +22,7 @@ class AccountRepositoryTest @Autowired constructor(
 ) {
 
     private fun account(name: String = "Брокерский счёт", active: Boolean = true) =
-        Account(null, "2000123456", AccountKind.REAL, name, active, null)
+        Account(null, "2000123456", AccountKind.REAL, name, active)
 
     @Test
     fun `upsert inserts and assigns an id`() {
@@ -35,21 +35,20 @@ class AccountRepositoryTest @Autowired constructor(
     }
 
     @Test
-    fun `upsert updates an existing account and keeps the cursor`() {
+    fun `upsert updates name and active flag of an existing account`() {
         val saved = repository.upsert(account())
-        repository.updateOperationsCursor(saved.id!!, "cursor-1")
 
-        val updated = repository.upsert(account(name = "Основной"))
+        repository.upsert(account(name = "Основной", active = false))
+        entityManager.flush()
+        entityManager.clear()
 
-        updated.id shouldBe saved.id
-        updated.name shouldBe "Основной"
-        updated.operationsCursor shouldBe "cursor-1"
+        repository.findByBrokerAccountId("2000123456") shouldBe saved.copy(name = "Основной", active = false)
     }
 
     @Test
     fun `findAllActive skips inactive accounts`() {
         val active = repository.upsert(account())
-        repository.upsert(Account(null, "2000999999", AccountKind.SANDBOX_SHADOW, "Тень", false, null))
+        repository.upsert(Account(null, "2000999999", AccountKind.SANDBOX_SHADOW, "Тень", false))
         entityManager.flush()
         entityManager.clear()
 
