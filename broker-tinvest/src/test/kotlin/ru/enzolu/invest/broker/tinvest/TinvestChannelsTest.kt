@@ -30,7 +30,9 @@ class TinvestChannelsTest {
     }
 
     @Test
-    fun `rejects a blank token`() {
-        shouldThrow<IllegalArgumentException> { TinvestChannels.create("localhost:1", " ") }
+    fun `a blank token is rejected before any connection`() {
+        val error = shouldThrow<IllegalArgumentException> { TinvestChannels.create("localhost:1", " ") }
+
+        error.message shouldBe "TINVEST_TOKEN is not set"
     }
 }
