@@ -58,6 +58,25 @@ class PortfolioSyncTest {
     }
 
     @Test
+    fun `operations window is replaced, not merged`() {
+        sync.syncAll()
+        broker.operationId = "op-1b"
+
+        sync.syncAll()
+
+        operations.findSince(1, Instant.EPOCH).map { it.brokerOpId } shouldBe listOf("op-1b")
+    }
+
+    @Test
+    fun `snapshot is stored even when operations cannot be fetched`() {
+        broker.failOperations = true
+
+        shouldThrow<BrokerException> { sync.syncAll() }
+
+        snapshots.findLatest(1) shouldBe broker.portfolio(accounts.findByBrokerAccountId("2000123456")!!)
+    }
+
+    @Test
     fun `fresh instruments are not fetched again`() {
         sync.syncAll()
         broker.instrumentRequests.clear()

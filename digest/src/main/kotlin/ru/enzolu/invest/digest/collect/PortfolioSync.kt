@@ -73,9 +73,11 @@ class PortfolioSync(
         val accountId = account.persistedId()
         val snapshot = broker.portfolio(account)
         snapshots.save(snapshot)
+
         val from = operations.latestTs(accountId)?.minus(OPERATIONS_OVERLAP) ?: remote.openedAt ?: HISTORY_START
         val window = broker.operations(account, from, now)
         operations.replaceSince(accountId, from, window)
+
         val uids = snapshot.positions.map { it.instrumentUid } + window.mapNotNull { it.instrumentUid }
         val known = resolve(uids.toSet(), now)
         val held = snapshot.positions.mapNotNull { known[it.instrumentUid] }.associateBy { it.uid }
@@ -106,7 +108,9 @@ class PortfolioSync(
 
     companion object {
         private val log = LoggerFactory.getLogger(PortfolioSync::class.java)
+        /** Re-read window: PROGRESS operations settle later and T-API operation ids may change. */
         val OPERATIONS_OVERLAP: Duration = Duration.ofDays(7)
+        /** Bond nominals change on amortization; catalogue entries are refreshed weekly. */
         val INSTRUMENT_TTL: Duration = Duration.ofDays(7)
         /** History start when the broker does not report the account opening date. */
         val HISTORY_START: Instant = Instant.parse("2015-01-01T00:00:00Z")

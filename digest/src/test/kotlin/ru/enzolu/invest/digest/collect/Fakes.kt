@@ -38,6 +38,8 @@ fun sberInstrument(updatedAt: Instant, name: String = "Сбербанк") = Inst
 class FakeBroker(private val now: Instant) : BrokerPort {
     var accounts = listOf(BrokerAccount("2000123456", "Брокерский счёт", Instant.parse("2024-01-10T00:00:00Z")))
     var failInstruments = false
+    var failOperations = false
+    var operationId = "op-1"
     val operationRequests = mutableListOf<Pair<Instant, Instant>>()
     val instrumentRequests = mutableListOf<InstrumentUid>()
 
@@ -51,9 +53,10 @@ class FakeBroker(private val now: Instant) : BrokerPort {
 
     override fun operations(account: Account, from: Instant, to: Instant): List<Operation> {
         operationRequests += from to to
+        if (failOperations) throw BrokerException("T-Invest UNAVAILABLE")
         return listOf(
             Operation(
-                brokerOpId = "op-1", accountId = account.id!!, parentBrokerOpId = null, ts = OP_TS,
+                brokerOpId = operationId, accountId = account.id!!, parentBrokerOpId = null, ts = OP_TS,
                 type = OperationType.BUY, rawType = "OPERATION_TYPE_BUY", state = OperationState.EXECUTED,
                 instrumentUid = SBER, quantity = BigDecimal("300"), price = rub("280"), amount = rub("-84000"),
             ),
