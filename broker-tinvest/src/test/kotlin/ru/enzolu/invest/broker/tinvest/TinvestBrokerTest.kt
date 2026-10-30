@@ -43,12 +43,23 @@ class TinvestBrokerTest {
     @AfterEach fun close() = server.close()
 
     @Test fun `accounts requests open accounts and skips those without access`() {
-        users.accounts = listOf(ProtoAccount.newBuilder().setId("2000123456").setName("Брокерский счёт").setOpenedDate(timestamp("2024-01-10T00:00:00Z")).setAccessLevel(AccessLevel.ACCOUNT_ACCESS_LEVEL_READ_ONLY).build(), ProtoAccount.newBuilder().setId("2000999999").setName("Чужой").setAccessLevel(AccessLevel.ACCOUNT_ACCESS_LEVEL_NO_ACCESS).build())
-        broker.accounts() shouldBe listOf(BrokerAccount("2000123456", "Брокерский счёт", Instant.parse("2024-01-10T00:00:00Z")))
+        users.accounts = listOf(
+            ProtoAccount.newBuilder().setId("2000123456").setName("Брокерский счёт")
+                .setOpenedDate(timestamp("2024-01-10T00:00:00Z"))
+                .setAccessLevel(AccessLevel.ACCOUNT_ACCESS_LEVEL_READ_ONLY).build(),
+            ProtoAccount.newBuilder().setId("2000999999").setName("Чужой")
+                .setAccessLevel(AccessLevel.ACCOUNT_ACCESS_LEVEL_NO_ACCESS).build(),
+        )
+        broker.accounts() shouldBe listOf(
+            BrokerAccount("2000123456", "Брокерский счёт", Instant.parse("2024-01-10T00:00:00Z")),
+        )
         users.requests.single().status shouldBe AccountStatus.ACCOUNT_STATUS_OPEN
     }
     @Test fun `portfolio is requested in rubles for the broker account id`() {
-        operations.portfolio = PortfolioResponse.newBuilder().setTotalAmountPortfolio(moneyValue("1000")).setTotalAmountCurrencies(moneyValue("1000")).build()
+        operations.portfolio = PortfolioResponse.newBuilder()
+            .setTotalAmountPortfolio(moneyValue("1000"))
+            .setTotalAmountCurrencies(moneyValue("1000"))
+            .build()
         val snapshot = broker.portfolio(account)
         snapshot.accountId shouldBe 7
         snapshot.takenAt shouldBe now
@@ -61,15 +72,45 @@ class TinvestBrokerTest {
         broker.portfolio(account)
         operations.portfolioRequests.size shouldBe 3
     }
+    @Test fun `bare unavailable status has no dangling colon after retries`() {
+        operations.portfolioFailures += listOf(
+            Status.UNAVAILABLE,
+            Status.UNAVAILABLE,
+            Status.UNAVAILABLE,
+            Status.UNAVAILABLE,
+        )
+        val error = shouldThrow<BrokerException> { broker.portfolio(account) }
+        error.message shouldBe "T-Invest UNAVAILABLE"
+    }
     @Test fun `permanent failures become BrokerException`() {
         operations.portfolioFailures += Status.UNAUTHENTICATED.withDescription("40003")
-        val error = shouldThrow<BrokerException> { broker.portfolio(account) }
+        val error = shouldThrow<BrokerException> {
+            broker.portfolio(account)
+        }
         error.message shouldBe "T-Invest UNAUTHENTICATED: 40003"
         operations.portfolioRequests.size shouldBe 1
     }
     @Test fun `operations are paged with the cursor and returned oldest first`() {
-        fun item(id: String, ts: String) = OperationItem.newBuilder().setId(id).setDate(timestamp(ts)).setType(OperationType.OPERATION_TYPE_COUPON).setState(OperationState.OPERATION_STATE_EXECUTED).build()
-        operations.pages = mapOf("" to GetOperationsByCursorResponse.newBuilder().setHasNext(true).setNextCursor("c2").addItems(item("op-new", "2026-10-28T10:00:00Z")).build(), "c2" to GetOperationsByCursorResponse.newBuilder().setHasNext(false).addItems(item("op-old", "2026-10-01T10:00:00Z")).build())
+        fun item(id: String, ts: String) = OperationItem.newBuilder()
+            .setId(id)
+            .setDate(timestamp(ts))
+            .setType(OperationType.OPERATION_TYPE_COUPON)
+            .setState(OperationState.OPERATION_STATE_EXECUTED)
+            .setPayment(moneyValue("10"))
+            .build()
+        operations.pages = mapOf(
+            "" to GetOperationsByCursorResponse.newBuilder().setHasNext(true).setNextCursor("c2")
+                .addItems(item("op-new", "2026-10-28T10:00:00Z")).build(),
+            "c2" to GetOperationsByCursorResponse.newBuilder().setHasNext(false)
+                .addItems(item("op-old", "2026-10-01T10:00:00Z")).build(),
+        )
+        operations.pages = operations.pages + (
+            "c2" to GetOperationsByCursorResponse.newBuilder()
+                .setHasNext(false)
+                .addItems(item("op-at-to", "2026-10-29T16:05:00Z"))
+                .addItems(item("op-old", "2026-10-01T10:00:00Z"))
+                .build()
+        )
         val from = Instant.parse("2024-01-10T00:00:00Z")
         broker.operations(account, from, now).map { it.brokerOpId } shouldBe listOf("op-old", "op-new")
         val (first, second) = operations.operationRequests
@@ -82,7 +123,9 @@ class TinvestBrokerTest {
         second.cursor shouldBe "c2"
     }
     @Test fun `a share instrument gets its sector from ShareBy`() {
-        instruments.instruments = mapOf("sber-uid" to baseInstrument("sber-uid", ProtoInstrumentType.INSTRUMENT_TYPE_SHARE))
+        instruments.instruments = mapOf(
+            "sber-uid" to baseInstrument("sber-uid", ProtoInstrumentType.INSTRUMENT_TYPE_SHARE),
+        )
         instruments.shares = mapOf("sber-uid" to Share.newBuilder().setSector("financial").build())
         val instrument = broker.instrument(InstrumentUid("sber-uid"))!!
         instrument.type shouldBe InstrumentType.SHARE
@@ -90,14 +133,24 @@ class TinvestBrokerTest {
         instrument.updatedAt shouldBe now
     }
     @Test fun `a bond instrument gets nominal and flags from BondBy`() {
-        instruments.instruments = mapOf("bond-uid" to baseInstrument("bond-uid", ProtoInstrumentType.INSTRUMENT_TYPE_BOND))
-        instruments.bonds = mapOf("bond-uid" to Bond.newBuilder().setSector("government").setAmortizationFlag(true).setNominal(moneyValue("1000")).build())
+        instruments.instruments = mapOf(
+            "bond-uid" to baseInstrument("bond-uid", ProtoInstrumentType.INSTRUMENT_TYPE_BOND),
+        )
+        instruments.bonds = mapOf(
+            "bond-uid" to Bond.newBuilder()
+                .setSector("government")
+                .setAmortizationFlag(true)
+                .setNominal(moneyValue("1000"))
+                .build(),
+        )
         val instrument = broker.instrument(InstrumentUid("bond-uid"))!!
         instrument.nominal shouldBe Money.of("1000", CurrencyCode.RUB)
         instrument.flags shouldBe setOf(BondFlag.AMORTIZING)
     }
     @Test fun `unknown uids and unmodelled kinds give null`() {
-        instruments.instruments = mapOf("fut-uid" to baseInstrument("fut-uid", ProtoInstrumentType.INSTRUMENT_TYPE_FUTURES))
+        instruments.instruments = mapOf(
+            "fut-uid" to baseInstrument("fut-uid", ProtoInstrumentType.INSTRUMENT_TYPE_FUTURES),
+        )
         broker.instrument(InstrumentUid("missing-uid")) shouldBe null
         broker.instrument(InstrumentUid("fut-uid")) shouldBe null
     }
@@ -105,5 +158,14 @@ class TinvestBrokerTest {
         val error = shouldThrow<IllegalArgumentException> { broker.portfolio(account.copy(id = null)) }
         error.message!! shouldContain "2000123456"
     }
-    private fun baseInstrument(uid: String, kind: ProtoInstrumentType) = ProtoInstrument.newBuilder().setUid(uid).setFigi("FIGI-$uid").setTicker("T-$uid").setClassCode("TQBR").setName("Name $uid").setLot(1).setCurrency("rub").setInstrumentKind(kind).build()
+    private fun baseInstrument(uid: String, kind: ProtoInstrumentType) = ProtoInstrument.newBuilder()
+        .setUid(uid)
+        .setFigi("FIGI-$uid")
+        .setTicker("T-$uid")
+        .setClassCode("TQBR")
+        .setName("Name $uid")
+        .setLot(1)
+        .setCurrency("rub")
+        .setInstrumentKind(kind)
+        .build()
 }

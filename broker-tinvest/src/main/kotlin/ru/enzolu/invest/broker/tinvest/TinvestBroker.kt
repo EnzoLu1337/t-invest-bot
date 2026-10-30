@@ -27,6 +27,7 @@ import ru.tinkoff.piapi.contract.v1.OperationsServiceGrpc
 import ru.tinkoff.piapi.contract.v1.PortfolioRequest
 import ru.tinkoff.piapi.contract.v1.UsersServiceGrpc
 
+/** Read-only T-Invest adapter. Only query RPCs are used; the class has no order or trading calls. */
 class TinvestBroker(
     channel: Channel,
     private val clock: Clock,
@@ -37,14 +38,18 @@ class TinvestBroker(
     private val instruments = InstrumentsServiceGrpc.newBlockingStub(channel)
 
     override fun accounts(): List<BrokerAccount> = call {
-        users.deadline().getAccounts(GetAccountsRequest.newBuilder().setStatus(AccountStatus.ACCOUNT_STATUS_OPEN).build())
+        users.deadline().getAccounts(
+            GetAccountsRequest.newBuilder().setStatus(AccountStatus.ACCOUNT_STATUS_OPEN).build(),
+        )
     }.accountsList.filter { it.accessLevel != AccessLevel.ACCOUNT_ACCESS_LEVEL_NO_ACCESS }
         .map { BrokerAccount(it.id, it.name, if (it.hasOpenedDate()) it.openedDate.toInstant() else null) }
 
     override fun portfolio(account: Account): PortfolioSnapshot {
         val id = account.persistedId()
-        val request = PortfolioRequest.newBuilder().setAccountId(account.brokerAccountId)
-            .setCurrency(PortfolioRequest.CurrencyRequest.RUB).build()
+        val request = PortfolioRequest.newBuilder()
+            .setAccountId(account.brokerAccountId)
+            .setCurrency(PortfolioRequest.CurrencyRequest.RUB)
+            .build()
         return call { ops.deadline().getPortfolio(request) }.toSnapshot(id, clock.instant())
     }
 
@@ -53,19 +58,30 @@ class TinvestBroker(
         val items = mutableListOf<OperationItem>()
         var cursor = ""
         do {
-            val request = GetOperationsByCursorRequest.newBuilder().setAccountId(account.brokerAccountId)
-                .setFrom(from.toTimestamp()).setTo(to.toTimestamp()).setLimit(PAGE_SIZE).setWithoutTrades(true)
-                .also { if (cursor.isNotEmpty()) it.cursor = cursor }.build()
+            val request = GetOperationsByCursorRequest.newBuilder()
+                .setAccountId(account.brokerAccountId)
+                .setFrom(from.toTimestamp())
+                .setTo(to.toTimestamp())
+                .setLimit(PAGE_SIZE)
+                .setWithoutTrades(true)
+                .also { if (cursor.isNotEmpty()) it.cursor = cursor }
+                .build()
             val page = call { ops.deadline().getOperationsByCursor(request) }
             items += page.itemsList
             check(!page.hasNext || page.nextCursor.isNotEmpty()) { "T-Invest returned has_next without next_cursor" }
+            check(!page.hasNext || page.nextCursor != cursor) {
+                "T-Invest repeated operations cursor: ${page.nextCursor}"
+            }
             cursor = page.nextCursor
         } while (page.hasNext)
-        return items.map { it.toOperation(id) }.sortedBy { it.ts }
+        return items.map { it.toOperation(id) }.filter { it.ts < to }.sortedBy { it.ts }
     }
 
     override fun instrument(uid: InstrumentUid): Instrument? {
-        val request = InstrumentRequest.newBuilder().setIdType(InstrumentIdType.INSTRUMENT_ID_TYPE_UID).setId(uid.value).build()
+        val request = InstrumentRequest.newBuilder()
+            .setIdType(InstrumentIdType.INSTRUMENT_ID_TYPE_UID)
+            .setId(uid.value)
+            .build()
         val base = callOrNull { instruments.deadline().getInstrumentBy(request) }?.instrument ?: return null
         val type = base.instrumentKind.toDomainType() ?: return null
         val updated = clock.instant()
@@ -85,16 +101,23 @@ class TinvestBroker(
     private fun <T> call(block: () -> T): T = try {
         retry.call(block)
     } catch (e: StatusRuntimeException) {
-        throw BrokerException("T-Invest ${e.status.code}: ${e.status.description ?: ""}".trim(), e)
+        throw e.toBrokerException()
     }
 
     private fun <T> callOrNull(block: () -> T): T? = try {
-        call(block)
-    } catch (e: BrokerException) {
-        if ((e.cause as? StatusRuntimeException)?.status?.code == Status.Code.NOT_FOUND) null else throw e
+        retry.call(block)
+    } catch (e: StatusRuntimeException) {
+        if (e.status.code == Status.Code.NOT_FOUND) null else throw e.toBrokerException()
     }
 
-    private fun <S : io.grpc.stub.AbstractStub<S>> S.deadline(): S = withDeadlineAfter(DEADLINE_SECONDS, TimeUnit.SECONDS)
+    private fun StatusRuntimeException.toBrokerException(): BrokerException =
+        BrokerException(
+            listOfNotNull("T-Invest ${status.code}", status.description).joinToString(": "),
+            this,
+        )
+
+    private fun <S : io.grpc.stub.AbstractStub<S>> S.deadline(): S =
+        withDeadlineAfter(DEADLINE_SECONDS, TimeUnit.SECONDS)
 
     private companion object {
         const val DEADLINE_SECONDS = 30L
