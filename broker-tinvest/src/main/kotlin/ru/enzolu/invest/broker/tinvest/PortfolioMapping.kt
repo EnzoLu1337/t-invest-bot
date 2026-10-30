@@ -15,9 +15,14 @@ private const val CURRENCY_INSTRUMENT_TYPE = "currency"
 
 internal fun PortfolioResponse.toSnapshot(accountId: Long, takenAt: Instant): PortfolioSnapshot {
     val zero = Money.zero(CurrencyCode.RUB)
-    return PortfolioSnapshot(accountId, takenAt.moscowDate(), takenAt, totalAmountPortfolio.toMoneyOrNull() ?: zero,
-        totalAmountCurrencies.toMoneyOrNull() ?: zero,
-        positionsList.filter { it.instrumentType != CURRENCY_INSTRUMENT_TYPE }.map { it.toPosition() })
+    return PortfolioSnapshot(
+        accountId = accountId,
+        tradingDate = takenAt.moscowDate(),
+        takenAt = takenAt,
+        totalValue = totalAmountPortfolio.toMoneyOrNull() ?: zero,
+        cash = totalAmountCurrencies.toMoneyOrNull() ?: zero,
+        positions = positionsList.filter { it.instrumentType != CURRENCY_INSTRUMENT_TYPE }.map { it.toPosition() },
+    )
 }
 
 internal fun PortfolioPosition.toPosition(): Position {
@@ -25,6 +30,13 @@ internal fun PortfolioPosition.toPosition(): Position {
     val price = currentPrice.toMoneyOrNull()
     val average = averagePositionPrice.toMoneyOrNull()
     val currency = price?.currency ?: average?.currency ?: CurrencyCode.RUB
-    return Position(InstrumentUid(instrumentUid), pieces, price?.times(pieces) ?: Money.zero(currency), price, average,
-        currentNkd.toMoneyOrNull()?.takeUnless { it.isZero() }?.times(pieces), Money(expectedYield.toDecimal(), currency))
+    return Position(
+        instrumentUid = InstrumentUid(instrumentUid),
+        quantity = pieces,
+        marketValue = price?.times(pieces) ?: Money.zero(currency),
+        currentPrice = price,
+        averagePrice = average,
+        accruedInterest = currentNkd.toMoneyOrNull()?.takeUnless { it.isZero() }?.times(pieces),
+        expectedYield = Money(expectedYield.toDecimal(), currency),
+    )
 }

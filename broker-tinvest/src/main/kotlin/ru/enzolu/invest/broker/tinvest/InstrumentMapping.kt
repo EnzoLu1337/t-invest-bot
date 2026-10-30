@@ -11,6 +11,7 @@ import ru.tinkoff.piapi.contract.v1.Bond
 import ru.tinkoff.piapi.contract.v1.Instrument as ProtoInstrument
 import ru.tinkoff.piapi.contract.v1.InstrumentType as ProtoInstrumentType
 
+/** Instrument kinds the bot models; other contract types are not modelled. */
 internal fun ProtoInstrumentType.toDomainType(): InstrumentType? = when (this) {
     ProtoInstrumentType.INSTRUMENT_TYPE_SHARE -> InstrumentType.SHARE
     ProtoInstrumentType.INSTRUMENT_TYPE_BOND -> InstrumentType.BOND
@@ -19,10 +20,27 @@ internal fun ProtoInstrumentType.toDomainType(): InstrumentType? = when (this) {
     else -> null
 }
 
-internal fun ProtoInstrument.toDomain(type: InstrumentType, sector: String?, nominal: Money?, flags: Set<BondFlag>, updatedAt: Instant): Instrument = Instrument(
-    uid = InstrumentUid(uid), figi = figi, ticker = ticker, classCode = classCode, isin = isin.ifBlank { null },
-    type = type, name = name, sector = sector?.ifBlank { null }, lot = lot, currency = CurrencyCode.of(currency),
-    nominal = nominal, flags = flags, emitterId = null, updatedAt = updatedAt,
+internal fun ProtoInstrument.toDomain(
+    type: InstrumentType,
+    sector: String?,
+    nominal: Money?,
+    flags: Set<BondFlag>,
+    updatedAt: Instant,
+): Instrument = Instrument(
+    uid = InstrumentUid(uid),
+    figi = figi,
+    ticker = ticker,
+    classCode = classCode,
+    isin = isin.ifBlank { null },
+    type = type,
+    name = name,
+    sector = sector?.ifBlank { null },
+    lot = lot,
+    currency = CurrencyCode.of(currency),
+    nominal = nominal,
+    flags = flags,
+    emitterId = null,
+    updatedAt = updatedAt,
 )
 
 internal fun Bond.bondFlags(): Set<BondFlag> = buildSet {
@@ -32,4 +50,4 @@ internal fun Bond.bondFlags(): Set<BondFlag> = buildSet {
     if (subordinatedFlag) add(BondFlag.SUBORDINATED)
 }
 
-internal fun Bond.currentNominal(): Money = (nominal.toMoneyOrNull() ?: initialNominal.toMoney()).let { it }
+internal fun Bond.currentNominal(): Money = nominal.toMoneyOrNull() ?: initialNominal.toMoney()

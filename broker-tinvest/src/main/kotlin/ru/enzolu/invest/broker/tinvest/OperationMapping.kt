@@ -12,7 +12,10 @@ import ru.tinkoff.piapi.contract.v1.OperationState as ProtoOperationState
 import ru.tinkoff.piapi.contract.v1.OperationType as ProtoOperationType
 
 internal fun OperationItem.toOperation(accountId: Long): Operation = Operation(
-    brokerOpId = id, accountId = accountId, parentBrokerOpId = parentOperationId.ifBlank { null }, ts = date.toInstant(),
+    brokerOpId = id,
+    accountId = accountId,
+    parentBrokerOpId = parentOperationId.ifBlank { null },
+    ts = date.toInstant(),
     type = OperationTypes.map(type),
     rawType = if (type == ProtoOperationType.UNRECOGNIZED) "UNRECOGNIZED:$typeValue" else type.name,
     state = when (state) {
@@ -29,16 +32,47 @@ internal fun OperationItem.toOperation(accountId: Long): Operation = Operation(
 internal object OperationTypes {
     private val mapping: Map<ProtoOperationType, OperationType> = buildMap {
         fun map(domain: OperationType, vararg proto: ProtoOperationType) = proto.forEach { put(it, domain) }
-        map(OperationType.BUY, ProtoOperationType.OPERATION_TYPE_BUY, ProtoOperationType.OPERATION_TYPE_BUY_CARD, ProtoOperationType.OPERATION_TYPE_BUY_MARGIN, ProtoOperationType.OPERATION_TYPE_DELIVERY_BUY)
-        map(OperationType.SELL, ProtoOperationType.OPERATION_TYPE_SELL, ProtoOperationType.OPERATION_TYPE_SELL_CARD, ProtoOperationType.OPERATION_TYPE_SELL_MARGIN, ProtoOperationType.OPERATION_TYPE_DELIVERY_SELL)
+
+        map(
+            OperationType.BUY,
+            ProtoOperationType.OPERATION_TYPE_BUY, ProtoOperationType.OPERATION_TYPE_BUY_CARD,
+            ProtoOperationType.OPERATION_TYPE_BUY_MARGIN, ProtoOperationType.OPERATION_TYPE_DELIVERY_BUY,
+        )
+        map(
+            OperationType.SELL,
+            ProtoOperationType.OPERATION_TYPE_SELL, ProtoOperationType.OPERATION_TYPE_SELL_CARD,
+            ProtoOperationType.OPERATION_TYPE_SELL_MARGIN, ProtoOperationType.OPERATION_TYPE_DELIVERY_SELL,
+        )
         map(OperationType.COUPON, ProtoOperationType.OPERATION_TYPE_COUPON)
         map(OperationType.DIVIDEND, ProtoOperationType.OPERATION_TYPE_DIVIDEND)
         map(OperationType.AMORTIZATION, ProtoOperationType.OPERATION_TYPE_BOND_REPAYMENT)
         map(OperationType.REPAYMENT, ProtoOperationType.OPERATION_TYPE_BOND_REPAYMENT_FULL)
         map(OperationType.BROKER_FEE, ProtoOperationType.OPERATION_TYPE_BROKER_FEE)
-        map(OperationType.TAX, ProtoOperationType.OPERATION_TYPE_TAX, ProtoOperationType.OPERATION_TYPE_BOND_TAX, ProtoOperationType.OPERATION_TYPE_DIVIDEND_TAX, ProtoOperationType.OPERATION_TYPE_BENEFIT_TAX, ProtoOperationType.OPERATION_TYPE_TAX_CORRECTION, ProtoOperationType.OPERATION_TYPE_TAX_CORRECTION_COUPON, ProtoOperationType.OPERATION_TYPE_TAX_PROGRESSIVE, ProtoOperationType.OPERATION_TYPE_BOND_TAX_PROGRESSIVE, ProtoOperationType.OPERATION_TYPE_DIVIDEND_TAX_PROGRESSIVE, ProtoOperationType.OPERATION_TYPE_BENEFIT_TAX_PROGRESSIVE, ProtoOperationType.OPERATION_TYPE_TAX_CORRECTION_PROGRESSIVE, ProtoOperationType.OPERATION_TYPE_TAX_REPO, ProtoOperationType.OPERATION_TYPE_TAX_REPO_HOLD, ProtoOperationType.OPERATION_TYPE_TAX_REPO_REFUND, ProtoOperationType.OPERATION_TYPE_TAX_REPO_PROGRESSIVE, ProtoOperationType.OPERATION_TYPE_TAX_REPO_HOLD_PROGRESSIVE)
-        map(OperationType.INPUT, ProtoOperationType.OPERATION_TYPE_INPUT, ProtoOperationType.OPERATION_TYPE_INPUT_SWIFT, ProtoOperationType.OPERATION_TYPE_INPUT_ACQUIRING)
-        map(OperationType.OUTPUT, ProtoOperationType.OPERATION_TYPE_OUTPUT, ProtoOperationType.OPERATION_TYPE_OUTPUT_SWIFT, ProtoOperationType.OPERATION_TYPE_OUTPUT_ACQUIRING)
+        map(
+            OperationType.TAX,
+            ProtoOperationType.OPERATION_TYPE_TAX, ProtoOperationType.OPERATION_TYPE_BOND_TAX,
+            ProtoOperationType.OPERATION_TYPE_DIVIDEND_TAX, ProtoOperationType.OPERATION_TYPE_BENEFIT_TAX,
+            ProtoOperationType.OPERATION_TYPE_TAX_CORRECTION, ProtoOperationType.OPERATION_TYPE_TAX_CORRECTION_COUPON,
+            ProtoOperationType.OPERATION_TYPE_TAX_PROGRESSIVE, ProtoOperationType.OPERATION_TYPE_BOND_TAX_PROGRESSIVE,
+            ProtoOperationType.OPERATION_TYPE_DIVIDEND_TAX_PROGRESSIVE,
+            ProtoOperationType.OPERATION_TYPE_BENEFIT_TAX_PROGRESSIVE,
+            ProtoOperationType.OPERATION_TYPE_TAX_CORRECTION_PROGRESSIVE,
+            ProtoOperationType.OPERATION_TYPE_TAX_REPO, ProtoOperationType.OPERATION_TYPE_TAX_REPO_HOLD,
+            ProtoOperationType.OPERATION_TYPE_TAX_REPO_REFUND, ProtoOperationType.OPERATION_TYPE_TAX_REPO_PROGRESSIVE,
+            ProtoOperationType.OPERATION_TYPE_TAX_REPO_HOLD_PROGRESSIVE,
+            ProtoOperationType.OPERATION_TYPE_TAX_REPO_REFUND_PROGRESSIVE,
+        )
+        map(
+            OperationType.INPUT,
+            ProtoOperationType.OPERATION_TYPE_INPUT, ProtoOperationType.OPERATION_TYPE_INPUT_SWIFT,
+            ProtoOperationType.OPERATION_TYPE_INPUT_ACQUIRING,
+        )
+        map(
+            OperationType.OUTPUT,
+            ProtoOperationType.OPERATION_TYPE_OUTPUT, ProtoOperationType.OPERATION_TYPE_OUTPUT_SWIFT,
+            ProtoOperationType.OPERATION_TYPE_OUTPUT_ACQUIRING,
+        )
     }
+
     fun map(type: ProtoOperationType): OperationType = mapping[type] ?: OperationType.OTHER
 }

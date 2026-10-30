@@ -82,6 +82,7 @@ class OperationMappingTest {
             ProtoOperationType.OPERATION_TYPE_BROKER_FEE to OperationType.BROKER_FEE,
             ProtoOperationType.OPERATION_TYPE_DIVIDEND_TAX to OperationType.TAX,
             ProtoOperationType.OPERATION_TYPE_TAX_PROGRESSIVE to OperationType.TAX,
+            ProtoOperationType.OPERATION_TYPE_TAX_REPO_REFUND_PROGRESSIVE to OperationType.TAX,
             ProtoOperationType.OPERATION_TYPE_INPUT_SWIFT to OperationType.INPUT,
             ProtoOperationType.OPERATION_TYPE_OUTPUT to OperationType.OUTPUT,
             ProtoOperationType.OPERATION_TYPE_SERVICE_FEE to OperationType.OTHER,
