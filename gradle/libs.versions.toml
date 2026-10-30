@@ -3,6 +3,7 @@
 kotlin = "2.3.21"
 springBoot = "4.1.2"
 kotest = "6.2.6"
+tinvestContract = "1.51"
 
 [libraries]
 kotlinGradlePlugin = { module = "org.jetbrains.kotlin:kotlin-gradle-plugin", version.ref = "kotlin" }
@@ -14,3 +15,5 @@ springBootDependencies = { module = "org.springframework.boot:spring-boot-depend
 # Versions below are managed by the Spring Boot BOM.
 kotlinxSerializationJson = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json" }
 kotestAssertions = { module = "io.kotest:kotest-assertions-core-jvm", version.ref = "kotest" }
+# T-Invest API gRPC contract (generated stubs only; the SDK core is deliberately not used).
+tinvestContract = { module = "ru.tinkoff.piapi:java-sdk-grpc-contract", version.ref = "tinvestContract" }
