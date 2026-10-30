@@ -12,5 +12,6 @@ plugins {
 rootProject.name = "invest"
 
 include(":domain")
+include(":analytics")
 include(":storage")
 include(":app")
