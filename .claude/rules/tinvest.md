@@ -21,4 +21,4 @@ paths:
 - Bond trade `OperationItem.price` is in points (currency `pt.`, percent of nominal), not money.
 - Accounts of type `ACCOUNT_TYPE_DFA` (digital assets) report total 0 and hold instruments unknown to
   `InstrumentsService`; the bot shows them with consistency warnings.
-- Unverified until checked on real data: `total_amount_currencies` as the cash part.
+- `total_amount_currencies` is the cash part of the portfolio requested in RUB (matches the T-Bank app, 2026-10-31).

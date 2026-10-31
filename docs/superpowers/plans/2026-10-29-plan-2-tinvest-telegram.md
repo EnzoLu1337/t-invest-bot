@@ -63,6 +63,7 @@ Testcontainers PostgreSQL 17.
   Canceled buys carry a positive payment, so consumers must use executed operations only.
   Bond trades carry `price` in points (currency `pt.`); the mapping drops that price.
 - `total_amount_currencies` is the cash part of `total_amount_portfolio` when the portfolio is requested in RUB.
+  **Verified 2026-10-31:** total and cash match the T-Bank app.
 
 ## Prerequisites (once per machine)
 
