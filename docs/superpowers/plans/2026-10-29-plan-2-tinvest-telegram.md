@@ -57,7 +57,11 @@ Testcontainers PostgreSQL 17.
 - Bond `PortfolioPosition.current_price`: the proto says "current price per 1 instrument"; this plan treats it as money
   per bond (clean). If it is a percent of nominal, the consistency check reports a `TotalMismatch` on the first live
   run — then fix `PortfolioMapping.toPosition`.
+  **Verified 2026-10-31:** RUB per bond (OFZ 26233: 567.98 with nominal 1000; no `TotalMismatch`).
 - `OperationItem.payment` sign: treated as signed (negative for buys, fees, taxes), passed through unchanged.
+  **Verified 2026-10-31:** executed buys, fees, outputs negative; sells, inputs, coupons, dividends positive.
+  Canceled buys carry a positive payment, so consumers must use executed operations only.
+  Bond trades carry `price` in points (currency `pt.`); the mapping drops that price.
 - `total_amount_currencies` is the cash part of `total_amount_portfolio` when the portfolio is requested in RUB.
 
 ## Prerequisites (once per machine)

@@ -15,5 +15,10 @@ paths:
 - Positions with `instrument_type == "currency"` are cash, not holdings.
 - Every call has a 30 s deadline; UNAVAILABLE, DEADLINE_EXCEEDED and RESOURCE_EXHAUSTED retry 3 times with backoff.
 - Tests use the in-process gRPC server (`grpc-inprocess`) with fake services; never call the real API in tests.
-- Unverified until checked on real data (plan 2 header): bond `current_price` unit, `payment` sign,
-  `total_amount_currencies` as the cash part.
+- Portfolio bond `current_price` is money per bond (RUB), not percent of nominal (checked on real data 2026-10-31).
+- `OperationItem.payment` is signed (buys, fees, taxes, outputs negative). Canceled buys carry a positive payment:
+  anything that sums operations uses `EXECUTED` only.
+- Bond trade `OperationItem.price` is in points (currency `pt.`, percent of nominal), not money.
+- Accounts of type `ACCOUNT_TYPE_DFA` (digital assets) report total 0 and hold instruments unknown to
+  `InstrumentsService`; the bot shows them with consistency warnings.
+- Unverified until checked on real data: `total_amount_currencies` as the cash part.
