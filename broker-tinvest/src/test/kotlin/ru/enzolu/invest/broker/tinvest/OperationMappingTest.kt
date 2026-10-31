@@ -51,6 +51,21 @@ class OperationMappingTest {
     }
 
     @Test
+    fun `a bond trade priced in points has no price but keeps its payment`() {
+        val bondBuy = OperationItem.newBuilder()
+            .setId("op-4").setDate(timestamp("2026-10-28T10:00:00Z"))
+            .setType(ProtoOperationType.OPERATION_TYPE_BUY).setState(ProtoOperationState.OPERATION_STATE_EXECUTED)
+            .setInstrumentUid("ofz-uid").setQuantity(2).setPrice(moneyValue("98.5", "pt."))
+            .setPayment(moneyValue("-1970"))
+            .build()
+
+        val operation = bondBuy.toOperation(3)
+
+        operation.price shouldBe null
+        operation.amount shouldBe rub("-1970")
+    }
+
+    @Test
     fun `an operation without instrument has a null uid`() {
         val input = OperationItem.newBuilder().setId("op-3").setDate(timestamp("2026-10-01T09:00:00Z"))
             .setType(ProtoOperationType.OPERATION_TYPE_INPUT).setState(ProtoOperationState.OPERATION_STATE_EXECUTED)

@@ -25,9 +25,12 @@ internal fun OperationItem.toOperation(accountId: Long): Operation = Operation(
     },
     instrumentUid = instrumentUid.ifBlank { null }?.let(::InstrumentUid),
     quantity = quantity.takeIf { it > 0 }?.let { BigDecimal.valueOf(it) },
-    price = price.toMoneyOrNull()?.takeUnless { it.isZero() },
+    // Bond trades carry the price in points (currency "pt.", percent of nominal), which is not money; payment is.
+    price = price.takeUnless { it.currency == POINTS }?.toMoneyOrNull()?.takeUnless { it.isZero() },
     amount = payment.toMoneyOrNull() ?: Money.zero(CurrencyCode.RUB),
 )
+
+private const val POINTS = "pt."
 
 internal object OperationTypes {
     private val mapping: Map<ProtoOperationType, OperationType> = buildMap {
