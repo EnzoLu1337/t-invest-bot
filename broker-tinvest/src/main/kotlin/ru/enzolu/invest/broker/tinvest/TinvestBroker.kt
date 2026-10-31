@@ -37,7 +37,7 @@ class TinvestBroker(
     private val ops = OperationsServiceGrpc.newBlockingStub(channel)
     private val instruments = InstrumentsServiceGrpc.newBlockingStub(channel)
 
-    override fun accounts(): List<BrokerAccount> = call {
+    override fun accounts(): List<BrokerAccount> = call("GetAccounts") {
         users.deadline().getAccounts(
             GetAccountsRequest.newBuilder().setStatus(AccountStatus.ACCOUNT_STATUS_OPEN).build(),
         )
@@ -50,7 +50,7 @@ class TinvestBroker(
             .setAccountId(account.brokerAccountId)
             .setCurrency(PortfolioRequest.CurrencyRequest.RUB)
             .build()
-        return call { ops.deadline().getPortfolio(request) }.toSnapshot(id, clock.instant())
+        return call("GetPortfolio") { ops.deadline().getPortfolio(request) }.toSnapshot(id, clock.instant())
     }
 
     override fun operations(account: Account, from: Instant, to: Instant): List<Operation> {
@@ -66,7 +66,7 @@ class TinvestBroker(
                 .setWithoutTrades(true)
                 .also { if (cursor.isNotEmpty()) it.cursor = cursor }
                 .build()
-            val page = call { ops.deadline().getOperationsByCursor(request) }
+            val page = call("GetOperationsByCursor") { ops.deadline().getOperationsByCursor(request) }
             items += page.itemsList
             check(!page.hasNext || page.nextCursor.isNotEmpty()) { "T-Invest returned has_next without next_cursor" }
             check(!page.hasNext || page.nextCursor != cursor) {
@@ -82,15 +82,15 @@ class TinvestBroker(
             .setIdType(InstrumentIdType.INSTRUMENT_ID_TYPE_UID)
             .setId(uid.value)
             .build()
-        val base = callOrNull { instruments.deadline().getInstrumentBy(request) }?.instrument ?: return null
+        val base = callOrNull("GetInstrumentBy") { instruments.deadline().getInstrumentBy(request) }?.instrument ?: return null
         val type = base.instrumentKind.toDomainType() ?: return null
         val updated = clock.instant()
         return when (type) {
-            InstrumentType.SHARE -> callOrNull { instruments.deadline().shareBy(request) }?.instrument
+            InstrumentType.SHARE -> callOrNull("ShareBy") { instruments.deadline().shareBy(request) }?.instrument
                 ?.let { base.toDomain(type, it.sector, null, emptySet(), updated) }
-            InstrumentType.ETF -> callOrNull { instruments.deadline().etfBy(request) }?.instrument
+            InstrumentType.ETF -> callOrNull("EtfBy") { instruments.deadline().etfBy(request) }?.instrument
                 ?.let { base.toDomain(type, it.sector, null, emptySet(), updated) }
-            InstrumentType.BOND -> callOrNull { instruments.deadline().bondBy(request) }?.instrument
+            InstrumentType.BOND -> callOrNull("BondBy") { instruments.deadline().bondBy(request) }?.instrument
                 ?.let { base.toDomain(type, it.sector, it.currentNominal(), it.bondFlags(), updated) }
             InstrumentType.CURRENCY -> base.toDomain(type, null, null, emptySet(), updated)
         }
@@ -98,21 +98,22 @@ class TinvestBroker(
 
     private fun Account.persistedId(): Long = requireNotNull(id) { "Account $brokerAccountId is not persisted" }
 
-    private fun <T> call(block: () -> T): T = try {
+    private fun <T> call(rpc: String, block: () -> T): T = try {
         retry.call(block)
     } catch (e: StatusRuntimeException) {
-        throw e.toBrokerException()
+        throw e.toBrokerException(rpc)
     }
 
-    private fun <T> callOrNull(block: () -> T): T? = try {
+    private fun <T> callOrNull(rpc: String, block: () -> T): T? = try {
         retry.call(block)
     } catch (e: StatusRuntimeException) {
-        if (e.status.code == Status.Code.NOT_FOUND) null else throw e.toBrokerException()
+        if (e.status.code == Status.Code.NOT_FOUND) null else throw e.toBrokerException(rpc)
     }
 
-    private fun StatusRuntimeException.toBrokerException(): BrokerException =
+    /** The RPC name tells which call failed: T-API error codes alone do not. */
+    private fun StatusRuntimeException.toBrokerException(rpc: String): BrokerException =
         BrokerException(
-            listOfNotNull("T-Invest ${status.code}", status.description).joinToString(": "),
+            listOfNotNull("T-Invest $rpc ${status.code}", status.description).joinToString(": "),
             this,
         )
 

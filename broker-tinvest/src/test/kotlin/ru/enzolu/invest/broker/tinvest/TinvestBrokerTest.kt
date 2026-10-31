@@ -80,14 +80,14 @@ class TinvestBrokerTest {
             Status.UNAVAILABLE,
         )
         val error = shouldThrow<BrokerException> { broker.portfolio(account) }
-        error.message shouldBe "T-Invest UNAVAILABLE"
+        error.message shouldBe "T-Invest GetPortfolio UNAVAILABLE"
     }
     @Test fun `permanent failures become BrokerException`() {
         operations.portfolioFailures += Status.UNAUTHENTICATED.withDescription("40003")
         val error = shouldThrow<BrokerException> {
             broker.portfolio(account)
         }
-        error.message shouldBe "T-Invest UNAUTHENTICATED: 40003"
+        error.message shouldBe "T-Invest GetPortfolio UNAUTHENTICATED: 40003"
         operations.portfolioRequests.size shouldBe 1
     }
     @Test fun `operations are paged with the cursor and returned oldest first`() {
