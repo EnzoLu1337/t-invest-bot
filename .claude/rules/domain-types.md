@@ -7,6 +7,8 @@ paths:
 # Domain value types (spec §6.4)
 
 - Money is `Money(BigDecimal, CurrencyCode)`, scale 9, HALF_EVEN. Never use `Double`/`Float` for money, prices, yields or shares.
+- Analytics computes exp, ln, non-integer powers and square roots of decimals with
+  `ru.enzolu.invest.analytics.math.BigMath` (34 significant digits, `BigMath.MC`), never with `kotlin.math` on doubles.
 - Mixing currencies throws; convert only through `FxRate.convert`.
 - Fractions are `Ratio` (0.175 = 17.5 %); differences of percentage-valued quantities are `Pp`. Never return a raw
   `BigDecimal` "percent" from analytics.
