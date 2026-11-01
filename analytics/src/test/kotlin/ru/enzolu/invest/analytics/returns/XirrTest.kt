@@ -40,4 +40,9 @@ class XirrTest {
         Xirr.of(listOf(flow("2025-01-01", "-1000"), flow("2025-06-01", "-5"))) shouldBe null
         Xirr.of(listOf(flow("2025-01-01", "-1000"), flow("2026-01-01", "0"))) shouldBe null
     }
+
+    @Test
+    fun `flows on a single date have no rate`() {
+        Xirr.of(listOf(flow("2025-01-01", "-1000"), flow("2025-01-01", "1000"))) shouldBe null
+    }
 }

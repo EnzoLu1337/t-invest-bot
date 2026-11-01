@@ -17,11 +17,15 @@ object Xirr {
     private val HIGH = BigDecimal("10")
     private val TOLERANCE = BigDecimal("1e-12")
 
-    /** Annual rate (ACT/365, annual compounding); null without both signs or without a root in −99 %..1000 %. */
+    /**
+     * Annual rate (ACT/365, annual compounding); null without both signs, when all flows fall on one date (no time
+     * span, so no annual rate) or without a root in −99 %..1000 %.
+     */
     fun of(flows: List<DatedAmount>): Ratio? {
         val nonZero = flows.filter { it.amount.signum() != 0 }
         if (nonZero.none { it.amount.signum() < 0 } || nonZero.none { it.amount.signum() > 0 }) return null
         val start = nonZero.minOf { it.date }
+        if (nonZero.all { it.date == start }) return null
         val timed = nonZero.map { TimedAmount(DayCount.years(start, it.date), it.amount) }
         return RootFinder.bisect(LOW, HIGH, TOLERANCE) { rate -> Discounting.presentValue(timed, rate) }?.let(::Ratio)
     }
