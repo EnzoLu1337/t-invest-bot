@@ -17,4 +17,8 @@ paths:
 - App-level tests set `invest.tinvest.token=test-token` and `invest.telegram.enabled=false` unless they test
   Telegram wiring; nothing in tests calls T-Invest or Telegram.
 - Write the failing test first, run it, then implement.
+- Tests that guard termination of iterative numeric code use
+  `@Timeout(value = 10, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)`: the default same-thread mode only
+  interrupts the test thread, which a CPU-bound loop ignores, so the build hangs instead of failing. The abandoned
+  timeout thread does not keep the Gradle test JVM alive.
 - Persistence tests that read back what they wrote call `EntityManager.flush()` and `clear()` first; otherwise the read is served from the Hibernate first-level cache and never hits PostgreSQL.
