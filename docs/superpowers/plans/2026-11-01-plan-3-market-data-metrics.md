@@ -1022,7 +1022,8 @@ git commit -m "Add XIRR and time-weighted return with drawdowns"
 Rules (spec §7.3):
 - Future principal = amortizations dated after `settle` with a positive value; none → `null` (perpetual or fully
   repaid). Coupons after the last repayment are ignored (MOEX lists them with `value = null` for amortizing bonds).
-- `floating` (T-Invest `FLOATING` flag) or any unknown coupon up to the last repayment → `FloaterMetrics`: no YTM,
+- `floating` (T-Invest `FLOATING` flag) or any unknown coupon up to the horizon (offer, else last repayment) →
+  `FloaterMetrics` (as implemented in Task 4 after review): no YTM,
   duration ≈ time to the next coupon (next reset).
 - The nearest future offer before the last repayment sets the horizon: coupons and repayments up to it, plus the
   outstanding principal redeemed at the offer price (100 % when MOEX has none).
