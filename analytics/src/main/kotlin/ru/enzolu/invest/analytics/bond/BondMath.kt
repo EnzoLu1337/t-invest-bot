@@ -18,7 +18,10 @@ enum class YieldBasis { MATURITY, OFFER }
 
 sealed interface BondMetrics
 
-/** Fixed, fully known coupons: yield to [horizon] (maturity or the nearest offer), effective annual, ACT/365. */
+/**
+ * Coupons known up to [horizon] (maturity or the nearest offer; coupons after an offer may be unset):
+ * yield to [horizon], effective annual, ACT/365.
+ */
 data class FixedBondMetrics(
     val basis: YieldBasis,
     val horizon: LocalDate,
@@ -27,7 +30,10 @@ data class FixedBondMetrics(
     val modifiedYears: BigDecimal,
 ) : BondMetrics
 
-/** Floating or not yet set coupons: no YTM (spec §7.3); duration ≈ years to the next coupon (the next reset). */
+/**
+ * Floating flag or a coupon not yet set up to the horizon: no YTM (spec §7.3); duration ≈ years to the next coupon
+ * (the next reset).
+ */
 data class FloaterMetrics(val nextCoupon: LocalDate, val durationYears: BigDecimal) : BondMetrics
 
 object BondMath {
@@ -39,6 +45,9 @@ object BondMath {
 
     /**
      * Metrics on [settle] for one bond priced at [dirtyPrice] (clean price + accrued interest, face currency).
+     * The horizon is the nearest offer before the last repayment, otherwise the last repayment. Only coupons up to
+     * the horizon must be known: MOEX publishes the coupons after a put offer with a null value until the issuer
+     * sets the rate. The [floating] flag or an unknown coupon up to the horizon gives [FloaterMetrics].
      * Null without future principal (perpetual or repaid bonds) or without a yield in −99 %..1000 %.
      */
     fun metrics(schedule: BondSchedule, floating: Boolean, settle: LocalDate, dirtyPrice: BigDecimal): BondMetrics? {
@@ -47,12 +56,12 @@ object BondMath {
         if (principal.isEmpty()) return null
         val lastRepayment = principal.last().date
         val coupons = schedule.coupons.filter { it.date > settle && it.date <= lastRepayment }.sortedBy { it.date }
-        if (floating || coupons.any { it.value == null }) {
+        val offer = schedule.offers.filter { it.date > settle && it.date < lastRepayment }.minByOrNull { it.date }
+        val horizon = offer?.date ?: lastRepayment
+        if (floating || coupons.any { it.date <= horizon && it.value == null }) {
             val next = coupons.firstOrNull()?.date ?: lastRepayment
             return FloaterMetrics(next, DayCount.years(settle, next).setScale(YEARS_SCALE, RoundingMode.HALF_EVEN))
         }
-        val offer = schedule.offers.filter { it.date > settle && it.date < lastRepayment }.minByOrNull { it.date }
-        val horizon = offer?.date ?: lastRepayment
         val timed = cashFlows(coupons, principal, offer, horizon).map { (date, amount) ->
             TimedAmount(DayCount.years(settle, date), amount)
         }
@@ -69,7 +78,10 @@ object BondMath {
         )
     }
 
-    /** Coupons and repayments up to [horizon]; at an offer the outstanding principal is redeemed at the offer price. */
+    /**
+     * Coupons and repayments up to [horizon]; at an offer the outstanding principal is redeemed at the offer price.
+     * Coupons up to [horizon] are known: [metrics] returns [FloaterMetrics] otherwise.
+     */
     private fun cashFlows(
         coupons: List<Coupon>,
         principal: List<Amortization>,

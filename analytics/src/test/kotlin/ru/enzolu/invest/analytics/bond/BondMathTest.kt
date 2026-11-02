@@ -74,6 +74,26 @@ class BondMathTest {
     }
 
     @Test
+    fun `an offer bond ignores unset coupons after the offer`() {
+        // MOEX publishes the coupons after a put offer with a null value until the issuer sets the new rate.
+        val bond = schedule(
+            coupons = listOf(coupon("2026-07-01", "40"), coupon("2027-01-01", "40"), coupon("2027-07-01", null), coupon("2028-01-01", null)),
+            amortizations = listOf(Amortization(date("2028-01-01"), BigDecimal("1000"), maturity = true)),
+            offers = listOf(Offer(date("2027-01-01"), "Оферта", BigDecimal("100"))),
+        )
+
+        val metrics = BondMath.metrics(bond, floating = false, settle = date("2026-01-01"), dirtyPrice = BigDecimal("1000"))
+
+        metrics.shouldBeInstanceOf<FixedBondMetrics>()
+        metrics.basis shouldBe YieldBasis.OFFER
+        metrics.horizon shouldBe date("2027-01-01")
+        // The flows up to the offer are those of the fully known bond above (Python decimal reference).
+        metrics.ytm.value.shouldBeNear("0.0816136777", "1e-9")
+        metrics.macaulayYears shouldBe BigDecimal("0.980605")
+        metrics.modifiedYears shouldBe BigDecimal("0.906613")
+    }
+
+    @Test
     fun `amortizing bond ignores unset coupons after the last repayment`() {
         val bond = schedule(
             coupons = listOf(coupon("2026-07-01", "40"), coupon("2027-01-01", "20"), coupon("2027-07-01", null)),
