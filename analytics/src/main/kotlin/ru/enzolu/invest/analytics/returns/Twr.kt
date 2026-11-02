@@ -21,7 +21,9 @@ data class TwrResult(
 object Twr {
     /**
      * Chain-links r = (V_t − F_t) / V_{t−1} − 1: flows count at the end of their day, and the first day's flow is part
-     * of the starting value. Null with fewer than two days or a non-positive value on any day but the last.
+     * of the starting value. V_t − F_t is the day-end value of the holdings carried from the previous day. Callers pass
+     * one value per date. Null with fewer than two days, a non-positive value on any day but the last, or a negative
+     * V_t − F_t (a flow larger than its day's value: inconsistent input).
      */
     fun of(days: List<DayValue>): TwrResult? {
         val sorted = days.sortedBy { it.date }
@@ -30,7 +32,9 @@ object Twr {
         var peak = BigDecimal.ONE
         var maxDrawdown = BigDecimal.ZERO
         for ((previous, day) in sorted.zipWithNext()) {
-            index = index.multiply((day.value - day.externalFlow).divide(previous.value, BigMath.MC), BigMath.MC)
+            val valueBeforeFlow = day.value - day.externalFlow
+            if (valueBeforeFlow.signum() < 0) return null
+            index = index.multiply(valueBeforeFlow.divide(previous.value, BigMath.MC), BigMath.MC)
             if (index > peak) peak = index
             val drawdown = index.divide(peak, BigMath.MC) - BigDecimal.ONE
             if (drawdown < maxDrawdown) maxDrawdown = drawdown

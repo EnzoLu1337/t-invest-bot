@@ -44,4 +44,9 @@ class TwrTest {
         Twr.of(listOf(day("2026-10-26", "100"))) shouldBe null
         Twr.of(listOf(day("2026-10-26", "0"), day("2026-10-27", "100", flow = "100"))) shouldBe null
     }
+
+    @Test
+    fun `a flow larger than the value of its day gives no result`() {
+        Twr.of(listOf(day("2026-10-26", "1000"), day("2026-10-27", "99500", flow = "100000"))) shouldBe null
+    }
 }
