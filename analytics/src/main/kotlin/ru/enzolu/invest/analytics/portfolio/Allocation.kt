@@ -8,6 +8,7 @@ import ru.enzolu.invest.domain.money.Money
 import ru.enzolu.invest.domain.money.Ratio
 import ru.enzolu.invest.domain.money.sum
 import ru.enzolu.invest.domain.portfolio.PortfolioSnapshot
+import ru.enzolu.invest.domain.portfolio.Position
 
 /** One group of an allocation; [label] is display text (the tickers of an issuer group, otherwise the key). */
 data class Slice(val key: String, val label: String, val value: Money, val weight: Ratio)
@@ -30,8 +31,9 @@ object AllocationCalculator {
     private class Item(val uid: InstrumentUid, val instrument: Instrument?, val currency: CurrencyCode, val value: Money)
 
     /**
-     * [issuers] maps instruments to issuer groups (MOEX EMITTER_ID); [fx] converts position currencies to the
-     * snapshot's base currency. Null when positions plus cash are not positive.
+     * [issuers] maps instruments to issuer groups (MOEX EMITTER_ID); [fx] converts market value and accrued interest
+     * to the snapshot's base currency, each part by its own currency; a position counts in the currency view under
+     * its market value currency. Null when positions plus cash are not positive.
      */
     fun of(
         snapshot: PortfolioSnapshot,
@@ -42,10 +44,11 @@ object AllocationCalculator {
         val base = snapshot.totalValue.currency
         val unconverted = mutableListOf<InstrumentUid>()
         val items = snapshot.positions.mapNotNull { position ->
-            val value = position.accruedInterest?.let { position.marketValue + it } ?: position.marketValue
-            val converted = toBase(value, base, fx)
+            val converted = valueInBase(position, base, fx)
             if (converted == null) unconverted += position.instrumentUid
-            converted?.let { Item(position.instrumentUid, instruments[position.instrumentUid], value.currency, it) }
+            converted?.let {
+                Item(position.instrumentUid, instruments[position.instrumentUid], position.marketValue.currency, it)
+            }
         }
         val cash = toBase(snapshot.cash, base, fx) ?: Money.zero(base)
         val total = items.map { it.value }.sum(base) + cash
@@ -74,6 +77,13 @@ object AllocationCalculator {
             ),
             unconverted = unconverted,
         )
+    }
+
+    /** Market value plus accrued interest in [base]; null when either part has no rate. */
+    private fun valueInBase(position: Position, base: CurrencyCode, fx: Map<CurrencyCode, FxRate>): Money? {
+        val marketValue = toBase(position.marketValue, base, fx) ?: return null
+        val accrued = position.accruedInterest ?: return marketValue
+        return toBase(accrued, base, fx)?.let { marketValue + it }
     }
 
     private fun toBase(money: Money, base: CurrencyCode, fx: Map<CurrencyCode, FxRate>): Money? =

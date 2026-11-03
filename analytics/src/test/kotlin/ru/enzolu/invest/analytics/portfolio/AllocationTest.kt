@@ -153,4 +153,22 @@ class AllocationTest {
         allocation.total shouldBe rub("2700")
         allocation.unconverted shouldBe listOf(fund)
     }
+
+    @Test
+    fun `accrued interest in another currency than the market value is converted separately`() {
+        val mixed = snapshot.copy(positions = listOf(position(ofz, rub("900"), accrued = usd("15"))))
+
+        val converted = AllocationCalculator.of(mixed, instruments, issuers, mapOf(CurrencyCode.USD to usdRate))!!
+        converted.total shouldBe rub("2385")
+        converted.unconverted shouldBe emptyList()
+        converted.byClass shouldContainExactly listOf(
+            slice("BOND", "BOND", "2100", "2385"),
+            slice("CASH", "CASH", "285", "2385"),
+        )
+
+        val withoutRate = AllocationCalculator.of(mixed, instruments, issuers, emptyMap())!!
+        withoutRate.total shouldBe rub("285")
+        withoutRate.unconverted shouldBe listOf(ofz)
+        withoutRate.byClass.map { it.key } shouldContainExactly listOf("CASH")
+    }
 }
