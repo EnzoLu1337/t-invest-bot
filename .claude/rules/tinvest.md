@@ -18,6 +18,10 @@ paths:
 - Portfolio bond `current_price` is money per bond (RUB), not percent of nominal (checked on real data 2026-10-31).
 - `OperationItem.payment` is signed (buys, fees, taxes, outputs negative). Canceled buys carry a positive payment:
   anything that sums operations uses `EXECUTED` only.
+- `OPERATION_TYPE_INP_MULTI` / `OUT_MULTI` are cash moved into / out of the account from another account (contract
+  javadoc: «Пополнение / Вывод денежных средств со счета»); real history has an executed positive RUB `INP_MULTI`
+  (checked 2026-11-04). They map to `OTHER`, so the operation ledger counts them neither as deposits/withdrawals nor
+  as external flows for XIRR and TWR.
 - Bond trade `OperationItem.price` is in points (currency `pt.`, percent of nominal), not money.
 - Accounts of type `ACCOUNT_TYPE_DFA` (digital assets) report total 0 and hold instruments unknown to
   `InstrumentsService`; the bot shows them with consistency warnings.
