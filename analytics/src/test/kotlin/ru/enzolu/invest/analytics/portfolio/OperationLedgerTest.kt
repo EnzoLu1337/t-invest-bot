@@ -71,6 +71,30 @@ class OperationLedgerTest {
     }
 
     @Test
+    fun `cash moved from or to another account counts as a deposit or a withdrawal`() {
+        val transfers = listOf(
+            op(OperationType.OTHER, rub("300"), ts = "2025-03-01T10:00:00Z", rawType = "OPERATION_TYPE_INP_MULTI"),
+            op(OperationType.OTHER, rub("-100"), ts = "2025-04-01T10:00:00Z", rawType = "OPERATION_TYPE_OUT_MULTI"),
+            op(OperationType.OTHER, rub("-10"), rawType = "OPERATION_TYPE_MARGIN_FEE"),
+        )
+
+        val summary = OperationLedger.summarize(transfers, CurrencyCode.RUB)
+
+        summary.deposits shouldBe rub("300")
+        summary.withdrawals shouldBe rub("-100")
+        summary.other shouldBe rub("-10")
+        OperationLedger.externalFlowsByDate(transfers, CurrencyCode.RUB) shouldBe mapOf(
+            LocalDate.parse("2025-03-01") to BigDecimal("300.000000000"),
+            LocalDate.parse("2025-04-01") to BigDecimal("-100.000000000"),
+        )
+        OperationLedger.xirrFlows(transfers, rub("250"), LocalDate.parse("2026-01-01")) shouldContainExactly listOf(
+            DatedAmount(LocalDate.parse("2025-03-01"), BigDecimal("-300.000000000")),
+            DatedAmount(LocalDate.parse("2025-04-01"), BigDecimal("100.000000000")),
+            DatedAmount(LocalDate.parse("2026-01-01"), BigDecimal("250.000000000")),
+        )
+    }
+
+    @Test
     fun `XIRR flows take the investor's side and end with the final value`() {
         OperationLedger.xirrFlows(operations, rub("1000"), LocalDate.parse("2026-01-01")) shouldContainExactly listOf(
             DatedAmount(LocalDate.parse("2025-01-01"), BigDecimal("-1000.000000000")),

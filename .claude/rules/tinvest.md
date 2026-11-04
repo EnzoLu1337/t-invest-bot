@@ -20,8 +20,9 @@ paths:
   anything that sums operations uses `EXECUTED` only.
 - `OPERATION_TYPE_INP_MULTI` / `OUT_MULTI` are cash moved into / out of the account from another account (contract
   javadoc: «Пополнение / Вывод денежных средств со счета»); real history has an executed positive RUB `INP_MULTI`
-  (checked 2026-11-04). They map to `OTHER`, so the operation ledger counts them neither as deposits/withdrawals nor
-  as external flows for XIRR and TWR.
+  (checked 2026-11-04). The broker mapping keeps them as `OTHER` (stored operations are not re-synced);
+  `OperationLedger` counts them by `rawType` as deposits and withdrawals, both in the cash-flow summary and in the
+  external flows used by XIRR and TWR.
 - Bond trade `OperationItem.price` is in points (currency `pt.`, percent of nominal), not money.
 - Accounts of type `ACCOUNT_TYPE_DFA` (digital assets) report total 0 and hold instruments unknown to
   `InstrumentsService`; the bot shows them with consistency warnings.
