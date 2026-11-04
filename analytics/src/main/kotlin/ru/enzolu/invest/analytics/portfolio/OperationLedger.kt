@@ -74,9 +74,13 @@ object OperationLedger {
             .groupBy { it.ts.moscowDate() }
             .mapValues { (_, ops) -> ops.fold(BigDecimal.ZERO) { acc, op -> acc + op.amount.amount } }
 
-    /** XIRR flows from the investor's side (deposits negative, withdrawals positive) plus [finalValue] on [finalDate]. */
+    /**
+     * XIRR flows from the investor's side (deposits negative, withdrawals positive) dated on or before [finalDate],
+     * plus [finalValue] on [finalDate]. Later flows are left out: [finalValue] does not include them.
+     */
     fun xirrFlows(operations: List<Operation>, finalValue: Money, finalDate: LocalDate): List<DatedAmount> =
         externalFlowsByDate(operations, finalValue.currency)
+            .filterKeys { it <= finalDate }
             .map { (date, amount) -> DatedAmount(date, amount.negate()) }
             .sortedBy { it.date } + DatedAmount(finalDate, finalValue.amount)
 }

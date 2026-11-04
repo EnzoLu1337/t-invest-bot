@@ -102,4 +102,19 @@ class OperationLedgerTest {
             DatedAmount(LocalDate.parse("2026-01-01"), BigDecimal("1000.000000000")),
         )
     }
+
+    @Test
+    fun `XIRR flows keep flows up to the final date only`() {
+        val deposits = listOf(
+            op(OperationType.INPUT, rub("1000"), ts = "2025-01-01T10:00:00Z"),
+            op(OperationType.INPUT, rub("200"), ts = "2026-01-01T10:00:00Z"),
+            op(OperationType.INPUT, rub("500"), ts = "2026-01-05T10:00:00Z"),
+        )
+
+        OperationLedger.xirrFlows(deposits, rub("1100"), LocalDate.parse("2026-01-01")) shouldContainExactly listOf(
+            DatedAmount(LocalDate.parse("2025-01-01"), BigDecimal("-1000.000000000")),
+            DatedAmount(LocalDate.parse("2026-01-01"), BigDecimal("-200.000000000")),
+            DatedAmount(LocalDate.parse("2026-01-01"), BigDecimal("1100.000000000")),
+        )
+    }
 }
