@@ -1,0 +1,81 @@
+package ru.enzolu.invest.analytics.portfolio
+
+import io.kotest.matchers.collections.shouldContainExactly
+import io.kotest.matchers.shouldBe
+import java.math.BigDecimal
+import java.time.Instant
+import java.time.LocalDate
+import org.junit.jupiter.api.Test
+import ru.enzolu.invest.analytics.returns.DatedAmount
+import ru.enzolu.invest.domain.money.CurrencyCode
+import ru.enzolu.invest.domain.money.Money
+import ru.enzolu.invest.domain.operation.Operation
+import ru.enzolu.invest.domain.operation.OperationState
+import ru.enzolu.invest.domain.operation.OperationType
+
+class OperationLedgerTest {
+
+    private fun rub(amount: String) = Money.of(amount, CurrencyCode.RUB)
+
+    private var nextId = 0
+
+    private fun op(
+        type: OperationType,
+        amount: Money,
+        ts: String = "2026-03-01T10:00:00Z",
+        state: OperationState = OperationState.EXECUTED,
+        rawType: String = "OPERATION_TYPE_$type",
+    ) = Operation("op-${nextId++}", 1, null, Instant.parse(ts), type, rawType, state, null, null, null, amount)
+
+    private val operations = listOf(
+        op(OperationType.INPUT, rub("1000"), ts = "2025-01-01T10:00:00Z"),
+        op(OperationType.OUTPUT, rub("-200"), ts = "2025-07-01T22:00:00Z"),
+        op(OperationType.COUPON, rub("30")),
+        op(OperationType.DIVIDEND, rub("50")),
+        op(OperationType.AMORTIZATION, rub("171.22")),
+        op(OperationType.REPAYMENT, rub("3000")),
+        op(OperationType.BROKER_FEE, rub("-5")),
+        op(OperationType.TAX, rub("-7")),
+        op(OperationType.TAX, rub("2"), rawType = "OPERATION_TYPE_TAX_CORRECTION"),
+        op(OperationType.OTHER, rub("-10"), rawType = "OPERATION_TYPE_MARGIN_FEE"),
+        op(OperationType.BUY, rub("-500")),
+        op(OperationType.INPUT, rub("999"), state = OperationState.CANCELED),
+        op(OperationType.INPUT, rub("888"), state = OperationState.PROGRESS),
+        op(OperationType.DIVIDEND, Money.of("1", CurrencyCode.USD)),
+    )
+
+    @Test
+    fun `summarizes executed operations by kind`() {
+        OperationLedger.summarize(operations, CurrencyCode.RUB) shouldBe CashFlowSummary(
+            deposits = rub("1000"), withdrawals = rub("-200"), coupons = rub("30"), dividends = rub("50"),
+            principalRepaid = rub("3171.22"), fees = rub("-5"), taxes = rub("-5"), other = rub("-10"),
+            otherCurrencyCount = 1,
+        )
+    }
+
+    @Test
+    fun `summary from a date skips earlier operations`() {
+        val summary = OperationLedger.summarize(operations, CurrencyCode.RUB, from = Instant.parse("2026-01-01T00:00:00Z"))
+
+        summary.deposits shouldBe rub("0")
+        summary.withdrawals shouldBe rub("0")
+        summary.coupons shouldBe rub("30")
+    }
+
+    @Test
+    fun `external flows are grouped by Moscow date`() {
+        OperationLedger.externalFlowsByDate(operations, CurrencyCode.RUB) shouldBe mapOf(
+            LocalDate.parse("2025-01-01") to BigDecimal("1000.000000000"),
+            LocalDate.parse("2025-07-02") to BigDecimal("-200.000000000"),
+        )
+    }
+
+    @Test
+    fun `XIRR flows take the investor's side and end with the final value`() {
+        OperationLedger.xirrFlows(operations, rub("1000"), LocalDate.parse("2026-01-01")) shouldContainExactly listOf(
+            DatedAmount(LocalDate.parse("2025-01-01"), BigDecimal("-1000.000000000")),
+            DatedAmount(LocalDate.parse("2025-07-02"), BigDecimal("200.000000000")),
+            DatedAmount(LocalDate.parse("2026-01-01"), BigDecimal("1000.000000000")),
+        )
+    }
+}
