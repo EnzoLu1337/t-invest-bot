@@ -6,6 +6,8 @@ import io.kotest.matchers.shouldBe
 import java.math.BigDecimal
 import java.time.Instant
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import ru.enzolu.invest.domain.instrument.InstrumentUid
 import ru.enzolu.invest.domain.money.CurrencyCode
 import ru.enzolu.invest.domain.money.Money
@@ -31,9 +33,10 @@ class RealizedPnlTest {
         amount: String,
         day: Int,
         state: OperationState = OperationState.EXECUTED,
+        rawType: String = "OPERATION_TYPE_$type",
     ) = Operation(
         "op-${nextId++}", 1, null, Instant.parse("2026-03-01T10:00:00Z").plusSeconds(day * 86_400L), type,
-        "OPERATION_TYPE_$type", state, uid, quantity?.let(::BigDecimal), null, rub(amount),
+        rawType, state, uid, quantity?.let(::BigDecimal), null, rub(amount),
     )
 
     @Test
@@ -110,6 +113,24 @@ class RealizedPnlTest {
 
         report.byInstrument shouldContainExactly listOf(RealizedPnl(gazp, rub("10")))
         report.unmatched shouldContainExactly listOf(sber)
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+        strings = [
+            "OPERATION_TYPE_TRANS_BS_BS", "OPERATION_TYPE_TRANS_IIS_BS", "OPERATION_TYPE_INPUT_SECURITIES",
+            "OPERATION_TYPE_OUTPUT_SECURITIES",
+        ],
+    )
+    fun `shares moved by a securities transfer leave their instrument unmatched`(rawType: String) {
+        val operations = listOf(
+            trade(sber, OperationType.OTHER, "10", "0", day = 1, rawType = rawType),
+            trade(sber, OperationType.SELL, "10", "1000", day = 2),
+            trade(sber, OperationType.BUY, "10", "-1200", day = 3),
+        )
+
+        RealizedPnlCalculator.of(operations, setOf(sber), CurrencyCode.RUB) shouldBe
+            RealizedReport(rub("0"), emptyList(), listOf(sber))
     }
 
     @Test

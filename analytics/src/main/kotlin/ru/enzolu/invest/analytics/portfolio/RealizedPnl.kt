@@ -12,7 +12,10 @@ import ru.enzolu.invest.domain.operation.OperationType
 
 data class RealizedPnl(val instrumentUid: InstrumentUid, val result: Money)
 
-/** Realized trade results; instruments with a trade that lacks a positive quantity are [unmatched]. */
+/**
+ * Realized trade results. [unmatched] instruments are left out of [total] because FIFO cannot match their trades:
+ * shares moved in or out by a securities transfer (no BUY or SELL), or a trade without a positive quantity.
+ */
 data class RealizedReport(val total: Money, val byInstrument: List<RealizedPnl>, val unmatched: List<InstrumentUid>)
 
 /**
@@ -20,9 +23,22 @@ data class RealizedReport(val total: Money, val byInstrument: List<RealizedPnl>,
  * of the other side, oldest first, and opens a lot with the rest, so a sale beyond the long lots opens a short lot and
  * a purchase beyond the short lots opens a long one. The result of a closed quantity is its sale proceeds minus its
  * purchase cost. Costs and proceeds are trade payments, so commissions (separate BROKER_FEE operations) are not
- * included. Instruments without a closed lot are omitted.
+ * included. Instruments without a closed lot are omitted; instruments with an EXECUTED securities transfer or a trade
+ * without a positive quantity are unmatched.
  */
 object RealizedPnlCalculator {
+
+    /**
+     * Raw T-API types that move shares in or out without a BUY or SELL (stored as OTHER): from another depository, out
+     * of the account, from an IIS, between brokerage accounts. FIFO would take moved-in shares that are later sold for
+     * a short sale, and moved-out shares for an open lot.
+     */
+    private val SECURITY_TRANSFERS = setOf(
+        "OPERATION_TYPE_INPUT_SECURITIES",
+        "OPERATION_TYPE_OUTPUT_SECURITIES",
+        "OPERATION_TYPE_TRANS_IIS_BS",
+        "OPERATION_TYPE_TRANS_BS_BS",
+    )
 
     /** Open [quantity] that was bought ([long]) or sold short, at [unitPayment]: the signed trade payment per unit. */
     private class Lot(val long: Boolean, var quantity: BigDecimal, val unitPayment: BigDecimal)
@@ -30,14 +46,14 @@ object RealizedPnlCalculator {
     private class Fifo(val realized: BigDecimal, val closed: Boolean)
 
     fun of(operations: List<Operation>, uids: Set<InstrumentUid>, currency: CurrencyCode): RealizedReport {
-        val trades = operations.filter {
-            it.state == OperationState.EXECUTED && (it.type == OperationType.BUY || it.type == OperationType.SELL) &&
-                it.instrumentUid in uids && it.amount.currency == currency
+        val relevant = operations.filter {
+            it.state == OperationState.EXECUTED && it.instrumentUid in uids &&
+                (it.isTransfer() || it.isTradeIn(currency))
         }
         val results = mutableListOf<RealizedPnl>()
         val unmatched = mutableListOf<InstrumentUid>()
-        trades.groupBy { it.instrumentUid!! }.forEach { (uid, ops) ->
-            val fifo = fifo(ops.sortedBy { it.ts })
+        relevant.groupBy { it.instrumentUid!! }.forEach { (uid, ops) ->
+            val fifo = if (ops.any { it.isTransfer() }) null else fifo(ops.sortedBy { it.ts })
             when {
                 fifo == null -> unmatched += uid
                 fifo.closed -> results += RealizedPnl(uid, Money(fifo.realized, currency))
@@ -45,6 +61,11 @@ object RealizedPnlCalculator {
         }
         return RealizedReport(results.map { it.result }.sum(currency), results, unmatched)
     }
+
+    private fun Operation.isTransfer() = rawType in SECURITY_TRANSFERS
+
+    private fun Operation.isTradeIn(currency: CurrencyCode) =
+        (type == OperationType.BUY || type == OperationType.SELL) && amount.currency == currency
 
     /**
      * Null when a trade has no positive quantity. Open lots are all on one side: a trade adds a lot only after it has
