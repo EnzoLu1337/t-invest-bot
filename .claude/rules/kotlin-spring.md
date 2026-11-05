@@ -9,8 +9,11 @@ paths:
 - Package `ru.enzolu.invest.<module>.<area>`; one responsibility per file, small related types may share a file.
 - `domain` and (later) `analytics` must not import Spring, Jakarta Persistence or kotlinx.serialization.
 - Spring beans use constructor injection; no field injection, no `lateinit` for dependencies.
-- Repository adapters are named `Jpa<Port>` and implement the port from `ru.enzolu.invest.domain.port`;
+- Repository adapters are named `Jpa<Port>` (JPA entities) or `Jdbc<Port>` (Spring `JdbcClient`, for plain value
+  tables such as market data) and implement the port from `ru.enzolu.invest.domain.port`;
   Spring Data interfaces are named `<Entity>JpaRepository` and stay inside `storage`.
+- `JdbcClient` adapters pass nullable values with an explicit SQL type (`param(name, value, Types.NUMERIC)`), pass
+  `Instant` as `OffsetDateTime` in UTC, read decimals with `canonical()`, and wrap multi-row writes in `@Transactional`.
 - JPA entities are mapping classes only; convert with `toDomain()` / `from(domain)`, never expose entities outside `storage`.
 - jsonb columns: `String` property with `@JdbcTypeCode(SqlTypes.JSON)`; (de)serialize with kotlinx DTOs in `storage/json`.
 - Snapshot and operation upserts use native `insert ... on conflict ... do update` queries with `@Modifying(clearAutomatically = true, flushAutomatically = true)`; account and instrument use JPA read-then-`save` and assume a single writer — convert them to native upserts before adding a concurrent writer.

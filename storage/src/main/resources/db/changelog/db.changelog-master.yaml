@@ -11,3 +11,11 @@ databaseChangeLog:
       file: db/changelog/changes/005-account-drop-operations-cursor.sql
   - include:
       file: db/changelog/changes/006-operation-unique-per-account.sql
+  - include:
+      file: db/changelog/changes/007-market-bar.sql
+  - include:
+      file: db/changelog/changes/008-key-rate.sql
+  - include:
+      file: db/changelog/changes/009-official-fx-rate.sql
+  - include:
+      file: db/changelog/changes/010-g-curve-point.sql
