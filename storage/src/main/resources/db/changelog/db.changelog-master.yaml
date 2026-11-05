@@ -19,3 +19,7 @@ databaseChangeLog:
       file: db/changelog/changes/009-official-fx-rate.sql
   - include:
       file: db/changelog/changes/010-g-curve-point.sql
+  - include:
+      file: db/changelog/changes/011-security-info.sql
+  - include:
+      file: db/changelog/changes/012-bond-schedule.sql
