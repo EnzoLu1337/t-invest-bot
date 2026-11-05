@@ -21,4 +21,4 @@ paths:
   `@Timeout(value = 10, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)`: the default same-thread mode only
   interrupts the test thread, which a CPU-bound loop ignores, so the build hangs instead of failing. The abandoned
   timeout thread does not keep the Gradle test JVM alive.
-- Persistence tests that read back what they wrote call `EntityManager.flush()` and `clear()` first; otherwise the read is served from the Hibernate first-level cache and never hits PostgreSQL.
+- Persistence tests that read back what they wrote through JPA call `EntityManager.flush()` and `clear()` first; otherwise the read is served from the Hibernate first-level cache and never hits PostgreSQL. `JdbcClient` adapters need neither: their reads always hit PostgreSQL, and their writes join the test transaction and roll back with it.
