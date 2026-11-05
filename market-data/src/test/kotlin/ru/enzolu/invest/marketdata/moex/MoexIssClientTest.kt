@@ -1,0 +1,270 @@
+package ru.enzolu.invest.marketdata.moex
+
+import io.kotest.assertions.throwables.shouldThrow
+import io.kotest.matchers.collections.shouldContainExactly
+import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldStartWith
+import java.math.BigDecimal
+import java.time.Clock
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneOffset
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Test
+import org.springframework.http.HttpMethod
+import org.springframework.http.HttpStatus
+import org.springframework.http.MediaType
+import org.springframework.test.web.client.MockRestServiceServer
+import org.springframework.test.web.client.match.MockRestRequestMatchers.method
+import org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo
+import org.springframework.test.web.client.response.MockRestResponseCreators.withStatus
+import org.springframework.web.client.RestClient
+import ru.enzolu.invest.domain.market.Amortization
+import ru.enzolu.invest.domain.market.Coupon
+import ru.enzolu.invest.domain.market.DailyBar
+import ru.enzolu.invest.domain.market.GCurvePoint
+import ru.enzolu.invest.domain.market.MoexMarket
+import ru.enzolu.invest.domain.market.Offer
+import ru.enzolu.invest.domain.market.QuoteUnit
+import ru.enzolu.invest.domain.money.CurrencyCode
+import ru.enzolu.invest.domain.port.MarketDataException
+
+class MoexIssClientTest {
+    private val base = "https://iss.test"
+    private val builder = RestClient.builder()
+    private val server = MockRestServiceServer.bindTo(builder).build()
+    private val clock = Clock.fixed(Instant.parse("2026-11-01T10:15:30.123456789Z"), ZoneOffset.UTC)
+    private val client = MoexIssClient(builder, base, clock)
+
+    @AfterEach
+    fun verify() = server.verify()
+
+    private fun date(text: String) = LocalDate.parse(text)
+
+    private fun expect(url: String, body: String) {
+        server.expect(requestTo(url))
+            .andExpect(method(HttpMethod.GET))
+            .andRespond(withStatus(HttpStatus.OK).contentType(MediaType.APPLICATION_JSON).body(body))
+    }
+
+    private fun historyUrl(market: String, board: String, secid: String, columns: String, start: Int) =
+        "$base/iss/history/engines/stock/markets/$market/boards/$board/securities/$secid.json" +
+            "?iss.meta=off&iss.only=history,history.cursor&history.columns=$columns" +
+            "&from=2026-10-28&till=2026-10-30&start=$start"
+
+    @Test
+    fun `index history reads CLOSE in points`() {
+        expect(
+            historyUrl("index", "SNDX", "IMOEX", "TRADEDATE,CLOSE,VALUE", 0),
+            """
+            {"history": {"columns": ["TRADEDATE", "CLOSE", "VALUE"], "data": [
+              ["2026-10-28", 2522.93, 88502731758.42], ["2026-10-29", 2496.26, 73762327115.14],
+              ["2026-10-30", 2509.26, 79437512352]]},
+             "history.cursor": {"columns": ["INDEX", "TOTAL", "PAGESIZE"], "data": [[0, 3, 100]]}}
+            """,
+        )
+
+        client.history(MoexMarket.INDEX, "SNDX", "IMOEX", date("2026-10-28"), date("2026-10-30")) shouldContainExactly listOf(
+            DailyBar("IMOEX", "SNDX", date("2026-10-28"), BigDecimal("2522.93"), QuoteUnit.POINTS, BigDecimal("88502731758.42")),
+            DailyBar("IMOEX", "SNDX", date("2026-10-29"), BigDecimal("2496.26"), QuoteUnit.POINTS, BigDecimal("73762327115.14")),
+            DailyBar("IMOEX", "SNDX", date("2026-10-30"), BigDecimal("2509.26"), QuoteUnit.POINTS, BigDecimal("79437512352")),
+        )
+    }
+
+    @Test
+    fun `bond history carries accrued interest, yield and duration`() {
+        expect(
+            historyUrl("bonds", "TQOB", "SU26233RMFS5", "TRADEDATE,LEGALCLOSEPRICE,VALUE,ACCINT,YIELDCLOSE,DURATION", 0),
+            """
+            {"history": {"columns": ["TRADEDATE", "LEGALCLOSEPRICE", "VALUE", "ACCINT", "YIELDCLOSE", "DURATION"], "data": [
+              ["2026-10-30", 56.66, 390900837.49, 15.54, 15.81, 2188]]},
+             "history.cursor": {"columns": ["INDEX", "TOTAL", "PAGESIZE"], "data": [[0, 1, 100]]}}
+            """,
+        )
+
+        client.history(MoexMarket.BONDS, "TQOB", "SU26233RMFS5", date("2026-10-28"), date("2026-10-30")) shouldContainExactly listOf(
+            DailyBar(
+                "SU26233RMFS5", "TQOB", date("2026-10-30"), BigDecimal("56.66"), QuoteUnit.PERCENT_OF_NOMINAL,
+                BigDecimal("390900837.49"), BigDecimal("15.54"), BigDecimal("15.81"), 2188,
+            ),
+        )
+    }
+
+    @Test
+    fun `share history follows the cursor and skips days without a close`() {
+        val columns = "TRADEDATE,LEGALCLOSEPRICE,VALUE"
+        expect(
+            historyUrl("shares", "TQBR", "SBER", columns, 0),
+            """
+            {"history": {"columns": ["TRADEDATE", "LEGALCLOSEPRICE", "VALUE"], "data": [
+              ["2026-10-28", 298.6, 7652910893.95], ["2026-10-29", null, 0]]},
+             "history.cursor": {"columns": ["INDEX", "TOTAL", "PAGESIZE"], "data": [[0, 3, 2]]}}
+            """,
+        )
+        expect(
+            historyUrl("shares", "TQBR", "SBER", columns, 2),
+            """
+            {"history": {"columns": ["TRADEDATE", "LEGALCLOSEPRICE", "VALUE"], "data": [
+              ["2026-10-30", 296.4, 4416114588.63]]},
+             "history.cursor": {"columns": ["INDEX", "TOTAL", "PAGESIZE"], "data": [[2, 3, 2]]}}
+            """,
+        )
+
+        client.history(MoexMarket.SHARES, "TQBR", "SBER", date("2026-10-28"), date("2026-10-30")) shouldContainExactly listOf(
+            DailyBar("SBER", "TQBR", date("2026-10-28"), BigDecimal("298.6"), QuoteUnit.CURRENCY, BigDecimal("7652910893.95")),
+            DailyBar("SBER", "TQBR", date("2026-10-30"), BigDecimal("296.4"), QuoteUnit.CURRENCY, BigDecimal("4416114588.63")),
+        )
+    }
+
+    @Test
+    fun `G-curve reads year yields of the date`() {
+        expect(
+            "$base/iss/engines/stock/zcyc.json?iss.meta=off&iss.only=yearyields&date=2026-10-30",
+            """
+            {"yearyields": {"columns": ["tradedate", "tradetime", "period", "value"], "data": [
+              ["2026-10-30", "18:54:59", 0.25, 13.2776], ["2026-10-30", "18:54:59", 0.50, 13.5586],
+              ["2026-10-30", "18:54:59", 10.00, 16.5553]]}}
+            """,
+        )
+
+        client.gCurve(date("2026-10-30")) shouldContainExactly listOf(
+            GCurvePoint(date("2026-10-30"), BigDecimal("0.25"), BigDecimal("13.2776")),
+            GCurvePoint(date("2026-10-30"), BigDecimal("0.5"), BigDecimal("13.5586")),
+            GCurvePoint(date("2026-10-30"), BigDecimal("10"), BigDecimal("16.5553")),
+        )
+    }
+
+    @Test
+    fun `G-curve keeps only the latest publication of the day and is empty on weekends`() {
+        expect(
+            "$base/iss/engines/stock/zcyc.json?iss.meta=off&iss.only=yearyields&date=2026-10-30",
+            """
+            {"yearyields": {"columns": ["tradedate", "tradetime", "period", "value"], "data": [
+              ["2026-10-30", "12:00:00", 1.00, 14.1], ["2026-10-30", "18:54:59", 1.00, 14.0602]]}}
+            """,
+        )
+        expect(
+            "$base/iss/engines/stock/zcyc.json?iss.meta=off&iss.only=yearyields&date=2026-11-01",
+            """{"yearyields": {"columns": ["tradedate", "tradetime", "period", "value"], "data": []}}""",
+        )
+
+        client.gCurve(date("2026-10-30")) shouldContainExactly
+            listOf(GCurvePoint(date("2026-10-30"), BigDecimal("1"), BigDecimal("14.0602")))
+        client.gCurve(date("2026-11-01")) shouldBe emptyList()
+    }
+
+    private fun bondizationUrl(secid: String) =
+        "$base/iss/securities/$secid/bondization.json?iss.meta=off&iss.only=coupons,amortizations,offers&limit=unlimited" +
+            "&coupons.columns=coupondate,recorddate,startdate,faceunit,value,valueprc" +
+            "&amortizations.columns=amortdate,faceunit,value,data_source&offers.columns=offerdate,offertype,price"
+
+    @Test
+    fun `bond schedule of an amortizing floater`() {
+        expect(
+            bondizationUrl("RU000A10F397"),
+            """
+            {"coupons": {"columns": ["coupondate", "recorddate", "startdate", "faceunit", "value", "valueprc"], "data": [
+              ["2026-11-06", "2026-11-05", "2026-10-06", "RUB", 13.59, 16.0000000000],
+              ["2030-06-06", "2030-06-05", "2030-05-06", "RUB", null, 16.0000000000]]},
+             "amortizations": {"columns": ["amortdate", "faceunit", "value", "data_source"], "data": [
+              ["2027-07-06", "RUB", 225, "amortization"], ["2030-06-06", "RUB", 0, "amortization"]]},
+             "offers": {"columns": ["offerdate", "offertype", "price"], "data": [
+              ["2028-06-06", "Оферта", null]]}}
+            """,
+        )
+
+        val schedule = client.bondSchedule("RU000A10F397")
+
+        schedule.secid shouldBe "RU000A10F397"
+        schedule.faceUnit shouldBe CurrencyCode.RUB
+        schedule.coupons shouldContainExactly listOf(
+            Coupon(date("2026-11-06"), date("2026-11-05"), date("2026-10-06"), BigDecimal("13.59"), BigDecimal("16")),
+            Coupon(date("2030-06-06"), date("2030-06-05"), date("2030-05-06"), null, BigDecimal("16")),
+        )
+        schedule.amortizations shouldContainExactly listOf(
+            Amortization(date("2027-07-06"), BigDecimal("225"), maturity = false),
+            Amortization(date("2030-06-06"), BigDecimal("0"), maturity = false),
+        )
+        schedule.offers shouldContainExactly listOf(Offer(date("2028-06-06"), "Оферта", null))
+        schedule.fetchedAt shouldBe Instant.parse("2026-11-01T10:15:30Z")
+    }
+
+    @Test
+    fun `bond schedule maps SUR to RUB and marks the maturity redemption`() {
+        expect(
+            bondizationUrl("SU26233RMFS5"),
+            """
+            {"coupons": {"columns": ["coupondate", "recorddate", "startdate", "faceunit", "value", "valueprc"], "data": [
+              ["2027-01-27", "2027-01-26", "2026-07-29", "SUR", 30.42, 6.1]]},
+             "amortizations": {"columns": ["amortdate", "faceunit", "value", "data_source"], "data": [
+              ["2035-07-18", "SUR", 1000, "maturity"]]},
+             "offers": {"columns": ["offerdate", "offertype", "price"], "data": []}}
+            """,
+        )
+
+        val schedule = client.bondSchedule("SU26233RMFS5")
+
+        schedule.faceUnit shouldBe CurrencyCode.RUB
+        schedule.amortizations shouldContainExactly listOf(Amortization(date("2035-07-18"), BigDecimal("1000"), maturity = true))
+        schedule.offers shouldBe emptyList()
+    }
+
+    @Test
+    fun `non advancing history cursor fails instead of repeating requests`() {
+        expect(
+            historyUrl("shares", "TQBR", "SBER", "TRADEDATE,LEGALCLOSEPRICE,VALUE", 0),
+            """{"history": {"columns": ["TRADEDATE", "LEGALCLOSEPRICE", "VALUE"], "data": []},
+              "history.cursor": {"columns": ["INDEX", "TOTAL", "PAGESIZE"], "data": [[0, 100, 0]]}}""",
+        )
+
+        shouldThrow<MarketDataException> {
+            client.history(MoexMarket.SHARES, "TQBR", "SBER", date("2026-10-28"), date("2026-10-30"))
+        }
+    }
+
+    private fun descriptionUrl(secid: String) =
+        "$base/iss/securities/$secid.json?iss.meta=off&iss.only=description&description.columns=name,value"
+
+    @Test
+    fun `security info reads the description pairs`() {
+        expect(
+            descriptionUrl("SU26233RMFS5"),
+            """
+            {"description": {"columns": ["name", "value"], "data": [
+              ["SECID", "SU26233RMFS5"], ["NAME", "ОФЗ-ПД 26233 18/07/2035"], ["MATDATE", "2035-07-18"],
+              ["HASDEFAULT", "0"], ["HASTECHNICALDEFAULT", "1"], ["FACEVALUE", "1000"],
+              ["BOND_TYPE", "Облигация с фиксированным (известным) купоном"], ["BOND_SUBTYPE", "До погашения"],
+              ["EMITTER_ID", "1228"]]}}
+            """,
+        )
+
+        val info = client.securityInfo("SU26233RMFS5")!!
+
+        info.secid shouldBe "SU26233RMFS5"
+        info.emitterId shouldBe "1228"
+        info.bondType shouldBe "Облигация с фиксированным (известным) купоном"
+        info.bondSubtype shouldBe "До погашения"
+        info.hasDefault shouldBe false
+        info.hasTechnicalDefault shouldBe true
+        info.fetchedAt shouldBe Instant.parse("2026-11-01T10:15:30Z")
+    }
+
+    @Test
+    fun `unknown secid has no security info`() {
+        expect(descriptionUrl("NOSUCH1"), """{"description": {"columns": ["name", "value"], "data": []}}""")
+        client.securityInfo("NOSUCH1") shouldBe null
+    }
+
+    @Test
+    fun `HTTP and parse failures become MarketDataException`() {
+        server.expect(requestTo(historyUrl("shares", "TQBR", "SBER", "TRADEDATE,LEGALCLOSEPRICE,VALUE", 0)))
+            .andRespond(withStatus(HttpStatus.BAD_GATEWAY))
+        expect(descriptionUrl("SBER"), "<html>maintenance</html>")
+
+        shouldThrow<MarketDataException> {
+            client.history(MoexMarket.SHARES, "TQBR", "SBER", date("2026-10-28"), date("2026-10-30"))
+        }.message shouldStartWith "MOEX ISS history of SBER failed: "
+        shouldThrow<MarketDataException> { client.securityInfo("SBER") }.message shouldStartWith
+            "MOEX ISS description of SBER failed: "
+    }
+}
