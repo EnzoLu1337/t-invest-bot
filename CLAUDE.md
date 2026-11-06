@@ -13,6 +13,8 @@ Implementation plans: `docs/superpowers/plans/`.
 
 - Build and test everything: `./gradlew build`
 - One module: `./gradlew :storage:test`
+- The Gradle build cache is on (`gradle.properties`): after `clean`, compile tasks are restored `FROM-CACHE` and
+  print no Kotlin warnings. To see compiler warnings, run with `--no-build-cache`.
 - Run locally (needs PostgreSQL on localhost:5432): `./gradlew :app:bootRun`
 - Docker stack: `./gradlew :app:bootJar && docker compose up -d --build`
 - The app needs `TINVEST_TOKEN` (read-only), `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` in `.env`;
