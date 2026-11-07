@@ -1,0 +1,267 @@
+package ru.enzolu.invest.digest.analysis
+
+import java.math.BigDecimal
+import java.time.Clock
+import java.time.Instant
+import java.time.LocalDate
+import ru.enzolu.invest.analytics.bond.BondMath
+import ru.enzolu.invest.analytics.bond.BondMetrics
+import ru.enzolu.invest.analytics.bond.FixedBondMetrics
+import ru.enzolu.invest.analytics.instrument.InstrumentStats
+import ru.enzolu.invest.analytics.math.BigMath
+import ru.enzolu.invest.analytics.portfolio.Allocation
+import ru.enzolu.invest.analytics.portfolio.AllocationCalculator
+import ru.enzolu.invest.analytics.portfolio.BondEvent
+import ru.enzolu.invest.analytics.portfolio.BondExposure
+import ru.enzolu.invest.analytics.portfolio.CashFlowSummary
+import ru.enzolu.invest.analytics.portfolio.CashOpportunityCost
+import ru.enzolu.invest.analytics.portfolio.OperationLedger
+import ru.enzolu.invest.analytics.portfolio.RateSensitivity
+import ru.enzolu.invest.analytics.portfolio.RateSensitivityCalculator
+import ru.enzolu.invest.analytics.portfolio.RealizedPnlCalculator
+import ru.enzolu.invest.analytics.portfolio.RealizedReport
+import ru.enzolu.invest.analytics.portfolio.UpcomingEvents
+import ru.enzolu.invest.analytics.returns.DayValue
+import ru.enzolu.invest.analytics.returns.Twr
+import ru.enzolu.invest.analytics.returns.TwrResult
+import ru.enzolu.invest.analytics.returns.Xirr
+import ru.enzolu.invest.digest.collect.AccountSync
+import ru.enzolu.invest.digest.collect.MarketDataSync
+import ru.enzolu.invest.digest.collect.MarketSeries
+import ru.enzolu.invest.digest.collect.MarketStore
+import ru.enzolu.invest.domain.instrument.BondFlag
+import ru.enzolu.invest.domain.instrument.Instrument
+import ru.enzolu.invest.domain.instrument.InstrumentType
+import ru.enzolu.invest.domain.market.BondSchedule
+import ru.enzolu.invest.domain.market.DailyBar
+import ru.enzolu.invest.domain.market.SecurityInfo
+import ru.enzolu.invest.domain.money.CurrencyCode
+import ru.enzolu.invest.domain.money.Money
+import ru.enzolu.invest.domain.money.Pp
+import ru.enzolu.invest.domain.money.Ratio
+import ru.enzolu.invest.domain.operation.Operation
+import ru.enzolu.invest.domain.port.InstrumentRepository
+import ru.enzolu.invest.domain.port.OperationRepository
+import ru.enzolu.invest.domain.port.PortfolioSnapshotRepository
+import ru.enzolu.invest.domain.portfolio.PortfolioSnapshot
+import ru.enzolu.invest.domain.portfolio.Position
+import ru.enzolu.invest.domain.time.MOSCOW
+
+/** Bond data of a held bond; [yieldMismatch] = our YTM − MOEX yield when it exceeds 0.5 p.p. */
+data class BondView(
+    val schedule: BondSchedule?,
+    val info: SecurityInfo?,
+    val metrics: BondMetrics?,
+    val moexYieldPercent: BigDecimal?,
+    val yieldMismatch: Pp?,
+)
+
+data class PositionView(
+    val position: Position,
+    val instrument: Instrument?,
+    /** MOEX series; null outside MOEX boards. */
+    val series: MarketSeries?,
+    val stats: InstrumentStats?,
+    val freshness: Freshness,
+    /** Set for bonds only. */
+    val bond: BondView?,
+)
+
+/** XIRR since the first operation, TWR since the first stored snapshot, MCFTR over the TWR window. */
+data class Returns(val xirr: Ratio?, val twr: TwrResult?, val mcftr: Ratio?)
+
+data class AccountAnalysis(
+    val sync: AccountSync,
+    val positions: List<PositionView>,
+    val allocation: Allocation?,
+    /** Date of the CBR rates used for conversion; null without rates. */
+    val fxDate: LocalDate?,
+    val incomeTotal: CashFlowSummary,
+    val incomeYear: CashFlowSummary,
+    val realized: RealizedReport,
+    val returns: Returns,
+    val events: List<BondEvent>,
+    val rateSensitivity: RateSensitivity,
+    val cashCost: CashOpportunityCost?,
+)
+
+/** Spec §7.2–§7.4 metrics of one account from its snapshot, stored operations, snapshots and market data. */
+class PortfolioAnalysis(
+    private val store: MarketStore,
+    private val operations: OperationRepository,
+    private val snapshots: PortfolioSnapshotRepository,
+    private val instruments: InstrumentRepository,
+    private val clock: Clock,
+) {
+
+    fun analyze(sync: AccountSync): AccountAnalysis {
+        val snapshot = sync.snapshot
+        val date = snapshot.tradingDate
+        val base = snapshot.totalValue.currency
+        val rub = base == CurrencyCode.RUB
+        val now = clock.instant()
+
+        // CBR rates are RUB per unit: they convert only into a RUB snapshot.
+        val fxRows = if (rub) store.fxRates.findRange(date.minusDays(FX_LOOKBACK_DAYS), date) else emptyList()
+        val fx = fxRows.groupBy { it.currency }.mapValues { (_, rates) -> rates.maxBy { it.date }.toFxRate() }
+
+        val series = snapshot.positions.associate { position ->
+            position.instrumentUid to sync.instruments[position.instrumentUid]?.let(MarketDataSync::seriesOf)
+        }
+        val secids = series.values.filterNotNull().map { it.secid }
+        val infos = store.securityInfo.findBySecids(secids).associateBy { it.secid }
+        val schedules = store.bondSchedules.findBySecids(secids).associateBy { it.secid }
+
+        val views = snapshot.positions.map { position ->
+            val instrument = sync.instruments[position.instrumentUid]
+            val positionSeries = series[position.instrumentUid]
+            positionView(position, instrument, positionSeries, positionSeries?.let { infos[it.secid] },
+                positionSeries?.let { schedules[it.secid] }, date, now)
+        }
+        val issuers = views.mapNotNull { view ->
+            view.series?.let { infos[it.secid]?.emitterId }?.let { view.position.instrumentUid to it }
+        }.toMap()
+
+        val bonds = views.filter { it.instrument?.type == InstrumentType.BOND }
+        val bondSchedules = bonds.mapNotNull { view -> view.bond?.schedule?.let { view.position.instrumentUid to it } }.toMap()
+        // One exposure per bond: snapshot positions are one per instrument, and the calculator keeps one per uid.
+        val exposures = bonds.map(::exposure)
+        val keyRate = store.keyRates.findRange(date.minusDays(KEY_RATE_LOOKBACK_DAYS), date).maxByOrNull { it.date }
+
+        val ops = operations.findSince(snapshot.accountId, Instant.EPOCH)
+        val yearStart = date.withDayOfYear(1).atStartOfDay(MOSCOW).toInstant()
+        val tradedFunds = instruments.findByUids(ops.mapNotNull { it.instrumentUid }.toSet())
+            .filter { it.type == InstrumentType.SHARE || it.type == InstrumentType.ETF }
+            .map { it.uid }
+            .toSet()
+
+        return AccountAnalysis(
+            sync = sync,
+            positions = views,
+            allocation = AllocationCalculator.of(snapshot, sync.instruments, issuers, fx),
+            fxDate = fxRows.maxOfOrNull { it.date },
+            incomeTotal = OperationLedger.summarize(ops, base),
+            incomeYear = OperationLedger.summarize(ops, base, yearStart),
+            realized = RealizedPnlCalculator.of(ops, tradedFunds, base),
+            returns = returns(snapshot, ops),
+            events = UpcomingEvents.of(bonds.map { it.position }, bondSchedules, date),
+            rateSensitivity = RateSensitivityCalculator.of(exposures, base),
+            // CashOpportunityCost does not check the currency: the key rate applies to RUB cash only.
+            cashCost = keyRate?.takeIf { rub }?.let { CashOpportunityCost.of(snapshot.cash, it) },
+        )
+    }
+
+    private fun positionView(
+        position: Position,
+        instrument: Instrument?,
+        series: MarketSeries?,
+        info: SecurityInfo?,
+        schedule: BondSchedule?,
+        date: LocalDate,
+        now: Instant,
+    ): PositionView {
+        val bars = series?.let { store.bars.findRange(it.secid, it.board, date.minusDays(HISTORY_DAYS), date) }.orEmpty()
+        val stats = InstrumentStats.of(bars)
+        val bondInstrument = instrument?.takeIf { it.type == InstrumentType.BOND }
+        val freshness = if (series == null) {
+            Freshness.NO_DATA
+        } else {
+            MarketCalendar.freshness(stats?.lastDate, now, bond = bondInstrument != null)
+        }
+        val lastBar = bars.maxByOrNull { it.date }
+        val bond = bondInstrument?.let { bondView(position, it, schedule, info, lastBar, date) }
+        return PositionView(position, instrument, series, stats, freshness, bond)
+    }
+
+    private fun bondView(
+        position: Position,
+        instrument: Instrument,
+        schedule: BondSchedule?,
+        info: SecurityInfo?,
+        lastBar: DailyBar?,
+        date: LocalDate,
+    ): BondView {
+        val metrics = schedule?.let { bondSchedule ->
+            dirtyPrice(position, bondSchedule.faceUnit)
+                ?.let { BondMath.metrics(bondSchedule, BondFlag.FLOATING in instrument.flags, date, it) }
+        }
+        val moexYield = lastBar?.yieldPercent?.takeIf { it.signum() > 0 }
+        val mismatch = (metrics as? FixedBondMetrics)
+            ?.let { fixed -> moexYield?.let { fixed.ytm - Ratio.ofPercent(it.toPlainString()) } }
+            ?.takeIf { it.value.abs() > YIELD_TOLERANCE_PP }
+        return BondView(schedule, info, metrics, moexYield, mismatch)
+    }
+
+    /**
+     * T-API price plus accrued interest per bond, in [faceUnit]. Null when the price or the accrued interest is in
+     * another currency, or when the price, the quantity or the result is not positive.
+     */
+    private fun dirtyPrice(position: Position, faceUnit: CurrencyCode): BigDecimal? {
+        val price = position.currentPrice ?: return null
+        val accrued = position.accruedInterest
+        if (price.currency != faceUnit || (accrued != null && accrued.currency != faceUnit)) return null
+        if (price.amount.signum() <= 0 || position.quantity.signum() <= 0) return null
+        val accruedPerBond = accrued?.amount?.divide(position.quantity, BigMath.MC) ?: BigDecimal.ZERO
+        return (price.amount + accruedPerBond).takeIf { it.signum() > 0 }
+    }
+
+    /**
+     * Rate exposure of a held bond at its dirty value. A position without a dirty value (accrued interest in another
+     * currency) gets no metrics, so rate sensitivity lists it as missing; its market value only fills the field.
+     */
+    private fun exposure(view: PositionView): BondExposure {
+        val uid = view.position.instrumentUid
+        val dirty = dirtyValue(view.position) ?: return BondExposure(uid, view.position.marketValue, null)
+        return BondExposure(uid, dirty, view.bond?.metrics)
+    }
+
+    /** Market value plus accrued interest; null when they are in different currencies. */
+    private fun dirtyValue(position: Position): Money? {
+        val accrued = position.accruedInterest ?: return position.marketValue
+        return if (accrued.currency == position.marketValue.currency) position.marketValue + accrued else null
+    }
+
+    /**
+     * XIRR since the first operation; TWR over the stored snapshots, the analysed one replacing a stored one of its
+     * date. A flow counts in the first snapshot taken at or after it: a deposit after the evening snapshot is in the
+     * next day's value, not in that evening's. Flows after the analysed snapshot was taken are in neither return.
+     */
+    private fun returns(snapshot: PortfolioSnapshot, ops: List<Operation>): Returns {
+        val base = snapshot.totalValue.currency
+        val reflected = ops.filter { it.ts <= snapshot.takenAt }
+        val xirr = Xirr.of(OperationLedger.xirrFlows(reflected, snapshot.totalValue, snapshot.tradingDate))
+        val history = snapshots.findRange(snapshot.accountId, LocalDate.EPOCH, snapshot.tradingDate)
+            .filter { it.tradingDate < snapshot.tradingDate && it.totalValue.currency == base }
+            .sortedBy { it.tradingDate } + snapshot
+        val opsBySnapshot = reflected.groupBy { op -> history.indexOfFirst { it.takenAt >= op.ts } }
+        val twr = Twr.of(
+            history.mapIndexed { index, day ->
+                DayValue(day.tradingDate, day.totalValue.amount, externalFlow(opsBySnapshot[index].orEmpty(), base))
+            },
+        )
+        return Returns(xirr, twr, twr?.let { benchmark(it.from, it.to) })
+    }
+
+    /** Deposits plus withdrawals (negative) among [ops] in [currency], as the ledger classifies them. */
+    private fun externalFlow(ops: List<Operation>, currency: CurrencyCode): BigDecimal =
+        OperationLedger.externalFlowsByDate(ops, currency).values.fold(BigDecimal.ZERO, BigDecimal::add)
+
+    /** MCFTR change from the close on or before [from] to the close on or before [to]. */
+    private fun benchmark(from: LocalDate, to: LocalDate): Ratio? {
+        val bars = store.bars.findRange(MCFTR.secid, MCFTR.board, from.minusDays(BENCHMARK_LOOKBACK_DAYS), to)
+            .sortedBy { it.date }
+        val start = bars.lastOrNull { it.date <= from } ?: return null
+        val end = bars.last()
+        if (end.date <= start.date) return null
+        return Ratio(end.close.divide(start.close, BigMath.MC) - BigDecimal.ONE)
+    }
+
+    private companion object {
+        const val HISTORY_DAYS = 400L
+        const val FX_LOOKBACK_DAYS = 10L
+        const val KEY_RATE_LOOKBACK_DAYS = 30L
+        const val BENCHMARK_LOOKBACK_DAYS = 10L
+        val YIELD_TOLERANCE_PP = BigDecimal("0.5")
+        val MCFTR = MarketDataSync.INDICES.single { it.secid == "MCFTR" }
+    }
+}

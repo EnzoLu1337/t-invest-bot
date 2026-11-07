@@ -1,0 +1,349 @@
+package ru.enzolu.invest.digest.analysis
+
+import io.kotest.assertions.withClue
+import io.kotest.matchers.collections.shouldContainAll
+import io.kotest.matchers.collections.shouldContainExactly
+import io.kotest.matchers.shouldBe
+import io.kotest.matchers.types.shouldBeInstanceOf
+import java.math.BigDecimal
+import java.math.MathContext
+import java.time.Clock
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneOffset
+import org.junit.jupiter.api.Test
+import ru.enzolu.invest.analytics.bond.FixedBondMetrics
+import ru.enzolu.invest.analytics.bond.FloaterMetrics
+import ru.enzolu.invest.analytics.consistency.PortfolioConsistency
+import ru.enzolu.invest.analytics.portfolio.BondEvent
+import ru.enzolu.invest.analytics.portfolio.EventKind
+import ru.enzolu.invest.digest.collect.AccountSync
+import ru.enzolu.invest.digest.collect.InMemoryInstruments
+import ru.enzolu.invest.digest.collect.InMemoryOperations
+import ru.enzolu.invest.digest.collect.InMemorySnapshots
+import ru.enzolu.invest.digest.collect.SBER
+import ru.enzolu.invest.digest.collect.inMemoryMarketStore
+import ru.enzolu.invest.digest.collect.rub
+import ru.enzolu.invest.digest.collect.sberInstrument
+import ru.enzolu.invest.domain.instrument.BondFlag
+import ru.enzolu.invest.domain.instrument.Instrument
+import ru.enzolu.invest.domain.instrument.InstrumentType
+import ru.enzolu.invest.domain.instrument.InstrumentUid
+import ru.enzolu.invest.domain.market.Amortization
+import ru.enzolu.invest.domain.market.BondSchedule
+import ru.enzolu.invest.domain.market.Coupon
+import ru.enzolu.invest.domain.market.DailyBar
+import ru.enzolu.invest.domain.market.KeyRate
+import ru.enzolu.invest.domain.market.OfficialFx
+import ru.enzolu.invest.domain.market.QuoteUnit
+import ru.enzolu.invest.domain.market.SecurityInfo
+import ru.enzolu.invest.domain.money.CurrencyCode
+import ru.enzolu.invest.domain.money.Money
+import ru.enzolu.invest.domain.money.Ratio
+import ru.enzolu.invest.domain.operation.Operation
+import ru.enzolu.invest.domain.operation.OperationState
+import ru.enzolu.invest.domain.operation.OperationType
+import ru.enzolu.invest.domain.portfolio.Account
+import ru.enzolu.invest.domain.portfolio.AccountKind
+import ru.enzolu.invest.domain.portfolio.PortfolioSnapshot
+import ru.enzolu.invest.domain.portfolio.Position
+
+class PortfolioAnalysisTest {
+    // Friday 2026-10-30 19:05 MSK.
+    private val now = Instant.parse("2026-10-30T16:05:00Z")
+    private val store = inMemoryMarketStore()
+    private val operations = InMemoryOperations()
+    private val snapshots = InMemorySnapshots()
+    private val instruments = InMemoryInstruments()
+    private val analysis = PortfolioAnalysis(store, operations, snapshots, instruments, Clock.fixed(now, ZoneOffset.UTC))
+
+    private fun date(text: String) = LocalDate.parse(text)
+
+    private val ofz = InstrumentUid("ofz-uid")
+    private val corp = InstrumentUid("corp-uid")
+    private val trur = InstrumentUid("trur-uid")
+    private val account = Account(1, "2000123456", AccountKind.REAL, "Брокерский счёт", true)
+
+    private fun instrument(uid: InstrumentUid, ticker: String, classCode: String, type: InstrumentType, flags: Set<BondFlag> = emptySet()) =
+        Instrument(
+            uid = uid, figi = "figi-$ticker", ticker = ticker, classCode = classCode, isin = null, type = type, name = ticker,
+            sector = if (type == InstrumentType.BOND) "government" else null, lot = 1, currency = CurrencyCode.RUB,
+            nominal = if (type == InstrumentType.BOND) rub("1000") else null, flags = flags, emitterId = null, updatedAt = now,
+        )
+
+    private val known = mapOf(
+        SBER to sberInstrument(now),
+        ofz to instrument(ofz, "SU26233RMFS5", "TQOB", InstrumentType.BOND),
+        corp to instrument(corp, "RU000A10F397", "TQCB", InstrumentType.BOND, setOf(BondFlag.FLOATING, BondFlag.AMORTIZING)),
+        trur to instrument(trur, "TRUR@", "SPBRU", InstrumentType.ETF),
+    )
+
+    private val snapshot = PortfolioSnapshot(
+        accountId = 1, tradingDate = date("2026-10-30"), takenAt = now,
+        totalValue = rub("48307.16"), cash = rub("42650.47"),
+        positions = listOf(
+            Position(SBER, BigDecimal("10"), rub("2964"), rub("296.4"), rub("280"), null, rub("164")),
+            Position(ofz, BigDecimal("1"), rub("567.15"), rub("567.15"), rub("600"), rub("15.54"), rub("-32.85")),
+            Position(corp, BigDecimal("2"), rub("2000"), rub("1000"), rub("1000"), rub("10"), rub("0")),
+            Position(trur, BigDecimal("10"), rub("100"), rub("10"), rub("10"), null, rub("0")),
+        ),
+    )
+
+    private val sync = AccountSync(account, snapshot, PortfolioConsistency.check(snapshot, known), known, 0)
+
+    private val fetchedAt = Instant.parse("2026-10-30T10:00:00Z")
+
+    /** OFZ 26233: 6.1 % semiannual coupons of 30.42 RUB, maturity 2035-07-18 (MOEX ISS bondization). */
+    private val ofzSchedule = BondSchedule(
+        "SU26233RMFS5", CurrencyCode.RUB,
+        listOf(
+            "2027-01-27", "2027-07-28", "2028-01-26", "2028-07-26", "2029-01-24", "2029-07-25", "2030-01-23",
+            "2030-07-24", "2031-01-22", "2031-07-23", "2032-01-21", "2032-07-21", "2033-01-19", "2033-07-20",
+            "2034-01-18", "2034-07-19", "2035-01-17", "2035-07-18",
+        ).map { Coupon(date(it), null, null, BigDecimal("30.42"), BigDecimal("6.1")) },
+        listOf(Amortization(date("2035-07-18"), BigDecimal("1000"), maturity = true)),
+        emptyList(),
+        fetchedAt,
+    )
+
+    private val corpSchedule = BondSchedule(
+        "RU000A10F397", CurrencyCode.RUB,
+        listOf(
+            Coupon(date("2026-11-06"), date("2026-11-05"), date("2026-10-06"), BigDecimal("13.59"), BigDecimal("16")),
+            Coupon(date("2026-12-06"), date("2026-12-04"), date("2026-11-06"), null, BigDecimal("16")),
+        ),
+        listOf(
+            Amortization(date("2027-07-06"), BigDecimal("500"), maturity = false),
+            Amortization(date("2030-06-06"), BigDecimal("500"), maturity = true),
+        ),
+        emptyList(),
+        fetchedAt,
+    )
+
+    private fun bar(secid: String, board: String, date: String, close: String, unit: QuoteUnit = QuoteUnit.CURRENCY, yieldPercent: String? = null) =
+        DailyBar(secid, board, date(date), BigDecimal(close), unit, null, yieldPercent = yieldPercent?.let(::BigDecimal))
+
+    private fun operation(id: String, ts: String, type: OperationType, amount: String, uid: InstrumentUid? = null,
+                          quantity: String? = null, state: OperationState = OperationState.EXECUTED) = Operation(
+        brokerOpId = id, accountId = 1, parentBrokerOpId = null, ts = Instant.parse(ts), type = type, rawType = type.name,
+        state = state, instrumentUid = uid, quantity = quantity?.let(::BigDecimal), price = null, amount = rub(amount),
+    )
+
+    private fun given(ofzYield: String = "15.81") {
+        known.values.forEach(instruments::upsert)
+        store.bars.saveAll(
+            listOf(
+                bar("SBER", "TQBR", "2026-10-29", "294.45"),
+                bar("SBER", "TQBR", "2026-10-30", "296.4"),
+                bar("SU26233RMFS5", "TQOB", "2026-10-26", "56.5", QuoteUnit.PERCENT_OF_NOMINAL, ofzYield),
+                bar("MCFTR", "RTSI", "2026-10-28", "7283.1", QuoteUnit.POINTS),
+                bar("MCFTR", "RTSI", "2026-10-30", "7244.19", QuoteUnit.POINTS),
+            ),
+        )
+        store.securityInfo.upsert(SecurityInfo("SBER", "484", null, null, false, false, fetchedAt))
+        store.securityInfo.upsert(SecurityInfo("SU26233RMFS5", "1228", null, null, false, false, fetchedAt))
+        store.bondSchedules.upsert(ofzSchedule)
+        store.bondSchedules.upsert(corpSchedule)
+        store.keyRates.saveAll(listOf(KeyRate(date("2026-10-30"), BigDecimal("14"))))
+        store.fxRates.saveAll(listOf(OfficialFx(date("2026-10-30"), CurrencyCode.USD, BigDecimal("80.6761"))))
+        snapshots.save(snapshot.copy(tradingDate = date("2026-10-28"), totalValue = rub("45000")))
+        snapshots.save(snapshot.copy(tradingDate = date("2026-10-29"), totalValue = rub("46000")))
+        snapshots.save(snapshot.copy(totalValue = rub("1"))) // replaced by the analysed snapshot of the same date
+        operations.saveAll(
+            listOf(
+                operation("in-1", "2025-01-10T09:00:00Z", OperationType.INPUT, "50000"),
+                operation("out-1", "2025-12-01T09:00:00Z", OperationType.OUTPUT, "-1000"),
+                operation("buy-1", "2026-03-02T09:00:00Z", OperationType.BUY, "-4200", SBER, "15"),
+                operation("fee-1", "2026-03-02T09:00:00Z", OperationType.BROKER_FEE, "-10"),
+                operation("in-2", "2026-05-05T09:00:00Z", OperationType.INPUT, "1000", state = OperationState.CANCELED),
+                operation("sell-1", "2026-06-01T09:00:00Z", OperationType.SELL, "1500", SBER, "5"),
+                operation("cpn-1", "2026-07-29T09:00:00Z", OperationType.COUPON, "30.42", ofz),
+            ),
+        )
+    }
+
+    private fun BigDecimal.shouldBeNear(expected: String, tolerance: String) {
+        withClue("${toPlainString()} vs $expected") {
+            ((this - BigDecimal(expected)).abs() <= BigDecimal(tolerance)) shouldBe true
+        }
+    }
+
+    private fun usd(amount: String) = Money.of(amount, CurrencyCode.USD)
+
+    private fun cny(amount: String) = Money.of(amount, CurrencyCode.CNY)
+
+    @Test
+    fun `positions get statistics, freshness and bond metrics`() {
+        given()
+
+        val result = analysis.analyze(sync)
+        val views = result.positions.associateBy { it.position.instrumentUid }
+
+        views.getValue(SBER).stats!!.lastClose shouldBe BigDecimal("296.4")
+        views.getValue(SBER).freshness shouldBe Freshness.FRESH
+        views.getValue(SBER).bond shouldBe null
+
+        val ofzView = views.getValue(ofz)
+        ofzView.freshness shouldBe Freshness.LAGGING
+        val metrics = ofzView.bond!!.metrics.shouldBeInstanceOf<FixedBondMetrics>()
+        metrics.ytm.value.shouldBeNear("0.1580462207", "1e-9")
+        ofzView.bond.moexYieldPercent shouldBe BigDecimal("15.81")
+        ofzView.bond.yieldMismatch shouldBe null
+        ofzView.bond.info!!.emitterId shouldBe "1228"
+
+        val corpView = views.getValue(corp)
+        corpView.freshness shouldBe Freshness.NO_DATA
+        corpView.bond!!.metrics.shouldBeInstanceOf<FloaterMetrics>().nextCoupon shouldBe date("2026-11-06")
+
+        views.getValue(trur).series shouldBe null
+        views.getValue(trur).freshness shouldBe Freshness.NO_DATA
+    }
+
+    @Test
+    fun `allocation, events, rate sensitivity and cash cost`() {
+        given()
+
+        val result = analysis.analyze(sync)
+
+        result.allocation!!.byIssuer.map { it.key } shouldContainAll listOf("484", "1228")
+        result.fxDate shouldBe date("2026-10-30")
+        result.events shouldContainExactly listOf(BondEvent(date("2026-11-06"), EventKind.COUPON, corp, rub("27.18")))
+        result.rateSensitivity.missing shouldBe emptyList()
+        result.rateSensitivity.total.isNegative() shouldBe true
+        result.cashCost!!.perYear shouldBe rub("5971.0658")
+    }
+
+    @Test
+    fun `income, realized P&L and returns come from executed operations and stored snapshots`() {
+        given()
+
+        val result = analysis.analyze(sync)
+
+        result.incomeTotal.deposits shouldBe rub("50000")
+        result.incomeTotal.withdrawals shouldBe rub("-1000")
+        result.incomeYear.deposits shouldBe rub("0")
+        result.incomeYear.coupons shouldBe rub("30.42")
+        result.incomeYear.fees shouldBe rub("-10")
+        result.realized.total shouldBe rub("100")
+
+        result.returns.xirr!!.value.shouldBeNear("-0.007789762289", "1e-11")
+        val twr = result.returns.twr!!
+        twr.from shouldBe date("2026-10-28")
+        twr.to shouldBe date("2026-10-30")
+        twr.totalReturn.value.shouldBeNear("0.073492444444", "1e-11")
+        result.returns.mcftr shouldBe Ratio(BigDecimal("7244.19").divide(BigDecimal("7283.1"), MathContext.DECIMAL128) - BigDecimal.ONE)
+    }
+
+    @Test
+    fun `a MOEX yield far from ours is flagged and a bond without a schedule has no metrics`() {
+        given(ofzYield = "17.5")
+        val withoutSchedule = inMemoryMarketStore()
+
+        val flagged = analysis.analyze(sync).positions.single { it.position.instrumentUid == ofz }.bond!!
+        flagged.yieldMismatch!!.value.shouldBeNear("-1.6953778", "1e-6")
+
+        val bare = PortfolioAnalysis(withoutSchedule, operations, snapshots, instruments, Clock.fixed(now, ZoneOffset.UTC)).analyze(sync)
+        bare.positions.single { it.position.instrumentUid == ofz }.bond!!.metrics shouldBe null
+        bare.rateSensitivity.missing shouldContainExactly listOf(ofz, corp)
+        bare.allocation!!.byIssuer.map { it.key } shouldContainAll listOf("SBER", "SU26233RMFS5")
+    }
+
+    @Test
+    fun `a flow counts in the period of the first snapshot taken at or after it`() {
+        // The stored snapshots were taken at 19:05 MSK, the analysed one at 18:30 MSK.
+        fun stored(day: String, total: String) =
+            snapshot.copy(tradingDate = date(day), takenAt = Instant.parse("${day}T16:05:00Z"), totalValue = rub(total))
+        snapshots.save(stored("2026-10-28", "45000"))
+        snapshots.save(stored("2026-10-29", "46000"))
+        operations.saveAll(
+            listOf(
+                operation("in-1", "2026-01-12T09:00:00Z", OperationType.INPUT, "40000"),
+                // 21:00 MSK on 29 October, after that day's snapshot: in the value of 30 October only.
+                operation("in-2", "2026-10-29T18:00:00Z", OperationType.INPUT, "50000"),
+                // 19:00 MSK on 30 October, after the analysed snapshot: in no snapshot of the window.
+                operation("in-3", "2026-10-30T16:00:00Z", OperationType.INPUT, "7000"),
+            ),
+        )
+        val analysed = snapshot.copy(takenAt = Instant.parse("2026-10-30T15:30:00Z"), totalValue = rub("96700"))
+
+        val returns = analysis.analyze(sync.copy(snapshot = analysed)).returns
+
+        // 46 000 / 45 000 × (96 700 − 50 000) / 46 000 − 1. Counted by Moscow date, the deposit would make the
+        // 29 October link negative (46 000 − 50 000) and TWR absent.
+        val twr = returns.twr!!
+        twr.from shouldBe date("2026-10-28")
+        twr.totalReturn.value.shouldBeNear("0.037777777778", "1e-12")
+        twr.maxDrawdown shouldBe Ratio.ZERO
+        // −40 000 on 2026-01-12, −50 000 on 2026-10-29, +96 700 on 2026-10-30 (Python bisection, ACT/365).
+        returns.xirr!!.value.shouldBeNear("0.213530237426", "1e-11")
+    }
+
+    @Test
+    fun `a bond with accrued interest in another currency has no metrics and is missing from rate sensitivity`() {
+        given()
+        val mixed = snapshot.copy(
+            positions = snapshot.positions.map {
+                if (it.instrumentUid == ofz) it.copy(accruedInterest = usd("0.2")) else it
+            },
+        )
+
+        val result = analysis.analyze(sync.copy(snapshot = mixed))
+
+        result.positions.single { it.position.instrumentUid == ofz }.bond!!.metrics shouldBe null
+        result.rateSensitivity.missing shouldContainExactly listOf(ofz)
+        result.rateSensitivity.byInstrument.keys shouldBe setOf(corp)
+        result.allocation!!.unconverted shouldBe emptyList()
+    }
+
+    @Test
+    fun `cash opportunity cost and CBR rates apply only to a RUB snapshot`() {
+        given()
+        val inUsd = snapshot.copy(totalValue = usd("600"), cash = usd("500"))
+
+        val result = analysis.analyze(sync.copy(snapshot = inUsd))
+
+        result.cashCost shouldBe null
+        result.fxDate shouldBe null
+    }
+
+    @Test
+    fun `rate sensitivity takes one exposure per bond at its clean value plus accrued interest`() {
+        given()
+
+        val result = analysis.analyze(sync)
+
+        val views = result.positions.associateBy { it.position.instrumentUid }
+        val ofzDuration = views.getValue(ofz).bond!!.metrics.shouldBeInstanceOf<FixedBondMetrics>().modifiedYears
+        val corpDuration = views.getValue(corp).bond!!.metrics.shouldBeInstanceOf<FloaterMetrics>().durationYears
+        result.rateSensitivity.byInstrument shouldBe mapOf(
+            ofz to -(rub("582.69") * (ofzDuration * BigDecimal("0.01"))),
+            corp to -(rub("2010") * (corpDuration * BigDecimal("0.01"))),
+        )
+    }
+
+    @Test
+    fun `bad or missing data of one instrument leaves only its facts absent`() {
+        given()
+        val bad = snapshot.copy(
+            positions = snapshot.positions.map {
+                when (it.instrumentUid) {
+                    ofz -> it.copy(accruedInterest = rub("-600")) // dirty price below zero
+                    corp -> it.copy(currentPrice = null)
+                    // No CNY rate is stored.
+                    trur -> Position(trur, BigDecimal("10"), cny("100"), cny("10"), cny("10"), null, cny("0"))
+                    else -> it
+                }
+            },
+        )
+
+        val result = analysis.analyze(sync.copy(snapshot = bad))
+
+        val views = result.positions.associateBy { it.position.instrumentUid }
+        views.getValue(ofz).bond!!.metrics shouldBe null
+        views.getValue(corp).bond!!.metrics shouldBe null
+        views.getValue(SBER).stats!!.lastClose shouldBe BigDecimal("296.4")
+        result.rateSensitivity.missing shouldContainExactly listOf(ofz, corp)
+        result.allocation!!.unconverted shouldContainExactly listOf(trur)
+        result.cashCost!!.perYear shouldBe rub("5971.0658")
+    }
+}
