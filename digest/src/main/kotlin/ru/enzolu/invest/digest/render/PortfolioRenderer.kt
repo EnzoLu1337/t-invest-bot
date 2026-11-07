@@ -15,13 +15,18 @@ import ru.enzolu.invest.domain.time.MOSCOW
 class PortfolioRenderer {
 
     fun render(syncs: List<AccountSync>, stale: Boolean): String = buildString {
-        append("<b>Портфель</b>")
-        if (stale) append("\nT-Invest недоступен — показан последний сохранённый снимок.")
-        if (syncs.isEmpty()) append("\nСчетов нет.")
-        syncs.forEach { append("\n\n").append(account(it)) }
+        append(title(stale, syncs.isEmpty()))
+        syncs.forEach { append("\n\n").append(accountLines(it) { "" }.joinToString("\n")) }
     }
 
-    private fun account(sync: AccountSync): String {
+    internal fun title(stale: Boolean, empty: Boolean): String = buildString {
+        append("<b>Портфель</b>")
+        if (stale) append("\nT-Invest недоступен — показан последний сохранённый снимок.")
+        if (empty) append("\nСчетов нет.")
+    }
+
+    /** Account header, position lines with [suffix] appended, and consistency warnings. */
+    internal fun accountLines(sync: AccountSync, suffix: (Position) -> String): MutableList<String> {
         val snapshot = sync.snapshot
         val total = snapshot.totalValue
         val lines = mutableListOf(
@@ -29,19 +34,21 @@ class PortfolioRenderer {
             "Всего: ${RuFormat.money(total)} · деньги: ${RuFormat.money(snapshot.cash)}",
         )
         val (inBase, foreign) = snapshot.positions.partition { it.marketValue.currency == total.currency }
-        (inBase.sortedByDescending { value(it).amount } + foreign)
-            .forEach { lines += position(it, sync.instruments[it.instrumentUid], total) }
+        // A position whose accrued interest is in another currency is ordered by its market value alone.
+        (inBase.sortedByDescending { (dirtyValue(it) ?: it.marketValue).amount } + foreign)
+            .forEach { lines += position(it, sync.instruments[it.instrumentUid], total) + suffix(it) }
         sync.consistency.problems.forEach { lines += problem(it) }
         if (!sync.consistency.totalChecked) lines += "Итог не сверен: есть позиции в валюте, нужны курсы ЦБ."
-        return lines.joinToString("\n")
+        return lines
     }
 
     private fun position(position: Position, instrument: Instrument?, total: Money): String {
         val label = instrument?.let { "${escapeHtml(it.ticker)} ${escapeHtml(it.name)}" }
             ?: escapeHtml(position.instrumentUid.value)
         val accrued = position.accruedInterest?.let { " + НКД ${RuFormat.money(it)}" } ?: ""
-        val weight = if (position.marketValue.currency == total.currency && !total.isZero()) {
-            " · ${RuFormat.percent(Ratio.of(value(position), total))}"
+        val value = dirtyValue(position)
+        val weight = if (value != null && value.currency == total.currency && !total.isZero()) {
+            " · ${RuFormat.percent(Ratio.of(value, total))}"
         } else {
             ""
         }
@@ -54,8 +61,14 @@ class PortfolioRenderer {
             "с итогом брокера ${RuFormat.money(problem.reported)} на ${RuFormat.percent(problem.deviation)}."
     }
 
-    private fun value(position: Position): Money =
-        position.accruedInterest?.let { position.marketValue + it } ?: position.marketValue
+    /**
+     * Market value plus accrued interest; null when they are in different currencies: without FX rates their sum, and
+     * so the position's weight, is not computable here.
+     */
+    private fun dirtyValue(position: Position): Money? {
+        val accrued = position.accruedInterest ?: return position.marketValue
+        return if (accrued.currency == position.marketValue.currency) position.marketValue + accrued else null
+    }
 
     private companion object {
         val TIME: DateTimeFormatter = DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm").withZone(MOSCOW)

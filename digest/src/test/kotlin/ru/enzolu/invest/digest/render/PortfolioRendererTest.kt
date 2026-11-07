@@ -87,6 +87,22 @@ class PortfolioRendererTest {
     }
 
     @Test
+    fun `accrued interest in another currency is shown but not added to the market value`() {
+        val bond = Position(ofz, BigDecimal("10"), rub("40000"), rub("4000"), null, Money.of("1.234", CurrencyCode.USD), null)
+        renderer.render(listOf(sync("80050", listOf(sharePosition, bond))), stale = false) shouldBe nb(
+            """
+            <b>Портфель</b>
+
+            <b>Брокерский &lt;счёт&gt;</b> · 29.10.2026 19:05 МСК
+            Всего: 80_050,00 ₽ · деньги: 10_000,00 ₽
+            • SU26244RMFS2 ОФЗ 26244 — 10 шт · 40_000,00 ₽ + НКД 1,23 $
+            • SBER Сбербанк — 100 шт · 30_050,00 ₽ · 37,5 %
+            Итог не сверен: есть позиции в валюте, нужны курсы ЦБ.
+            """.trimIndent(),
+        )
+    }
+
+    @Test
     fun `stale and empty output says so`() {
         renderer.render(emptyList(), stale = true) shouldBe """
             <b>Портфель</b>

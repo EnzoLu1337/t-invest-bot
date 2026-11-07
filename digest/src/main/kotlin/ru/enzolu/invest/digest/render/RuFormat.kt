@@ -22,6 +22,9 @@ internal object RuFormat {
 
     fun money(money: Money): String = "${decimal(money.amount, 2)} ${currencySign(money.currency)}"
 
+    /** Money with an explicit plus: "+164,00 ₽", "-32,85 ₽"; an amount that rounds to zero is "0,00 ₽". */
+    fun signedMoney(money: Money): String = "${signed(money.amount, 2)} ${currencySign(money.currency)}"
+
     fun quantity(quantity: BigDecimal): String = format("#,##0.#########", quantity)
 
     fun percent(ratio: Ratio): String = "${decimal(ratio.toPercent(), 1)} %"

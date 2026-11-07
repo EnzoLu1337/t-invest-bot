@@ -56,6 +56,13 @@ class RuFormatTest {
     }
 
     @Test
+    fun `signed money that rounds to zero has no sign`() {
+        RuFormat.signedMoney(Money.of("0.004", CurrencyCode.RUB)) shouldBe "0,00 ₽"
+        RuFormat.signedMoney(Money.of("-0.004", CurrencyCode.RUB)) shouldBe "0,00 ₽"
+        RuFormat.signedMoney(Money.of("12345.678", CurrencyCode.USD)) shouldBe nb("+12_345,68 $")
+    }
+
+    @Test
     fun `html special characters are escaped`() {
         escapeHtml("<a & b>") shouldBe "&lt;a &amp; b&gt;"
     }
