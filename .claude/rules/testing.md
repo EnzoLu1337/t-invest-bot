@@ -9,8 +9,8 @@ paths:
 - JUnit Jupiter (version from the Boot BOM, 6.x) with Kotest assertions (`shouldBe`, `shouldThrow`); test names in backticks describing behaviour.
 - Pure logic (`domain`, `analytics`): plain unit tests, no Spring context.
 - Bot text tests compare against `RuFormat`, which groups digits with a no-break space (U+00A0): their `nb()` helper
-  maps `_` to a literal U+00A0. Check the byte with `xxd` (`c2a0`): a plain space there, as written by the plan 3
-  brief and by generated edits, fails only on numbers of 1000 and more.
+  maps `_` to a literal U+00A0. Check the byte with `xxd` (`c2a0`): a plain space there (easy to introduce by
+  copy-paste or generated edits) fails only on numbers of 1000 and more.
 - Persistence: `@SpringBootTest` + `@Import(PostgresTestcontainer::class)` + `@Transactional`, real PostgreSQL 17,
   Liquibase applied, `ddl-auto=validate`. No H2, no mocked repositories.
 - Other modules reuse the container through `testImplementation(testFixtures(project(":storage")))`.
