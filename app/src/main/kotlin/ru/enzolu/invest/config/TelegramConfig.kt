@@ -8,8 +8,11 @@ import org.springframework.context.annotation.Configuration
 import org.springframework.http.client.JdkClientHttpRequestFactory
 import org.springframework.web.client.RestClient
 import ru.enzolu.invest.digest.collect.PortfolioSync
+import ru.enzolu.invest.digest.render.MarketRenderer
 import ru.enzolu.invest.digest.render.PortfolioRenderer
+import ru.enzolu.invest.digest.render.PortfolioReport
 import ru.enzolu.invest.telegram.CommandRouter
+import ru.enzolu.invest.telegram.MarketCommand
 import ru.enzolu.invest.telegram.PortfolioCommand
 import ru.enzolu.invest.telegram.TelegramPoller
 import ru.enzolu.invest.telegram.api.RestTelegramApi
@@ -27,9 +30,19 @@ class TelegramConfig {
         }
         return RestTelegramApi(RestClient.builder().requestFactory(requestFactory), properties.baseUrl, properties.botToken)
     }
+    // Placeholder until plan 3 Task 18 wires PortfolioAnalysis and MarketOverview: /portfolio shows the plain text with
+    // «Метрики недоступны», /market gets the poller's generic error.
     @Bean
-    fun commandRouter(sync: PortfolioSync, renderer: PortfolioRenderer) =
-        CommandRouter(PortfolioCommand(sync::syncAll, sync::latestStored, renderer))
+    fun commandRouter(sync: PortfolioSync, renderer: PortfolioRenderer) = CommandRouter(
+        PortfolioCommand(
+            live = sync::syncAll,
+            stored = sync::latestStored,
+            analyze = { error("Portfolio metrics are not wired yet") },
+            report = PortfolioReport(renderer),
+            plain = renderer,
+        ),
+        MarketCommand({ error("Market overview is not wired yet") }, MarketRenderer()),
+    )
 
     @Bean(initMethod = "start", destroyMethod = "close")
     fun telegramPoller(api: TelegramApi, router: CommandRouter, properties: TelegramProperties): TelegramPoller {
