@@ -2,6 +2,7 @@
 paths:
   - "domain/**"
   - "analytics/**"
+  - "digest/**"
 ---
 
 # Domain value types (spec §6.4)
