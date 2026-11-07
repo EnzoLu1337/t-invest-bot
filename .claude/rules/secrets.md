@@ -11,3 +11,6 @@
   configuration: they log URLs and headers.
 - `application.yml` pins `io.grpc.netty.shaded.io.grpc.netty.NettyClientHandler` to INFO: at DEBUG it prints gRPC headers, including the T-Invest authorization token. Keep that pin.
 - The bot answers only `TELEGRAM_CHAT_ID`; other chats are logged by id, never by message text.
+- Bot replies never carry messages of internal exceptions (they may hold SQL or other internals): show «внутренняя
+  ошибка, подробности в логах.» and log the exception with its stack trace. Only messages of source exceptions written
+  for the owner, such as `BrokerException`, are shown, escaped.
