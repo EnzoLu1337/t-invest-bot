@@ -1,0 +1,82 @@
+package ru.enzolu.invest.digest.render
+
+import java.math.BigDecimal
+import java.time.format.DateTimeFormatter
+import ru.enzolu.invest.digest.analysis.CurveTenor
+import ru.enzolu.invest.digest.analysis.Freshness
+import ru.enzolu.invest.digest.analysis.FxQuote
+import ru.enzolu.invest.digest.analysis.IndexQuote
+import ru.enzolu.invest.digest.analysis.KeyRateView
+import ru.enzolu.invest.digest.analysis.MarketSnapshot
+import ru.enzolu.invest.domain.time.MOSCOW
+
+/** `/market` text in Telegram HTML; every tag stays within one line. */
+class MarketRenderer {
+
+    fun render(snapshot: MarketSnapshot): String {
+        val (main, sector) = snapshot.indices.partition { it.series.secid in MAIN_ORDER }
+        val lines = mutableListOf(
+            "<b>Рынок</b> · ${TIME.format(snapshot.takenAt)} МСК",
+            "<b>Индексы</b> · закрытие основной сессии",
+        )
+        main.sortedBy { MAIN_ORDER.indexOf(it.series.secid) }.forEach { lines += "• " + mainIndex(it) }
+        lines += "Отраслевые: " + sector.joinToString(" · ") { sectorIndex(it) }
+        lines += "<b>ЦБ</b>"
+        lines += "Ключевая ставка: " + (snapshot.keyRate?.let { keyRate(it) } ?: NO_DATA)
+        lines += if (snapshot.fx.isEmpty()) "Курсы ЦБ: $NO_DATA" else fx(snapshot.fx)
+        val curveDate = snapshot.curveDate
+        if (curveDate == null || snapshot.curve.isEmpty()) {
+            lines += "Кривая ОФЗ: $NO_DATA"
+        } else {
+            lines += "<b>Кривая ОФЗ</b> · ${RuFormat.date(curveDate)}"
+            lines += snapshot.curve.joinToString(" · ") { tenor(it) }
+        }
+        return lines.joinToString("\n")
+    }
+
+    private fun mainIndex(quote: IndexQuote): String {
+        val name = escapeHtml(quote.series.secid)
+        val stats = quote.stats ?: return "$name $NO_DATA"
+        val change = stats.dayChange?.let { " (${RuFormat.change(it)})" } ?: ""
+        val stale = if (quote.freshness == Freshness.FRESH) "" else " · закрытие ${RuFormat.date(stats.lastDate)}"
+        return "$name ${RuFormat.number(stats.lastClose, 2)}$change$stale"
+    }
+
+    private fun sectorIndex(quote: IndexQuote): String {
+        val name = escapeHtml(quote.series.secid)
+        val stats = quote.stats ?: return "$name $NO_DATA"
+        val change = stats.dayChange?.let { RuFormat.change(it) } ?: NO_DATA
+        val stale = if (quote.freshness == Freshness.FRESH) "" else " (${RuFormat.date(stats.lastDate)})"
+        return "$name $change$stale"
+    }
+
+    private fun keyRate(rate: KeyRateView): String {
+        val since = rate.since?.let { " с ${RuFormat.date(it)}" } ?: ""
+        val previous = rate.previousPercent?.let { " (было ${RuFormat.rate(it)})" } ?: ""
+        return RuFormat.rate(rate.percent) + since + previous
+    }
+
+    private fun fx(quotes: List<FxQuote>): String =
+        quotes.joinToString(" · ") { quote ->
+            "${escapeHtml(quote.rate.currency.code)} ${RuFormat.number(quote.rate.rubPerUnit, 4)} ₽" +
+                (quote.change?.let { " (${RuFormat.change(it)})" } ?: "")
+        } + " — курсы на ${RuFormat.date(quotes.maxOf { it.rate.date })}"
+
+    private fun tenor(tenor: CurveTenor): String {
+        val change = tenor.change?.let { " (${RuFormat.pp(it)})" } ?: ""
+        return "${tenorLabel(tenor.tenorYears)} ${RuFormat.percentValue(tenor.yieldPercent)}$change"
+    }
+
+    /** Matched by value: a 1.5-year tenor is not "1 год". */
+    private fun tenorLabel(years: BigDecimal): String =
+        TENOR_LABELS.entries.firstOrNull { it.key.compareTo(years) == 0 }?.value ?: "${RuFormat.quantity(years)} г."
+
+    private companion object {
+        const val NO_DATA = "нет данных"
+        /** Spec §7.1 mandatory indices, in display order; the other catalogue indices are sector indices. */
+        val MAIN_ORDER = listOf("IMOEX", "MCFTR", "RGBI", "RGBITR")
+        val TENOR_LABELS: Map<BigDecimal, String> =
+            mapOf(BigDecimal(1) to "1 год", BigDecimal(3) to "3 года", BigDecimal(5) to "5 лет", BigDecimal(10) to "10 лет")
+        val TIME: DateTimeFormatter = DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm").withZone(MOSCOW)
+    }
+}
