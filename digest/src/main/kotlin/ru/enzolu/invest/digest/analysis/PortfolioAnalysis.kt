@@ -181,9 +181,11 @@ class PortfolioAnalysis(
         lastBar: DailyBar?,
         date: LocalDate,
     ): BondView {
+        // T-API accrued interest refers to the T+1 settlement date; a coupon paid on that date goes to the seller.
+        val settle = MarketCalendar.nextTradingDay(date)
         val metrics = schedule?.let { bondSchedule ->
             dirtyPrice(position, bondSchedule.faceUnit)
-                ?.let { BondMath.metrics(bondSchedule, BondFlag.FLOATING in instrument.flags, date, it) }
+                ?.let { BondMath.metrics(bondSchedule, BondFlag.FLOATING in instrument.flags, settle, it) }
         }
         val moexYield = lastBar?.yieldPercent?.takeIf { it.signum() > 0 }
         val mismatch = (metrics as? FixedBondMetrics)

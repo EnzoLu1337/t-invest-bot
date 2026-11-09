@@ -22,6 +22,13 @@ object MarketCalendar {
         return day
     }
 
+    /** The T+1 settlement date of trades on [date]. Weekends only: MOEX holidays are not known here. */
+    fun nextTradingDay(date: LocalDate): LocalDate {
+        var day = date.plusDays(1)
+        while (!isTradingDay(day)) day = day.plusDays(1)
+        return day
+    }
+
     fun expectedCloseDate(now: Instant): LocalDate {
         val moscow = now.atZone(MOSCOW)
         val today = moscow.toLocalDate()

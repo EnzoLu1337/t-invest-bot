@@ -12,6 +12,7 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
 import org.junit.jupiter.api.Test
+import ru.enzolu.invest.analytics.bond.BondMath
 import ru.enzolu.invest.analytics.bond.FixedBondMetrics
 import ru.enzolu.invest.analytics.bond.FloaterMetrics
 import ru.enzolu.invest.analytics.consistency.PortfolioConsistency
@@ -186,7 +187,7 @@ class PortfolioAnalysisTest {
         val ofzView = views.getValue(ofz)
         ofzView.freshness shouldBe Freshness.LAGGING
         val metrics = ofzView.bond!!.metrics.shouldBeInstanceOf<FixedBondMetrics>()
-        metrics.ytm.value.shouldBeNear("0.1580462207", "1e-9")
+        metrics.ytm.value.shouldBeNear("0.158279126523", "1e-9")
         ofzView.bond.moexYieldPercent shouldBe BigDecimal("15.81")
         ofzView.bond.yieldMismatch shouldBe null
         ofzView.bond.info!!.emitterId shouldBe "1228"
@@ -235,12 +236,23 @@ class PortfolioAnalysisTest {
     }
 
     @Test
+    fun `bond metrics are taken on the T+1 settlement date that the T-API accrued interest refers to`() {
+        given()
+
+        val ofzView = analysis.analyze(sync).positions.single { it.position.instrumentUid == ofz }
+
+        // The snapshot is of Friday 2026-10-30: its trades settle on Monday 2026-11-02. A coupon paid on the
+        // settlement date goes to the seller, so counting it from the trade date overstates the yield.
+        ofzView.bond!!.metrics shouldBe BondMath.metrics(ofzSchedule, false, date("2026-11-02"), BigDecimal("582.69"))
+    }
+
+    @Test
     fun `a MOEX yield far from ours is flagged and a bond without a schedule has no metrics`() {
         given(ofzYield = "17.5")
         val withoutSchedule = inMemoryMarketStore()
 
         val flagged = analysis.analyze(sync).positions.single { it.position.instrumentUid == ofz }.bond!!
-        flagged.yieldMismatch!!.value.shouldBeNear("-1.6953778", "1e-6")
+        flagged.yieldMismatch!!.value.shouldBeNear("-1.6720873", "1e-6")
 
         val bare = PortfolioAnalysis(withoutSchedule, operations, snapshots, instruments, Clock.fixed(now, ZoneOffset.UTC)).analyze(sync)
         bare.positions.single { it.position.instrumentUid == ofz }.bond!!.metrics shouldBe null

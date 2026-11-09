@@ -25,6 +25,8 @@ class FreshnessTest {
         MarketCalendar.tradingDaysBetween(date("2026-10-23"), date("2026-10-30")) shouldBe 5
         MarketCalendar.tradingDaysBetween(date("2026-10-30"), date("2026-10-30")) shouldBe 0
         MarketCalendar.previousTradingDay(date("2026-11-02")) shouldBe date("2026-10-30")
+        MarketCalendar.nextTradingDay(date("2026-10-30")) shouldBe date("2026-11-02")
+        MarketCalendar.nextTradingDay(date("2026-11-02")) shouldBe date("2026-11-03")
     }
 
     @Test

@@ -23,6 +23,12 @@ Facts verified against the live services on 2026-11-01. Re-verify before relying
 - G-curve: `/iss/engines/stock/zcyc.json`, block `yearyields`; several `tradetime`s per day, keep the latest; empty
   on weekends.
 - `/iss/securities/{SECID}/dividends.json` is not served; dividends come from T-API (plan 4).
+- `YIELDCLOSE` is an effective annual yield; `DURATION` is Macaulay duration in days. The bot shows modified
+  duration (`D`), so it is shorter than MOEX `DURATION`/365 (RU000A10FMY2 on 2026-11-09: 781 days = 2.14 years
+  Macaulay, D 1.85).
+- Bond metrics are taken on the T+1 settlement date (next weekday after the snapshot trading date; MOEX holidays are
+  not modelled): T-API accrued interest refers to it, and a coupon paid on it goes to the seller. Taking them on the
+  trade date put RU000A10FMY2 at 17.61 % against MOEX 16.90 % the day before its coupon (verified 2026-11-09).
 - Column lists go into the URI template text, not variables: ISS needs literal commas.
 
 ## Bank of Russia (`https://www.cbr.ru`, no key)
@@ -32,6 +38,7 @@ Facts verified against the live services on 2026-11-01. Re-verify before relying
   as a URI variable its slashes are encoded.
 - Key rate: SOAP 1.1 `POST /DailyInfoWebServ/DailyInfo.asmx`, `SOAPAction: "http://web.cbr.ru/KeyRateXML"`; rows
   `<KR><DT>…</DT><Rate>…</Rate></KR>` newest first.
+  `fromDate`/`ToDate` accept plain dates (`2026-06-01`); one row per business day (verified 2026-11-09).
 - Parse XML from raw bytes with DOCTYPE declarations disallowed.
 
 ## Wiring (`app`)
