@@ -24,6 +24,7 @@ class PortfolioReport(private val portfolio: PortfolioRenderer) {
     }
 
     private fun account(analysis: AccountAnalysis): String {
+        if (portfolio.isEmpty(analysis.sync)) return portfolio.emptyLine(analysis.sync)
         val views = analysis.positions.associateBy { it.position.instrumentUid }
         val lines = portfolio.accountLines(analysis.sync) { position -> views[position.instrumentUid]?.let(::details) ?: "" }
         analysis.allocation?.let { allocation ->
@@ -83,7 +84,7 @@ class PortfolioReport(private val portfolio: PortfolioRenderer) {
     private fun slices(slices: List<Slice>, label: (Slice) -> String): String {
         val shown = slices.take(MAX_SLICES).map { "${label(it)} ${RuFormat.percent(it.weight)}" }
         val rest = slices.drop(MAX_SLICES)
-        val others = if (rest.isEmpty()) emptyList() else listOf("прочие ${RuFormat.percent(rest.map { it.weight }.reduce(Ratio::plus))}")
+        val others = if (rest.isEmpty()) emptyList() else listOf("остальные ${RuFormat.percent(rest.map { it.weight }.reduce(Ratio::plus))}")
         return (shown + others).joinToString(" · ")
     }
 

@@ -170,7 +170,7 @@ class PortfolioReportTest {
             <b>Структура</b>
             Классы: Деньги 88,3 % · Акции 6,1 % · Облигации 5,4 % · Фонды 0,2 %
             Секторы: Деньги 88,3 % · финансы 6,1 % · госбумаги 5,4 % · не указан 0,2 %
-            Эмитенты: Деньги 88,3 % · SBER 6,1 % · RU000A10F397 4,2 % · SU26233RMFS5 1,2 % · TRUR@ 0,2 % · прочие 0,0 %
+            Эмитенты: Деньги 88,3 % · SBER 6,1 % · RU000A10F397 4,2 % · SU26233RMFS5 1,2 % · TRUR@ 0,2 % · остальные 0,0 %
             Валюты: RUB 100,0 %
             <b>Доходность</b>
             XIRR с первой операции: -0,8 % годовых
@@ -212,6 +212,13 @@ class PortfolioReportTest {
             Упущенный доход по ключевой ставке: нет данных
             """.trimIndent(),
         )
+    }
+
+    @Test
+    fun `an empty account is one line without sections`() {
+        val empty = PortfolioSnapshot(1, date("2026-10-30"), now, rub("0"), rub("0"), emptyList())
+
+        report.render(listOf(bareAnalysis(empty)), stale = false) shouldBe "<b>Портфель</b>\n\n<b>Брокерский счёт</b> · счёт пуст"
     }
 
     @Test

@@ -1,6 +1,7 @@
 package ru.enzolu.invest.digest.render
 
 import java.math.BigDecimal
+import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import ru.enzolu.invest.digest.analysis.CurveTenor
 import ru.enzolu.invest.digest.analysis.Freshness
@@ -17,7 +18,7 @@ class MarketRenderer {
         val (main, sector) = snapshot.indices.partition { it.series.secid in MAIN_ORDER }
         val lines = mutableListOf(
             "<b>Рынок</b> · ${TIME.format(snapshot.takenAt)} МСК",
-            "<b>Индексы</b> · закрытие основной сессии",
+            "<b>Индексы</b> · закрытие основной сессии" + (sessionDate(main)?.let { " ${RuFormat.date(it)}" } ?: ""),
         )
         main.sortedBy { MAIN_ORDER.indexOf(it.series.secid) }.forEach { lines += "• " + mainIndex(it) }
         lines += "Отраслевые: " + sector.joinToString(" · ") { sectorIndex(it) }
@@ -33,6 +34,10 @@ class MarketRenderer {
         }
         return lines.joinToString("\n")
     }
+
+    /** The fresh close date of the main indices: the header time is the request time, not the session date. */
+    private fun sessionDate(main: List<IndexQuote>): LocalDate? =
+        main.filter { it.freshness == Freshness.FRESH }.mapNotNull { it.stats?.lastDate }.maxOrNull()
 
     private fun mainIndex(quote: IndexQuote): String {
         val name = escapeHtml(quote.series.secid)

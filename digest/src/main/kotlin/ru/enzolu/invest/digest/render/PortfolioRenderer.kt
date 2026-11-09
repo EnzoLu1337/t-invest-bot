@@ -16,7 +16,7 @@ class PortfolioRenderer {
 
     fun render(syncs: List<AccountSync>, stale: Boolean): String = buildString {
         append(title(stale, syncs.isEmpty()))
-        syncs.forEach { append("\n\n").append(accountLines(it) { "" }.joinToString("\n")) }
+        syncs.forEach { append("\n\n").append(if (isEmpty(it)) emptyLine(it) else accountLines(it) { "" }.joinToString("\n")) }
     }
 
     internal fun title(stale: Boolean, empty: Boolean): String = buildString {
@@ -24,6 +24,13 @@ class PortfolioRenderer {
         if (stale) append("\nT-Invest недоступен — показан последний сохранённый снимок.")
         if (empty) append("\nСчетов нет.")
     }
+
+    /** No positions, no cash and a zero broker total: shown as one line, without sections. */
+    internal fun isEmpty(sync: AccountSync): Boolean = sync.snapshot.let {
+        it.positions.isEmpty() && it.cash.isZero() && it.totalValue.isZero()
+    }
+
+    internal fun emptyLine(sync: AccountSync): String = "<b>${escapeHtml(sync.account.name)}</b> · счёт пуст"
 
     /** Account header, position lines with [suffix] appended, and consistency warnings. */
     internal fun accountLines(sync: AccountSync, suffix: (Position) -> String): MutableList<String> {

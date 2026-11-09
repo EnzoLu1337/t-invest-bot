@@ -103,6 +103,13 @@ class PortfolioRendererTest {
     }
 
     @Test
+    fun `an account without positions, cash or value is one line`() {
+        val empty = sync("0", emptyList()).let { it.copy(snapshot = it.snapshot.copy(cash = rub("0"))) }
+
+        renderer.render(listOf(empty), stale = false) shouldBe "<b>Портфель</b>\n\n<b>Брокерский &lt;счёт&gt;</b> · счёт пуст"
+    }
+
+    @Test
     fun `stale and empty output says so`() {
         renderer.render(emptyList(), stale = true) shouldBe """
             <b>Портфель</b>
