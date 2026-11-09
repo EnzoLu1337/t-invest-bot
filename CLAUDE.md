@@ -32,15 +32,16 @@ Docker runs through Colima. Integration tests (Testcontainers) need:
 
 | Module | Responsibility |
 |---|---|
-| `domain` | Pure Kotlin value types, model, ports (`BrokerPort`, repositories). No Spring. |
-| `analytics` | Pure deterministic calculations (portfolio consistency check). No Spring. |
-| `storage` | JPA adapters for repository ports, Liquibase changelogs, `PostgresTestcontainer` test fixture |
+| `domain` | Pure Kotlin value types, model, ports (`BrokerPort`, `MoexPort`, `CbrPort`, repositories). No Spring. |
+| `analytics` | Pure deterministic calculations: consistency check, decimal math, XIRR/TWR, bond math, instrument statistics, portfolio metrics. No Spring. |
+| `storage` | JPA adapters (portfolio) and `JdbcClient` adapters (market data) for repository ports, Liquibase changelogs, `PostgresTestcontainer` test fixture |
 | `broker-tinvest` | Read-only `BrokerPort` over the T-Invest gRPC contract jar and grpc-java. No Spring. |
-| `digest` | Collect step (`PortfolioSync`) and Telegram HTML rendering. No Spring. |
+| `market-data` | Read-only `MoexPort` (MOEX ISS) and `CbrPort` (Bank of Russia) over Spring `RestClient`. No Spring context. |
+| `digest` | Collect steps (`PortfolioSync`, `MarketDataSync`), analysis (`PortfolioAnalysis`, `MarketOverview`) and Telegram HTML rendering. No Spring. |
 | `telegram` | Bot API client (`RestClient`, long polling), commands, owner-chat whitelist |
 | `app` | The only Spring Boot application: wiring, configuration, scheduling, Docker |
 
-Planned modules (spec §5): `market-data`, `llm`, `assistant`.
+Planned modules (spec §5): `llm`, `assistant`.
 
 Dependency rules: `domain` → nothing; `analytics` → `domain`; adapters → `domain`;
 `digest` → `domain`, `analytics`; `assistant` → `domain`, `analytics`, `digest`;

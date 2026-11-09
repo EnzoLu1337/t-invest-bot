@@ -14,11 +14,14 @@ paths:
 - Persistence: `@SpringBootTest` + `@Import(PostgresTestcontainer::class)` + `@Transactional`, real PostgreSQL 17,
   Liquibase applied, `ddl-auto=validate`. No H2, no mocked repositories.
 - Other modules reuse the container through `testImplementation(testFixtures(project(":storage")))`.
-- HTTP adapters: `MockRestServiceServer` bound to the `RestClient.Builder` (Telegram); later HTTP sources
-  (MOEX ISS, CBR) use WireMock with recorded real responses.
+- HTTP adapters (Telegram, MOEX ISS, CBR): `MockRestServiceServer` bound to the `RestClient.Builder`, with trimmed
+  recorded real responses.
 - gRPC adapters: in-process server with fake service implementations.
-- App-level tests set `invest.tinvest.token=test-token` and `invest.telegram.enabled=false` unless they test
-  Telegram wiring; nothing in tests calls T-Invest or Telegram.
+- App-level tests set `invest.tinvest.token=test-token`, `invest.telegram.enabled=false` (unless they test Telegram
+  wiring), `invest.market.sync-on-startup=false` and `invest.schedule.collection-cron=-` (disables the daily
+  schedule: the only guard against a test context calling live services at 19:05 MSK); tests that run collection
+  replace `BrokerPort`, `MoexPort`, `CbrPort` with `@Primary` fakes. Nothing in tests calls T-Invest, Telegram,
+  MOEX or CBR.
 - Write the failing test first, run it, then implement.
 - Tests that guard termination of iterative numeric code use
   `@Timeout(value = 10, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)`: the default same-thread mode only

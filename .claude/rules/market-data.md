@@ -1,0 +1,52 @@
+# Market data (MOEX ISS, Bank of Russia)
+
+Facts verified against the live services on 2026-11-01. Re-verify before relying on anything not listed here.
+
+## MOEX ISS (`https://iss.moex.com`, no key)
+
+- T-API `classCode` equals the MOEX board: TQBR, TQTF (shares/funds), TQOB, TQCB, TQIR (bonds). Indices: board
+  `SNDX`, except MCFTR, MOEXIT, MOEXRE on `RTSI`. MOEXTL is discontinued (history ends 2026-03-19).
+- Use `iss.meta=off` and `iss.only=<blocks>`; a block is `{"columns": [...], "data": [[...]]}`. Read decimals from
+  the JSON literal, never through `Double`.
+- History: 100 rows per page; follow `history.cursor` (`INDEX`, `TOTAL`, `PAGESIZE`) with `start=`.
+- `LEGALCLOSEPRICE` is the main-session close (null without trades); `CLOSE` of shares includes the evening session.
+  Indices use `CLOSE`. Bonds: `ACCINT` per bond, `YIELDCLOSE` percent, `DURATION` days.
+- Bond prices are percent of nominal; `bondization.json?limit=unlimited` gives coupons, amortizations, offers;
+  face unit `SUR` means RUB; the redemption at maturity has `data_source=maturity`; future floater coupons have
+  `value` null.
+- Coupons after a put offer may also have `value` null, not only floater coupons (not yet seen in a recorded
+  response: a live-check item). `BondMath` picks the horizon (the nearest offer, else the last repayment) before
+  the floater check, so only coupons up to the horizon must be known.
+- Amortization rows can have `value` 0: the recorded RU000A10F397 schedule has one on 2030-06-06 with
+  `data_source=amortization`. The client and storage keep 0 as returned; `BondMath` and `UpcomingEvents` skip rows
+  with value 0 or less. Whether 0 means unknown or zero is unverified: a live-check item.
+- G-curve: `/iss/engines/stock/zcyc.json`, block `yearyields`; several `tradetime`s per day, keep the latest; empty
+  on weekends.
+- `/iss/securities/{SECID}/dividends.json` is not served; dividends come from T-API (plan 4).
+- Column lists go into the URI template text, not variables: ISS needs literal commas.
+
+## Bank of Russia (`https://www.cbr.ru`, no key)
+
+- Daily rates: `GET /scripts/XML_daily.asp?date_req=dd/MM/yyyy`, windows-1251 XML, comma decimals, `VunitRate` is RUB
+  per one unit. On a non-working day the answer is dated by the rates in effect. Put the date into the template text:
+  as a URI variable its slashes are encoded.
+- Key rate: SOAP 1.1 `POST /DailyInfoWebServ/DailyInfo.asmx`, `SOAPAction: "http://web.cbr.ru/KeyRateXML"`; rows
+  `<KR><DT>…</DT><Rate>…</Rate></KR>` newest first.
+- Parse XML from raw bytes with DOCTYPE declarations disallowed.
+
+## Wiring (`app`)
+
+- MOEX and CBR clients run on the JDK `HttpClient` (`MarketDataConfig`): connect timeout 10 s, read timeout 30 s as
+  one deadline per request (Spring's `JdkClientHttpRequest` applies it to the whole exchange, body included), no
+  redirects (JDK default).
+- The daily collection cron is `invest.schedule.collection-cron` (default `0 5 19 * * MON-FRI`, zone
+  Europe/Moscow); app tests set it to `-`, which disables the schedule.
+
+## Rules
+
+- Responses are untrusted: parse into typed values; never echo raw text to Telegram without `escapeHtml`.
+- Every adapter failure is a `MarketDataException`; `MarketDataSync` turns it into a warning, one source failing never
+  fails the run.
+- Spring 7 `RestClient` error messages embed the response body, so `MarketDataException.message` may carry raw
+  source text: log it, never put it in a reply.
+- Tests use `MockRestServiceServer` with trimmed recorded responses; nothing in tests calls the live services.
