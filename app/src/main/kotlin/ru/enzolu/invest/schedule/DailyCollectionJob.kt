@@ -11,7 +11,7 @@ import ru.enzolu.invest.digest.collect.PortfolioSync
 import ru.enzolu.invest.domain.port.BrokerException
 
 /**
- * Evening collection on weekdays (spec deviation 4: no T-API trading calendar yet): the portfolio snapshot first,
+ * Evening collection on weekdays (plan 2 deviation 4: no T-API trading calendar yet): the portfolio snapshot first,
  * because its positions define which instruments get market data, then market data. One failing step never skips
  * the other. The digest run (plan 5) replaces the schedule and reuses both steps.
  */
@@ -22,7 +22,8 @@ class DailyCollectionJob(
     private val properties: MarketProperties,
 ) {
 
-    @Scheduled(cron = "0 5 19 * * MON-FRI", zone = "Europe/Moscow")
+    /** 19:05 MSK on weekdays; `invest.schedule.collection-cron` overrides the cron and "-" disables it (app tests). */
+    @Scheduled(cron = "\${invest.schedule.collection-cron:0 5 19 * * MON-FRI}", zone = "Europe/Moscow")
     fun run() {
         collectPortfolio()
         collectMarket()

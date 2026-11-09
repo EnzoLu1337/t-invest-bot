@@ -1,12 +1,16 @@
 package ru.enzolu.invest
 
+import io.kotest.assertions.withClue
 import io.kotest.matchers.collections.shouldContainExactly
+import io.kotest.matchers.collections.shouldNotContain
+import io.kotest.matchers.ints.shouldBeGreaterThan
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.shouldNotBe
 import java.math.BigDecimal
 import java.time.Instant
 import java.time.LocalDate
 import java.time.temporal.ChronoUnit
+import java.util.concurrent.atomic.AtomicInteger
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
@@ -14,6 +18,10 @@ import org.springframework.boot.test.context.TestConfiguration
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Import
 import org.springframework.context.annotation.Primary
+import org.springframework.mock.env.MockEnvironment
+import org.springframework.scheduling.annotation.ScheduledAnnotationBeanPostProcessor
+import org.springframework.scheduling.config.CronTask
+import org.springframework.scheduling.config.ScheduledTaskHolder
 import ru.enzolu.invest.digest.analysis.PortfolioAnalysis
 import ru.enzolu.invest.digest.collect.PortfolioSync
 import ru.enzolu.invest.domain.instrument.Instrument
@@ -33,6 +41,7 @@ import ru.enzolu.invest.domain.operation.OperationState
 import ru.enzolu.invest.domain.operation.OperationType
 import ru.enzolu.invest.domain.port.AccountRepository
 import ru.enzolu.invest.domain.port.BrokerAccount
+import ru.enzolu.invest.domain.port.BrokerException
 import ru.enzolu.invest.domain.port.BrokerPort
 import ru.enzolu.invest.domain.port.CbrPort
 import ru.enzolu.invest.domain.port.InstrumentRepository
@@ -55,6 +64,7 @@ import ru.enzolu.invest.storage.PostgresTestcontainer
         "invest.tinvest.token=test-token",
         "invest.telegram.enabled=false",
         "invest.market.sync-on-startup=false",
+        "invest.schedule.collection-cron=-",
     ],
 )
 @Import(PostgresTestcontainer::class, DailyCollectionIntegrationTest.FakeSourcesConfig::class)
@@ -68,13 +78,14 @@ class DailyCollectionIntegrationTest @Autowired constructor(
     private val instruments: InstrumentRepository,
     private val bars: MarketBarRepository,
     private val keyRates: KeyRateRepository,
+    private val taskHolders: List<ScheduledTaskHolder>,
 ) {
 
     @TestConfiguration(proxyBeanMethods = false)
     class FakeSourcesConfig {
         @Bean
         @Primary
-        fun fakeBroker(): BrokerPort = FakeBroker()
+        fun fakeBroker(): BrokerPort = BROKER
 
         @Bean
         @Primary
@@ -85,10 +96,18 @@ class DailyCollectionIntegrationTest @Autowired constructor(
         fun fakeCbr(): CbrPort = FakeCbr()
     }
 
+    /** [failure], when set, fails [accounts], the first call of a sync; [portfolioCalls] counts snapshots. */
     class FakeBroker : BrokerPort {
-        override fun accounts() = listOf(BrokerAccount(BROKER_ACCOUNT, "Брокерский счёт", Instant.parse("2024-01-10T00:00:00Z")))
+        @Volatile var failure: RuntimeException? = null
+        val portfolioCalls = AtomicInteger()
+
+        override fun accounts(): List<BrokerAccount> {
+            failure?.let { throw it }
+            return listOf(BrokerAccount(BROKER_ACCOUNT, "Брокерский счёт", Instant.parse("2024-01-10T00:00:00Z")))
+        }
 
         override fun portfolio(account: Account): PortfolioSnapshot {
+            portfolioCalls.incrementAndGet()
             val now = Instant.now()
             return PortfolioSnapshot(
                 accountId = account.id!!, tradingDate = now.moscowDate(), takenAt = now,
@@ -112,11 +131,13 @@ class DailyCollectionIntegrationTest @Autowired constructor(
         )
     }
 
-    /** One bar per series dated `till`; [failure], when set, is thrown by every history call. */
+    /** One bar per series dated `till`; [failure], when set, is thrown by every history call; [historyCalls] counts calls. */
     class FakeMoex : MoexPort {
         @Volatile var failure: RuntimeException? = null
+        val historyCalls = AtomicInteger()
 
         override fun history(market: MoexMarket, board: String, secid: String, from: LocalDate, till: LocalDate): List<DailyBar> {
+            historyCalls.incrementAndGet()
             failure?.let { throw it }
             return listOf(DailyBar(secid, board, till, BigDecimal("100"), market.unit, null))
         }
@@ -166,6 +187,8 @@ class DailyCollectionIntegrationTest @Autowired constructor(
 
     @Test
     fun `a market data failure does not stop the portfolio collection`() {
+        val portfolioCalls = BROKER.portfolioCalls.get()
+        val historyCalls = MOEX.historyCalls.get()
         MOEX.failure = IllegalStateException("unexpected ISS answer")
         try {
             job.run()
@@ -173,8 +196,47 @@ class DailyCollectionIntegrationTest @Autowired constructor(
             MOEX.failure = null
         }
 
+        MOEX.historyCalls.get() shouldBeGreaterThan historyCalls
+        BROKER.portfolioCalls.get() shouldBe portfolioCalls + 1
         val accountId = accounts.findByBrokerAccountId(BROKER_ACCOUNT)!!.id!!
         snapshots.findLatest(accountId)!!.tradingDate shouldBe Instant.now().moscowDate()
+    }
+
+    @Test
+    fun `a portfolio failure does not stop the market data collection`() {
+        listOf(
+            BrokerException("T-Invest is unavailable"),
+            IllegalStateException("unexpected portfolio failure"),
+        ).forEach { failure ->
+            withClue(failure.toString()) {
+                val portfolioCalls = BROKER.portfolioCalls.get()
+                val historyCalls = MOEX.historyCalls.get()
+                BROKER.failure = failure
+                try {
+                    job.run()
+                } finally {
+                    BROKER.failure = null
+                }
+
+                BROKER.portfolioCalls.get() shouldBe portfolioCalls
+                MOEX.historyCalls.get() shouldBeGreaterThan historyCalls
+            }
+        }
+    }
+
+    @Test
+    fun `the collection schedule is off in tests and defaults to weekday evenings`() {
+        // This context sets the cron to "-": the job has no scheduled task.
+        taskHolders.flatMap { it.scheduledTasks }.map { it.toString() } shouldNotContain JOB_RUN
+
+        // Without the property, the same bean gets the production schedule (registered, never started here).
+        val defaults = ScheduledAnnotationBeanPostProcessor().apply {
+            setEmbeddedValueResolver { MockEnvironment().resolvePlaceholders(it) }
+        }
+        defaults.postProcessAfterInitialization(job, "dailyCollectionJob")
+        val task = defaults.scheduledTasks.single()
+        task.toString() shouldBe JOB_RUN
+        (task.task as CronTask).expression shouldBe "0 5 19 * * MON-FRI"
     }
 
     private companion object {
@@ -182,7 +244,10 @@ class DailyCollectionIntegrationTest @Autowired constructor(
         val SBER = InstrumentUid("e6123145-9665-43e0-8413-cd61b8aa9b13")
         val OP_TS: Instant = Instant.now().minus(1, ChronoUnit.DAYS).truncatedTo(ChronoUnit.SECONDS)
         val KEY_RATE_DATE: LocalDate = LocalDate.parse("2026-10-27")
+        val BROKER = FakeBroker()
         val MOEX = FakeMoex()
+        /** `ScheduledTask.toString()` of the job: the scheduled method's qualified name. */
+        val JOB_RUN = DailyCollectionJob::class.java.name + ".run"
 
         fun rub(amount: String) = Money.of(amount, CurrencyCode.RUB)
     }

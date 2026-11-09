@@ -18,6 +18,7 @@ import ru.enzolu.invest.storage.PostgresTestcontainer
         "invest.tinvest.token=test-token",
         "invest.telegram.enabled=false",
         "invest.market.sync-on-startup=false",
+        "invest.schedule.collection-cron=-",
     ],
 )
 @Import(PostgresTestcontainer::class)

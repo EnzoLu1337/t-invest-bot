@@ -19,6 +19,7 @@ import ru.enzolu.invest.telegram.TelegramPoller
         "invest.telegram.chat-id=1001",
         "invest.telegram.base-url=http://127.0.0.1:9",
         "invest.market.sync-on-startup=false",
+        "invest.schedule.collection-cron=-",
     ],
 )
 @Import(PostgresTestcontainer::class)
