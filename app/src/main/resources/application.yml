@@ -26,6 +26,10 @@ invest:
     enabled: ${TELEGRAM_ENABLED:true}
     bot-token: ${TELEGRAM_BOT_TOKEN:}
     chat-id: ${TELEGRAM_CHAT_ID:0}
+  market:
+    moex-base-url: https://iss.moex.com
+    cbr-base-url: https://www.cbr.ru
+    sync-on-startup: true
 
 logging:
   level:

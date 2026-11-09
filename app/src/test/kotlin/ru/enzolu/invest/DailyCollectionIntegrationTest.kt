@@ -2,8 +2,10 @@ package ru.enzolu.invest
 
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.shouldNotBe
 import java.math.BigDecimal
 import java.time.Instant
+import java.time.LocalDate
 import java.time.temporal.ChronoUnit
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
@@ -12,10 +14,18 @@ import org.springframework.boot.test.context.TestConfiguration
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Import
 import org.springframework.context.annotation.Primary
+import ru.enzolu.invest.digest.analysis.PortfolioAnalysis
 import ru.enzolu.invest.digest.collect.PortfolioSync
 import ru.enzolu.invest.domain.instrument.Instrument
 import ru.enzolu.invest.domain.instrument.InstrumentType
 import ru.enzolu.invest.domain.instrument.InstrumentUid
+import ru.enzolu.invest.domain.market.BondSchedule
+import ru.enzolu.invest.domain.market.DailyBar
+import ru.enzolu.invest.domain.market.GCurvePoint
+import ru.enzolu.invest.domain.market.KeyRate
+import ru.enzolu.invest.domain.market.MoexMarket
+import ru.enzolu.invest.domain.market.OfficialFx
+import ru.enzolu.invest.domain.market.SecurityInfo
 import ru.enzolu.invest.domain.money.CurrencyCode
 import ru.enzolu.invest.domain.money.Money
 import ru.enzolu.invest.domain.operation.Operation
@@ -24,33 +34,55 @@ import ru.enzolu.invest.domain.operation.OperationType
 import ru.enzolu.invest.domain.port.AccountRepository
 import ru.enzolu.invest.domain.port.BrokerAccount
 import ru.enzolu.invest.domain.port.BrokerPort
+import ru.enzolu.invest.domain.port.CbrPort
 import ru.enzolu.invest.domain.port.InstrumentRepository
+import ru.enzolu.invest.domain.port.KeyRateRepository
+import ru.enzolu.invest.domain.port.MarketBarRepository
+import ru.enzolu.invest.domain.port.MarketDataException
+import ru.enzolu.invest.domain.port.MoexPort
 import ru.enzolu.invest.domain.port.OperationRepository
 import ru.enzolu.invest.domain.port.PortfolioSnapshotRepository
 import ru.enzolu.invest.domain.portfolio.Account
 import ru.enzolu.invest.domain.portfolio.PortfolioSnapshot
 import ru.enzolu.invest.domain.portfolio.Position
 import ru.enzolu.invest.domain.time.moscowDate
-import ru.enzolu.invest.schedule.DailySnapshotJob
+import ru.enzolu.invest.schedule.DailyCollectionJob
 import ru.enzolu.invest.storage.PostgresTestcontainer
 
-/** Real Spring wiring and PostgreSQL, fake broker: the collect step end to end without T-Invest. */
-@SpringBootTest(properties = ["invest.tinvest.token=test-token", "invest.telegram.enabled=false"])
-@Import(PostgresTestcontainer::class, PortfolioSyncIntegrationTest.FakeBrokerConfig::class)
-class PortfolioSyncIntegrationTest @Autowired constructor(
-    private val job: DailySnapshotJob,
+/** Real Spring wiring and PostgreSQL, fake T-Invest, MOEX and CBR: the daily collection end to end. */
+@SpringBootTest(
+    properties = [
+        "invest.tinvest.token=test-token",
+        "invest.telegram.enabled=false",
+        "invest.market.sync-on-startup=false",
+    ],
+)
+@Import(PostgresTestcontainer::class, DailyCollectionIntegrationTest.FakeSourcesConfig::class)
+class DailyCollectionIntegrationTest @Autowired constructor(
+    private val job: DailyCollectionJob,
     private val sync: PortfolioSync,
+    private val analysis: PortfolioAnalysis,
     private val accounts: AccountRepository,
     private val snapshots: PortfolioSnapshotRepository,
     private val operations: OperationRepository,
     private val instruments: InstrumentRepository,
+    private val bars: MarketBarRepository,
+    private val keyRates: KeyRateRepository,
 ) {
 
     @TestConfiguration(proxyBeanMethods = false)
-    class FakeBrokerConfig {
+    class FakeSourcesConfig {
         @Bean
         @Primary
         fun fakeBroker(): BrokerPort = FakeBroker()
+
+        @Bean
+        @Primary
+        fun fakeMoex(): MoexPort = MOEX
+
+        @Bean
+        @Primary
+        fun fakeCbr(): CbrPort = FakeCbr()
     }
 
     class FakeBroker : BrokerPort {
@@ -80,6 +112,29 @@ class PortfolioSyncIntegrationTest @Autowired constructor(
         )
     }
 
+    /** One bar per series dated `till`; [failure], when set, is thrown by every history call. */
+    class FakeMoex : MoexPort {
+        @Volatile var failure: RuntimeException? = null
+
+        override fun history(market: MoexMarket, board: String, secid: String, from: LocalDate, till: LocalDate): List<DailyBar> {
+            failure?.let { throw it }
+            return listOf(DailyBar(secid, board, till, BigDecimal("100"), market.unit, null))
+        }
+
+        override fun gCurve(date: LocalDate): List<GCurvePoint> = emptyList()
+
+        override fun bondSchedule(secid: String): BondSchedule = throw MarketDataException("no bonds in this test")
+
+        override fun securityInfo(secid: String) =
+            SecurityInfo(secid, null, null, null, false, false, Instant.now().truncatedTo(ChronoUnit.SECONDS))
+    }
+
+    class FakeCbr : CbrPort {
+        override fun fxRates(date: LocalDate): List<OfficialFx> = emptyList()
+
+        override fun keyRates(from: LocalDate, till: LocalDate) = listOf(KeyRate(KEY_RATE_DATE, BigDecimal("16.5")))
+    }
+
     @Test
     fun `daily job stores account, snapshot, operations and instruments, and a second sync is idempotent`() {
         job.run()
@@ -93,10 +148,41 @@ class PortfolioSyncIntegrationTest @Autowired constructor(
         sync.latestStored().single { it.account.brokerAccountId == BROKER_ACCOUNT }.instruments.keys shouldBe setOf(SBER)
     }
 
+    @Test
+    fun `daily job stores market data for indices and held instruments, and the analysis reads it`() {
+        job.run()
+        val today = Instant.now().moscowDate()
+
+        bars.latestDate("IMOEX", "SNDX") shouldBe today
+        bars.latestDate("MCFTR", "RTSI") shouldBe today
+        bars.latestDate("SBER", "TQBR") shouldBe today
+        keyRates.latestDate() shouldBe KEY_RATE_DATE
+
+        val account = sync.latestStored().single { it.account.brokerAccountId == BROKER_ACCOUNT }
+        val position = analysis.analyze(account).positions.single()
+        position.stats shouldNotBe null
+        position.stats!!.lastClose shouldBe BigDecimal("100")
+    }
+
+    @Test
+    fun `a market data failure does not stop the portfolio collection`() {
+        MOEX.failure = IllegalStateException("unexpected ISS answer")
+        try {
+            job.run()
+        } finally {
+            MOEX.failure = null
+        }
+
+        val accountId = accounts.findByBrokerAccountId(BROKER_ACCOUNT)!!.id!!
+        snapshots.findLatest(accountId)!!.tradingDate shouldBe Instant.now().moscowDate()
+    }
+
     private companion object {
         const val BROKER_ACCOUNT = "2000999001"
         val SBER = InstrumentUid("e6123145-9665-43e0-8413-cd61b8aa9b13")
         val OP_TS: Instant = Instant.now().minus(1, ChronoUnit.DAYS).truncatedTo(ChronoUnit.SECONDS)
+        val KEY_RATE_DATE: LocalDate = LocalDate.parse("2026-10-27")
+        val MOEX = FakeMoex()
 
         fun rub(amount: String) = Money.of(amount, CurrencyCode.RUB)
     }

@@ -22,3 +22,12 @@ data class TelegramProperties(
 ) {
     override fun toString() = "TelegramProperties(enabled=$enabled, chatId=$chatId, baseUrl=$baseUrl, botToken=***)"
 }
+
+/** Public market data sources (no credentials) and the startup backfill switch. */
+@ConfigurationProperties("invest.market")
+data class MarketProperties(
+    val moexBaseUrl: String = "https://iss.moex.com",
+    val cbrBaseUrl: String = "https://www.cbr.ru",
+    /** Runs one market sync after startup; the first run backfills about 400 days of history. */
+    val syncOnStartup: Boolean = true,
+)

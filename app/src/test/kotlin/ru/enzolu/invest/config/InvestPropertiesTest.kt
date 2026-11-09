@@ -1,5 +1,6 @@
 package ru.enzolu.invest.config
 
+import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
 import org.junit.jupiter.api.Test
@@ -13,5 +14,10 @@ class InvestPropertiesTest {
             it shouldNotContain "SECRET"
             it shouldContain "chatId=42"
         }
+    }
+
+    @Test
+    fun `market defaults point at the public MOEX and CBR hosts`() {
+        MarketProperties() shouldBe MarketProperties("https://iss.moex.com", "https://www.cbr.ru", syncOnStartup = true)
     }
 }

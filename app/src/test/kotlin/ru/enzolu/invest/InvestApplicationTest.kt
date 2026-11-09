@@ -14,7 +14,11 @@ import ru.enzolu.invest.storage.PostgresTestcontainer
 
 @SpringBootTest(
     webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
-    properties = ["invest.tinvest.token=test-token", "invest.telegram.enabled=false"],
+    properties = [
+        "invest.tinvest.token=test-token",
+        "invest.telegram.enabled=false",
+        "invest.market.sync-on-startup=false",
+    ],
 )
 @Import(PostgresTestcontainer::class)
 class InvestApplicationTest(@Value("\${local.server.port}") private val port: Int) {

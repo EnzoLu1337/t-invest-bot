@@ -5,6 +5,7 @@ plugins {
 dependencies {
     implementation(project(":storage"))
     implementation(project(":broker-tinvest"))
+    implementation(project(":market-data"))
     implementation(project(":telegram"))
     implementation("org.springframework.boot:spring-boot-starter-webmvc")
     implementation("org.springframework.boot:spring-boot-starter-actuator")

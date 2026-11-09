@@ -7,6 +7,8 @@ import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import org.springframework.http.client.JdkClientHttpRequestFactory
 import org.springframework.web.client.RestClient
+import ru.enzolu.invest.digest.analysis.MarketOverview
+import ru.enzolu.invest.digest.analysis.PortfolioAnalysis
 import ru.enzolu.invest.digest.collect.PortfolioSync
 import ru.enzolu.invest.digest.render.MarketRenderer
 import ru.enzolu.invest.digest.render.PortfolioRenderer
@@ -30,18 +32,18 @@ class TelegramConfig {
         }
         return RestTelegramApi(RestClient.builder().requestFactory(requestFactory), properties.baseUrl, properties.botToken)
     }
-    // Placeholder until plan 3 Task 18 wires PortfolioAnalysis and MarketOverview: /portfolio shows the plain text with
-    // «Метрики недоступны», /market gets the poller's generic error.
+
     @Bean
-    fun commandRouter(sync: PortfolioSync, renderer: PortfolioRenderer) = CommandRouter(
+    fun commandRouter(sync: PortfolioSync, analysis: PortfolioAnalysis, report: PortfolioReport,
+        renderer: PortfolioRenderer, overview: MarketOverview, marketRenderer: MarketRenderer) = CommandRouter(
         PortfolioCommand(
             live = sync::syncAll,
             stored = sync::latestStored,
-            analyze = { error("Portfolio metrics are not wired yet") },
-            report = PortfolioReport(renderer),
+            analyze = analysis::analyze,
+            report = report,
             plain = renderer,
         ),
-        MarketCommand({ error("Market overview is not wired yet") }, MarketRenderer()),
+        MarketCommand(overview::snapshot, marketRenderer),
     )
 
     @Bean(initMethod = "start", destroyMethod = "close")

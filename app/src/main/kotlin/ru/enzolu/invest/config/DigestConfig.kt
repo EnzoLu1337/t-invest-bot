@@ -3,13 +3,27 @@ package ru.enzolu.invest.config
 import java.time.Clock
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
+import ru.enzolu.invest.digest.analysis.MarketOverview
+import ru.enzolu.invest.digest.analysis.PortfolioAnalysis
+import ru.enzolu.invest.digest.collect.MarketDataSync
+import ru.enzolu.invest.digest.collect.MarketStore
 import ru.enzolu.invest.digest.collect.PortfolioSync
+import ru.enzolu.invest.digest.render.MarketRenderer
 import ru.enzolu.invest.digest.render.PortfolioRenderer
+import ru.enzolu.invest.digest.render.PortfolioReport
 import ru.enzolu.invest.domain.port.AccountRepository
+import ru.enzolu.invest.domain.port.BondScheduleRepository
 import ru.enzolu.invest.domain.port.BrokerPort
+import ru.enzolu.invest.domain.port.CbrPort
+import ru.enzolu.invest.domain.port.FxRateRepository
+import ru.enzolu.invest.domain.port.GCurveRepository
 import ru.enzolu.invest.domain.port.InstrumentRepository
+import ru.enzolu.invest.domain.port.KeyRateRepository
+import ru.enzolu.invest.domain.port.MarketBarRepository
+import ru.enzolu.invest.domain.port.MoexPort
 import ru.enzolu.invest.domain.port.OperationRepository
 import ru.enzolu.invest.domain.port.PortfolioSnapshotRepository
+import ru.enzolu.invest.domain.port.SecurityInfoRepository
 
 @Configuration(proxyBeanMethods = false)
 class DigestConfig {
@@ -20,4 +34,28 @@ class DigestConfig {
 
     @Bean
     fun portfolioRenderer() = PortfolioRenderer()
+
+    @Bean
+    fun marketStore(bars: MarketBarRepository, keyRates: KeyRateRepository, fxRates: FxRateRepository,
+        gCurve: GCurveRepository, securityInfo: SecurityInfoRepository, bondSchedules: BondScheduleRepository) =
+        MarketStore(bars, keyRates, fxRates, gCurve, securityInfo, bondSchedules)
+
+    @Bean
+    fun marketDataSync(moex: MoexPort, cbr: CbrPort, store: MarketStore, accounts: AccountRepository,
+        snapshots: PortfolioSnapshotRepository, instruments: InstrumentRepository, clock: Clock) =
+        MarketDataSync(moex, cbr, store, accounts, snapshots, instruments, clock)
+
+    @Bean
+    fun portfolioAnalysis(store: MarketStore, operations: OperationRepository, snapshots: PortfolioSnapshotRepository,
+        instruments: InstrumentRepository, clock: Clock) =
+        PortfolioAnalysis(store, operations, snapshots, instruments, clock)
+
+    @Bean
+    fun marketOverview(store: MarketStore, clock: Clock) = MarketOverview(store, clock)
+
+    @Bean
+    fun portfolioReport(renderer: PortfolioRenderer) = PortfolioReport(renderer)
+
+    @Bean
+    fun marketRenderer() = MarketRenderer()
 }
