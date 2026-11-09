@@ -39,6 +39,10 @@ Facts verified against the live services on 2026-11-01. Re-verify before relying
 - MOEX and CBR clients run on the JDK `HttpClient` (`MarketDataConfig`): connect timeout 10 s, read timeout 30 s as
   one deadline per request (Spring's `JdkClientHttpRequest` applies it to the whole exchange, body included), no
   redirects (JDK default).
+- Compression is off (`enableCompression(false)`). With it on, Spring sends `Accept-Encoding: gzip, deflate` and
+  inflates `deflate` as zlib, but cbr.ru (ddos-guard) answers with raw deflate: every CBR read failed with
+  `ZipException: incorrect header check` (verified 2026-11-09). `MockRestServiceServer` replaces the request factory,
+  so transport behaviour is tested against a local `HttpServer` (`MarketDataHttpTest`).
 - The daily collection cron is `invest.schedule.collection-cron` (default `0 5 19 * * MON-FRI`, zone
   Europe/Moscow); app tests set it to `-`, which disables the schedule.
 

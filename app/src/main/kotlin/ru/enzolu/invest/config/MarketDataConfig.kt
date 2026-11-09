@@ -17,20 +17,26 @@ class MarketDataConfig {
 
     @Bean
     fun moex(properties: MarketProperties, clock: Clock): MoexPort =
-        MoexIssClient(restClientBuilder(), properties.moexBaseUrl, clock)
+        MoexIssClient(marketDataRestClientBuilder(), properties.moexBaseUrl, clock)
 
     @Bean
-    fun cbr(properties: MarketProperties): CbrPort = CbrClient(restClientBuilder(), properties.cbrBaseUrl)
+    fun cbr(properties: MarketProperties): CbrPort = CbrClient(marketDataRestClientBuilder(), properties.cbrBaseUrl)
+}
 
-    /** A new builder per client: `RestClient.Builder` is mutable. Redirects stay off (JDK default). */
-    private fun restClientBuilder(): RestClient.Builder {
-        val http = HttpClient.newBuilder().connectTimeout(CONNECT_TIMEOUT).build()
-        val requestFactory = JdkClientHttpRequestFactory(http).apply { setReadTimeout(READ_TIMEOUT) }
-        return RestClient.builder().requestFactory(requestFactory)
-    }
+private val CONNECT_TIMEOUT: Duration = Duration.ofSeconds(10)
+private val READ_TIMEOUT: Duration = Duration.ofSeconds(30)
 
-    private companion object {
-        val CONNECT_TIMEOUT: Duration = Duration.ofSeconds(10)
-        val READ_TIMEOUT: Duration = Duration.ofSeconds(30)
+/**
+ * A new builder per client: `RestClient.Builder` is mutable. Redirects stay off (JDK default).
+ *
+ * Compression stays off: with it the factory sends `Accept-Encoding: gzip, deflate` and inflates `deflate` as zlib,
+ * but cbr.ru (behind ddos-guard) answers with raw deflate, so every CBR read failed with `ZipException`.
+ */
+internal fun marketDataRestClientBuilder(): RestClient.Builder {
+    val http = HttpClient.newBuilder().connectTimeout(CONNECT_TIMEOUT).build()
+    val requestFactory = JdkClientHttpRequestFactory(http).apply {
+        setReadTimeout(READ_TIMEOUT)
+        enableCompression(false)
     }
+    return RestClient.builder().requestFactory(requestFactory)
 }
