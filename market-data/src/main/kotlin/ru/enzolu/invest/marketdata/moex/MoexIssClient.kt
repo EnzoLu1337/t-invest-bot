@@ -137,6 +137,13 @@ class MoexIssClient(builder: RestClient.Builder, baseUrl: String, private val cl
                 hasDefault = fields["HASDEFAULT"] == "1",
                 hasTechnicalDefault = fields["HASTECHNICALDEFAULT"] == "1",
                 fetchedAt = now(),
+                securityType = fields["TYPE"],
+                secSubtype = fields["SECSUBTYPE"],
+                qualifiedOnly = when (fields["ISQUALIFIEDINVESTORS"]) {
+                    "0" -> false
+                    "1" -> true
+                    else -> null
+                },
             )
         }
     }

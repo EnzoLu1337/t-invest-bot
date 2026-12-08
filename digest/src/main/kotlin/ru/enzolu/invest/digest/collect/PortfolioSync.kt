@@ -1,5 +1,6 @@
 package ru.enzolu.invest.digest.collect
 
+import ru.enzolu.invest.domain.portfolio.BrokerAccountType
 import java.time.Clock
 import java.time.Duration
 import java.time.Instant
@@ -58,7 +59,7 @@ class PortfolioSync(
     fun latestStored(): List<AccountSync> = accounts.findAllActive().mapNotNull { account ->
         val snapshot = snapshots.findLatest(account.persistedId()) ?: return@mapNotNull null
         val known = instruments.findByUids(snapshot.positions.map { it.instrumentUid }).associateBy { it.uid }
-        AccountSync(account, snapshot, PortfolioConsistency.check(snapshot, known), known, savedOperations = 0)
+        AccountSync(account, snapshot, consistency(account, snapshot, known), known, savedOperations = 0)
     }
 
     private fun deactivateMissing(remote: List<BrokerAccount>) {
@@ -69,7 +70,7 @@ class PortfolioSync(
     }
 
     private fun syncAccount(remote: BrokerAccount, now: Instant): AccountSync {
-        val account = accounts.upsert(Account(null, remote.brokerAccountId, AccountKind.REAL, remote.name, active = true))
+        val account = accounts.upsert(Account(null, remote.brokerAccountId, AccountKind.REAL, remote.name, active = true, brokerType = remote.type))
         val accountId = account.persistedId()
         val snapshot = broker.portfolio(account)
         snapshots.save(snapshot)
@@ -81,7 +82,7 @@ class PortfolioSync(
         val uids = snapshot.positions.map { it.instrumentUid } + window.mapNotNull { it.instrumentUid }
         val known = resolve(uids.toSet(), now)
         val held = snapshot.positions.mapNotNull { known[it.instrumentUid] }.associateBy { it.uid }
-        return AccountSync(account, snapshot, PortfolioConsistency.check(snapshot, held), held, window.size)
+        return AccountSync(account, snapshot, consistency(account, snapshot, held), held, window.size)
     }
 
     /** Catalogue entries for [uids]: fresh stored ones as is, others fetched; a failed refresh keeps the stored entry. */
@@ -115,4 +116,8 @@ class PortfolioSync(
         /** History start when the broker does not report the account opening date. */
         val HISTORY_START: Instant = Instant.parse("2015-01-01T00:00:00Z")
     }
+
+    private fun consistency(account: Account, snapshot: PortfolioSnapshot, known: Map<InstrumentUid, Instrument>): ConsistencyReport =
+        if (account.brokerType == BrokerAccountType.DFA) ConsistencyReport(emptyList(), totalChecked = false)
+        else PortfolioConsistency.check(snapshot, known)
 }

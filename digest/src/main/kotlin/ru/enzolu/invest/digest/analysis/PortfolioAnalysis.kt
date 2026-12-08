@@ -1,5 +1,20 @@
 package ru.enzolu.invest.digest.analysis
 
+import ru.enzolu.invest.analytics.policy.PolicyCheck
+import ru.enzolu.invest.analytics.policy.PolicyDeviation
+import ru.enzolu.invest.analytics.portfolio.CommissionCalculator
+import ru.enzolu.invest.analytics.portfolio.CommissionStats
+import ru.enzolu.invest.analytics.profile.ProfileBuilder
+import ru.enzolu.invest.analytics.profile.ProfileOverride
+import ru.enzolu.invest.analytics.returns.KeyRateAccrual
+import ru.enzolu.invest.analytics.returns.PolicyBenchmark
+import ru.enzolu.invest.digest.policy.OverridesLoad
+import ru.enzolu.invest.digest.policy.OverridesSource
+import ru.enzolu.invest.digest.policy.PolicyLoad
+import ru.enzolu.invest.digest.policy.PolicySource
+import ru.enzolu.invest.domain.instrument.InstrumentProfile
+import ru.enzolu.invest.domain.instrument.InstrumentUid
+import ru.enzolu.invest.domain.policy.FactorTag
 import java.math.BigDecimal
 import java.time.Clock
 import java.time.Instant
@@ -70,6 +85,16 @@ data class PositionView(
 /** XIRR since the first operation, TWR since the first stored snapshot, MCFTR over the TWR window. */
 data class Returns(val xirr: Ratio?, val twr: TwrResult?, val mcftr: Ratio?)
 
+data class PolicyView(
+    val load: PolicyLoad,
+    val overridesErrors: List<String>,
+    val deviations: List<PolicyDeviation>,
+    val factorExposure: Map<FactorTag, Ratio>,
+    val commission: CommissionStats?,
+    val benchmark: Ratio?,
+    val unvalued: List<InstrumentUid>,
+)
+
 data class AccountAnalysis(
     val sync: AccountSync,
     val positions: List<PositionView>,
@@ -83,6 +108,8 @@ data class AccountAnalysis(
     val events: List<BondEvent>,
     val rateSensitivity: RateSensitivity,
     val cashCost: CashOpportunityCost?,
+    val profiles: Map<InstrumentUid, InstrumentProfile> = emptyMap(),
+    val policy: PolicyView? = null,
 )
 
 /** Spec §7.2–§7.4 metrics of one account from its snapshot, stored operations, snapshots and market data. */
@@ -92,9 +119,13 @@ class PortfolioAnalysis(
     private val snapshots: PortfolioSnapshotRepository,
     private val instruments: InstrumentRepository,
     private val clock: Clock,
+    private val policySource: PolicySource,
+    private val overridesSource: OverridesSource,
 ) {
 
-    fun analyze(sync: AccountSync): AccountAnalysis {
+    fun analyze(sync: AccountSync): AccountAnalysis = analyze(sync, policySource.load(), overridesSource.load())
+
+    internal fun analyze(sync: AccountSync, policyLoad: PolicyLoad, overridesLoad: OverridesLoad): AccountAnalysis {
         val snapshot = sync.snapshot
         val date = snapshot.tradingDate
         val base = snapshot.totalValue.currency
@@ -130,12 +161,52 @@ class PortfolioAnalysis(
 
         val ops = operations.findSince(snapshot.accountId, Instant.EPOCH)
         val yearStart = date.withDayOfYear(1).atStartOfDay(MOSCOW).toInstant()
-        val tradedFunds = instruments.findByUids(ops.mapNotNull { it.instrumentUid }.toSet())
+        val traded = instruments.findByUids(ops.mapNotNull { it.instrumentUid }.toSet())
+        val tradedFunds = traded
             .filter { it.type == InstrumentType.SHARE || it.type == InstrumentType.ETF }
             .map { it.uid }
             .toSet()
 
+        val accountReturns = returns(snapshot, ops)
+        val heldUids = snapshot.positions.map { it.instrumentUid }.toSet()
+        val profileInstruments = sync.instruments.filterKeys { it in heldUids }
+        val overrides = (overridesLoad as? OverridesLoad.Loaded)?.overrides.orEmpty()
+        val profiles = profileInstruments.mapValues { (_, instrument) ->
+            val override = (instrument.ticker.uppercase().let(overrides::get)
+                ?: instrument.isin?.uppercase()?.let(overrides::get))?.let {
+                ProfileOverride(it.issuerGroup, it.tags, it.rating, it.bondFeatures)
+            }
+            val seriesInfo = MarketDataSync.seriesOf(instrument)?.let { infos[it.secid] }
+            val stats = views.firstOrNull { it.position.instrumentUid == instrument.uid }?.stats
+            ProfileBuilder.build(instrument, seriesInfo, stats, override, now)
+        }
+        val policyView = if (!PortfolioStates.isEligible(sync)) null else {
+            val fxByCurrency = fx
+            val (policyState, unvalued) = PortfolioStates.of(sync, profiles) { currency -> fxByCurrency[currency] }
+            val loadedPolicy = (policyLoad as? PolicyLoad.Loaded)?.policy
+            val currentDrawdown = accountReturns.twr?.currentDrawdown
+            val policyBenchmark = loadedPolicy?.let { policy ->
+                accountReturns.twr?.let { twr ->
+                    val rgbitr = indexReturn("RGBITR", "SNDX", twr.from, twr.to)
+                    val keyRates = store.keyRates.findRange(twr.from.minusDays(400), twr.to)
+                    val cashReturn = KeyRateAccrual.of(keyRates, twr.from, twr.to)
+                    PolicyBenchmark.of(policy.strategic.allocation, accountReturns.mcftr, rgbitr, cashReturn)
+                }
+            }
+            PolicyView(
+                load = policyLoad,
+                overridesErrors = (overridesLoad as? OverridesLoad.Invalid)?.errors.orEmpty(),
+                deviations = loadedPolicy?.let { PolicyCheck.check(it, policyState, currentDrawdown) }.orEmpty(),
+                factorExposure = PolicyCheck.factorExposure(policyState),
+                commission = CommissionCalculator.of(ops, traded.associateBy { it.uid }, now),
+                benchmark = policyBenchmark,
+                unvalued = unvalued,
+            )
+        }
+
         return AccountAnalysis(
+            profiles = profiles,
+            policy = policyView,
             sync = sync,
             positions = views,
             allocation = AllocationCalculator.of(snapshot, sync.instruments, issuers, fx),
@@ -143,7 +214,7 @@ class PortfolioAnalysis(
             incomeTotal = OperationLedger.summarize(ops, base),
             incomeYear = OperationLedger.summarize(ops, base, yearStart),
             realized = RealizedPnlCalculator.of(ops, tradedFunds, base),
-            returns = returns(snapshot, ops),
+            returns = accountReturns,
             events = UpcomingEvents.of(bonds.map { it.position }, bondSchedules, date),
             rateSensitivity = RateSensitivityCalculator.of(exposures, base),
             // CashOpportunityCost does not check the currency: the key rate applies to RUB cash only.
@@ -258,12 +329,20 @@ class PortfolioAnalysis(
         return Ratio(end.close.divide(start.close, BigMath.MC) - BigDecimal.ONE)
     }
 
-    private companion object {
+    internal companion object {
         const val HISTORY_DAYS = 400L
         const val FX_LOOKBACK_DAYS = 10L
-        const val KEY_RATE_LOOKBACK_DAYS = 30L
-        const val BENCHMARK_LOOKBACK_DAYS = 10L
+        private const val KEY_RATE_LOOKBACK_DAYS = 30L
+        private const val BENCHMARK_LOOKBACK_DAYS = 10L
         val YIELD_TOLERANCE_PP = BigDecimal("0.5")
-        val MCFTR = MarketDataSync.INDICES.single { it.secid == "MCFTR" }
+        private val MCFTR = MarketDataSync.INDICES.single { it.secid == "MCFTR" }
+    }
+
+    private fun indexReturn(secid: String, board: String, from: LocalDate, to: LocalDate): Ratio? {
+        val bars = store.bars.findRange(secid, board, from.minusDays(BENCHMARK_LOOKBACK_DAYS), to).sortedBy { it.date }
+        val start = bars.lastOrNull { it.date <= from } ?: return null
+        val end = bars.lastOrNull { it.date <= to } ?: return null
+        if (end.date <= start.date) return null
+        return Ratio(end.close.divide(start.close, BigMath.MC) - BigDecimal.ONE)
     }
 }

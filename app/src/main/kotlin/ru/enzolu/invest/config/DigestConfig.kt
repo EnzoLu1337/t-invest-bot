@@ -1,5 +1,11 @@
 package ru.enzolu.invest.config
 
+import ru.enzolu.invest.digest.check.CheckRenderer
+import ru.enzolu.invest.digest.check.CheckService
+import ru.enzolu.invest.digest.policy.PolicySource
+import ru.enzolu.invest.digest.policy.FilePolicySource
+import ru.enzolu.invest.digest.policy.OverridesSource
+import ru.enzolu.invest.digest.policy.FileOverridesSource
 import java.time.Clock
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
@@ -46,9 +52,15 @@ class DigestConfig {
         MarketDataSync(moex, cbr, store, accounts, snapshots, instruments, clock)
 
     @Bean
+    fun policySource(properties: PolicyProperties): PolicySource = FilePolicySource(properties.path)
+
+    @Bean
+    fun overridesSource(properties: PolicyProperties): OverridesSource = FileOverridesSource(properties.overridesPath)
+
+    @Bean
     fun portfolioAnalysis(store: MarketStore, operations: OperationRepository, snapshots: PortfolioSnapshotRepository,
-        instruments: InstrumentRepository, clock: Clock) =
-        PortfolioAnalysis(store, operations, snapshots, instruments, clock)
+        instruments: InstrumentRepository, clock: Clock, policySource: PolicySource, overridesSource: OverridesSource) =
+        PortfolioAnalysis(store, operations, snapshots, instruments, clock, policySource, overridesSource)
 
     @Bean
     fun marketOverview(store: MarketStore, clock: Clock) = MarketOverview(store, clock)
@@ -58,4 +70,13 @@ class DigestConfig {
 
     @Bean
     fun marketRenderer() = MarketRenderer()
+
+    @Bean
+    fun checkRenderer() = CheckRenderer()
+
+    @Bean
+    fun checkService(broker: BrokerPort, sync: PortfolioSync, marketSync: MarketDataSync,
+        analysis: PortfolioAnalysis, policySource: PolicySource, overridesSource: OverridesSource,
+        store: MarketStore, clock: Clock) =
+        CheckService(broker, sync, marketSync, analysis, policySource, overridesSource, store, clock)
 }

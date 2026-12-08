@@ -1,5 +1,7 @@
 package ru.enzolu.invest.telegram
 
+import ru.enzolu.invest.digest.check.CheckRenderer
+import ru.enzolu.invest.digest.check.CheckResult
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
@@ -34,17 +36,27 @@ class CommandRouterTest {
         indices = MarketDataSync.INDICES.map { IndexQuote(it, null, Freshness.NO_DATA) },
         keyRate = null, fx = emptyList(), curveDate = null, curve = emptyList(),
     )
-    private val router = CommandRouter(portfolio, MarketCommand({ emptyMarket }, MarketRenderer()))
+    private val check = CheckCommand({ CheckResult.Rejected("test rejection") }, CheckRenderer())
+    private val router = CommandRouter(portfolio, MarketCommand({ emptyMarket }, MarketRenderer()), check)
 
     @Test
-    fun `help lists the commands`() {
+    fun `help includes check after market`() {
         router.handle("/help") shouldBe """
             <b>Команды</b>
             /portfolio — портфель по данным T-Invest: позиции, структура, доходность, доходы, облигации (сохраняет снимок дня)
             /market — рынок: индексы, ключевая ставка, курсы ЦБ, кривая ОФЗ (данные на последний сбор)
+            /check &lt;buy|sell|купить|продать&gt; &lt;ТИКЕР&gt; &lt;лоты&gt; [цена] — проверить план без выставления заявки
             /help — эта справка
         """.trimIndent()
         router.handle("/start") shouldBe router.handle("/help")
+    }
+
+    @Test
+    fun `check command passes arguments including Telegram bot suffix`() {
+        router.handle("/check@enzolu_invest_bot buy SBER 1") shouldBe
+            "<b>Проверка плана</b>\n⚠️ test rejection"
+        router.handle("/check") shouldBe
+            "Использование: /check &lt;buy|sell|купить|продать&gt; &lt;ТИКЕР&gt; &lt;лоты&gt; [цена]"
     }
 
     @Test
@@ -98,7 +110,7 @@ class CommandRouterTest {
 
     @Test
     fun `a failed market read propagates to the poller`() {
-        val failing = CommandRouter(portfolio, MarketCommand({ error("market store is down") }, MarketRenderer()))
+        val failing = CommandRouter(portfolio, MarketCommand({ error("market store is down") }, MarketRenderer()), check)
 
         shouldThrow<IllegalStateException> { failing.handle("/market") }
     }

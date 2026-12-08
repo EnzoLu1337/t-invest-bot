@@ -1,5 +1,7 @@
 package ru.enzolu.invest.digest.collect
 
+import io.kotest.matchers.collections.shouldBeEmpty
+import ru.enzolu.invest.domain.portfolio.BrokerAccountType
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.matchers.collections.shouldContain
 import io.kotest.matchers.shouldBe
@@ -152,5 +154,29 @@ class PortfolioSyncTest {
         accounts.upsert(Account(null, "2000123456", AccountKind.REAL, "Брокерский счёт", true))
 
         sync.latestStored() shouldBe emptyList<AccountSync>()
+    }
+
+    @Test
+    fun `DFA account type is stored and consistency check is skipped`() {
+        broker.accounts = listOf(BrokerAccount(
+            "2000123456", "ЦФА", Instant.parse("2024-01-10T00:00:00Z"), BrokerAccountType.DFA,
+        ))
+        broker.failInstruments = true
+
+        val result = sync.syncAll().single()
+
+        result.account.brokerType shouldBe BrokerAccountType.DFA
+        result.consistency.problems.shouldBeEmpty()
+        result.consistency.totalChecked shouldBe false
+    }
+
+    @Test
+    fun `stale catalogue refresh keeps the new profile metadata`() {
+        instruments.upsert(sberInstrument(now.minus(Duration.ofDays(8))))
+        val refreshed = sberInstrument(now).copy(qualifiedOnly = true, fundFocus = "fixed_income")
+        broker.catalogue = mapOf(SBER to refreshed)
+
+        sync.syncAll().single().instruments.getValue(SBER) shouldBe refreshed
+        instruments.findByUid(SBER) shouldBe refreshed
     }
 }

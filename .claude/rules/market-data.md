@@ -31,6 +31,14 @@ Facts verified against the live services on 2026-11-01. Re-verify before relying
   trade date put RU000A10FMY2 at 17.61 % against MOEX 16.90 % the day before its coupon (verified 2026-11-09).
 - Column lists go into the URI template text, not variables: ISS needs literal commas.
 
+- `/iss/securities/{SECID}.json` description fields used by policy profiles: `EMITTER_ID`, `ISQUALIFIEDINVESTORS`,
+  `TYPE`, optional `SECSUBTYPE`; structured bonds are marked by `SECSUBTYPE = Структурные облигации` and/or
+  `BOND_TYPE = Структурная облигация`; mortgage bonds use `SECSUBTYPE = Облигации с ипотечным покрытием`.
+- The security-info refresh stores the qualified-only flag and description type/subtype. A non-OFZ bond without
+  a description or feature override has unknown features (`FEATURES_UNKNOWN` blocks BUY).
+- `MarketDataSync.syncInstrument(instrument)` refreshes one candidate's market bars and bond references using the same
+  locking, age, and warning behavior as collection of held instruments.
+
 ## Bank of Russia (`https://www.cbr.ru`, no key)
 
 - Daily rates: `GET /scripts/XML_daily.asp?date_req=dd/MM/yyyy`, windows-1251 XML, comma decimals, `VunitRate` is RUB

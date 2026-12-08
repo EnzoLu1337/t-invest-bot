@@ -1,0 +1,20 @@
+package ru.enzolu.invest.analytics.profile
+
+import ru.enzolu.invest.domain.instrument.Instrument
+import ru.enzolu.invest.domain.instrument.InstrumentType
+import ru.enzolu.invest.domain.policy.FactorTag
+
+object FactorTags {
+    fun of(instrument: Instrument): Set<FactorTag> = buildSet {
+        when (instrument.sector) {
+            "financial" -> addAll(setOf(FactorTag.BANKS, FactorTag.RATE_SENSITIVE))
+            "real_estate" -> add(FactorTag.RATE_SENSITIVE)
+            "energy" -> addAll(setOf(FactorTag.EXPORTERS, FactorTag.OIL_EXPORTERS))
+            "materials" -> add(FactorTag.EXPORTERS)
+        }
+        if (instrument.type == InstrumentType.BOND) add(FactorTag.RATE_SENSITIVE)
+        if (instrument.type == InstrumentType.ETF && instrument.fundFocus in setOf("fixed_income", "real_estate")) {
+            add(FactorTag.RATE_SENSITIVE)
+        }
+    }
+}

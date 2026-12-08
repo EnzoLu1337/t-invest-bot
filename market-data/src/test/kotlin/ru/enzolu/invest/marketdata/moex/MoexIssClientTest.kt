@@ -267,4 +267,23 @@ class MoexIssClientTest {
         shouldThrow<MarketDataException> { client.securityInfo("SBER") }.message shouldStartWith
             "MOEX ISS description of SBER failed: "
     }
+
+    @Test
+    fun `security info parses security type subtype and qualified flag`() {
+        expect(
+            descriptionUrl("RU000A10FZB2"),
+            """
+            {"description": {"columns": ["name", "value"], "data": [
+              ["EMITTER_ID", "1228"], ["BOND_TYPE", "Облигация с ипотечным покрытием"],
+              ["BOND_SUBTYPE", "До погашения"], ["TYPE", "exchange_bond"],
+              ["SECSUBTYPE", "Облигации с ипотечным покрытием"], ["ISQUALIFIEDINVESTORS", "1"]]}}
+            """.trimIndent(),
+        )
+        val info = client.securityInfo("RU000A10FZB2")!!
+        info.securityType shouldBe "exchange_bond"
+        info.secSubtype shouldBe "Облигации с ипотечным покрытием"
+        info.qualifiedOnly shouldBe true
+        info.bondType shouldBe "Облигация с ипотечным покрытием"
+        info.bondSubtype shouldBe "До погашения"
+    }
 }

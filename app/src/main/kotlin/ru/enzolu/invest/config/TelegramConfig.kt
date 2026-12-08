@@ -1,5 +1,8 @@
 package ru.enzolu.invest.config
 
+import ru.enzolu.invest.telegram.CheckCommand
+import ru.enzolu.invest.digest.check.CheckRenderer
+import ru.enzolu.invest.digest.check.CheckService
 import java.net.http.HttpClient
 import java.time.Duration
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBooleanProperty
@@ -35,7 +38,8 @@ class TelegramConfig {
 
     @Bean
     fun commandRouter(sync: PortfolioSync, analysis: PortfolioAnalysis, report: PortfolioReport,
-        renderer: PortfolioRenderer, overview: MarketOverview, marketRenderer: MarketRenderer) = CommandRouter(
+        renderer: PortfolioRenderer, overview: MarketOverview, marketRenderer: MarketRenderer,
+        checkService: CheckService, checkRenderer: CheckRenderer) = CommandRouter(
         PortfolioCommand(
             live = sync::syncAll,
             stored = sync::latestStored,
@@ -44,6 +48,7 @@ class TelegramConfig {
             plain = renderer,
         ),
         MarketCommand(overview::snapshot, marketRenderer),
+        CheckCommand(checkService::check, checkRenderer),
     )
 
     @Bean(initMethod = "start", destroyMethod = "close")

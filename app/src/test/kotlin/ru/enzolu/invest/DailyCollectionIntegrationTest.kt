@@ -1,5 +1,9 @@
 package ru.enzolu.invest
 
+import java.nio.file.Path
+import org.springframework.test.context.DynamicPropertyRegistry
+import org.springframework.test.context.DynamicPropertySource
+import ru.enzolu.invest.domain.port.LastPrice
 import io.kotest.assertions.withClue
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.collections.shouldNotContain
@@ -124,6 +128,9 @@ class DailyCollectionIntegrationTest @Autowired constructor(
             ),
         ).filter { it.ts >= from && it.ts < to }
 
+        override fun findInstrument(ticker: String): Instrument? = null
+        override fun lastPrice(uid: InstrumentUid): LastPrice? = null
+
         override fun instrument(uid: InstrumentUid): Instrument? = if (uid != SBER) null else Instrument(
             uid = SBER, figi = "BBG004730N88", ticker = "SBER", classCode = "TQBR", isin = "RU0009029540",
             type = InstrumentType.SHARE, name = "Сбербанк", sector = "financial", lot = 10, currency = CurrencyCode.RUB,
@@ -240,6 +247,18 @@ class DailyCollectionIntegrationTest @Autowired constructor(
     }
 
     private companion object {
+        @JvmStatic
+        @DynamicPropertySource
+        fun policyFiles(registry: DynamicPropertyRegistry) {
+            val loader = Thread.currentThread().contextClassLoader
+            registry.add("invest.policy.path") {
+                Path.of(requireNotNull(loader.getResource("policy.yaml")).toURI()).toString()
+            }
+            registry.add("invest.policy.overrides-path") {
+                Path.of(requireNotNull(loader.getResource("instrument-overrides.yaml")).toURI()).toString()
+            }
+        }
+
         const val BROKER_ACCOUNT = "2000999001"
         val SBER = InstrumentUid("e6123145-9665-43e0-8413-cd61b8aa9b13")
         val OP_TS: Instant = Instant.now().minus(1, ChronoUnit.DAYS).truncatedTo(ChronoUnit.SECONDS)

@@ -1,5 +1,10 @@
 package ru.enzolu.invest
 
+import io.kotest.matchers.shouldBe
+import ru.enzolu.invest.digest.check.CheckService
+import java.nio.file.Path
+import org.springframework.test.context.DynamicPropertyRegistry
+import org.springframework.test.context.DynamicPropertySource
 import io.kotest.matchers.shouldNotBe
 import io.kotest.matchers.string.shouldStartWith
 import org.junit.jupiter.api.Test
@@ -34,5 +39,26 @@ class TelegramWiringTest @Autowired constructor(private val context: Application
     @Test
     fun `market command is routed to the stored market overview`() {
         context.getBean(CommandRouter::class.java).handle("/market") shouldStartWith "<b>Рынок</b>"
+    }
+
+    companion object {
+        @JvmStatic
+        @DynamicPropertySource
+        fun policyFiles(registry: DynamicPropertyRegistry) {
+            val loader = Thread.currentThread().contextClassLoader
+            registry.add("invest.policy.path") {
+                Path.of(requireNotNull(loader.getResource("policy.yaml")).toURI()).toString()
+            }
+            registry.add("invest.policy.overrides-path") {
+                Path.of(requireNotNull(loader.getResource("instrument-overrides.yaml")).toURI()).toString()
+            }
+        }
+    }
+
+    @Test
+    fun `check service is wired and invalid command does not sync broker`() {
+        context.getBean(CheckService::class.java) shouldNotBe null
+        context.getBean(CommandRouter::class.java).handle("/check") shouldBe
+            "Использование: /check &lt;buy|sell|купить|продать&gt; &lt;ТИКЕР&gt; &lt;лоты&gt; [цена]"
     }
 }

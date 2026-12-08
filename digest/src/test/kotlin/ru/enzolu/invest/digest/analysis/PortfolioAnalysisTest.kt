@@ -1,5 +1,7 @@
 package ru.enzolu.invest.digest.analysis
 
+import ru.enzolu.invest.domain.policy.*
+import ru.enzolu.invest.domain.portfolio.BrokerAccountType
 import io.kotest.assertions.withClue
 import io.kotest.matchers.collections.shouldContainAll
 import io.kotest.matchers.collections.shouldContainExactly
@@ -56,14 +58,38 @@ class PortfolioAnalysisTest {
     private val operations = InMemoryOperations()
     private val snapshots = InMemorySnapshots()
     private val instruments = InMemoryInstruments()
-    private val analysis = PortfolioAnalysis(store, operations, snapshots, instruments, Clock.fixed(now, ZoneOffset.UTC))
+    private fun r(text: String) = Ratio(BigDecimal(text))
+    private fun testPolicy() = InvestmentPolicy(
+        PolicyStatus.APPROVED,
+        Strategic(5, RiskProfile.MODERATE, Contributions(BigDecimal("10000"), 10),
+            AssetClass.entries.associateWith { Band(r("0.25"), r("1")) }, r("0.15"),
+            Rebalancing(RebalancingMethod.CONTRIBUTIONS_FIRST, RebalancingTrigger.BAND_BREACH)),
+        Limits(
+            LimitLevels(r("1"), r("1")), LimitLevels(r("1"), r("1")), LimitLevels(r("1"), r("1")),
+            emptyMap(), LimitLevels(r("1"), r("1")), Ratio.ZERO,
+            LiquidityLimits(BigDecimal.ZERO, BigDecimal.ZERO),
+            CreditLimits(CreditRating.parse("AAA")!!, emptySet(), r("1"), r("1")), Ratio.ZERO,
+        ),
+        Tactical(mapOf(TradeSide.BUY to Confidence.MEDIUM, TradeSide.SELL to Confidence.MEDIUM), StagedBuying(3, 5),
+            r("0.05"), PreCatalystBuy(true, Confidence.HIGH), AveragingDown(true, r("0.10"), 30, 2),
+            setOf(ThesisReviewEvent.REPORT)),
+        Universe(false, "MOEXBMI", setOf("ofz", "corporate"), true, emptySet(), 5, 2, 60, emptySet()), emptyList(),
+    )
+    private val policySource = ru.enzolu.invest.digest.policy.PolicySource {
+        ru.enzolu.invest.digest.policy.PolicyLoad.Loaded(testPolicy())
+    }
+    private val overridesSource = ru.enzolu.invest.digest.policy.OverridesSource {
+        ru.enzolu.invest.digest.policy.OverridesLoad.Loaded(emptyMap())
+    }
+
+    private val analysis = PortfolioAnalysis(store, operations, snapshots, instruments, Clock.fixed(now, ZoneOffset.UTC), policySource, overridesSource)
 
     private fun date(text: String) = LocalDate.parse(text)
 
     private val ofz = InstrumentUid("ofz-uid")
     private val corp = InstrumentUid("corp-uid")
     private val trur = InstrumentUid("trur-uid")
-    private val account = Account(1, "2000123456", AccountKind.REAL, "Брокерский счёт", true)
+    private val account = Account(1, "2000123456", AccountKind.REAL, "Брокерский счёт", true, brokerType = BrokerAccountType.BROKERAGE)
 
     private fun instrument(uid: InstrumentUid, ticker: String, classCode: String, type: InstrumentType, flags: Set<BondFlag> = emptySet()) =
         Instrument(
@@ -254,7 +280,7 @@ class PortfolioAnalysisTest {
         val flagged = analysis.analyze(sync).positions.single { it.position.instrumentUid == ofz }.bond!!
         flagged.yieldMismatch!!.value.shouldBeNear("-1.6720873", "1e-6")
 
-        val bare = PortfolioAnalysis(withoutSchedule, operations, snapshots, instruments, Clock.fixed(now, ZoneOffset.UTC)).analyze(sync)
+        val bare = PortfolioAnalysis(withoutSchedule, operations, snapshots, instruments, Clock.fixed(now, ZoneOffset.UTC), policySource, overridesSource).analyze(sync)
         bare.positions.single { it.position.instrumentUid == ofz }.bond!!.metrics shouldBe null
         bare.rateSensitivity.missing shouldContainExactly listOf(ofz, corp)
         bare.allocation!!.byIssuer.map { it.key } shouldContainAll listOf("SBER", "SU26233RMFS5")
@@ -357,5 +383,63 @@ class PortfolioAnalysisTest {
         result.rateSensitivity.missing shouldContainExactly listOf(ofz, corp)
         result.allocation!!.unconverted shouldContainExactly listOf(trur)
         result.cashCost!!.perYear shouldBe rub("5971.0658")
+    }
+
+    @Test
+    fun `analysis exposes profiles checks policy commission and benchmark when policy loads`() {
+        given()
+        val result = analysis.analyze(sync)
+
+        result.profiles.keys shouldBe known.keys
+        result.profiles.getValue(SBER).sector shouldBe "financial"
+        val view = result.policy!!
+        view.load shouldBe ru.enzolu.invest.digest.policy.PolicyLoad.Loaded(testPolicy())
+        view.deviations shouldBe emptyList()
+        view.overridesErrors shouldBe emptyList()
+        view.benchmark shouldBe null // RGBITR has no return series in this fixture.
+        view.unvalued shouldBe emptyList()
+
+        val buy = operation("buy-fee-test", "2026-10-01T09:00:00Z", OperationType.BUY, "-1000", SBER, "1")
+        operations.saveAll(listOf(buy, buy.copy(brokerOpId = "fee-test", parentBrokerOpId = "buy-fee-test",
+            type = OperationType.BROKER_FEE, amount = rub("-10"))))
+        val withFee = analysis.analyze(sync)
+        withFee.policy!!.commission!!.fees shouldBe rub("10")
+    }
+
+    @Test
+    fun `invalid policy still builds profiles but emits no policy deviations`() {
+        given()
+        val invalid = PortfolioAnalysis(store, operations, snapshots, instruments, Clock.fixed(now, ZoneOffset.UTC),
+            ru.enzolu.invest.digest.policy.PolicySource { ru.enzolu.invest.digest.policy.PolicyLoad.Invalid(listOf("limits.position_share.soft: ошибка")) },
+            overridesSource)
+
+        val result = invalid.analyze(sync)
+
+        result.profiles.keys shouldBe known.keys
+        val view = result.policy!!
+        view.deviations shouldBe emptyList()
+        view.load shouldBe ru.enzolu.invest.digest.policy.PolicyLoad.Invalid(listOf("limits.position_share.soft: ошибка"))
+    }
+
+    @Test
+    fun `non eligible DFA and empty accounts have no policy view`() {
+        given()
+        val dfa = analysis.analyze(sync.copy(account = account.copy(brokerType = ru.enzolu.invest.domain.portfolio.BrokerAccountType.DFA)))
+        val emptySnapshot = snapshot.copy(positions = emptyList(), cash = rub("0"), totalValue = rub("0"))
+        val empty = analysis.analyze(sync.copy(snapshot = emptySnapshot))
+
+        dfa.policy shouldBe null
+        empty.policy shouldBe null
+    }
+
+    @Test
+    fun `state reports unresolved instruments and missing profiles as unvalued`() {
+        given()
+        val profiles = analysis.analyze(sync).profiles
+        val (_, withoutCatalogue) = PortfolioStates.of(sync.copy(instruments = sync.instruments - SBER), profiles) { null }
+        val (_, withoutProfile) = PortfolioStates.of(sync, profiles - SBER) { null }
+
+        (SBER in withoutCatalogue) shouldBe true
+        (SBER in withoutProfile) shouldBe true
     }
 }

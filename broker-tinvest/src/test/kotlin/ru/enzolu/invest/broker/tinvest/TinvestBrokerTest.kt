@@ -1,5 +1,6 @@
 package ru.enzolu.invest.broker.tinvest
 
+import java.math.BigDecimal
 import io.grpc.Status
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.matchers.shouldBe
@@ -37,7 +38,8 @@ class TinvestBrokerTest {
     private val users = FakeUsers()
     private val operations = FakeOperations()
     private val instruments = FakeInstruments()
-    private val server = InProcessTinvest(users, operations, instruments)
+    private val marketData = FakeMarketData()
+    private val server = InProcessTinvest(users, operations, instruments, marketData)
     private val broker = TinvestBroker(server.channel, Clock.fixed(now, ZoneOffset.UTC), GrpcRetry(sleeper = {}))
     private val account = Account(7, "2000123456", AccountKind.REAL, "Брокерский счёт", true)
     @AfterEach fun close() = server.close()
@@ -168,4 +170,72 @@ class TinvestBrokerTest {
         .setCurrency("rub")
         .setInstrumentKind(kind)
         .build()
+
+    @Test
+    fun `account types map from T-API`() {
+        users.accounts = listOf(
+            ProtoAccount.newBuilder().setId("broker").setName("Брокер").setType(ru.tinkoff.piapi.contract.v1.AccountType.ACCOUNT_TYPE_TINKOFF)
+                .setAccessLevel(AccessLevel.ACCOUNT_ACCESS_LEVEL_READ_ONLY).build(),
+            ProtoAccount.newBuilder().setId("iis").setName("ИИС").setType(ru.tinkoff.piapi.contract.v1.AccountType.ACCOUNT_TYPE_TINKOFF_IIS)
+                .setAccessLevel(AccessLevel.ACCOUNT_ACCESS_LEVEL_READ_ONLY).build(),
+            ProtoAccount.newBuilder().setId("box").setName("Копилка").setType(ru.tinkoff.piapi.contract.v1.AccountType.ACCOUNT_TYPE_INVEST_BOX)
+                .setAccessLevel(AccessLevel.ACCOUNT_ACCESS_LEVEL_READ_ONLY).build(),
+            ProtoAccount.newBuilder().setId("dfa").setName("ЦФА").setType(ru.tinkoff.piapi.contract.v1.AccountType.ACCOUNT_TYPE_DFA)
+                .setAccessLevel(AccessLevel.ACCOUNT_ACCESS_LEVEL_READ_ONLY).build(),
+        )
+        broker.accounts().map { it.type } shouldBe listOf(
+            ru.enzolu.invest.domain.portfolio.BrokerAccountType.BROKERAGE,
+            ru.enzolu.invest.domain.portfolio.BrokerAccountType.IIS,
+            ru.enzolu.invest.domain.portfolio.BrokerAccountType.INVEST_BOX,
+            ru.enzolu.invest.domain.portfolio.BrokerAccountType.DFA,
+        )
+    }
+
+    @Test
+    fun `qualified and ETF focus metadata map from T-API`() {
+        instruments.instruments = mapOf(
+            "qualified-share" to baseInstrument("qualified-share", ProtoInstrumentType.INSTRUMENT_TYPE_SHARE),
+            "qualified-etf" to baseInstrument("qualified-etf", ProtoInstrumentType.INSTRUMENT_TYPE_ETF),
+        )
+        instruments.shares = mapOf("qualified-share" to Share.newBuilder().setForQualInvestorFlag(true).build())
+        instruments.etfs = mapOf("qualified-etf" to ru.tinkoff.piapi.contract.v1.Etf.newBuilder()
+            .setForQualInvestorFlag(true).setFocusType("fixed_income").build())
+
+        broker.instrument(InstrumentUid("qualified-share"))!!.qualifiedOnly shouldBe true
+        broker.instrument(InstrumentUid("qualified-etf"))!!.let {
+            it.qualifiedOnly shouldBe true
+            it.fundFocus shouldBe "fixed_income"
+        }
+    }
+
+    @Test
+    fun `ticker lookup selects exact match by board preference and resolves full instrument`() {
+        instruments.instruments = listOf("sber-tqtf" to "TQTF", "sber-tqbr" to "TQBR").associate { (uid, board) ->
+            uid to baseInstrument(uid, ProtoInstrumentType.INSTRUMENT_TYPE_SHARE).toBuilder()
+                .setTicker("SBER").setClassCode(board).build()
+        }
+        instruments.shares = instruments.instruments.keys.associateWith { Share.getDefaultInstance() }
+        instruments.searchResults = listOf(
+            ru.tinkoff.piapi.contract.v1.InstrumentShort.newBuilder().setUid("sber-tqtf").setTicker("SBER").setClassCode("TQTF").build(),
+            ru.tinkoff.piapi.contract.v1.InstrumentShort.newBuilder().setUid("sber-tqbr").setTicker("SBER").setClassCode("TQBR").build(),
+        )
+
+        val found = broker.findInstrument("sber")!!
+        found.uid shouldBe InstrumentUid("sber-tqbr")
+        found.ticker shouldBe "SBER"
+        found.classCode shouldBe "TQBR"
+        instruments.findRequests.single().query shouldBe "sber"
+        broker.findInstrument("NOPE") shouldBe null
+    }
+
+    @Test
+    fun `last price returns instrument uid price and timestamp`() {
+        val uid = InstrumentUid("bond-uid")
+        val time = timestamp("2026-11-09T10:15:00Z")
+        marketData.prices = listOf(ru.tinkoff.piapi.contract.v1.LastPrice.newBuilder()
+            .setInstrumentUid(uid.value).setPrice(quotation("98.5")).setTime(time).build())
+
+        broker.lastPrice(uid) shouldBe ru.enzolu.invest.domain.port.LastPrice(uid, BigDecimal("98.500000000"), Instant.parse("2026-11-09T10:15:00Z"))
+        marketData.requests.single().instrumentIdList shouldBe listOf(uid.value)
+    }
 }

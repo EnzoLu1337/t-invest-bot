@@ -1,5 +1,7 @@
 package ru.enzolu.invest.digest.render
 
+import ru.enzolu.invest.domain.policy.AssetClass
+import ru.enzolu.invest.domain.policy.FactorTag
 import ru.enzolu.invest.analytics.portfolio.AllocationCalculator
 import ru.enzolu.invest.analytics.portfolio.EventKind
 
@@ -33,5 +35,19 @@ internal object Labels {
         AllocationCalculator.CASH -> "Деньги"
         AllocationCalculator.UNKNOWN -> "не указан"
         else -> null
+    }
+
+    fun policyAssetClass(assetClass: AssetClass): String = when (assetClass) {
+        AssetClass.SHARES -> "акции"
+        AssetClass.BONDS -> "облигации"
+        AssetClass.FUNDS -> "фонды"
+        AssetClass.CASH -> "деньги"
+    }
+
+    fun factor(tag: FactorTag): String = when (tag) {
+        FactorTag.BANKS -> "банки"
+        FactorTag.RATE_SENSITIVE -> "чувствительные к ставке"
+        FactorTag.EXPORTERS -> "экспортёры"
+        FactorTag.OIL_EXPORTERS -> "нефтеэкспортёры"
     }
 }

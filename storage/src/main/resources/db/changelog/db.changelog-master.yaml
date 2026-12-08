@@ -23,3 +23,9 @@ databaseChangeLog:
       file: db/changelog/changes/011-security-info.sql
   - include:
       file: db/changelog/changes/012-bond-schedule.sql
+  - include:
+      file: db/changelog/changes/013-account-broker-type.sql
+  - include:
+      file: db/changelog/changes/014-security-info-profile.sql
+  - include:
+      file: db/changelog/changes/015-instrument-profile-flags.sql

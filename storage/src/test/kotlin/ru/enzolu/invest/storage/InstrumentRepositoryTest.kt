@@ -73,4 +73,17 @@ class InstrumentRepositoryTest @Autowired constructor(
         repository.findByUids(listOf(share.uid, floater.uid, InstrumentUid("missing"))) shouldContainExactlyInAnyOrder
             listOf(share, floater)
     }
+
+    @Test
+    fun `round trips qualification and fund focus`() {
+        val qualifiedShare = share.copy(qualifiedOnly = true)
+        val fund = share.copy(uid = InstrumentUid("fund-uid"), type = InstrumentType.ETF, fundFocus = "fixed_income")
+        repository.upsert(qualifiedShare)
+        repository.upsert(fund)
+        entityManager.flush()
+        entityManager.clear()
+
+        repository.findByUid(qualifiedShare.uid) shouldBe qualifiedShare
+        repository.findByUid(fund.uid) shouldBe fund
+    }
 }

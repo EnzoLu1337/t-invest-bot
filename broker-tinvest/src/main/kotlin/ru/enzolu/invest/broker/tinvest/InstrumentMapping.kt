@@ -26,6 +26,8 @@ internal fun ProtoInstrument.toDomain(
     nominal: Money?,
     flags: Set<BondFlag>,
     updatedAt: Instant,
+    qualifiedOnly: Boolean = false,
+    fundFocus: String? = null,
 ): Instrument = Instrument(
     uid = InstrumentUid(uid),
     figi = figi,
@@ -41,6 +43,8 @@ internal fun ProtoInstrument.toDomain(
     flags = flags,
     emitterId = null,
     updatedAt = updatedAt,
+    qualifiedOnly = qualifiedOnly,
+    fundFocus = fundFocus?.ifBlank { null },
 )
 
 internal fun Bond.bondFlags(): Set<BondFlag> = buildSet {

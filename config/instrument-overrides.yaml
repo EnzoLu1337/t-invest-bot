@@ -1,0 +1,8 @@
+instruments: []
+# Optional corrections, keyed by ticker or ISIN. Uncomment and edit one record as needed.
+# instruments:
+#   - key: SBER
+#     issuer_group: "484"
+#     tags: [banks, rate_sensitive]
+#     rating: { grade: A-, agency: АКРА, date: "2026-11-09" }
+#     bond_features: [structured]

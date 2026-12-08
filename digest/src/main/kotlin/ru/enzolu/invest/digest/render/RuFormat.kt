@@ -51,8 +51,10 @@ internal object RuFormat {
         return (if (rounded.signum() > 0) "+" else "") + decimal(rounded, scale)
     }
 
-    private fun decimal(value: BigDecimal, scale: Int): String =
-        format("#,##0." + "0".repeat(scale), value.setScale(scale, RoundingMode.HALF_EVEN))
+    private fun decimal(value: BigDecimal, scale: Int): String {
+        val pattern = if (scale == 0) "#,##0" else "#,##0." + "0".repeat(scale)
+        return format(pattern, value.setScale(scale, RoundingMode.HALF_EVEN))
+    }
 
     /** DecimalFormat is not thread-safe, so one instance per call. */
     private fun format(pattern: String, value: BigDecimal): String {

@@ -1,5 +1,10 @@
 package ru.enzolu.invest.digest.render
 
+import ru.enzolu.invest.analytics.policy.*
+import ru.enzolu.invest.analytics.portfolio.CommissionStats
+import ru.enzolu.invest.digest.policy.PolicyLoad
+import ru.enzolu.invest.digest.analysis.PolicyView
+import ru.enzolu.invest.domain.policy.*
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
@@ -314,5 +319,125 @@ class PortfolioReportTest {
         val noCash = PortfolioSnapshot(1, date("2026-10-30"), now, rub("0"), rub("0"), emptyList())
 
         report.render(listOf(bareAnalysis(noCash)), stale = false) shouldNotContain "<b>Деньги</b>"
+    }
+
+    private fun draftPolicy(status: PolicyStatus = PolicyStatus.DRAFT) = InvestmentPolicy(
+        status = status,
+        strategic = Strategic(
+            horizonYears = 5, riskProfile = RiskProfile.MODERATE,
+            contributions = Contributions(BigDecimal("10000"), 10),
+            allocation = linkedMapOf(
+                AssetClass.SHARES to Band(pct("50"), pct("10")),
+                AssetClass.BONDS to Band(pct("30"), pct("10")),
+                AssetClass.FUNDS to Band(pct("10"), pct("5")),
+                AssetClass.CASH to Band(pct("10"), pct("5")),
+            ),
+            maxDrawdownAlert = pct("15"),
+            rebalancing = Rebalancing(RebalancingMethod.CONTRIBUTIONS_FIRST, RebalancingTrigger.BAND_BREACH),
+        ),
+        limits = Limits(
+            positionShare = LimitLevels(pct("8"), pct("12")),
+            issuerShare = LimitLevels(pct("12"), pct("18")),
+            sectorShare = LimitLevels(pct("25"), pct("35")),
+            factorShare = mapOf(FactorTag.BANKS to LimitLevels(pct("20"), pct("30"))),
+            trancheShareOfCash = LimitLevels(pct("10"), pct("20")),
+            minCashShareAfterPlan = pct("5"),
+            liquidity = LiquidityLimits(BigDecimal("10000000"), BigDecimal("1000000")),
+            credit = CreditLimits(CreditRating.parse("A-")!!,
+                setOf(BondFeature.SUBORDINATED, BondFeature.PERPETUAL, BondFeature.STRUCTURED, BondFeature.DEFAULTED),
+                pct("30"), pct("5")),
+            commissionRate = Ratio(BigDecimal("0.0004")),
+        ),
+        tactical = Tactical(
+            minConfidence = mapOf(TradeSide.BUY to Confidence.MEDIUM, TradeSide.SELL to Confidence.MEDIUM),
+            stagedBuying = StagedBuying(3, 5), buyOnDipsDrawdownFrom20dHigh = pct("5"),
+            preCatalystBuy = PreCatalystBuy(true, Confidence.HIGH),
+            averagingDown = AveragingDown(true, pct("10"), 30, 2),
+            thesisReviewOn = setOf(ThesisReviewEvent.REPORT, ThesisReviewEvent.DIVIDEND_CHANGE,
+                ThesisReviewEvent.INVALIDATION, ThesisReviewEvent.REVIEW_DUE),
+        ),
+        universe = Universe(false, "MOEXBMI", setOf("ofz", "corporate"), true,
+            setOf(CurrencyCode.RUB), 5, 2, 60, emptySet()),
+        rules = emptyList(),
+    )
+
+    @Test
+    fun `policy view renders draft section and benchmark on TWR line`() {
+        val loaded = draftPolicy()
+        val policy = PolicyView(
+            load = PolicyLoad.Loaded(loaded),
+            overridesErrors = emptyList(),
+            deviations = listOf(AllocationBreach(AssetClass.BONDS, pct("5.37"), Band(pct("30"), pct("10")))),
+            factorExposure = linkedMapOf(
+                FactorTag.BANKS to pct("9.8"), FactorTag.RATE_SENSITIVE to pct("30.5"),
+                FactorTag.EXPORTERS to pct("6"), FactorTag.OIL_EXPORTERS to pct("2.7"),
+            ),
+            commission = CommissionStats(
+                days = 90, fees = rub("1"), tradeVolume = rub("2500"), rate = Ratio(BigDecimal("0.0004")),
+                byType = mapOf(InstrumentType.SHARE to Ratio(BigDecimal("0.0004"))),
+            ),
+            benchmark = pct("-1.1"),
+            unvalued = emptyList(),
+        )
+
+        report.render(listOf(fullAnalysis.copy(policy = policy)), stale = false) shouldBe nb(
+            """
+            <b>Портфель</b>
+
+            <b>Брокерский счёт</b> · 30.10.2026 19:05 МСК
+            Всего: 48_307,16 ₽ · деньги: 42_650,47 ₽
+            • SBER Сбербанк — 10 шт · 2_964,00 ₽ · 6,1 % · P&amp;L +164,00 ₽ · день +0,7 %
+            • RU000A10F397 Флоатер — 2 шт · 2_000,00 ₽ + НКД 10,00 ₽ · 4,2 % · P&amp;L 0,00 ₽ · флоатер, D≈0,02 · история: нет данных
+            • SU26233RMFS5 ОФЗ 26233 — 1 шт · 567,15 ₽ + НКД 15,54 ₽ · 1,2 % · P&amp;L -32,85 ₽ · YTM 15,80 % · D 5,19 · ⚠️ MOEX 17,50 % · закрытие 26.10.2026 · ⚠️ технический дефолт
+            • TRUR@ Вечный портфель — 10 шт · 100,00 ₽ · 0,2 % · P&amp;L 0,00 ₽ · вне MOEX
+            <b>Структура</b>
+            Классы: Деньги 88,3 % · Акции 6,1 % · Облигации 5,4 % · Фонды 0,2 %
+            Секторы: Деньги 88,3 % · финансы 6,1 % · госбумаги 5,4 % · не указан 0,2 %
+            Эмитенты: Деньги 88,3 % · SBER 6,1 % · RU000A10F397 4,2 % · SU26233RMFS5 1,2 % · TRUR@ 0,2 % · остальные 0,0 %
+            Валюты: RUB 100,0 %
+            <b>Политика</b> · черновик
+            Классы: акции 6,1 % (цель 50 % ± 10) ⚠️ · облигации 5,4 % (цель 30 % ± 10) ⚠️ · фонды 0,2 % (цель 10 % ± 5) ⚠️ · деньги 88,3 % (цель 10 % ± 5) ⚠️
+            Факторы: банки 9,8 % · чувствительные к ставке 30,5 % · экспортёры 6,0 % · нефтеэкспортёры 2,7 %
+            ⚠️ Доля класса «облигации» 5,4 % вне диапазона цели 30 % ± 10
+            ⚠️ Проверки рассчитаны по черновику и не означают согласование политики
+            Комиссия за 90 дней: 0,040 % от оборота (в политике 0,04 %)
+            <b>Доходность</b>
+            XIRR с первой операции: -0,8 % годовых
+            TWR с 28.10.2026: +7,3 % · MCFTR -0,5 % · бенчмарк политики −1,1 % (упрощённый) · просадка от пика: макс. -1,0 %, сейчас 0,0 %
+            <b>Доходы и расходы</b>
+            С начала года: купоны 30,42 ₽ · дивиденды 0,00 ₽ · погашения 0,00 ₽ · комиссии -10,00 ₽ · налоги 0,00 ₽
+            За всё время: пополнения 50_000,00 ₽ · выводы -1_000,00 ₽ · купоны 30,42 ₽ · дивиденды 0,00 ₽ · погашения 0,00 ₽ · комиссии -10,00 ₽ · налоги 0,00 ₽ · прочее -5,00 ₽
+            ⚠️ Не учтены операции в другой валюте: 1
+            Реализованный результат по акциям и фондам (FIFO, без комиссий): +100,00 ₽
+            <b>Облигации</b>
+            При росте ставок на 1 п.п.: -30,62 ₽
+            Ближайшие 14 дней: 06.11 купон RU000A10F397 27,18 ₽
+            <b>Деньги</b>
+            Упущенный доход по ключевой ставке 14 % (оценка): 497,59 ₽ в месяц, 5_971,07 ₽ в год
+            """.trimIndent(),
+        )
+    }
+
+    @Test
+    fun `invalid policy and dynamic deviation values are safely rendered`() {
+        val invalid = PolicyView(
+            load = PolicyLoad.Invalid(listOf("limits.position_share.soft меньше hard <ошибка>")),
+            overridesErrors = emptyList(), deviations = emptyList(), factorExposure = emptyMap(),
+            commission = null, benchmark = null, unvalued = emptyList(),
+        )
+        report.render(listOf(fullAnalysis.copy(policy = invalid)), stale = false) shouldContain
+            "⚠️ Политика не загружена: limits.position_share.soft меньше hard &lt;ошибка&gt;"
+
+        val loaded = PolicyView(
+            load = PolicyLoad.Loaded(draftPolicy(PolicyStatus.APPROVED)),
+            overridesErrors = emptyList(),
+            deviations = listOf(LimitBreach(
+                LimitRef(LimitKey.ISSUER_SHARE), "SBER & <issuer>", pct("31"),
+                LimitLevels(pct("20"), pct("30")), BreachLevel.HARD,
+            )),
+            factorExposure = emptyMap(), commission = null, benchmark = null, unvalued = emptyList(),
+        )
+        report.render(listOf(fullAnalysis.copy(policy = loaded)), stale = false) shouldContain
+            "⚠️ эмитент SBER &amp; &lt;issuer&gt;: 31,0 %, жёсткий лимит"
     }
 }

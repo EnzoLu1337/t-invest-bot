@@ -1,5 +1,8 @@
 package ru.enzolu.invest
 
+import java.nio.file.Path
+import org.springframework.test.context.DynamicPropertyRegistry
+import org.springframework.test.context.DynamicPropertySource
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import java.net.URI
@@ -33,5 +36,19 @@ class InvestApplicationTest(@Value("\${local.server.port}") private val port: In
 
         response.statusCode() shouldBe 200
         response.body() shouldContain "\"status\":\"UP\""
+    }
+
+    companion object {
+        @JvmStatic
+        @DynamicPropertySource
+        fun policyFiles(registry: DynamicPropertyRegistry) {
+            val loader = Thread.currentThread().contextClassLoader
+            registry.add("invest.policy.path") {
+                Path.of(requireNotNull(loader.getResource("policy.yaml")).toURI()).toString()
+            }
+            registry.add("invest.policy.overrides-path") {
+                Path.of(requireNotNull(loader.getResource("instrument-overrides.yaml")).toURI()).toString()
+            }
+        }
     }
 }

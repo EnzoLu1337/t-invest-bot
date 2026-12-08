@@ -1,0 +1,16 @@
+# Investment policy, profiles, and what-if checks
+
+- `config/policy.yaml` is a draft example, not an agreed investment policy. The owner approves it by changing only
+  `status: draft` to `status: approved` after reviewing `docs/policy.md`.
+- `FilePolicySource` and `FileOverridesSource` accept filesystem `Path` values and re-read their files on every load; they do not resolve Spring `classpath:` resources. Policy and override YAML reject unknown keys; parser diagnostics are Russian and name the path. Keep all numeric YAML scalars as text and parse money, rates, ratios and prices as `BigDecimal`; never use `Double`.
+- Instrument overrides are optional corrections, not the source of regular instrument facts. Automatic profile facts
+  retain their `ProfileSource` and `asOf` provenance. Do not fill unknown ratings, issuer groups or bond features by guess.
+- `/portfolio` renders policy deviations only for eligible accounts; missing/invalid policy is visible and must never
+  be presented as loaded. Unvalued positions are excluded from policy checks and listed explicitly.
+- `/check` is read-only what-if calculation. Never add a broker order/write method. Unknown corporate-bond rating,
+  unknown bond features, insufficient liquidity, and qualified-investor restrictions remain hard blocks.
+- In `ProForma`, the hypothetical sale price determines proceeds. Value the unsold quantity at its proportional
+  snapshot value; do not subtract sale proceeds from the position's snapshot value.
+- Do not expose internal exceptions, policy file contents, or source response bodies in bot replies. Escape dynamic text
+  as Telegram HTML; only `BrokerException` messages may be shown, escaped.
+- Docker mounts `./config:/app/config:ro`. Never put secrets in policy files, tests, or logs.

@@ -1,5 +1,7 @@
 package ru.enzolu.invest.domain.port
 
+import java.math.BigDecimal
+import ru.enzolu.invest.domain.portfolio.BrokerAccountType
 import java.time.Instant
 import ru.enzolu.invest.domain.instrument.Instrument
 import ru.enzolu.invest.domain.instrument.InstrumentUid
@@ -23,8 +25,18 @@ interface BrokerPort {
 
     /** Instrument details; null when the broker does not know the uid or its type is not modelled (futures, options). */
     fun instrument(uid: InstrumentUid): Instrument?
+
+    fun findInstrument(ticker: String): Instrument?
+    fun lastPrice(uid: InstrumentUid): LastPrice?
 }
 
-data class BrokerAccount(val brokerAccountId: String, val name: String, val openedAt: Instant?)
+data class BrokerAccount(
+    val brokerAccountId: String,
+    val name: String,
+    val openedAt: Instant?,
+    val type: BrokerAccountType = BrokerAccountType.OTHER,
+)
 
 class BrokerException(message: String, cause: Throwable? = null) : RuntimeException(message, cause)
+
+data class LastPrice(val uid: InstrumentUid, val price: BigDecimal, val time: Instant)

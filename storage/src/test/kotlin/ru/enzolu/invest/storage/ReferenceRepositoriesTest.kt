@@ -1,5 +1,6 @@
 package ru.enzolu.invest.storage
 
+
 import io.kotest.matchers.collections.shouldContainExactlyInAnyOrder
 import io.kotest.matchers.shouldBe
 import java.math.BigDecimal
@@ -82,5 +83,18 @@ class ReferenceRepositoriesTest @Autowired constructor(
 
         schedules.findBySecids(listOf("RU000A10F397", "SU26233RMFS5")) shouldBe listOf(schedule)
         schedules.findBySecids(emptyList()) shouldBe emptyList()
+    }
+
+    @Test
+    fun `security profile fields round-trip and update`() {
+        val profiled = ofzInfo.copy(
+            securityType = "exchange_bond", secSubtype = "Структурные облигации", qualifiedOnly = true,
+        )
+        infos.upsert(profiled)
+        infos.findBySecids(listOf(profiled.secid)) shouldBe listOf(profiled)
+
+        val updated = profiled.copy(qualifiedOnly = false)
+        infos.upsert(updated)
+        infos.findBySecids(listOf(updated.secid)) shouldBe listOf(updated)
     }
 }

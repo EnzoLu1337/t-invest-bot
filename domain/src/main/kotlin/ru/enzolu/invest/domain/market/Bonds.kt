@@ -37,4 +37,7 @@ data class SecurityInfo(
     val hasDefault: Boolean,
     val hasTechnicalDefault: Boolean,
     val fetchedAt: Instant,
+    val securityType: String? = null,
+    val secSubtype: String? = null,
+    val qualifiedOnly: Boolean? = null,
 )

@@ -15,13 +15,9 @@ class JpaAccountRepository(private val jpa: AccountJpaRepository) : AccountRepos
                 kind = account.kind.name
                 name = account.name
                 active = account.active
+                brokerType = account.brokerType.name
             }
-            ?: AccountEntity(
-                brokerAccountId = account.brokerAccountId,
-                kind = account.kind.name,
-                name = account.name,
-                active = account.active,
-            )
+            ?: AccountEntity.from(account)
         return jpa.save(entity).toDomain()
     }
 

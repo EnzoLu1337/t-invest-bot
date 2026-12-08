@@ -246,4 +246,24 @@ class MarketDataSyncTest {
 
         shouldThrow<IllegalStateException> { failing.sync() }.message shouldBe "market_bar is unavailable"
     }
+
+    @Test
+    fun `instrument outside supported MOEX boards triggers no requests`() {
+        val unsupported = instrument(SBER, "TEST", "UNSUPPORTED", InstrumentType.SHARE)
+        sync.syncInstrument(unsupported) shouldBe MarketSyncReport(0, emptyList())
+        moex.historyCalls shouldBe emptyList()
+        moex.infoCalls shouldBe emptyList()
+        moex.scheduleCalls shouldBe emptyList()
+    }
+
+    @Test
+    fun `syncs one instrument bars and reference data`() {
+        val held = instrument(SBER, "SBER", "TQBR", InstrumentType.SHARE)
+        val report = sync.syncInstrument(held)
+
+        report.warnings shouldBe emptyList()
+        moex.historyCalls shouldContain HistoryCall("TQBR", "SBER", date("2025-09-25"), date("2026-10-30"))
+        moex.infoCalls shouldContain "SBER"
+        report.savedBars shouldBe 1
+    }
 }

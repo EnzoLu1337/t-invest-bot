@@ -1,5 +1,14 @@
 package ru.enzolu.invest.broker.tinvest
 
+import ru.tinkoff.piapi.contract.v1.Etf
+import ru.tinkoff.piapi.contract.v1.EtfResponse
+import ru.tinkoff.piapi.contract.v1.FindInstrumentRequest
+import ru.tinkoff.piapi.contract.v1.FindInstrumentResponse
+import ru.tinkoff.piapi.contract.v1.InstrumentShort
+import ru.tinkoff.piapi.contract.v1.GetLastPricesRequest
+import ru.tinkoff.piapi.contract.v1.GetLastPricesResponse
+import ru.tinkoff.piapi.contract.v1.LastPrice
+import ru.tinkoff.piapi.contract.v1.MarketDataServiceGrpc
 import io.grpc.Status
 import io.grpc.stub.StreamObserver
 import ru.tinkoff.piapi.contract.v1.Account as ProtoAccount
@@ -64,6 +73,18 @@ class FakeInstruments : InstrumentsServiceGrpc.InstrumentsServiceImplBase() {
     var instruments: Map<String, ProtoInstrument> = emptyMap()
     var shares: Map<String, Share> = emptyMap()
     var bonds: Map<String, Bond> = emptyMap()
+    var etfs: Map<String, Etf> = emptyMap()
+    var searchResults: List<InstrumentShort> = emptyList()
+    val findRequests = mutableListOf<FindInstrumentRequest>()
+
+    override fun etfBy(request: InstrumentRequest, responseObserver: StreamObserver<EtfResponse>) =
+        responseObserver.reply(EtfResponse.newBuilder().setInstrument(etfs.getValue(request.id)).build())
+
+    override fun findInstrument(request: FindInstrumentRequest, responseObserver: StreamObserver<FindInstrumentResponse>) {
+        findRequests += request
+        responseObserver.reply(FindInstrumentResponse.newBuilder().addAllInstruments(searchResults).build())
+    }
+
     override fun getInstrumentBy(
         request: InstrumentRequest,
         responseObserver: StreamObserver<InstrumentResponse>,
@@ -77,4 +98,14 @@ class FakeInstruments : InstrumentsServiceGrpc.InstrumentsServiceImplBase() {
     override fun bondBy(request: InstrumentRequest, responseObserver: StreamObserver<BondResponse>) =
         responseObserver.reply(BondResponse.newBuilder().setInstrument(bonds.getValue(request.id)).build())
 
+}
+
+class FakeMarketData : MarketDataServiceGrpc.MarketDataServiceImplBase() {
+    val requests = mutableListOf<GetLastPricesRequest>()
+    var prices: List<LastPrice> = emptyList()
+
+    override fun getLastPrices(request: GetLastPricesRequest, responseObserver: StreamObserver<GetLastPricesResponse>) {
+        requests += request
+        responseObserver.reply(GetLastPricesResponse.newBuilder().addAllLastPrices(prices).build())
+    }
 }

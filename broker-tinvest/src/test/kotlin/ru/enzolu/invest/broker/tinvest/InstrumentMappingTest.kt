@@ -63,4 +63,13 @@ class InstrumentMappingTest {
         ProtoInstrumentType.INSTRUMENT_TYPE_FUTURES.toDomainType() shouldBe null
         ProtoInstrumentType.INSTRUMENT_TYPE_OPTION.toDomainType() shouldBe null
     }
+
+    @Test
+    fun `maps qualification and normalizes blank fund focus`() {
+        val mapped = ofz.toDomain(InstrumentType.ETF, "", null, emptySet(), now,
+            qualifiedOnly = true, fundFocus = "fixed_income")
+        mapped.qualifiedOnly shouldBe true
+        mapped.fundFocus shouldBe "fixed_income"
+        ofz.toDomain(InstrumentType.ETF, "", null, emptySet(), now, fundFocus = " ").fundFocus shouldBe null
+    }
 }

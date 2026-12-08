@@ -1,5 +1,11 @@
 package ru.enzolu.invest.broker.tinvest
 
+import ru.tinkoff.piapi.contract.v1.FindInstrumentRequest
+import ru.tinkoff.piapi.contract.v1.MarketDataServiceGrpc
+import ru.tinkoff.piapi.contract.v1.GetLastPricesRequest
+import ru.enzolu.invest.domain.port.LastPrice
+import ru.tinkoff.piapi.contract.v1.AccountType
+import ru.enzolu.invest.domain.portfolio.BrokerAccountType
 import io.grpc.Channel
 import io.grpc.Status
 import io.grpc.StatusRuntimeException
@@ -36,13 +42,16 @@ class TinvestBroker(
     private val users = UsersServiceGrpc.newBlockingStub(channel)
     private val ops = OperationsServiceGrpc.newBlockingStub(channel)
     private val instruments = InstrumentsServiceGrpc.newBlockingStub(channel)
+    private val marketData = MarketDataServiceGrpc.newBlockingStub(channel)
 
     override fun accounts(): List<BrokerAccount> = call("GetAccounts") {
         users.deadline().getAccounts(
             GetAccountsRequest.newBuilder().setStatus(AccountStatus.ACCOUNT_STATUS_OPEN).build(),
         )
     }.accountsList.filter { it.accessLevel != AccessLevel.ACCOUNT_ACCESS_LEVEL_NO_ACCESS }
-        .map { BrokerAccount(it.id, it.name, if (it.hasOpenedDate()) it.openedDate.toInstant() else null) }
+        .map {
+            BrokerAccount(it.id, it.name, if (it.hasOpenedDate()) it.openedDate.toInstant() else null, it.type.toDomain())
+        }
 
     override fun portfolio(account: Account): PortfolioSnapshot {
         val id = account.persistedId()
@@ -87,11 +96,13 @@ class TinvestBroker(
         val updated = clock.instant()
         return when (type) {
             InstrumentType.SHARE -> callOrNull("ShareBy") { instruments.deadline().shareBy(request) }?.instrument
-                ?.let { base.toDomain(type, it.sector, null, emptySet(), updated) }
+                ?.let { base.toDomain(type, it.sector, null, emptySet(), updated, qualifiedOnly = it.forQualInvestorFlag) }
             InstrumentType.ETF -> callOrNull("EtfBy") { instruments.deadline().etfBy(request) }?.instrument
-                ?.let { base.toDomain(type, it.sector, null, emptySet(), updated) }
+                ?.let { base.toDomain(type, it.sector, null, emptySet(), updated,
+                    qualifiedOnly = it.forQualInvestorFlag, fundFocus = it.focusType) }
             InstrumentType.BOND -> callOrNull("BondBy") { instruments.deadline().bondBy(request) }?.instrument
-                ?.let { base.toDomain(type, it.sector, it.currentNominal(), it.bondFlags(), updated) }
+                ?.let { base.toDomain(type, it.sector, it.currentNominal(), it.bondFlags(), updated,
+                    qualifiedOnly = it.forQualInvestorFlag) }
             InstrumentType.CURRENCY -> base.toDomain(type, null, null, emptySet(), updated)
         }
     }
@@ -121,7 +132,30 @@ class TinvestBroker(
         withDeadlineAfter(DEADLINE_SECONDS, TimeUnit.SECONDS)
 
     private companion object {
+        val BOARD_ORDER = listOf("TQBR", "TQTF", "TQOB", "TQCB", "TQIR")
         const val DEADLINE_SECONDS = 30L
         const val PAGE_SIZE = 1000
     }
+
+    private fun AccountType.toDomain(): BrokerAccountType = when (this) {
+        AccountType.ACCOUNT_TYPE_TINKOFF -> BrokerAccountType.BROKERAGE
+        AccountType.ACCOUNT_TYPE_TINKOFF_IIS -> BrokerAccountType.IIS
+        AccountType.ACCOUNT_TYPE_INVEST_BOX -> BrokerAccountType.INVEST_BOX
+        AccountType.ACCOUNT_TYPE_DFA -> BrokerAccountType.DFA
+        else -> BrokerAccountType.OTHER
+    }
+
+    override fun findInstrument(ticker: String): Instrument? {
+        val response = call("FindInstrument") {
+            instruments.deadline().findInstrument(FindInstrumentRequest.newBuilder().setQuery(ticker).build())
+        }
+        val exact = response.instrumentsList.filter { it.ticker.equals(ticker, ignoreCase = true) }
+        val selected = BOARD_ORDER.firstNotNullOfOrNull { board -> exact.firstOrNull { it.classCode == board } } ?: return null
+        return instrument(InstrumentUid(selected.uid))
+    }
+
+    override fun lastPrice(uid: InstrumentUid): LastPrice? = call("GetLastPrices") {
+        marketData.deadline().getLastPrices(GetLastPricesRequest.newBuilder().addInstrumentId(uid.value).build())
+    }.lastPricesList.firstOrNull { it.instrumentUid == uid.value }
+        ?.let { LastPrice(uid, it.price.toDecimal(), it.time.toInstant()) }
 }

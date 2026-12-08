@@ -27,3 +27,10 @@ paths:
 - Accounts of type `ACCOUNT_TYPE_DFA` (digital assets) report total 0 and hold instruments unknown to
   `InstrumentsService`; the bot shows them with consistency warnings.
 - `total_amount_currencies` is the cash part of the portfolio requested in RUB (matches the T-Bank app, 2026-10-31).
+
+- `Account.type` maps to `BrokerAccountType`: TINKOFF → `BROKERAGE`, TINKOFF_IIS → `IIS`, INVEST_BOX → `INVEST_BOX`,
+  DFA → `DFA`; unknown future values → `OTHER`. Stored broker type is refreshed on account sync.
+- DFA accounts report total 0 and contain uids that `InstrumentsService` cannot resolve. They render as «ЦФА» and are
+  excluded from portfolio consistency warnings and policy checks. Invest Box is excluded from policy what-if checks.
+- Executed `BROKER_FEE` operations have `instrument_uid` and `parent_broker_op_id` resolving to a same-account BUY/SELL.
+  Actual fee calculation links by `Operation.parentBrokerOpId`; only executed fees and trades in RUB are included.

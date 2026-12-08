@@ -1,5 +1,11 @@
 package ru.enzolu.invest.digest.render
 
+import java.math.BigDecimal
+import ru.enzolu.invest.analytics.policy.*
+import ru.enzolu.invest.digest.policy.PolicyLoad
+import ru.enzolu.invest.domain.policy.AssetClass
+import ru.enzolu.invest.domain.policy.FactorTag
+import ru.enzolu.invest.domain.policy.PolicyStatus
 import java.time.format.DateTimeFormatter
 import ru.enzolu.invest.analytics.bond.FixedBondMetrics
 import ru.enzolu.invest.analytics.bond.FloaterMetrics
@@ -41,6 +47,7 @@ class PortfolioReport(private val portfolio: PortfolioRenderer) {
                 lines += "⚠️ Без курса ЦБ, не учтены: " + tickers(analysis, allocation.unconverted)
             }
         }
+        lines += policy(analysis)
         lines += returns(analysis)
         lines += income(analysis)
         if (analysis.positions.any { it.instrument?.type == InstrumentType.BOND }) lines += bonds(analysis)
@@ -89,6 +96,9 @@ class PortfolioReport(private val portfolio: PortfolioRenderer) {
     }
 
     private fun returns(analysis: AccountAnalysis): List<String> {
+        val policyBenchmark = analysis.policy?.benchmark?.let {
+            " · бенчмарк политики ${RuFormat.change(it).replaceFirst('-', '−')} (упрощённый)"
+        }.orEmpty()
         val returns = analysis.returns
         val twr = returns.twr
         return listOf(
@@ -98,7 +108,7 @@ class PortfolioReport(private val portfolio: PortfolioRenderer) {
                 "TWR: $NO_DATA (нужно два снимка или больше)"
             } else {
                 "TWR с ${RuFormat.date(twr.from)}: ${RuFormat.change(twr.totalReturn)} · MCFTR " +
-                    (returns.mcftr?.let { RuFormat.change(it) } ?: NO_DATA) +
+                    (returns.mcftr?.let { RuFormat.change(it) } ?: NO_DATA) + policyBenchmark +
                     " · просадка от пика: макс. ${RuFormat.percent(twr.maxDrawdown)}, сейчас ${RuFormat.percent(twr.currentDrawdown)}"
             },
         )
@@ -172,4 +182,98 @@ class PortfolioReport(private val portfolio: PortfolioRenderer) {
         const val MAX_SLICES = 5
         val SHORT_DATE: DateTimeFormatter = DateTimeFormatter.ofPattern("dd.MM")
     }
+
+    private fun policy(analysis: AccountAnalysis): List<String> {
+        val view = analysis.policy ?: return emptyList()
+        val loaded = view.load as? PolicyLoad.Loaded
+        if (loaded == null) {
+            val errors = when (val load = view.load) {
+                is PolicyLoad.Missing -> listOf("файл не найден: ${load.path}")
+                is PolicyLoad.Invalid -> load.errors
+                is PolicyLoad.Loaded -> error("unreachable")
+            }
+            return listOf("⚠️ Политика не загружена: ${escapeHtml(errors.joinToString("; "))}")
+        }
+
+        val policy = loaded.policy
+        val lines = mutableListOf("<b>Политика</b> · ${if (policy.status == PolicyStatus.DRAFT) "черновик" else "утверждена"}")
+        val actual = buildMap<AssetClass, Ratio> {
+            analysis.allocation?.byClass.orEmpty().forEach { slice ->
+                val assetClass = when (slice.key) {
+                    "SHARE" -> AssetClass.SHARES
+                    "BOND" -> AssetClass.BONDS
+                    "ETF" -> AssetClass.FUNDS
+                    AllocationCalculator.CASH, "CURRENCY" -> AssetClass.CASH
+                    else -> null
+                }
+                assetClass?.let { put(it, get(it)?.plus(slice.weight) ?: slice.weight) }
+            }
+        }
+        lines += "Классы: " + listOf(AssetClass.SHARES, AssetClass.BONDS, AssetClass.FUNDS, AssetClass.CASH).joinToString(" · ") { assetClass ->
+            val label = Labels.policyAssetClass(assetClass)
+            val band = policy.strategic.allocation.getValue(assetClass)
+            val share = actual[assetClass]
+            if (share == null) {
+                "$label нет данных (цель ${RuFormat.number(band.target.toPercent(), 0)} % ± ${RuFormat.number(band.band.toPercent(), 0)})"
+            } else buildString {
+                append("$label ${RuFormat.percent(share)} (цель ${RuFormat.number(band.target.toPercent(), 0)} % ± ${RuFormat.number(band.band.toPercent(), 0)})")
+                if (share < Ratio(band.target.value - band.band.value) || share > Ratio(band.target.value + band.band.value)) append(" ⚠️")
+            }
+        }
+        if (view.factorExposure.isNotEmpty()) {
+            lines += "Факторы: " + FactorTag.entries.filter { it in view.factorExposure }.joinToString(" · ") { tag ->
+                "${Labels.factor(tag)} ${RuFormat.percent(view.factorExposure.getValue(tag))}"
+            }
+        }
+        view.deviations.forEach { lines += deviation(analysis, it) }
+        if (loaded.policy.status == PolicyStatus.DRAFT && view.deviations.isNotEmpty()) {
+            lines += "⚠️ Проверки рассчитаны по черновику и не означают согласование политики"
+        }
+        if (view.overridesErrors.isNotEmpty()) {
+            lines += "⚠️ Переопределения профиля: ${escapeHtml(view.overridesErrors.joinToString("; "))}"
+        }
+        if (view.unvalued.isNotEmpty()) {
+            lines += "⚠️ Не учтены в проверках политики: " + tickers(analysis, view.unvalued)
+        }
+        view.commission?.let { stats ->
+            val target = policy.limits.commissionRate
+            val actualRate = stats.rate
+            val differsByMoreThanTenPercent = if (target.value.signum() == 0) {
+                actualRate.value.signum() != 0
+            } else {
+                actualRate.value.subtract(target.value).abs().divide(target.value, java.math.MathContext.DECIMAL128) > BigDecimal("0.10")
+            }
+            lines += "Комиссия за ${stats.days} дней: ${RuFormat.number(actualRate.toPercent(), 3)} % от оборота " +
+                "(в политике ${RuFormat.number(target.toPercent(), 2)} %)" +
+                if (differsByMoreThanTenPercent) " · ⚠️ отличается от политики более чем на 10 %" else ""
+        }
+        return lines
+    }
+
+    private fun deviation(analysis: AccountAnalysis, value: PolicyDeviation): String = when (value) {
+        is AllocationBreach -> "⚠️ Доля класса «${Labels.policyAssetClass(value.assetClass).lowercase()}» ${RuFormat.percent(value.actual)} " +
+            "вне диапазона цели ${RuFormat.number(value.band.target.toPercent(), 0)} % ± ${RuFormat.number(value.band.band.toPercent(), 0)}"
+        is LimitBreach -> {
+            val label = when (value.limit.key) {
+                LimitKey.POSITION_SHARE -> "позиция"
+                LimitKey.ISSUER_SHARE -> "эмитент"
+                LimitKey.SECTOR_SHARE -> "сектор"
+                LimitKey.FACTOR_SHARE -> "фактор ${value.limit.tag?.let(Labels::factor) ?: ""}".trim()
+                LimitKey.TRANCHE_SHARE_OF_CASH -> "транш от денег"
+            }
+            val subject = if (value.limit.key == LimitKey.FACTOR_SHARE) "" else " ${escapeHtml(value.subject)}"
+            "⚠️ $label$subject: ${RuFormat.percent(value.actual)}, ${if (value.level == BreachLevel.SOFT) "мягкий" else "жёсткий"} лимит"
+        }
+        is CashBelowMinimum -> "⚠️ Доля денег ${RuFormat.percent(value.actual)} ниже минимума ${RuFormat.percent(value.minimum)}"
+        is DrawdownAlert -> "⚠️ Просадка ${RuFormat.percent(value.current)} достигла порога ${RuFormat.percent(value.threshold)}"
+        is ForbiddenFeatureHeld -> "⚠️ ${ticker(analysis, value.uid)}: запрещённая характеристика ${value.feature.key}"
+        is RatingUnknownHeld -> "⚠️ ${ticker(analysis, value.uid)}: рейтинг неизвестен"
+        is RatingBelowMinimum -> "⚠️ ${ticker(analysis, value.uid)}: рейтинг ${value.rating.grade} ниже минимума ${value.minimum.grade}"
+        is FloaterShareBreach -> "⚠️ Доля флоатеров ${RuFormat.percent(value.actual)} выше лимита ${RuFormat.percent(value.maximum)}"
+        is CorporateIssuerBreach -> "⚠️ Эмитент ${escapeHtml(value.issuerGroup)}: ${RuFormat.percent(value.actual)} выше лимита ${RuFormat.percent(value.maximum)}"
+        is IlliquidHeld -> "⚠️ ${ticker(analysis, value.uid)}: ликвидность ${value.averageTradedValue?.let { nbMoney(it) } ?: "нет данных"}, минимум ${nbMoney(value.minimum)} ₽"
+        is QualifiedOnlyHeld -> "⚠️ ${ticker(analysis, value.uid)} доступен только квалифицированным инвесторам"
+    }
+
+    private fun nbMoney(value: BigDecimal): String = RuFormat.number(value, 0)
 }

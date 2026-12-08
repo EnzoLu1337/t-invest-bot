@@ -1,5 +1,6 @@
 package ru.enzolu.invest.config
 
+import java.nio.file.Path
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
@@ -19,5 +20,13 @@ class InvestPropertiesTest {
     @Test
     fun `market defaults point at the public MOEX and CBR hosts`() {
         MarketProperties() shouldBe MarketProperties("https://iss.moex.com", "https://www.cbr.ru", syncOnStartup = true)
+    }
+
+    @Test
+    fun `policy paths default to mounted read-only config files`() {
+        PolicyProperties() shouldBe PolicyProperties(
+            path = Path.of("/app/config/policy.yaml"),
+            overridesPath = Path.of("/app/config/instrument-overrides.yaml"),
+        )
     }
 }

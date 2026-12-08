@@ -1,5 +1,6 @@
 package ru.enzolu.invest.storage.account
 
+import ru.enzolu.invest.domain.portfolio.BrokerAccountType
 import jakarta.persistence.Column
 import jakarta.persistence.Entity
 import jakarta.persistence.GeneratedValue
@@ -23,6 +24,19 @@ class AccountEntity(
     var name: String,
     @Column(nullable = false)
     var active: Boolean,
+    @Column(name = "broker_type", nullable = false)
+    var brokerType: String,
 ) {
-    fun toDomain() = Account(id, brokerAccountId, AccountKind.valueOf(kind), name, active)
+    fun toDomain() = Account(id, brokerAccountId, AccountKind.valueOf(kind), name, active, BrokerAccountType.valueOf(brokerType))
+
+    companion object {
+        fun from(account: Account) = AccountEntity(
+            id = account.id,
+            brokerAccountId = account.brokerAccountId,
+            kind = account.kind.name,
+            name = account.name,
+            active = account.active,
+            brokerType = account.brokerType.name,
+        )
+    }
 }

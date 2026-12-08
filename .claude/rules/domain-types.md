@@ -20,3 +20,5 @@ paths:
 - Instrument identity is `InstrumentUid` (T-Invest instrument_uid). Tickers are display data and may be ambiguous.
 - Trading dates are Moscow dates: use `Instant.moscowDate()`.
 - Rounding for display happens only in rendering code.
+- Compare policy credit ratings as `CreditRating`, not as strings: higher credit quality compares greater.
+  `CreditRating.parse` normalizes supported Russian national-scale agency affixes and returns `null` for unknown grades.

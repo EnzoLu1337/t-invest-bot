@@ -37,9 +37,9 @@ Docker runs through Colima. Integration tests (Testcontainers) need:
 | `storage` | JPA adapters (portfolio) and `JdbcClient` adapters (market data) for repository ports, Liquibase changelogs, `PostgresTestcontainer` test fixture |
 | `broker-tinvest` | Read-only `BrokerPort` over the T-Invest gRPC contract jar and grpc-java. No Spring. |
 | `market-data` | Read-only `MoexPort` (MOEX ISS) and `CbrPort` (Bank of Russia) over Spring `RestClient`. No Spring context. |
-| `digest` | Collect steps (`PortfolioSync`, `MarketDataSync`), analysis (`PortfolioAnalysis`, `MarketOverview`) and Telegram HTML rendering. No Spring. |
-| `telegram` | Bot API client (`RestClient`, long polling), commands, owner-chat whitelist |
-| `app` | The only Spring Boot application: wiring, configuration, scheduling, Docker |
+| `digest` | Collect steps (`PortfolioSync`, `MarketDataSync`), analysis (`PortfolioAnalysis`, `MarketOverview`), policy loading and checks, and Telegram HTML rendering. No Spring. |
+| `telegram` | Bot API client (`RestClient`, long polling), commands (including read-only `/check`), owner-chat whitelist |
+| `app` | The only Spring Boot application: wiring, configuration, scheduling, Docker (read-only `config/` mount) |
 
 Planned modules (spec §5): `llm`, `assistant`.
 

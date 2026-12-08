@@ -1,5 +1,6 @@
 package ru.enzolu.invest.digest.collect
 
+import ru.enzolu.invest.domain.port.LastPrice
 import java.math.BigDecimal
 import java.time.Instant
 import java.time.LocalDate
@@ -43,6 +44,13 @@ class FakeBroker(private val now: Instant) : BrokerPort {
     val operationRequests = mutableListOf<Pair<Instant, Instant>>()
     val instrumentRequests = mutableListOf<InstrumentUid>()
 
+    var catalogue: Map<InstrumentUid, Instrument> = mapOf(SBER to sberInstrument(now))
+    var foundInstrument: Instrument? = null
+    var quotedPrice: LastPrice? = null
+
+    override fun findInstrument(ticker: String): Instrument? = foundInstrument?.takeIf { it.ticker.equals(ticker, ignoreCase = true) }
+    override fun lastPrice(uid: InstrumentUid): LastPrice? = quotedPrice?.takeIf { it.uid == uid }
+
     override fun accounts() = accounts
 
     override fun portfolio(account: Account) = PortfolioSnapshot(
@@ -66,7 +74,7 @@ class FakeBroker(private val now: Instant) : BrokerPort {
     override fun instrument(uid: InstrumentUid): Instrument? {
         instrumentRequests += uid
         if (failInstruments) throw BrokerException("T-Invest UNAVAILABLE")
-        return if (uid == SBER) sberInstrument(now) else null
+        return catalogue[uid]
     }
 }
 

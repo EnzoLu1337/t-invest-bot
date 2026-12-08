@@ -1,5 +1,6 @@
 package ru.enzolu.invest.digest.render
 
+import ru.enzolu.invest.domain.portfolio.BrokerAccountType
 import java.time.format.DateTimeFormatter
 import ru.enzolu.invest.analytics.consistency.ConsistencyProblem
 import ru.enzolu.invest.analytics.consistency.TotalMismatch
@@ -43,15 +44,20 @@ class PortfolioRenderer {
         val (inBase, foreign) = snapshot.positions.partition { it.marketValue.currency == total.currency }
         // A position whose accrued interest is in another currency is ordered by its market value alone.
         (inBase.sortedByDescending { (dirtyValue(it) ?: it.marketValue).amount } + foreign)
-            .forEach { lines += position(it, sync.instruments[it.instrumentUid], total) + suffix(it) }
-        sync.consistency.problems.forEach { lines += problem(it) }
-        if (!sync.consistency.totalChecked) lines += "Итог не сверен: есть позиции в валюте, нужны курсы ЦБ."
+            .forEach { lines += position(it, sync.instruments[it.instrumentUid], total, sync.account.brokerType) + suffix(it) }
+        if (sync.account.brokerType != BrokerAccountType.DFA) {
+            sync.consistency.problems.forEach { lines += problem(it) }
+            if (!sync.consistency.totalChecked) lines += "Итог не сверен: есть позиции в валюте, нужны курсы ЦБ."
+        }
         return lines
     }
 
-    private fun position(position: Position, instrument: Instrument?, total: Money): String {
-        val label = instrument?.let { "${escapeHtml(it.ticker)} ${escapeHtml(it.name)}" }
-            ?: escapeHtml(position.instrumentUid.value)
+    private fun position(position: Position, instrument: Instrument?, total: Money, brokerType: BrokerAccountType): String {
+        val label = when {
+            instrument != null -> "${escapeHtml(instrument.ticker)} ${escapeHtml(instrument.name)}"
+            brokerType == BrokerAccountType.DFA -> "ЦФА"
+            else -> escapeHtml(position.instrumentUid.value)
+        }
         val accrued = position.accruedInterest?.let { " + НКД ${RuFormat.money(it)}" } ?: ""
         val value = dirtyValue(position)
         val weight = if (value != null && value.currency == total.currency && !total.isZero()) {

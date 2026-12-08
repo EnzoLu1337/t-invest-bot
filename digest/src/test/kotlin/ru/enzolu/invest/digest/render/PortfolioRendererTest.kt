@@ -1,5 +1,6 @@
 package ru.enzolu.invest.digest.render
 
+import io.kotest.matchers.string.shouldNotContain
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import java.math.BigDecimal
@@ -116,5 +117,19 @@ class PortfolioRendererTest {
             T-Invest недоступен — показан последний сохранённый снимок.
             Счетов нет.
         """.trimIndent()
+    }
+
+    @Test
+    fun `unknown DFA position is labelled and does not show consistency warnings`() {
+        val uid = InstrumentUid("dfa-unknown")
+        val dfa = sync("100", listOf(Position(uid, BigDecimal.ONE, rub("100"), null, null, null, null)), emptyMap())
+            .let { it.copy(snapshot = it.snapshot.copy(cash = rub("0"))) }
+            .let { it.copy(account = it.account.copy(brokerType = ru.enzolu.invest.domain.portfolio.BrokerAccountType.DFA)) }
+        val reply = renderer.render(listOf(dfa), stale = false)
+
+        reply shouldContain "• ЦФА — 1 шт"
+        reply shouldNotContain "Инструмент не найден"
+        reply shouldNotContain "Итог не сверен"
+        reply shouldNotContain "расходится"
     }
 }

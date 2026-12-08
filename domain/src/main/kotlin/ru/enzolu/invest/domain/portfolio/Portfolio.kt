@@ -8,6 +8,8 @@ import ru.enzolu.invest.domain.money.Money
 
 enum class AccountKind { REAL, SANDBOX_SHADOW, SANDBOX_AUTO }
 
+enum class BrokerAccountType { BROKERAGE, IIS, INVEST_BOX, DFA, OTHER }
+
 data class Account(
     /** Database id; null until persisted. */
     val id: Long?,
@@ -15,6 +17,7 @@ data class Account(
     val kind: AccountKind,
     val name: String,
     val active: Boolean,
+    val brokerType: BrokerAccountType = BrokerAccountType.OTHER,
 )
 
 /**

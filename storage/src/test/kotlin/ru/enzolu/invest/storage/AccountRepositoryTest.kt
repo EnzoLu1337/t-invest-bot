@@ -54,4 +54,18 @@ class AccountRepositoryTest @Autowired constructor(
 
         repository.findAllActive() shouldContainExactly listOf(active)
     }
+
+    @Test
+    fun `broker type round-trips and updates`() {
+        val original = repository.upsert(account().copy(brokerType = ru.enzolu.invest.domain.portfolio.BrokerAccountType.DFA))
+        entityManager.flush()
+        entityManager.clear()
+        repository.findByBrokerAccountId(original.brokerAccountId) shouldBe original
+
+        repository.upsert(original.copy(brokerType = ru.enzolu.invest.domain.portfolio.BrokerAccountType.IIS))
+        entityManager.flush()
+        entityManager.clear()
+        repository.findByBrokerAccountId(original.brokerAccountId)!!.brokerType shouldBe
+            ru.enzolu.invest.domain.portfolio.BrokerAccountType.IIS
+    }
 }

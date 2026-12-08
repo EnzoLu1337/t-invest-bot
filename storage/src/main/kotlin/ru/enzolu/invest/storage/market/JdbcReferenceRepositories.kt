@@ -23,12 +23,15 @@ class JdbcSecurityInfoRepository(private val jdbc: JdbcClient) : SecurityInfoRep
         jdbc.sql(
             """
             insert into security_info
-                (secid, emitter_id, bond_type, bond_subtype, has_default, has_technical_default, fetched_at)
-            values (:secid, :emitterId, :bondType, :bondSubtype, :hasDefault, :hasTechnicalDefault, :fetchedAt)
+                (secid, emitter_id, bond_type, bond_subtype, has_default, has_technical_default, fetched_at,
+                 security_type, sec_subtype, qualified_only)
+            values (:secid, :emitterId, :bondType, :bondSubtype, :hasDefault, :hasTechnicalDefault, :fetchedAt,
+                    :securityType, :secSubtype, :qualifiedOnly)
             on conflict (secid) do update set
                 emitter_id = excluded.emitter_id, bond_type = excluded.bond_type, bond_subtype = excluded.bond_subtype,
                 has_default = excluded.has_default, has_technical_default = excluded.has_technical_default,
-                fetched_at = excluded.fetched_at
+                fetched_at = excluded.fetched_at, security_type = excluded.security_type,
+                sec_subtype = excluded.sec_subtype, qualified_only = excluded.qualified_only
             """,
         )
             .param("secid", info.secid)
@@ -37,6 +40,9 @@ class JdbcSecurityInfoRepository(private val jdbc: JdbcClient) : SecurityInfoRep
             .param("bondSubtype", info.bondSubtype, Types.VARCHAR)
             .param("hasDefault", info.hasDefault)
             .param("hasTechnicalDefault", info.hasTechnicalDefault)
+            .param("securityType", info.securityType, Types.VARCHAR)
+            .param("secSubtype", info.secSubtype, Types.VARCHAR)
+            .param("qualifiedOnly", info.qualifiedOnly, Types.BOOLEAN)
             .param("fetchedAt", OffsetDateTime.ofInstant(info.fetchedAt, ZoneOffset.UTC))
             .update()
     }
@@ -55,6 +61,9 @@ class JdbcSecurityInfoRepository(private val jdbc: JdbcClient) : SecurityInfoRep
                         hasDefault = rs.getBoolean("has_default"),
                         hasTechnicalDefault = rs.getBoolean("has_technical_default"),
                         fetchedAt = rs.getObject("fetched_at", OffsetDateTime::class.java).toInstant(),
+                        securityType = rs.getString("security_type"),
+                        secSubtype = rs.getString("sec_subtype"),
+                        qualifiedOnly = rs.getObject("qualified_only", Boolean::class.javaObjectType),
                     )
                 },
             )

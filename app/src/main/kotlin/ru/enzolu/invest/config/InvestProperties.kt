@@ -1,5 +1,6 @@
 package ru.enzolu.invest.config
 
+import java.nio.file.Path
 import org.springframework.boot.context.properties.ConfigurationProperties
 import ru.enzolu.invest.broker.tinvest.TinvestChannels
 
@@ -30,4 +31,10 @@ data class MarketProperties(
     val cbrBaseUrl: String = "https://www.cbr.ru",
     /** Runs one market sync after startup; the first run backfills about 400 days of history. */
     val syncOnStartup: Boolean = true,
+)
+
+@ConfigurationProperties("invest.policy")
+data class PolicyProperties(
+    val path: Path = Path.of("/app/config/policy.yaml"),
+    val overridesPath: Path = Path.of("/app/config/instrument-overrides.yaml"),
 )

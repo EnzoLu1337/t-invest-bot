@@ -60,19 +60,11 @@ class MarketDataSync(
         val now = clock.instant()
         val today = now.moscowDate()
         val warnings = mutableListOf<String>()
-        fun attempt(block: () -> Unit) {
-            try {
-                block()
-            } catch (e: MarketDataException) {
-                log.warn("{}", e.message)
-                warnings += e.message ?: e.javaClass.simpleName
-            }
-        }
 
         val heldSeries = heldInstruments().mapNotNull { instrument -> seriesOf(instrument)?.let { instrument to it } }
         var savedBars = 0
         (INDICES + heldSeries.map { (_, series) -> series }).distinct().forEach { series ->
-            attempt { savedBars += syncBars(series, today) }
+            attempt(warnings) { savedBars += syncBars(series, today) }
         }
 
         val staleBefore = now.minus(REFERENCE_MAX_AGE)
@@ -81,13 +73,13 @@ class MarketDataSync(
         }.map { (_, series) -> series.secid }.toSet()
         val freshSchedules = store.bondSchedules.findBySecids(bondSecids)
             .filter { it.fetchedAt > staleBefore }.map { it.secid }.toSet()
-        (bondSecids - freshSchedules).forEach { secid -> attempt { store.bondSchedules.upsert(moex.bondSchedule(secid)) } }
+        (bondSecids - freshSchedules).forEach { secid -> attempt(warnings) { store.bondSchedules.upsert(moex.bondSchedule(secid)) } }
 
         val infoSecids = heldSeries.map { (_, series) -> series.secid }.toSet()
         val freshInfos = store.securityInfo.findBySecids(infoSecids)
             .filter { it.fetchedAt > staleBefore }.map { it.secid }.toSet()
         (infoSecids - freshInfos).forEach { secid ->
-            attempt {
+            attempt(warnings) {
                 val info = moex.securityInfo(secid) ?: throw MarketDataException("MOEX ISS has no description of $secid")
                 store.securityInfo.upsert(info)
             }
@@ -95,10 +87,10 @@ class MarketDataSync(
 
         daysFrom(store.gCurve.latestDates(1).firstOrNull(), today, RECENT_DAYS)
             .filter { it.dayOfWeek != DayOfWeek.SATURDAY && it.dayOfWeek != DayOfWeek.SUNDAY }
-            .forEach { day -> attempt { store.gCurve.saveAll(moex.gCurve(day)) } }
+            .forEach { day -> attempt(warnings) { store.gCurve.saveAll(moex.gCurve(day)) } }
         daysFrom(store.fxRates.latestDate(), today, RECENT_DAYS)
-            .forEach { day -> attempt { store.fxRates.saveAll(cbr.fxRates(day)) } }
-        attempt {
+            .forEach { day -> attempt(warnings) { store.fxRates.saveAll(cbr.fxRates(day)) } }
+        attempt(warnings) {
             val from = store.keyRates.latestDate() ?: today.minusDays(BACKFILL_DAYS)
             store.keyRates.saveAll(cbr.keyRates(from, today))
         }
@@ -153,5 +145,40 @@ class MarketDataSync(
         /** MOEX series of a held instrument: T-Invest classCode is the MOEX board and the ticker is the secid. */
         fun seriesOf(instrument: Instrument): MarketSeries? =
             MoexMarket.ofBoard(instrument.classCode)?.let { MarketSeries(it, instrument.classCode, instrument.ticker) }
+    }
+
+    fun syncInstrument(instrument: Instrument): MarketSyncReport = lock.withLock {
+        val now = clock.instant()
+        val today = now.moscowDate()
+        val warnings = mutableListOf<String>()
+        var savedBars = 0
+        val series = seriesOf(instrument) ?: return@withLock MarketSyncReport(0, emptyList())
+        attempt(warnings) { savedBars += syncBars(series, today) }
+
+        val secid = series.secid
+        val staleBefore = now.minus(REFERENCE_MAX_AGE)
+        val knownInfo = store.securityInfo.findBySecids(listOf(secid)).singleOrNull()
+        if (knownInfo == null || knownInfo.fetchedAt <= staleBefore) {
+            attempt(warnings) {
+                val info = moex.securityInfo(secid) ?: throw MarketDataException("MOEX ISS has no description of $secid")
+                store.securityInfo.upsert(info)
+            }
+        }
+        if (instrument.type == InstrumentType.BOND && series.market == MoexMarket.BONDS) {
+            val knownSchedule = store.bondSchedules.findBySecids(listOf(secid)).singleOrNull()
+            if (knownSchedule == null || knownSchedule.fetchedAt <= staleBefore) {
+                attempt(warnings) { store.bondSchedules.upsert(moex.bondSchedule(secid)) }
+            }
+        }
+        MarketSyncReport(savedBars, warnings)
+    }
+
+    private inline fun attempt(warnings: MutableList<String>, block: () -> Unit) {
+        try {
+            block()
+        } catch (e: MarketDataException) {
+            log.warn("Market data request failed: {}", e.message, e)
+            warnings += e.message ?: e.javaClass.simpleName
+        }
     }
 }

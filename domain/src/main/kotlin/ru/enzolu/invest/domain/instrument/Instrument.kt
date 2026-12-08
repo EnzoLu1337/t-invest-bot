@@ -35,6 +35,8 @@ data class Instrument(
     /** MOEX ISS EMITTER_ID — groups instruments of one issuer. */
     val emitterId: String?,
     val updatedAt: Instant,
+    val qualifiedOnly: Boolean = false,
+    val fundFocus: String? = null,
 ) {
     init {
         require(lot > 0) { "Lot must be positive: $lot" }

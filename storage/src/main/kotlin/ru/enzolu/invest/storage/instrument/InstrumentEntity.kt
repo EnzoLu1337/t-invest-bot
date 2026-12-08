@@ -39,6 +39,8 @@ class InstrumentEntity(
     var flags: String,
     @Column(name = "emitter_id") var emitterId: String?,
     @Column(name = "updated_at", nullable = false) var updatedAt: Instant,
+    @Column(name = "qualified_only", nullable = false) var qualifiedOnly: Boolean,
+    @Column(name = "fund_focus") var fundFocus: String?,
 ) {
     fun toDomain() = Instrument(
         uid = InstrumentUid(uid),
@@ -55,6 +57,8 @@ class InstrumentEntity(
         flags = storageJson.decodeFromString(flagsSerializer, flags).map(BondFlag::valueOf).toSet(),
         emitterId = emitterId,
         updatedAt = updatedAt,
+        qualifiedOnly = qualifiedOnly,
+        fundFocus = fundFocus,
     )
 
     companion object {
@@ -76,6 +80,8 @@ class InstrumentEntity(
             flags = storageJson.encodeToString(flagsSerializer, instrument.flags.map { it.name }.sorted()),
             emitterId = instrument.emitterId,
             updatedAt = instrument.updatedAt,
+            qualifiedOnly = instrument.qualifiedOnly,
+            fundFocus = instrument.fundFocus,
         )
     }
 }

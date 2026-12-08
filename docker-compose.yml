@@ -31,6 +31,8 @@ services:
     environment:
       DB_URL: jdbc:postgresql://postgres:5432/invest
       TZ: Europe/Moscow
+    volumes:
+      - ./config:/app/config:ro
     healthcheck:
       test: ["CMD-SHELL", "curl -fs http://localhost:8080/actuator/health || exit 1"]
       interval: 30s
