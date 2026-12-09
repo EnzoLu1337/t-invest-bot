@@ -5,6 +5,7 @@ import io.grpc.Channel
 import io.grpc.StatusRuntimeException
 import java.time.Instant
 import java.time.LocalDate
+import java.time.ZoneOffset
 import java.util.concurrent.TimeUnit
 import java.util.logging.Logger
 import ru.enzolu.invest.domain.digest.MarketSession
@@ -22,7 +23,8 @@ class TinvestTradingCalendar(channel: Channel) : TradingCalendar {
     override fun session(date: LocalDate): MarketSession {
         val request = TradingSchedulesRequest.newBuilder()
             .setExchange(MOEX)
-            .setFrom(date.atStartOfDay(MOSCOW).toInstant().toTimestamp())
+            // The API rejects a same-day start before UTC midnight (error 30003).
+            .setFrom(date.atStartOfDay(ZoneOffset.UTC).toInstant().toTimestamp())
             .setTo(date.plusDays(1).atStartOfDay(MOSCOW).toInstant().toTimestamp())
             .build()
         val response = try {

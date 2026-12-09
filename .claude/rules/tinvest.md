@@ -13,7 +13,15 @@ paths:
 - `BrokerPort` is read-only: no order, sandbox-pay-in or any write RPC in stage 1.
 - `OperationItem.id` may change over time: operations sync replaces a time window, never merges by id alone.
 - Positions with `instrument_type == "currency"` are cash, not holdings.
-- Every call has a 30 s deadline; UNAVAILABLE, DEADLINE_EXCEEDED and RESOURCE_EXHAUSTED retry 3 times with backoff.
+- `TinvestBroker` uses a 30 s deadline and retries UNAVAILABLE, DEADLINE_EXCEEDED and RESOURCE_EXHAUSTED with
+  backoff. `TinvestTradingCalendar` makes one separate `TradingSchedules` RPC with a 5 s deadline.
+- Live `TradingSchedules` check (2026-12-09): the `from` validation uses a UTC calendar boundary. For the current
+  Moscow date, `02:59:59` MSK was rejected with `INVALID_ARGUMENT` (`30003`); `03:00:00` MSK (00:00 UTC)
+  and `15:00` MSK returned the matching MOEX day with the same session times. Use UTC midnight for `from` on the
+  requested date, not Moscow midnight. Match response rows to the requested Moscow date: even a one-day request
+  can return two rows. A date three weeks ahead returned `30002` despite the one-day range; do not rely on distant
+  dates for holiday checks. For the verified weekday, `end_time` was 18:54:59 MSK and `closing_auction_end_time`
+  was 18:59:30 MSK; the sampled Saturday and Sunday had explicit `is_trading_day=false` and no session times.
 - Tests use the in-process gRPC server (`grpc-inprocess`) with fake services; never call the real API in tests.
 - Portfolio bond `current_price` is money per bond (RUB), not percent of nominal (checked on real data 2026-10-31).
 - `OperationItem.payment` is signed (buys, fees, taxes, outputs negative). Canceled buys carry a positive payment:

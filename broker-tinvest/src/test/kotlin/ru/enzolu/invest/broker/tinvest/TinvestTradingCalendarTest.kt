@@ -40,7 +40,7 @@ class TinvestTradingCalendarTest {
     }
 
     @Test
-    fun `uses one MOEX date window and main close rather than evening end`() {
+    fun `starts the MOEX request at UTC midnight and ends it at the next Moscow midnight`() {
         service.response = response(day(date, end = "2026-12-08T15:40:00Z", auctionEnd = "2026-12-08T15:50:00Z",
             eveningEnd = "2026-12-08T20:50:00Z"))
 
@@ -48,7 +48,7 @@ class TinvestTradingCalendarTest {
 
         service.calls shouldBe 1
         service.request?.exchange shouldBe "MOEX"
-        service.request?.from?.seconds shouldBe Instant.parse("2026-12-07T21:00:00Z").epochSecond
+        service.request?.from shouldBe "2026-12-08T00:00:00Z".timestamp()
         service.request?.to?.seconds shouldBe Instant.parse("2026-12-08T21:00:00Z").epochSecond
     }
 
