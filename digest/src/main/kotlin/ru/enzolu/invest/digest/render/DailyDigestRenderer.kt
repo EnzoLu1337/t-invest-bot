@@ -1,0 +1,322 @@
+package ru.enzolu.invest.digest.render
+
+import java.time.format.DateTimeFormatter
+import ru.enzolu.invest.analytics.policy.LimitBreach
+import ru.enzolu.invest.analytics.policy.LimitKey
+import ru.enzolu.invest.analytics.policy.PolicyDeviation
+import ru.enzolu.invest.digest.analysis.AccountAnalysis
+import ru.enzolu.invest.digest.analysis.MarketCalendar
+import ru.enzolu.invest.digest.facts.DigestInput
+import ru.enzolu.invest.domain.digest.Commentary
+import ru.enzolu.invest.domain.digest.DecisionSet
+import ru.enzolu.invest.domain.digest.DigestAccount
+import ru.enzolu.invest.domain.digest.DigestRole
+import ru.enzolu.invest.domain.digest.Fact
+import ru.enzolu.invest.domain.digest.FactMetric
+import ru.enzolu.invest.domain.digest.FactSource
+import ru.enzolu.invest.domain.digest.FactUnit
+import ru.enzolu.invest.domain.digest.FactValue
+import ru.enzolu.invest.domain.digest.InputIssue
+import ru.enzolu.invest.domain.digest.NoCommentary
+import ru.enzolu.invest.domain.instrument.InstrumentUid
+import ru.enzolu.invest.domain.money.Money
+import ru.enzolu.invest.domain.money.Pp
+import ru.enzolu.invest.domain.money.Ratio
+import ru.enzolu.invest.domain.policy.PolicyStatus
+import ru.enzolu.invest.domain.portfolio.BrokerAccountType
+import ru.enzolu.invest.domain.time.MOSCOW
+
+class DailyDigestRenderer {
+    fun render(input: DigestInput, role: DigestRole, outcome: Commentary): List<String> {
+        val sheet = input.sheet
+        val lines = mutableListOf<String>()
+        lines += "<b>Сводка за ${RuFormat.date(sheet.date)}</b> · ${REQUEST_TIME.format(sheet.capturedAt)} МСК"
+        if (role == DigestRole.PREVIEW) lines += "<b>Предварительная сводка</b>"
+        if (sheet.accounts.any { it.snapshotDate?.let { date -> date != sheet.date } == true }) {
+            lines += "Показаны сохранённые снимки с исходными датами."
+        }
+        if (sheet.accounts.isEmpty()) lines += "Данные портфеля недоступны."
+        sheet.accounts.forEach { account -> renderAccount(input, account, lines) }
+        renderPolicy(input, lines)
+        renderMarket(input, lines)
+        renderCommentary(input, outcome, lines)
+        return packDigestLines(lines)
+    }
+
+    private fun renderAccount(input: DigestInput, account: DigestAccount, lines: MutableList<String>) {
+        lines += "<b>${accountLabel(account)}</b>"
+        val snapshotDate = account.snapshotDate
+        if (snapshotDate == null) {
+            lines += issueText(account.issues).ifEmpty { "Снимок портфеля недоступен." }
+        } else {
+            val label = if (snapshotDate == input.sheet.date) "Снимок" else "Последний сохранённый снимок"
+            lines += "$label: ${snapshotTime(account)}"
+            if (account.type != BrokerAccountType.DFA) {
+                val accountFacts = account.factIds.mapNotNull { id -> input.sheet.facts.firstOrNull { it.id == id } }
+                val total = accountFacts.firstOrNull { it.metric == FactMetric.TOTAL }
+                val cash = accountFacts.firstOrNull { it.metric == FactMetric.CASH }
+                lines += "Всего: ${total?.let(::formatValue) ?: "нет данных"} · деньги: ${cash?.let(::formatValue) ?: "нет данных"}"
+            }
+        }
+
+        account.holdings.forEach { holding ->
+            val holdingFacts = holding.factIds.mapNotNull { id -> input.sheet.facts.firstOrNull { it.id == id } }
+            val quantity = holdingFacts.firstOrNull { it.metric == FactMetric.QUANTITY }
+            val label = holding.instrumentRef?.let { ref ->
+                input.sheet.instruments.firstOrNull { it.ref == ref }?.let { "${it.code} ${it.label}" }
+            } ?: holding.label
+            val safeLabel = escapeHtml(boundSingleLine(label, LABEL_LIMIT))
+            val values = listOfNotNull(
+                quantity?.let { "${formatValue(it)} шт" },
+                holding.displayValue?.let(RuFormat::money) ?: "стоимость: нет данных".takeIf { quantity != null },
+                holding.displayAccrued?.let { "НКД ${RuFormat.money(it)}" },
+            )
+            lines += "• $safeLabel" + if (values.isEmpty()) " · нет данных" else " · ${values.joinToString(" · ")}"
+        }
+        account.issues.filterNot { it == InputIssue.STALE_PORTFOLIO || it == InputIssue.NO_CURRENT_HOLDINGS }
+            .sortedBy(Enum<*>::name).forEach { lines += issueLabel(it) }
+        if (InputIssue.PARTIAL_POLICY in account.issues || InputIssue.UNRESOLVED_HOLDING in account.issues ||
+            InputIssue.MISSING_HOLDING_PRICE in account.issues || InputIssue.CONSISTENCY in account.issues
+        ) lines += "Проверки неполные."
+    }
+
+    private fun renderPolicy(input: DigestInput, lines: MutableList<String>) {
+        val status = input.sheet.policyStatus
+        lines += when {
+            InputIssue.MISSING_POLICY in input.sheet.issues || InputIssue.INVALID_POLICY in input.sheet.issues || status == null ->
+                "<b>Политика недоступна</b>"
+            status == PolicyStatus.DRAFT -> "<b>Черновик политики</b>"
+            else -> "<b>Политика утверждена</b>"
+        }
+        input.sheet.accounts.forEach { account ->
+            val analysis = input.analyses[account.ref] ?: return@forEach
+            val view = analysis.policy ?: return@forEach
+            if (view.deviations.isEmpty() && view.unvalued.isEmpty() && view.cashValued) return@forEach
+            lines += "<b>${accountLabel(account)} · ${snapshotTime(account)}</b>"
+            view.deviations.forEach { deviation ->
+                lines += PolicyDeviationText.render(deviation, subject = { rawSubject ->
+                    policySubject(analysis, deviation, rawSubject)
+                }, ticker = { uid -> safeTicker(analysis, uid) }, issuerGroup = ::issuerLabel)
+            }
+            if (view.unvalued.isNotEmpty() || !view.cashValued) lines += "Проверки неполные."
+        }
+        if (input.sheet.issues.any { it in POLICY_INCOMPLETE_ISSUES } ||
+            input.sheet.accounts.any { it.issues.any { issue -> issue in POLICY_INCOMPLETE_ISSUES } }
+        ) lines += "Проверки неполные."
+    }
+
+    private fun policySubject(analysis: AccountAnalysis, deviation: PolicyDeviation, rawSubject: String): String =
+        when ((deviation as? LimitBreach)?.limit?.key) {
+            LimitKey.POSITION_SHARE -> {
+                val uid = analysis.sync.snapshot.positions.firstOrNull { it.instrumentUid.value == rawSubject }?.instrumentUid
+                uid?.let { safeTicker(analysis, it) } ?: "неизвестный инструмент"
+            }
+            LimitKey.ISSUER_SHARE -> issuerLabel(rawSubject)
+            else -> boundSingleLine(rawSubject, LABEL_LIMIT)
+        }
+
+    private fun issuerLabel(value: String): String = if (value.startsWith("uid:")) "(не определён)"
+        else boundSingleLine(value, LABEL_LIMIT)
+
+    private fun safeTicker(analysis: AccountAnalysis, uid: InstrumentUid): String =
+        boundSingleLine(analysis.sync.instruments[uid]?.ticker ?: "неизвестный инструмент", LABEL_LIMIT)
+
+    private fun accountLabel(account: DigestAccount): String =
+        "${accountType(account.type)} (${escapeHtml(boundSingleLine(account.ref, LABEL_LIMIT))})"
+
+    private fun snapshotTime(account: DigestAccount): String =
+        account.takenAt?.let { "${REQUEST_TIME.format(it)} МСК" }
+            ?: account.snapshotDate?.let(RuFormat::date) ?: "дата недоступна"
+
+    private fun renderMarket(input: DigestInput, lines: MutableList<String>) {
+        val marketFacts = input.sheet.facts.filter { fact ->
+            fact.metric != FactMetric.EFFECTIVE_DATE && fact.accountRef == null && fact.date <= input.sheet.date &&
+                fact.source in MARKET_SOURCES
+        }
+        val expectedClose = MarketCalendar.expectedCloseDate(input.sheet.capturedAt)
+        lines += "<b>Рынок</b>"
+        if (marketFacts.isEmpty()) lines += "Рыночные данные недоступны."
+        marketFacts.sortedWith(compareBy({ it.source.name }, { it.metric.name }, { it.dimension.orEmpty() }, { it.date }))
+            .forEach { fact ->
+                val key = escapeHtml(boundSingleLine(marketLabel(fact), LABEL_LIMIT))
+                val age = if (fact.metric == FactMetric.INDEX_CLOSE && fact.date < expectedClose) " · данные устарели" else ""
+                lines += "$key: ${formatValue(fact)} · ${RuFormat.date(fact.date)}$age"
+            }
+        val effectiveDates = input.sheet.facts.filter { it.metric == FactMetric.EFFECTIVE_DATE }.filter { effective ->
+            marketFacts.any { observation -> observation.source == effective.source && observation.date == effective.date &&
+                observation.dimension == effective.dimension && observation.accountRef == effective.accountRef &&
+                observation.instrumentRef == effective.instrumentRef
+            }
+        }.distinctBy { listOf(it.source, it.date, it.dimension, it.accountRef, it.instrumentRef) }
+            .sortedWith(compareBy({ it.source.name }, { it.date }, { it.dimension.orEmpty() }))
+        effectiveDates.forEach { fact ->
+            val scope = fact.dimension?.let { " ${escapeHtml(boundSingleLine(it, LABEL_LIMIT))}" }.orEmpty()
+            lines += "Дата ${sourceLabel(fact.source)}$scope: ${RuFormat.date(fact.date)}"
+        }
+        input.sheet.marketGaps.sortedWith(compareBy({ it.metric.name }, { it.dimension.orEmpty() }, { it.issue.name }))
+            .forEach { gap ->
+                val dimension = gap.dimension?.let { " ${escapeHtml(boundSingleLine(it, LABEL_LIMIT))}" }.orEmpty()
+                lines += "Нет рыночных данных: ${escapeHtml(marketMetricLabel(gap.metric))}$dimension (${issueLabel(gap.issue)})."
+            }
+    }
+
+    private fun renderCommentary(input: DigestInput, outcome: Commentary, lines: MutableList<String>) {
+        lines += "<b>Комментарий модели</b>"
+        when (outcome) {
+            is Commentary.Absent -> lines += fallbackText(outcome.reason, input.sheet.issues)
+            is Commentary.Valid -> renderDecision(input, outcome.value, lines)
+        }
+    }
+
+    private fun renderDecision(input: DigestInput, decision: DecisionSet, lines: MutableList<String>) {
+        if (decision.noMaterialChange) lines += "Существенных изменений не выявлено."
+        val factsById = input.sheet.facts.associateBy { it.id }
+        decision.headline.forEach { statement -> lines += expandStatement(statement, factsById) }
+        if (decision.changes.isNotEmpty()) {
+            lines += "<b>Изменения</b>"
+            decision.changes.forEach { statement -> lines += expandStatement(statement, factsById) }
+        }
+        if (decision.watch.isNotEmpty()) {
+            lines += "<b>На что смотреть</b>"
+            decision.watch.forEach { entry ->
+                val code = input.sheet.instruments.firstOrNull { it.ref == entry.instrumentRef }?.code
+                val instrument = escapeHtml(boundSingleLine(code ?: entry.instrumentRef, LABEL_LIMIT))
+                lines += "<b>$instrument</b>"
+                lines += "Причина: ${expandStatement(entry.reason, factsById)}"
+                lines += "Контраргумент: ${expandStatement(entry.counterArgument, factsById)}"
+                lines += "Неопределённость: ${expandStatement(entry.uncertainty, factsById)}"
+            }
+        }
+    }
+
+    private fun expandStatement(statement: ru.enzolu.invest.domain.digest.EvidenceStatement, facts: Map<String, Fact>): String {
+        val expanded = FACT_REFERENCE.replace(statement.text) { match ->
+            val id = match.value.substring(1, match.value.length - 1)
+            facts[id]?.let(::formatValue) ?: "нет данных"
+        }
+        return safeMarkup(boundSingleLine(expanded, STATEMENT_LIMIT + 1))
+    }
+
+    private fun safeMarkup(value: String): String {
+        val escaped = escapeHtml(value)
+        if (escaped.length <= 3900) return escaped
+        var end = 3900
+        while (end > 0 && escaped[end - 1] == '&') end--
+        val entityStart = escaped.lastIndexOf('&', end - 1)
+        if (entityStart >= 0 && escaped.indexOf(';', entityStart).let { it < 0 || it >= end }) end = entityStart
+        if (end > 0 && Character.isHighSurrogate(escaped[end - 1])) end--
+        return escaped.substring(0, end) + "…"
+    }
+
+    private fun formatValue(fact: Fact): String = when (val value = fact.value) {
+        is FactValue.Day -> RuFormat.date(value.date)
+        is FactValue.Decimal -> when (value.unit) {
+            FactUnit.MONEY -> RuFormat.money(Money(value.amount, requireNotNull(value.currency)))
+            FactUnit.RUB_PER_UNIT -> "${RuFormat.number(value.amount, 4)} ₽ за ${value.currency}"
+            FactUnit.PIECES -> RuFormat.quantity(value.amount)
+            FactUnit.POINTS -> RuFormat.number(value.amount, 2)
+            FactUnit.PERCENT -> RuFormat.percentValue(value.amount)
+            FactUnit.PERCENT_POINTS -> RuFormat.pp(Pp(value.amount))
+            FactUnit.RATIO -> RuFormat.percent(Ratio(value.amount))
+            FactUnit.DATE -> error("Decimal date facts are forbidden")
+        }
+    }
+
+    private fun marketLabel(fact: Fact): String = when (fact.metric) {
+        FactMetric.INDEX_CLOSE -> "Индекс ${fact.dimension ?: "MOEX"}"
+        FactMetric.KEY_RATE -> "Ключевая ставка"
+        FactMetric.FX -> "Курс ${fact.dimension.orEmpty()}"
+        FactMetric.CURVE_YIELD -> "Кривая ОФЗ ${fact.dimension.orEmpty()} г."
+        else -> "${sourceLabel(fact.source)} ${fact.metric.name.lowercase()}${fact.dimension?.let { " $it" }.orEmpty()}"
+    }
+
+    private fun marketMetricLabel(metric: FactMetric): String = when (metric) {
+        FactMetric.INDEX_CLOSE -> "индекс"
+        FactMetric.KEY_RATE -> "ключевая ставка"
+        FactMetric.FX -> "курс ЦБ"
+        FactMetric.CURVE_YIELD -> "кривая ОФЗ"
+        else -> metric.name.lowercase()
+    }
+
+    private fun sourceLabel(source: FactSource): String = when (source) {
+        FactSource.TINVEST -> "T-Invest"
+        FactSource.MOEX_ISS -> "MOEX"
+        FactSource.CBR -> "ЦБ"
+        FactSource.CALC -> "расчёт"
+    }
+
+    private fun accountType(type: BrokerAccountType): String = when (type) {
+        BrokerAccountType.BROKERAGE -> "Брокерский счёт"
+        BrokerAccountType.IIS -> "ИИС"
+        BrokerAccountType.INVEST_BOX -> "Инвесткопилка"
+        BrokerAccountType.DFA -> "ЦФА"
+        BrokerAccountType.OTHER -> "Другой счёт"
+    }
+
+    private fun issueText(issues: Set<InputIssue>): String = issues.sortedBy { it.name }.joinToString("; ") { issueLabel(it) }
+
+    private fun issueLabel(issue: InputIssue): String = when (issue) {
+        InputIssue.MISSING_PORTFOLIO -> "Снимок портфеля недоступен"
+        InputIssue.STALE_PORTFOLIO -> "Показан последний сохранённый снимок"
+        InputIssue.FUTURE_PORTFOLIO -> "Снимок портфеля недоступен: дата снимка некорректна"
+        InputIssue.MISSING_TOTAL -> "Нет данных об общей стоимости портфеля"
+        InputIssue.MISSING_CASH -> "Нет данных об остатке денег"
+        InputIssue.UNRESOLVED_HOLDING -> "Есть позиция без найденного инструмента"
+        InputIssue.MISSING_HOLDING_PRICE -> "Не указана цена позиции"
+        InputIssue.CONSISTENCY -> "Есть расхождение в данных портфеля"
+        InputIssue.PARTIAL_POLICY -> "Проверки неполные"
+        InputIssue.NO_CURRENT_HOLDINGS -> "Нет текущих позиций для комментария"
+        InputIssue.NO_MARKET_OBSERVATION -> "наблюдение отсутствует"
+        InputIssue.FUTURE_MARKET_OBSERVATION -> "будущая дата наблюдения исключена"
+        InputIssue.MISSING_POLICY -> "Политика недоступна"
+        InputIssue.INVALID_POLICY -> "Политика некорректна"
+        InputIssue.INVALID_OVERRIDES -> "Переопределения профиля некорректны"
+    }
+
+    private fun fallbackText(reason: NoCommentary, issues: Set<InputIssue>): String = when (reason) {
+        NoCommentary.DISABLED -> "Комментарий модели отключён."
+        NoCommentary.DATA_OR_POLICY -> issueText(issues).ifEmpty { "Комментарий модели недоступен для этих данных или политики." }
+        NoCommentary.INPUT_TOO_LARGE -> "Комментарий модели пропущен: объём данных превышает допустимый предел."
+        NoCommentary.PROVIDER_FAILED -> "Комментарий модели недоступен: сервис не ответил."
+        NoCommentary.INVALID_RESPONSE -> "Комментарий модели отклонён: ответ не прошёл проверку."
+    }
+
+    private fun boundSingleLine(value: String, maxUnits: Int): String {
+        val singleLine = buildString(value.length) {
+            value.forEach { character ->
+                if (character == '\n' || character == '\r' || Character.getType(character) == Character.CONTROL.toInt()) append(' ')
+                else append(character)
+            }
+        }.trim()
+        if (singleLine.length <= maxUnits) return singleLine
+        var end = maxUnits
+        if (end > 0 && Character.isHighSurrogate(singleLine[end - 1])) end--
+        return singleLine.substring(0, end) + "…"
+    }
+
+    private companion object {
+        const val LABEL_LIMIT = 96
+        val MARKET_SOURCES = setOf(FactSource.MOEX_ISS, FactSource.CBR)
+        const val STATEMENT_LIMIT = 700
+        val REQUEST_TIME: DateTimeFormatter = DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm").withZone(MOSCOW)
+        val FACT_REFERENCE = Regex("\\[F[1-9][0-9]*]")
+        val POLICY_INCOMPLETE_ISSUES = setOf(
+            InputIssue.PARTIAL_POLICY, InputIssue.UNRESOLVED_HOLDING, InputIssue.MISSING_HOLDING_PRICE,
+            InputIssue.CONSISTENCY, InputIssue.MISSING_POLICY, InputIssue.INVALID_POLICY, InputIssue.INVALID_OVERRIDES,
+        )
+    }
+}
+
+internal fun packDigestLines(lines: List<String>): List<String> = buildList {
+    val part = StringBuilder()
+    for (line in lines) {
+        require(line.length <= 4096 && '\n' !in line)
+        if (part.isNotEmpty() && part.length + 1 + line.length > 4096) {
+            add(part.toString())
+            part.setLength(0)
+        }
+        if (part.isNotEmpty()) part.append('\n')
+        part.append(line)
+    }
+    if (part.isNotEmpty()) add(part.toString())
+}

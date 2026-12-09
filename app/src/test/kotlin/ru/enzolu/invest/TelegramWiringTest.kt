@@ -7,14 +7,25 @@ import org.springframework.test.context.DynamicPropertyRegistry
 import org.springframework.test.context.DynamicPropertySource
 import io.kotest.matchers.shouldNotBe
 import io.kotest.matchers.string.shouldStartWith
+import io.kotest.matchers.string.shouldContain
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.context.ApplicationContext
 import org.springframework.context.annotation.Import
+import org.springframework.context.annotation.Primary
+import org.springframework.boot.test.context.TestConfiguration
+import org.springframework.context.annotation.Bean
 import ru.enzolu.invest.storage.PostgresTestcontainer
 import ru.enzolu.invest.telegram.CommandRouter
 import ru.enzolu.invest.telegram.TelegramPoller
+import ru.enzolu.invest.digest.run.DigestRunner
+import ru.enzolu.invest.domain.port.DigestSender
+import ru.enzolu.invest.domain.digest.SendOutcome
+import ru.enzolu.invest.domain.port.DecisionPort
+import ru.enzolu.invest.domain.port.TradingCalendar
+import ru.enzolu.invest.domain.digest.MarketSession
+import ru.enzolu.invest.domain.time.MOSCOW
 
 /** Telegram beans are created when enabled; the poller targets a closed port and just backs off. */
 @SpringBootTest(
@@ -25,10 +36,39 @@ import ru.enzolu.invest.telegram.TelegramPoller
         "invest.telegram.base-url=http://127.0.0.1:9",
         "invest.market.sync-on-startup=false",
         "invest.schedule.collection-cron=-",
+        "invest.digest.automatic-enabled=false",
+        "invest.digest.omniroute.enabled=false",
     ],
 )
-@Import(PostgresTestcontainer::class)
+@Import(PostgresTestcontainer::class, TelegramWiringTest.OptionalDigestPorts::class)
 class TelegramWiringTest @Autowired constructor(private val context: ApplicationContext) {
+
+    @TestConfiguration(proxyBeanMethods = false)
+    class OptionalDigestPorts {
+        @Bean @Primary fun fakeCalendar(): TradingCalendar = TradingCalendar { MarketSession.Unknown }
+        @Bean @Primary fun fakeSender(): FakeSender = FakeSender()
+    }
+
+    class FakeSender : DigestSender {
+        override val destination = "b".repeat(64)
+        val sent = mutableListOf<String>()
+        override fun send(html: String): SendOutcome {
+            sent += html
+            return SendOutcome.Accepted(1)
+        }
+    }
+
+    @Test
+    fun `digest runner exists without model and command stays deterministic`() {
+        context.getBean(DigestRunner::class.java) shouldNotBe null
+        context.getBeanProvider(DecisionPort::class.java).ifAvailable shouldBe null
+        val reply = context.getBean(CommandRouter::class.java).handle(121L, "/digest")
+        reply shouldBe null
+        context.getBean(FakeSender::class.java).sent.single().let { html ->
+            html shouldContain "Данные портфеля недоступны."
+            html shouldContain "Нет текущих позиций для комментария"
+        }
+    }
 
     @Test
     fun `telegram poller is wired and started`() {

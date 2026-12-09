@@ -38,14 +38,19 @@ Docker runs through Colima. Integration tests (Testcontainers) need:
 | `broker-tinvest` | Read-only `BrokerPort` over the T-Invest gRPC contract jar and grpc-java. No Spring. |
 | `market-data` | Read-only `MoexPort` (MOEX ISS) and `CbrPort` (Bank of Russia) over Spring `RestClient`. No Spring context. |
 | `digest` | Collect steps (`PortfolioSync`, `MarketDataSync`), analysis (`PortfolioAnalysis`, `MarketOverview`), policy loading and checks, and Telegram HTML rendering. No Spring. |
-| `telegram` | Bot API client (`RestClient`, long polling), commands (including read-only `/check`), owner-chat whitelist |
-| `app` | The only Spring Boot application: wiring, configuration, scheduling, Docker (read-only `config/` mount) |
+| `telegram` | Bot API client (`RestClient`, long polling), strict one-attempt digest delivery, commands (including `/check` and `/digest`), owner-chat whitelist |
+| `llm` | Optional one-attempt OmniRoute structured commentary adapter; no automatic fallback |
+| `app` | The only Spring Boot application: wiring, configuration, separate digest scheduler, Docker (read-only `config/` mount) |
 
-Planned modules (spec §5): `llm`, `assistant`.
+Planned module (spec §5): `assistant`.
 
 Dependency rules: `domain` → nothing; `analytics` → `domain`; adapters → `domain`;
-`digest` → `domain`, `analytics`; `assistant` → `domain`, `analytics`, `digest`;
-`telegram` → `domain`, `digest`, `assistant`; only `app` depends on adapters.
+`digest` → `domain`, `analytics`; `llm` → `domain`; `assistant` → `domain`, `analytics`, `digest`;
+`telegram` → `domain`, `digest`; only `app` depends on adapters and `llm`.
+
+Digest rollout uses `DIGEST_AUTOMATIC_ENABLED` and `DIGEST_OMNIROUTE_ENABLED`, both false by default.
+The digest scheduler owns separate two-thread executor; leave `DailyCollectionJob` and its scheduler configuration unchanged.
+Digest delivery is one-attempt and uses persisted message parts; ordinary Telegram command replies retain existing retry behavior.
 
 ## Versions
 

@@ -11,7 +11,7 @@ import ru.enzolu.invest.telegram.api.Update
  */
 class TelegramPoller(
     private val api: TelegramApi,
-    private val handler: (String) -> String,
+    private val handler: (Long, String) -> String?,
     private val allowedChatId: Long,
     private val pollTimeoutSeconds: Int = 50,
     private val sleeper: (Duration) -> Unit = { Thread.sleep(it) },
@@ -79,11 +79,12 @@ class TelegramPoller(
             return
         }
         val reply = try {
-            handler(text)
+            handler(message.messageId, text)
         } catch (e: Exception) {
             log.error("Command failed", e)
             COMMAND_FAILED
         }
+        if (reply == null) return
         try {
             splitMessage(reply).forEach { api.sendMessage(message.chat.id, it) }
         } catch (e: RuntimeException) {

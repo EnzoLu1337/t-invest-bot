@@ -17,7 +17,9 @@ import ru.enzolu.invest.digest.collect.MarketDataSync
 import ru.enzolu.invest.digest.render.MarketRenderer
 import ru.enzolu.invest.digest.render.PortfolioRenderer
 import ru.enzolu.invest.digest.render.PortfolioReport
+import ru.enzolu.invest.domain.digest.DeliveryFailure
 import ru.enzolu.invest.domain.port.BrokerException
+import ru.enzolu.invest.digest.run.RunReply
 
 class CommandRouterTest {
 
@@ -113,6 +115,37 @@ class CommandRouterTest {
         val failing = CommandRouter(portfolio, MarketCommand({ error("market store is down") }, MarketRenderer()), check)
 
         shouldThrow<IllegalStateException> { failing.handle("/market") }
+    }
+
+    @Test
+    fun `digest command accepts Telegram suffix and rejects arguments`() {
+        var received: String? = null
+        val digest = DigestCommand("dest") { key -> received = key; RunReply.Delivered }
+        val withDigest = CommandRouter(portfolio, MarketCommand({ emptyMarket }, MarketRenderer()), check, digest)
+
+        withDigest.handle(42, "/digest@enzolu_invest_bot") shouldBe null
+        received shouldBe "2bc8f87ed68421f1a58459241f85df0c258d1ed171dc769fbc02fc950fc4d863"
+        withDigest.handle(43, "/digest invalid") shouldBe "Использование: /digest"
+        withDigest.handle("/digest") shouldBe "Запустите /digest сообщением в Telegram"
+        withDigest.handle(44, "/help") shouldContain "/digest — получить сводку"
+        router.handle("/help") shouldNotContain "/digest — получить сводку"
+    }
+
+    @Test
+    fun `digest command reports waiting unknown and destination failure safely`() {
+        val replies = listOf(
+            RunReply.Busy to "Сводка уже собирается",
+            RunReply.ManualCap to "Лимит ручных сводок на сегодня исчерпан",
+            RunReply.InternalFailure to "Не удалось выполнить команду: внутренняя ошибка, подробности в логах.",
+            RunReply.Waiting to "Сводка подготовлена. Отправка отложена",
+            RunReply.DeliveryUnknown(java.time.LocalDate.parse("2026-12-08")) to "Не удалось подтвердить отправку сводки за 08.12.2026. Повторной отправки не будет",
+            RunReply.DeliveryFailed(java.time.LocalDate.parse("2026-12-08"), DeliveryFailure.REJECTED) to "Сводка за 08.12.2026 не доставлена",
+            RunReply.DeliveryFailed(java.time.LocalDate.parse("2026-12-08"), DeliveryFailure.DESTINATION_CHANGED) to "Сводка за 08.12.2026 не доставлена. Настройки получателя изменились",
+        )
+        replies.forEach { (reply, expected) ->
+            CommandRouter(portfolio, MarketCommand({ emptyMarket }, MarketRenderer()), check,
+                DigestCommand("destination") { reply }).handle(42, "/digest") shouldBe expected
+        }
     }
 
     @Test

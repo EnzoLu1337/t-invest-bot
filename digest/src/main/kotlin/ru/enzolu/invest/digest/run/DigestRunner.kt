@@ -1,0 +1,304 @@
+package ru.enzolu.invest.digest.run
+
+import java.nio.charset.StandardCharsets
+import java.security.MessageDigest
+import java.time.Clock
+import java.time.Instant
+import java.time.LocalDate
+import java.util.HexFormat
+import org.slf4j.LoggerFactory
+import ru.enzolu.invest.digest.decision.DecisionValidator
+import ru.enzolu.invest.digest.facts.DigestInput
+import ru.enzolu.invest.digest.facts.modelRequest
+import ru.enzolu.invest.domain.digest.Commentary
+import ru.enzolu.invest.domain.digest.DIGEST_PROMPT_VERSION
+import ru.enzolu.invest.domain.digest.DeliveryFailure
+import ru.enzolu.invest.domain.digest.DigestArchive
+import ru.enzolu.invest.domain.digest.DigestPart
+import ru.enzolu.invest.domain.digest.DigestRole
+import ru.enzolu.invest.domain.digest.DigestRun
+import ru.enzolu.invest.domain.digest.DigestRunKind
+import ru.enzolu.invest.domain.digest.DigestRunStatus
+import ru.enzolu.invest.domain.digest.MarketSession
+import ru.enzolu.invest.domain.digest.NoCommentary
+import ru.enzolu.invest.domain.digest.PartStatus
+import ru.enzolu.invest.domain.digest.SendOutcome
+import ru.enzolu.invest.domain.port.DecisionPort
+import ru.enzolu.invest.domain.port.DigestRunStore
+import ru.enzolu.invest.domain.port.DigestSender
+import ru.enzolu.invest.domain.port.LockedDigestDate
+import ru.enzolu.invest.domain.port.TradingCalendar
+import ru.enzolu.invest.domain.time.MOSCOW
+import ru.enzolu.invest.domain.time.moscowDate
+
+sealed interface RunReply {
+    data object Delivered : RunReply
+    data object Skipped : RunReply
+    data object Busy : RunReply
+    data object Duplicate : RunReply
+    data object ManualCap : RunReply
+    data object Waiting : RunReply
+    data object InternalFailure : RunReply
+    data class DeliveryUnknown(val date: LocalDate) : RunReply
+    data class DeliveryFailed(val date: LocalDate, val reason: DeliveryFailure) : RunReply
+}
+
+/** Coordinates durable admission, deterministic rendering, and one-at-a-time delivery. */
+class DigestRunner(
+    private val clock: Clock,
+    private val store: DigestRunStore,
+    private val calendar: TradingCalendar,
+    private val build: (Instant) -> DigestInput,
+    private val decide: DecisionPort?,
+    private val render: (DigestInput, DigestRole, Commentary) -> List<String>,
+    private val sender: DigestSender,
+) {
+    fun manual(requestKey: String): RunReply {
+        val admissionAt = clock.instant()
+        val date = admissionAt.moscowDate()
+        return withDate(date) { locked ->
+            reconcileBeforeAdmission(locked, admissionAt)
+            val receipt = manualReceipt(sender.destination, requestKey)
+            if (!locked.claimManualRequest(receipt)) return@withDate RunReply.Duplicate
+
+            val official = locked.runs().firstOrNull { it.role == DigestRole.OFFICIAL && it.status.reservesOfficialSlot() }
+            if (official != null && official.status != DigestRunStatus.SENT) {
+                if (official.status == DigestRunStatus.RUNNING) return@withDate RunReply.Skipped
+                return@withDate deliveryReply(locked, official)
+            }
+
+            val pendingManual = locked.runs().firstOrNull { it.kind == DigestRunKind.MANUAL &&
+                (it.status == DigestRunStatus.RENDERED || it.status == DigestRunStatus.DELIVERY_UNKNOWN) }
+            if (pendingManual != null) return@withDate deliveryReply(locked, pendingManual)
+            val buildingManual = locked.runs().firstOrNull { it.kind == DigestRunKind.MANUAL && it.status == DigestRunStatus.RUNNING }
+            if (buildingManual != null) return@withDate RunReply.Skipped
+
+            val manualRuns = locked.runs().count { it.kind == DigestRunKind.MANUAL }
+            if (manualRuns >= DigestTiming.MANUAL_CAP) return@withDate RunReply.ManualCap
+
+            val officialAlreadySent = locked.runs().any { it.role == DigestRole.OFFICIAL && it.status == DigestRunStatus.SENT }
+            val role = if (!officialAlreadySent && officialEligibleFor(admissionAt)) DigestRole.OFFICIAL else DigestRole.PREVIEW
+            startAndDeliver(locked, DigestRunKind.MANUAL, role, admissionAt)
+        }
+    }
+
+    fun automatic(kind: DigestRunKind): RunReply {
+        require(kind != DigestRunKind.MANUAL) { "Automatic trigger must be SCHEDULED or STARTUP" }
+        val admissionAt = clock.instant()
+        val date = admissionAt.moscowDate()
+        if (!DigestTiming.inOfficialWindow(admissionAt)) return RunReply.Skipped
+        if (kind == DigestRunKind.STARTUP) recover()
+        return withDate(date) { locked ->
+            reconcileBeforeAdmission(locked, admissionAt)
+            val existing = locked.runs().firstOrNull { it.role == DigestRole.OFFICIAL && it.status.reservesOfficialSlot() }
+            if (existing != null) {
+                if (existing.status == DigestRunStatus.RUNNING) RunReply.Skipped
+                else deliveryReply(locked, existing)
+            } else if (!officialEligibleFor(admissionAt)) {
+                RunReply.Skipped
+            } else {
+                startAndDeliver(locked, kind, DigestRole.OFFICIAL, admissionAt)
+            }
+        }
+    }
+
+    fun recover() {
+        store.recoveryDates().sorted().forEach { date ->
+            val now = clock.instant()
+            store.tryWithDate(date) { locked ->
+                reconcileBeforeAdmission(locked, now)
+                locked.runs().filter { it.status == DigestRunStatus.RENDERED }.forEach { run ->
+                    deliver(locked, run)
+                }
+                locked.runs().filter { it.status == DigestRunStatus.RUNNING && DigestTiming.runningExpired(now, it.startedAt) }
+                    .forEach { run -> locked.failBeforeRender(run.id, now) }
+            }
+        }
+    }
+
+    private fun startAndDeliver(
+        date: LockedDigestDate,
+        kind: DigestRunKind,
+        role: DigestRole,
+        now: Instant,
+    ): RunReply {
+        val run = date.start(kind, role, now, sender.destination)
+        val input: DigestInput
+        val commentary: Commentary
+        val parts: List<String>
+        val archive: DigestArchive
+        try {
+            input = build(now)
+            val request = input.modelRequest()
+            commentary = when {
+                request == null -> Commentary.Absent(NoCommentary.DATA_OR_POLICY)
+                decide == null -> Commentary.Absent(NoCommentary.DISABLED)
+                else -> try {
+                    when (val result = decide.decide(request)) {
+                        is Commentary.Absent -> result
+                        is Commentary.Valid -> DecisionValidator.validate(request, result.value)
+                            ?.let(Commentary::Valid) ?: Commentary.Absent(NoCommentary.INVALID_RESPONSE)
+                    }
+                } catch (_: Exception) {
+                    Commentary.Absent(NoCommentary.PROVIDER_FAILED)
+                }
+            }
+            parts = render(input, role, commentary)
+            require(parts.isNotEmpty()) { "Digest renderer returned no parts" }
+            archive = DigestArchive(input.sheet, DIGEST_PROMPT_VERSION.takeIf { request != null && decide != null }, commentary)
+        } catch (_: Exception) {
+            try {
+                date.failBeforeRender(run.id, clock.instant())
+            } catch (_: Exception) {
+                throw IllegalStateException("Digest state transition failed", null)
+            }
+            logger.warn("Digest run {} failed before rendering", run.id)
+            return RunReply.InternalFailure
+        }
+        date.rendered(run.id, archive, parts)
+        return deliverReply(date, date.runs().first { it.id == run.id })
+    }
+
+    private fun deliveryReply(date: LockedDigestDate, run: DigestRun): RunReply = when (run.status) {
+        DigestRunStatus.DELIVERY_UNKNOWN -> RunReply.DeliveryUnknown(run.date)
+        DigestRunStatus.DELIVERY_FAILED -> RunReply.DeliveryFailed(run.date, run.failure ?: DeliveryFailure.REJECTED)
+        DigestRunStatus.SENT -> RunReply.Skipped
+        DigestRunStatus.RUNNING -> RunReply.Skipped
+        DigestRunStatus.RENDERED -> deliverReply(date, run)
+        DigestRunStatus.FAILED -> RunReply.Skipped
+    }
+
+    private fun deliverReply(date: LockedDigestDate, run: DigestRun): RunReply = when (val delivery = deliver(date, run)) {
+        DeliveryState.DELIVERED -> RunReply.Delivered
+        DeliveryState.WAITING -> RunReply.Waiting
+        DeliveryState.UNKNOWN -> RunReply.DeliveryUnknown(run.date)
+        is DeliveryState.FAILED -> RunReply.DeliveryFailed(run.date, delivery.reason)
+        DeliveryState.NOOP -> when (run.status) {
+            DigestRunStatus.DELIVERY_UNKNOWN -> RunReply.DeliveryUnknown(run.date)
+            DigestRunStatus.DELIVERY_FAILED -> RunReply.DeliveryFailed(run.date, run.failure ?: DeliveryFailure.REJECTED)
+            else -> RunReply.Skipped
+        }
+    }
+
+    private fun deliver(date: LockedDigestDate, initialRun: DigestRun): DeliveryState {
+        while (true) {
+            val run = date.runs().firstOrNull { it.id == initialRun.id } ?: return DeliveryState.NOOP
+            if (run.status == DigestRunStatus.SENT) return DeliveryState.DELIVERED
+            if (run.status != DigestRunStatus.RENDERED) return DeliveryState.NOOP
+            val parts = date.parts(run.id).sortedBy { it.ordinal }
+            if (parts.any { it.status == PartStatus.IN_FLIGHT }) {
+                val ambiguous = parts.first { it.status == PartStatus.IN_FLIGHT }
+                date.unknownPart(run.id, ambiguous.ordinal, clock.instant())
+                logger.warn("Digest run {} delivery outcome is unknown", run.id)
+                return DeliveryState.UNKNOWN
+            }
+            val pending = parts.firstOrNull { it.status == PartStatus.PENDING } ?: return DeliveryState.NOOP
+            if (run.destination != sender.destination) {
+                date.failDelivery(run.id, pending.ordinal, DeliveryFailure.DESTINATION_CHANGED, clock.instant())
+                logger.warn("Digest run {} destination changed", run.id)
+                return DeliveryState.FAILED(DeliveryFailure.DESTINATION_CHANGED)
+            }
+            val firstAttempt = run.firstAttemptAt
+            val attemptAt = clock.instant()
+            val stillInWindow = if (firstAttempt == null) {
+                DigestTiming.beforeUnattemptedCutoff(attemptAt, run.date, run.role == DigestRole.OFFICIAL)
+            } else attemptAt < DigestTiming.retryDeadline(firstAttempt)
+            if (!stillInWindow) {
+                date.failDelivery(run.id, pending.ordinal, DeliveryFailure.EXPIRED, attemptAt)
+                logger.warn("Digest run {} delivery window expired", run.id)
+                return DeliveryState.FAILED(DeliveryFailure.EXPIRED)
+            }
+            if (pending.notBefore?.isAfter(attemptAt) == true) return DeliveryState.WAITING
+
+            date.beginPart(run.id, pending.ordinal, attemptAt)
+            val outcome = try {
+                sender.send(pending.html)
+            } catch (_: Exception) {
+                SendOutcome.Unknown
+            }
+            val currentTime = clock.instant()
+            when (outcome) {
+                is SendOutcome.Accepted -> date.confirmPart(run.id, pending.ordinal, outcome.messageId, currentTime)
+                is SendOutcome.RetryAfter -> {
+                    val first = firstAttempt ?: attemptAt
+                    val retry = currentTime.plusSeconds(outcome.seconds.coerceIn(1, 3600))
+                    if (!retry.isBefore(DigestTiming.retryDeadline(first))) {
+                        date.failDelivery(run.id, pending.ordinal, DeliveryFailure.EXPIRED, currentTime)
+                        logger.warn("Digest run {} delivery retry expired", run.id)
+                        return DeliveryState.FAILED(DeliveryFailure.EXPIRED)
+                    }
+                    date.deferPart(run.id, pending.ordinal, retry)
+                    return DeliveryState.WAITING
+                }
+                SendOutcome.Rejected -> {
+                    date.failDelivery(run.id, pending.ordinal, DeliveryFailure.REJECTED, currentTime)
+                    logger.warn("Digest run {} delivery rejected", run.id)
+                    return DeliveryState.FAILED(DeliveryFailure.REJECTED)
+                }
+                SendOutcome.Unknown -> {
+                    date.unknownPart(run.id, pending.ordinal, currentTime)
+                    logger.warn("Digest run {} delivery outcome is unknown", run.id)
+                    return DeliveryState.UNKNOWN
+                }
+            }
+        }
+    }
+
+    private fun reconcileBeforeAdmission(date: LockedDigestDate, now: Instant) {
+        date.runs().filter { it.status == DigestRunStatus.RUNNING && DigestTiming.runningExpired(now, it.startedAt) }
+            .forEach { date.failBeforeRender(it.id, now) }
+        date.runs().filter { it.status == DigestRunStatus.RENDERED }.forEach { run ->
+            val parts = date.parts(run.id)
+            val inFlight = parts.firstOrNull { it.status == PartStatus.IN_FLIGHT }
+            if (inFlight != null) {
+                date.unknownPart(run.id, inFlight.ordinal, now)
+                logger.warn("Digest run {} delivery outcome is unknown", run.id)
+                return@forEach
+            }
+            if (parts.none { it.status == PartStatus.SENT } && run.firstAttemptAt == null &&
+                !DigestTiming.beforeUnattemptedCutoff(now, run.date, run.role == DigestRole.OFFICIAL)
+            ) {
+                parts.firstOrNull { it.status == PartStatus.PENDING }?.let { part ->
+                    date.failDelivery(run.id, part.ordinal, DeliveryFailure.EXPIRED, now)
+                    logger.warn("Digest run {} delivery window expired", run.id)
+                }
+                return@forEach
+            }
+            if (run.firstAttemptAt?.let { now >= DigestTiming.retryDeadline(it) } == true) {
+                parts.firstOrNull { it.status == PartStatus.PENDING }?.let { part ->
+                    date.failDelivery(run.id, part.ordinal, DeliveryFailure.EXPIRED, now)
+                    logger.warn("Digest run {} delivery window expired", run.id)
+                }
+            }
+        }
+    }
+
+    private fun officialEligibleFor(now: Instant): Boolean {
+        if (!DigestTiming.inOfficialWindow(now) || !DigestTiming.isWeekday(now.moscowDate())) return false
+        return DigestTiming.officialEligible(now, calendar.session(now.moscowDate()))
+    }
+
+    private fun withDate(date: LocalDate, block: (LockedDigestDate) -> RunReply): RunReply =
+        store.tryWithDate(date, block) ?: RunReply.Busy
+
+    private fun manualReceipt(destination: String, requestKey: String): String {
+        val bytes = "$destination\u0000$requestKey".toByteArray(StandardCharsets.UTF_8)
+        return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes))
+    }
+
+    private fun DigestRunStatus.reservesOfficialSlot(): Boolean = this != DigestRunStatus.FAILED
+    private fun DigestRunStatus.isPendingOrAmbiguous(): Boolean = this == DigestRunStatus.RENDERED ||
+        this == DigestRunStatus.DELIVERY_UNKNOWN || this == DigestRunStatus.DELIVERY_FAILED
+
+    private sealed interface DeliveryState {
+        data object DELIVERED : DeliveryState
+        data object WAITING : DeliveryState
+        data object UNKNOWN : DeliveryState
+        data object NOOP : DeliveryState
+        data class FAILED(val reason: DeliveryFailure) : DeliveryState
+    }
+
+    private companion object {
+        val logger = LoggerFactory.getLogger(DigestRunner::class.java)
+    }
+}

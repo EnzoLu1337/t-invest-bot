@@ -10,6 +10,7 @@ import ru.enzolu.invest.domain.money.CurrencyCode
 import ru.enzolu.invest.domain.money.Money
 import ru.enzolu.invest.domain.portfolio.PortfolioSnapshot
 import ru.enzolu.invest.domain.portfolio.Position
+import ru.tinkoff.piapi.contract.v1.MoneyValue
 import ru.tinkoff.piapi.contract.v1.PortfolioPosition
 import ru.tinkoff.piapi.contract.v1.PortfolioResponse
 
@@ -54,12 +55,38 @@ class PortfolioMappingTest {
     }
 
     @Test
-    fun `an empty account has zero totals`() {
+    fun `absent aggregates retain legacy zero amounts but are not observations`() {
         val snapshot = PortfolioResponse.getDefaultInstance().toSnapshot(7, takenAt)
 
         snapshot.totalValue shouldBe rub("0")
         snapshot.cash shouldBe rub("0")
+        snapshot.observedTotalValue shouldBe null
+        snapshot.observedCash shouldBe null
         snapshot.positions shouldBe emptyList()
+    }
+
+    @Test
+    fun `an explicit zero total is observed independently of an invalid cash field`() {
+        val snapshot = PortfolioResponse.newBuilder()
+            .setTotalAmountPortfolio(moneyValue("0"))
+            .setTotalAmountCurrencies(moneyValue("20", "?"))
+            .build().toSnapshot(7, takenAt)
+
+        snapshot.observedTotalValue shouldBe rub("0")
+        snapshot.cash shouldBe rub("0")
+        snapshot.observedCash shouldBe null
+    }
+
+    @Test
+    fun `an explicit zero cash amount is observed independently of a malformed total`() {
+        val snapshot = PortfolioResponse.newBuilder()
+            .setTotalAmountPortfolio(MoneyValue.newBuilder().setCurrency("rub").setNano(1_000_000_000))
+            .setTotalAmountCurrencies(moneyValue("0"))
+            .build().toSnapshot(7, takenAt)
+
+        snapshot.totalValue shouldBe rub("0")
+        snapshot.observedTotalValue shouldBe null
+        snapshot.observedCash shouldBe rub("0")
     }
 
     @Test

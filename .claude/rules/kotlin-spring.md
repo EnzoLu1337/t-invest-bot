@@ -19,4 +19,7 @@ paths:
 - Snapshot and operation upserts use native `insert ... on conflict ... do update` queries with `@Modifying(clearAutomatically = true, flushAutomatically = true)`; account and instrument use JPA read-then-`save` and assume a single writer — convert them to native upserts before adding a concurrent writer.
 - `spring.jpa.hibernate.ddl-auto=validate`; Hibernate never creates or alters tables.
 - Hibernate needs a JSON FormatMapper for `SqlTypes.JSON` even for `String` attributes: `storage` has `runtimeOnly("tools.jackson.core:jackson-databind")` (Jackson 3, Boot 4 default). Do not add Jackson 2 (`com.fasterxml`).
+- Spring AI 2.0.3 `spring-ai-model` uses Jackson 3. The separate `spring-ai-openai` artifact pulls OpenAI Java
+  SDK 4.101.0, which requires Jackson 2 core and databind. Use Spring AI core with a separate OpenAI-compatible
+  transport if that boundary needs to keep Jackson 2 core/databind out. Verified against the published Maven POMs.
 - Spring Data needs `kotlin-reflect` at runtime; the `kotlin-jvm` convention adds it. Tests pass without it (test deps pull it transitively), so only the boot jar fails — verify Docker startup after dependency changes.

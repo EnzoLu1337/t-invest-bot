@@ -1,0 +1,204 @@
+package ru.enzolu.invest.digest.decision
+
+import io.kotest.matchers.shouldBe
+import java.math.BigDecimal
+import java.time.Instant
+import java.time.LocalDate
+import java.nio.file.Files
+import java.nio.file.Path
+import org.junit.jupiter.api.Test
+import ru.enzolu.invest.digest.facts.DigestInput
+import ru.enzolu.invest.digest.facts.modelRequest
+import ru.enzolu.invest.domain.digest.DecisionRequest
+import ru.enzolu.invest.domain.digest.DigestInstrument
+import ru.enzolu.invest.domain.digest.DecisionSet
+import ru.enzolu.invest.domain.digest.EvidenceStatement
+import ru.enzolu.invest.domain.digest.PolicyContext
+import ru.enzolu.invest.domain.digest.WatchEntry
+import ru.enzolu.invest.domain.digest.DigestAccount
+import ru.enzolu.invest.domain.digest.DigestHolding
+import ru.enzolu.invest.domain.digest.Fact
+import ru.enzolu.invest.domain.digest.FactMetric
+import ru.enzolu.invest.domain.digest.FactSheet
+import ru.enzolu.invest.domain.digest.FactSource
+import ru.enzolu.invest.domain.digest.FactUnit
+import ru.enzolu.invest.domain.digest.FactValue
+import ru.enzolu.invest.digest.policy.PolicyLoad
+import ru.enzolu.invest.digest.policy.PolicyParser
+import ru.enzolu.invest.domain.policy.InvestmentPolicy
+import ru.enzolu.invest.domain.policy.AssetClass
+import ru.enzolu.invest.domain.policy.Band
+import ru.enzolu.invest.domain.policy.PolicyStatus
+import ru.enzolu.invest.domain.money.Ratio
+import ru.enzolu.invest.domain.portfolio.BrokerAccountType
+
+class DecisionValidatorTest {
+    private val today = LocalDate.parse("2026-12-08")
+    private val now = Instant.parse("2026-12-08T16:15:00Z")
+    private val policy = (PolicyParser.parse(Files.readString(Path.of("../config/policy.yaml"))) as PolicyLoad.Loaded).policy
+
+    private fun inputSheet(facts: List<Fact>) = FactSheet(
+        today, now,
+        listOf(DigestAccount("A1", BrokerAccountType.BROKERAGE, today, now, emptyList(), emptyList(), emptySet())),
+        emptyList(), facts, emptySet(), emptyList(), PolicyStatus.APPROVED, true,
+    )
+
+    private fun fact(
+        id: String,
+        metric: FactMetric = FactMetric.MARKET_VALUE,
+        date: LocalDate = today,
+        source: FactSource = FactSource.TINVEST,
+        dimension: String? = null,
+        accountRef: String? = "A1",
+        instrumentRef: String? = "I1",
+        value: FactValue = FactValue.Decimal(BigDecimal("1000"), FactUnit.MONEY, ru.enzolu.invest.domain.money.CurrencyCode.RUB),
+    ) = Fact(id, metric, value, source, date, accountRef = accountRef, instrumentRef = instrumentRef, dimension = dimension)
+
+    private fun request() = DecisionRequest(
+        facts = listOf(fact("F1"), fact("F2", accountRef = null, instrumentRef = null, source = FactSource.CBR)),
+        instrumentCodes = mapOf("I1" to "RU000A1"),
+        policy = PolicyContext(
+            policy.status,
+            policy.strategic.allocation,
+            policy.strategic.maxDrawdownAlert,
+        ),
+    )
+
+    private fun candidate(
+        headline: List<EvidenceStatement> = listOf(EvidenceStatement("Наблюдение [F1]", listOf("F1"))),
+        changes: List<EvidenceStatement> = emptyList(),
+        watch: List<WatchEntry> = emptyList(),
+        noMaterialChange: Boolean = false,
+    ) = DecisionSet(noMaterialChange, headline, changes, watch)
+
+    @Test
+    fun `watch reason must cite evidence scoped to watched instrument`() {
+        val validHeadline = EvidenceStatement("Общий факт [F2]", listOf("F2"))
+        val watch = WatchEntry(
+            "I1",
+            EvidenceStatement("Причина [F2]", listOf("F2")),
+            EvidenceStatement("Возражение [F1]", listOf("F1")),
+            EvidenceStatement("Неопределённость [F1]", listOf("F1")),
+        )
+
+        DecisionValidator.validate(request(), candidate(headline = listOf(validHeadline), watch = listOf(watch))) shouldBe null
+    }
+
+    @Test
+    fun `rejects English-only commentary and accepts Russian prose with Latin term`() {
+        val english = candidate(headline = listOf(EvidenceStatement("Market rose [F1]", listOf("F1"))))
+        val oneRussianLetter = candidate(headline = listOf(EvidenceStatement("I [F1]", listOf("F1"))))
+        val russian = candidate(headline = listOf(EvidenceStatement("Рынок вырос после earnings [F1]", listOf("F1"))))
+
+        DecisionValidator.validate(request(), english) shouldBe null
+        DecisionValidator.validate(request(), oneRussianLetter) shouldBe null
+        DecisionValidator.validate(request(), russian)?.headline?.single()?.text shouldBe russian.headline.single().text
+    }
+
+    @Test
+    fun `instrument code is allowed only as exact token and matching evidence permits it`() {
+        val valid = candidate(headline = listOf(EvidenceStatement("Код RU000A1 [F1]", listOf("F1"))))
+        val prefixed = candidate(headline = listOf(EvidenceStatement("Код XRU000A1 [F1]", listOf("F1"))))
+
+        DecisionValidator.validate(request(), valid) shouldBe valid
+        DecisionValidator.validate(request(), prefixed) shouldBe null
+    }
+
+    @Test
+    fun `invalid placeholders numerals controls and empty evidence reject full candidate`() {
+        val invalidTexts = listOf("[F3]", "[F01]", "１２", "[-F1]", "строка\n[F1]")
+
+        invalidTexts.forEach { text ->
+            DecisionValidator.validate(request(), candidate(headline = listOf(EvidenceStatement(text, listOf("F1"))))) shouldBe null
+        }
+        DecisionValidator.validate(
+            request(), candidate(headline = listOf(EvidenceStatement("Без ссылки", emptyList()))),
+        ) shouldBe null
+        DecisionValidator.validate(
+            request(), candidate(headline = listOf(EvidenceStatement("Факт [F1]", emptyList()))),
+        ) shouldBe null
+    }
+
+    @Test
+    fun `evidence references must be listed and repeated valid evidence is deduplicated`() {
+        val unlisted = candidate(headline = listOf(EvidenceStatement("Факт [F1]", listOf("F2"))))
+        DecisionValidator.validate(request(), unlisted) shouldBe null
+
+        val repeated = candidate(headline = listOf(EvidenceStatement("Факт [F1]", listOf("F1", "F1"))))
+        val normalized = DecisionValidator.validate(request(), repeated)
+        normalized?.headline?.single()?.evidence shouldBe listOf("F1")
+    }
+
+    @Test
+    fun `rejects arbitrary brackets numbers outside exact code and malformed Unicode`() {
+        val rejected = listOf("число 12 [F1]", "код XRU000A1 [F1]", "текст [x] [F1]", "суррогат \uD800[F1]")
+        rejected.forEach { text ->
+            DecisionValidator.validate(request(), candidate(headline = listOf(EvidenceStatement(text, listOf("F1"))))) shouldBe null
+        }
+        val allowedCode = candidate(headline = listOf(EvidenceStatement("Код RU000A1 [F1]", listOf("F1"))))
+        DecisionValidator.validate(request(), allowedCode)?.headline?.single()?.text shouldBe "Код RU000A1 [F1]"
+    }
+
+    @Test
+    fun `no material change cannot contain changes or watch entries`() {
+        val change = EvidenceStatement("Изменение [F1]", listOf("F1"))
+        DecisionValidator.validate(request(), candidate(changes = listOf(change), noMaterialChange = true)) shouldBe null
+        DecisionValidator.validate(
+            request(), candidate(
+                noMaterialChange = true,
+                watch = listOf(WatchEntry("I1", change, change, change)),
+            ),
+        ) shouldBe null
+    }
+
+    @Test
+    fun `rejects mutable invalid evidence map and returns immutable normalized candidate`() {
+        val sourceEvidence = mutableListOf("F1", "F1")
+        val candidate = candidate(headline = listOf(EvidenceStatement("Факт [F1]", sourceEvidence)))
+        val normalized = DecisionValidator.validate(request(), candidate)!!
+        normalized.headline.single().evidence shouldBe listOf("F1")
+        sourceEvidence += "F2"
+        normalized.headline.single().evidence shouldBe listOf("F1")
+    }
+
+    @Test
+    fun `rejects duplicate watch references and statements beyond count and length limits`() {
+        val statement = EvidenceStatement("Наблюдение [F1]", listOf("F1"))
+        val watch = WatchEntry("I1", statement, statement, statement)
+        val duplicateWatches = candidate(watch = listOf(watch, watch))
+        DecisionValidator.validate(request(), duplicateWatches) shouldBe null
+        DecisionValidator.validate(request(), candidate(headline = listOf(statement, statement, statement))) shouldBe null
+        DecisionValidator.validate(
+            request(), candidate(headline = listOf(EvidenceStatement("я".repeat(301), listOf("F1")))),
+        ) shouldBe null
+    }
+
+    @Test
+    fun `request excludes stale index and its date but retains same date curve and CBR observations`() {
+        val yesterday = today.minusDays(1)
+        val facts = listOf(
+            fact("F1"),
+            fact("F2", FactMetric.INDEX_CLOSE, yesterday, FactSource.MOEX_ISS, "IMOEX", null, null,
+                FactValue.Decimal(BigDecimal("2700"), FactUnit.POINTS)),
+            fact("F3", FactMetric.EFFECTIVE_DATE, yesterday, FactSource.MOEX_ISS, "IMOEX", null, null,
+                FactValue.Day(yesterday)),
+            fact("F4", FactMetric.CURVE_YIELD, yesterday, FactSource.MOEX_ISS, "1", null, null,
+                FactValue.Decimal(BigDecimal("15.2"), FactUnit.PERCENT)),
+            fact("F5", FactMetric.EFFECTIVE_DATE, yesterday, FactSource.MOEX_ISS, "1", null, null,
+                FactValue.Day(yesterday)),
+            fact("F6", FactMetric.KEY_RATE, yesterday, FactSource.CBR, null, null, null,
+                FactValue.Decimal(BigDecimal("16"), FactUnit.PERCENT)),
+            fact("F7", FactMetric.EFFECTIVE_DATE, yesterday, FactSource.CBR, null, null, null,
+                FactValue.Day(yesterday)),
+        )
+        val account = DigestAccount(
+            "A1", BrokerAccountType.BROKERAGE, today, now, emptyList(),
+            listOf(DigestHolding("I1", "do not send", listOf("F1"))), emptySet(),
+        )
+        val sheet = FactSheet(today, now, listOf(account), listOf(DigestInstrument("I1", "RU000A1", "private label")), facts, emptySet(), emptyList(), PolicyStatus.APPROVED, true)
+        val input = DigestInput(sheet, policy, emptyMap())
+
+        input.modelRequest()?.facts?.map { it.id } shouldBe listOf("F1", "F4", "F6", "F5", "F7")
+        input.modelRequest()?.instrumentCodes shouldBe mapOf("I1" to "RU000A1")
+    }
+}

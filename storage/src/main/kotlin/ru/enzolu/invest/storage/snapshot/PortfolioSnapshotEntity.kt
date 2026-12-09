@@ -33,6 +33,8 @@ class PortfolioSnapshotEntity(
     @Column(name = "total_value_currency", nullable = false) var totalValueCurrency: String,
     @Column(nullable = false, precision = 24, scale = 9) var cash: BigDecimal,
     @Column(name = "cash_currency", nullable = false) var cashCurrency: String,
+    @Column(name = "total_value_observed", nullable = false) var totalValueObserved: Boolean,
+    @Column(name = "cash_observed", nullable = false) var cashObserved: Boolean,
     @JdbcTypeCode(SqlTypes.JSON)
     @Column(nullable = false)
     var positions: String,
@@ -44,6 +46,8 @@ class PortfolioSnapshotEntity(
         totalValue = Money(totalValue, CurrencyCode(totalValueCurrency)),
         cash = Money(cash, CurrencyCode(cashCurrency)),
         positions = storageJson.decodeFromString(positionsSerializer, positions).map { it.toDomain() },
+        totalValueObserved = totalValueObserved,
+        cashObserved = cashObserved,
     )
 
     companion object {

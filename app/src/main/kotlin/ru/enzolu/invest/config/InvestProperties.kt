@@ -38,3 +38,16 @@ data class PolicyProperties(
     val path: Path = Path.of("/app/config/policy.yaml"),
     val overridesPath: Path = Path.of("/app/config/instrument-overrides.yaml"),
 )
+
+@ConfigurationProperties("invest.digest")
+data class DailyDigestProperties(val automaticEnabled: Boolean = false)
+
+@ConfigurationProperties("invest.digest.omniroute")
+data class OmniRouteProperties(
+    val enabled: Boolean = false,
+    val baseUrl: String = "",
+    val apiKey: String = "",
+    val model: String = "",
+) {
+    override fun toString() = "OmniRouteProperties(enabled=$enabled, settings=***)"
+}

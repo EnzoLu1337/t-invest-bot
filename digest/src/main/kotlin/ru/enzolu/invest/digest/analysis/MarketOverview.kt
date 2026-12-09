@@ -18,7 +18,12 @@ import ru.enzolu.invest.domain.time.moscowDate
 data class IndexQuote(val series: MarketSeries, val stats: InstrumentStats?, val freshness: Freshness)
 
 /** Current key rate; [since] and [previousPercent] are set when the stored window contains the last change. */
-data class KeyRateView(val percent: BigDecimal, val since: LocalDate?, val previousPercent: BigDecimal?)
+data class KeyRateView(
+    val percent: BigDecimal,
+    val since: LocalDate?,
+    val previousPercent: BigDecimal?,
+    val asOf: LocalDate? = null,
+)
 
 /** CBR official rate with the change against the previous stored date. */
 data class FxQuote(val rate: OfficialFx, val change: Ratio?)
@@ -38,14 +43,15 @@ data class MarketSnapshot(
 /** Spec §7.1 market and macro overview from stored market data. */
 class MarketOverview(private val store: MarketStore, private val clock: Clock) {
 
-    fun snapshot(): MarketSnapshot {
-        val now = clock.instant()
+    fun snapshot(): MarketSnapshot = snapshot(clock.instant())
+
+    fun snapshot(now: Instant): MarketSnapshot {
         val today = now.moscowDate()
         val indices = MarketDataSync.INDICES.map { series ->
             val stats = InstrumentStats.of(store.bars.findRange(series.secid, series.board, today.minusDays(INDEX_DAYS), today))
             IndexQuote(series, stats, MarketCalendar.freshness(stats?.lastDate, now, bond = false))
         }
-        val curveDates = store.gCurve.latestDates(2)
+        val curveDates = store.gCurve.latestDates(2).filter { it <= today }
         return MarketSnapshot(
             takenAt = now,
             indices = indices,
@@ -61,7 +67,7 @@ class MarketOverview(private val store: MarketStore, private val clock: Clock) {
         val current = rates.lastOrNull() ?: return null
         val run = rates.takeLastWhile { it.percent.compareTo(current.percent) == 0 }
         val previous = rates.getOrNull(rates.size - run.size - 1)
-        return KeyRateView(current.percent, previous?.let { run.first().date }, previous?.percent)
+        return KeyRateView(current.percent, previous?.let { run.first().date }, previous?.percent, asOf = current.date)
     }
 
     private fun fx(today: LocalDate): List<FxQuote> {

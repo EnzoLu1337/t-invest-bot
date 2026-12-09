@@ -1,0 +1,110 @@
+package ru.enzolu.invest.digest.decision
+
+import java.util.Collections
+import ru.enzolu.invest.domain.digest.DecisionRequest
+import ru.enzolu.invest.domain.digest.DecisionSet
+import ru.enzolu.invest.domain.digest.EvidenceStatement
+import ru.enzolu.invest.domain.digest.Fact
+import ru.enzolu.invest.domain.digest.WatchEntry
+
+/** Independent structural/reference check for optional model commentary. */
+object DecisionValidator {
+    private val factReference = Regex("\\[F[1-9][0-9]*]")
+    private val instrumentCode = Regex("[A-Z0-9_./-]{1,32}")
+    private val number = Regex("\\p{N}")
+
+    fun validate(request: DecisionRequest, candidate: DecisionSet): DecisionSet? {
+        val factsById = request.facts.associateBy { it.id }
+        if (factsById.size != request.facts.size) return null
+        val allowedInstrumentRefs = request.facts.mapNotNull { it.instrumentRef }.toSet()
+        if (request.instrumentCodes.keys.any { it !in allowedInstrumentRefs } ||
+            request.instrumentCodes.values.any { it.isNotEmpty() && !instrumentCode.matches(it) }
+        ) return null
+        if (candidate.headline.size !in 1..2 || candidate.changes.size > 5 || candidate.watch.size > 3) return null
+        if (candidate.noMaterialChange && (candidate.changes.isNotEmpty() || candidate.watch.isNotEmpty())) return null
+        if (candidate.watch.any { it.instrumentRef !in allowedInstrumentRefs } ||
+            candidate.watch.map { it.instrumentRef }.distinct().size != candidate.watch.size
+        ) return null
+
+        val headline = candidate.headline.map {
+            validateStatement(it, factsById, request.instrumentCodes) ?: return null
+        }
+        val changes = candidate.changes.map {
+            validateStatement(it, factsById, request.instrumentCodes) ?: return null
+        }
+        val watch = candidate.watch.map { entry ->
+            WatchEntry(
+                entry.instrumentRef,
+                validateStatement(entry.reason, factsById, request.instrumentCodes, entry.instrumentRef) ?: return null,
+                validateStatement(entry.counterArgument, factsById, request.instrumentCodes) ?: return null,
+                validateStatement(entry.uncertainty, factsById, request.instrumentCodes) ?: return null,
+            )
+        }
+        return DecisionSet(
+            candidate.noMaterialChange,
+            immutable(headline),
+            immutable(changes),
+            immutable(watch),
+        )
+    }
+
+    private fun validateStatement(
+        statement: EvidenceStatement,
+        factsById: Map<String, Fact>,
+        codesByInstrument: Map<String, String>,
+        requiredInstrumentRef: String? = null,
+    ): EvidenceStatement? {
+        val facts = referencedFacts(statement, factsById) ?: return null
+        if (requiredInstrumentRef != null && facts.none { it.instrumentRef == requiredInstrumentRef }) return null
+        if (statement.text.length !in 1..300 || statement.text.isBlank() || !wellFormedPlainText(statement.text)) return null
+        val evidence = statement.evidence.distinct()
+        if (evidence.size !in 1..12) return null
+
+        val refs = factReference.findAll(statement.text).map { it.value.substring(1, it.value.length - 1) }.toList()
+        if (refs.any { it !in evidence }) return null
+        val codeTexts = facts.mapNotNull { fact ->
+            fact.instrumentRef?.let(codesByInstrument::get)?.takeIf(instrumentCode::matches)
+        }.distinct()
+        var residual = factReference.replace(statement.text, "")
+        if ('[' in residual || ']' in residual) return null
+        for (code in codeTexts) {
+            val pattern = Regex("(?<![\\p{L}\\p{N}_./-])${Regex.escape(code)}(?![\\p{L}\\p{N}_./-])")
+            residual = pattern.replace(residual, " ")
+        }
+        if (number.containsMatchIn(residual) || !hasRussianProse(residual)) return null
+        return EvidenceStatement(statement.text, immutable(evidence))
+    }
+
+    private fun referencedFacts(
+        statement: EvidenceStatement,
+        factsById: Map<String, Fact>,
+    ): List<ru.enzolu.invest.domain.digest.Fact>? {
+        if (statement.evidence.size !in 1..12) return null
+        return statement.evidence.map { factsById[it] ?: return null }
+    }
+
+    /** Conservative Cyrillic-script gate, not full language identification. */
+    private fun hasRussianProse(value: String): Boolean =
+        Regex("[А-Яа-яЁё]{2,}").containsMatchIn(value)
+
+    private fun wellFormedPlainText(value: String): Boolean {
+        var index = 0
+        while (index < value.length) {
+            val character = value[index]
+            when {
+                character.isHighSurrogate() -> {
+                    if (index + 1 >= value.length || !value[index + 1].isLowSurrogate()) return false
+                    index += 2
+                    continue
+                }
+                character.isLowSurrogate() -> return false
+                Character.getType(character) == Character.CONTROL.toInt() -> return false
+                Character.getType(character) == Character.FORMAT.toInt() -> return false
+            }
+            index++
+        }
+        return true
+    }
+
+    private fun <T> immutable(values: List<T>): List<T> = Collections.unmodifiableList(ArrayList(values))
+}

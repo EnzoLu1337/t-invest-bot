@@ -334,6 +334,25 @@ class PortfolioAnalysisTest {
     }
 
     @Test
+    fun `foreign cash is unvalued when no CBR conversion rate exists`() {
+        val mixed = snapshot.copy(cash = usd("500"))
+
+        val policy = analysis.analyze(sync.copy(snapshot = mixed)).policy!!
+
+        policy.cashValued shouldBe false
+    }
+
+    @Test
+    fun `foreign cash is valued when its CBR conversion rate exists`() {
+        store.fxRates.saveAll(listOf(OfficialFx(date("2026-10-30"), CurrencyCode.USD, BigDecimal("80.6761"))))
+        val mixed = snapshot.copy(cash = usd("500"))
+
+        val policy = analysis.analyze(sync.copy(snapshot = mixed)).policy!!
+
+        policy.cashValued shouldBe true
+    }
+
+    @Test
     fun `cash opportunity cost and CBR rates apply only to a RUB snapshot`() {
         given()
         val inUsd = snapshot.copy(totalValue = usd("600"), cash = usd("500"))

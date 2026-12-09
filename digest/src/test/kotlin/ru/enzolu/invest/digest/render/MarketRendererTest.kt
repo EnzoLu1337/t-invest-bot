@@ -49,7 +49,7 @@ class MarketRendererTest {
                 quote("MOEXFN", "2026-10-30", "10000", "0.3", Freshness.FRESH),
                 quote("MOEXOG", "2026-10-29", "9000", "-0.1", Freshness.STALE),
             ),
-            keyRate = KeyRateView(BigDecimal("14"), date("2026-10-26"), BigDecimal("16.5")),
+            keyRate = KeyRateView(BigDecimal("14"), date("2026-10-26"), BigDecimal("16.5"), asOf = date("2026-10-30")),
             fx = listOf(
                 FxQuote(OfficialFx(date("2026-10-30"), CurrencyCode.USD, BigDecimal("80.6761")), Ratio.ofPercent("-0.03")),
                 FxQuote(OfficialFx(date("2026-10-30"), CurrencyCode.CNY, BigDecimal("12.0844")), null),

@@ -5,19 +5,26 @@ class CommandRouter(
     private val portfolio: PortfolioCommand,
     private val market: MarketCommand,
     private val check: CheckCommand,
+    private val digest: DigestCommand? = null,
 ) {
+    private val help = if (digest == null) HELP else "$HELP\n/digest — получить сводку"
 
-    fun handle(text: String): String {
+    fun handle(text: String): String = checkNotNull(route(null, text))
+
+    fun handle(messageId: Long, text: String): String? = route(messageId, text)
+
+    private fun route(messageId: Long?, text: String): String? {
         val trimmed = text.trim()
         if (!trimmed.startsWith("/")) return FREE_TEXT
         val token = trimmed.substringBefore(' ')
         val command = token.substringBefore('@').lowercase()
         val args = trimmed.substringAfter(' ', "").trim()
         return when (command) {
-            "/start", "/help" -> HELP
+            "/start", "/help" -> help
             "/portfolio" -> portfolio.run()
             "/market" -> market.run()
             "/check" -> check.run(args)
+            "/digest" -> if (digest == null) UNKNOWN else if (messageId == null) DIGEST_NEEDS_MESSAGE else digest.run(messageId, args)
             else -> UNKNOWN
         }
     }
@@ -32,5 +39,6 @@ class CommandRouter(
         """.trimIndent()
         const val UNKNOWN = "Неизвестная команда. Список команд: /help"
         const val FREE_TEXT = "Вопросы свободным текстом пока не поддерживаются. Список команд: /help"
+        const val DIGEST_NEEDS_MESSAGE = "Запустите /digest сообщением в Telegram"
     }
 }

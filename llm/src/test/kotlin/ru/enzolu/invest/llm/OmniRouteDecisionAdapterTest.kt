@@ -1,0 +1,472 @@
+package ru.enzolu.invest.llm
+
+import com.sun.net.httpserver.HttpExchange
+import com.sun.net.httpserver.HttpServer
+import io.kotest.assertions.throwables.shouldThrow
+import io.kotest.matchers.collections.shouldContainExactly
+import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
+import java.io.ByteArrayOutputStream
+import java.io.InterruptedIOException
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.Proxy
+import java.net.URI
+import java.nio.charset.StandardCharsets.UTF_8
+import java.time.Duration
+import java.time.Instant
+import java.time.LocalDate
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.FutureTask
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.concurrent.thread
+import okhttp3.Call
+import okhttp3.Dispatcher
+import okhttp3.EventListener
+import okhttp3.OkHttpClient
+import java.util.zip.GZIPOutputStream
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonArray
+import kotlinx.serialization.json.putJsonObject
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Test
+import ru.enzolu.invest.domain.digest.Commentary
+import ru.enzolu.invest.domain.digest.DecisionRequest
+import ru.enzolu.invest.domain.digest.Fact
+import ru.enzolu.invest.domain.digest.FactMetric
+import ru.enzolu.invest.domain.digest.FactSource
+import ru.enzolu.invest.domain.digest.FactUnit
+import ru.enzolu.invest.domain.digest.FactValue
+import ru.enzolu.invest.domain.digest.NoCommentary
+import ru.enzolu.invest.domain.digest.PolicyContext
+import ru.enzolu.invest.domain.price.PriceBasis
+import ru.enzolu.invest.domain.money.CurrencyCode
+import ru.enzolu.invest.domain.money.Ratio
+import ru.enzolu.invest.domain.policy.AssetClass
+import ru.enzolu.invest.domain.policy.Band
+import ru.enzolu.invest.domain.policy.PolicyStatus
+
+class OmniRouteDecisionAdapterTest {
+    private val servers = mutableListOf<HttpServer>()
+
+    @AfterEach
+    fun stopServers() {
+        servers.forEach { it.stop(0) }
+    }
+
+    @Test
+    fun `strict single request contains only scoped data and preserves decimal text`() {
+        val server = server { exchange -> reply(exchange, 200, envelope(candidate())) }
+
+        val result = adapter(server).decide(syntheticRequest)
+
+        (result as Commentary.Valid).value.headline.single().evidence shouldContainExactly listOf("F1")
+        server.captured.size shouldBe 1
+        val request = server.captured.single()
+        request.method shouldBe "POST"
+        request.path shouldBe "/v1/chat/completions"
+        request.authorization shouldBe "Bearer synthetic-secret"
+        request.noCache shouldBe "true"
+        request.body.jsonObject.getValue("model").jsonPrimitive.content shouldBe "synthetic-model"
+        request.body.jsonObject.getValue("stream").jsonPrimitive.content shouldBe "false"
+        val format = request.body.jsonObject.getValue("response_format").jsonObject
+        format.getValue("type").jsonPrimitive.content shouldBe "json_schema"
+        val schema = format.getValue("json_schema").jsonObject
+        schema.getValue("name").jsonPrimitive.content shouldBe "digest_watch_v1"
+        schema.getValue("strict").jsonPrimitive.content shouldBe "true"
+        val rootSchema = schema.getValue("schema").jsonObject
+        rootSchema.getValue("type").jsonPrimitive.content shouldBe "object"
+        rootSchema.getValue("required").jsonArray.map { it.jsonPrimitive.content } shouldContainExactly
+            listOf("noMaterialChange", "headline", "changes", "watch")
+        rootSchema.getValue("additionalProperties").jsonPrimitive.content shouldBe "false"
+        val schemaProperties = rootSchema.getValue("properties").jsonObject
+        schemaProperties.keys shouldContainExactly setOf("noMaterialChange", "headline", "changes", "watch")
+        val watchSchema = schemaProperties.getValue("watch").jsonObject.getValue("items").jsonObject
+        watchSchema.getValue("additionalProperties").jsonPrimitive.content shouldBe "false"
+        watchSchema.getValue("required").jsonArray.map { it.jsonPrimitive.content } shouldContainExactly
+            listOf("instrumentRef", "reason", "counterArgument", "uncertainty")
+        rootSchema.getValue("$" + "defs").jsonObject.getValue("statement").jsonObject
+            .getValue("required").jsonArray.map { it.jsonPrimitive.content } shouldContainExactly listOf("text", "evidence")
+        val input = Json.parseToJsonElement(request.body.jsonObject.getValue("messages").jsonArray[1].jsonObject.getValue("content").jsonPrimitive.content).jsonObject
+        request.body.toString() shouldContain "1000.01"
+        request.body.toString() shouldNotContain "brokerAccountId"
+        request.body.toString() shouldNotContain "fetchedAt"
+        input.getValue("policy").jsonObject.getValue("status").jsonPrimitive.content shouldBe "DRAFT"
+        input.getValue("instrumentCodes").jsonObject.getValue("I1").jsonPrimitive.content shouldBe "TEST1"
+        val encodedFact = input.getValue("facts").jsonArray.single().jsonObject
+        encodedFact.getValue("value").jsonPrimitive.content shouldBe "1000.01"
+        encodedFact.getValue("observedAt").jsonPrimitive.content shouldBe "2026-12-07T12:00:00Z"
+        encodedFact.getValue("priceBasis").jsonPrimitive.content shouldBe "MAIN_SESSION_CLOSE"
+        encodedFact.getValue("accountRef").jsonPrimitive.content shouldBe "A1"
+        encodedFact.getValue("instrumentRef").jsonPrimitive.content shouldBe "I1"
+        encodedFact.getValue("dimension").jsonPrimitive.content shouldBe "total"
+    }
+
+    @Test
+    fun `candidate with unknown or missing field returns typed invalid response`() {
+        listOf(
+            """{"noMaterialChange":true,"headline":[{"text":"Ситуация стабильна [F1]","evidence":["F1"],"lots":[]}],"changes":[],"watch":[]}""",
+            """{"noMaterialChange":true,"headline":[{"text":"Ситуация стабильна [F1]"}],"changes":[],"watch":[]}""",
+        ).forEach { content ->
+            val server = server { exchange -> reply(exchange, 200, envelope(content)) }
+            adapter(server).decide(syntheticRequest) shouldBe Commentary.Absent(NoCommentary.INVALID_RESPONSE)
+            server.captured.size shouldBe 1
+        }
+    }
+
+    @Test
+    fun `duplicate candidate keys are rejected`() {
+        val duplicate = """{"noMaterialChange":true,"noMaterialChange":false,"headline":[{"text":"Ситуация стабильна [F1]","evidence":["F1"]}],"changes":[],"watch":[]}"""
+        val server = server { exchange -> reply(exchange, 200, envelope(duplicate)) }
+
+        adapter(server).decide(syntheticRequest) shouldBe Commentary.Absent(NoCommentary.INVALID_RESPONSE)
+        server.captured.size shouldBe 1
+    }
+
+    @Test
+    fun `refusal tool calls wrong finish and multiple choices fail closed`() {
+        val responses = listOf(
+            envelope(candidate(), refusal = "I cannot comply"),
+            envelope(candidate(), toolCalls = true),
+            envelope(candidate(), finishReason = "length"),
+            envelope(candidate(), choices = 2),
+            """{"choices":[],"choices":[]}""",
+            envelope(candidate()) + " {}",
+            "not-json",
+        )
+        responses.forEach { response ->
+            val server = server { exchange -> reply(exchange, 200, response) }
+            adapter(server).decide(syntheticRequest) shouldBe Commentary.Absent(NoCommentary.PROVIDER_FAILED)
+            server.captured.size shouldBe 1
+        }
+    }
+
+    @Test
+    fun `responses over decoded limit and provider failures return typed fallback once`() {
+        val oversized = gzip(" ".repeat(65_537))
+        val responses: List<(HttpExchange) -> Unit> = listOf(
+            { exchange -> reply(exchange, 503, "busy", mapOf("Retry-After" to "0")) },
+            { exchange -> reply(exchange, 200, "", mapOf("Content-Encoding" to "gzip"), oversized) },
+            { exchange -> exchange.close() },
+            { exchange -> Thread.sleep(500); runCatching { reply(exchange, 200, envelope(candidate())) }; Unit },
+        )
+        responses.forEachIndexed { index, respond ->
+            val server = server(respond)
+            val timeout = if (index == 3) Duration.ofMillis(100) else Duration.ofSeconds(2)
+            adapter(server, timeout = timeout).decide(syntheticRequest) shouldBe Commentary.Absent(NoCommentary.PROVIDER_FAILED)
+            server.requestCount.get() shouldBe 1
+        }
+    }
+
+    @Test
+    fun `caller deadline returns while DNS waits and never sends after DNS resumes`() {
+        val server = server { exchange -> reply(exchange, 200, envelope(candidate())) }
+        val dns = BlockedDns(server)
+        val adapter = adapter(server, Duration.ofMillis(250), dns.builder)
+        val decide = FutureTask { adapter.decide(syntheticRequest) to Thread.currentThread().isInterrupted }
+        val caller = thread(isDaemon = true) { decide.run() }
+        try {
+            dns.entered.await(2, TimeUnit.SECONDS) shouldBe true
+            decide.get(2, TimeUnit.SECONDS) shouldBe (Commentary.Absent(NoCommentary.PROVIDER_FAILED) to false)
+        } finally {
+            dns.release.complete(Unit)
+            caller.join(2000)
+        }
+        dns.finished.await(2, TimeUnit.SECONDS) shouldBe true
+        dns.attempts.get() shouldBe 0
+        server.requestCount.get() shouldBe 0
+    }
+
+    @Test
+    fun `caller interruption cancels blocked DNS wait and restores interrupt flag`() {
+        val server = server { exchange -> reply(exchange, 200, envelope(candidate())) }
+        val dns = BlockedDns(server)
+        val adapter = adapter(server, Duration.ofSeconds(5), dns.builder)
+        val decide = FutureTask { adapter.decide(syntheticRequest) to Thread.currentThread().isInterrupted }
+        val caller = thread(isDaemon = true) { decide.run() }
+        try {
+            dns.entered.await(2, TimeUnit.SECONDS) shouldBe true
+            caller.interrupt()
+            decide.get(2, TimeUnit.SECONDS) shouldBe (Commentary.Absent(NoCommentary.PROVIDER_FAILED) to true)
+        } finally {
+            dns.release.complete(Unit)
+            caller.join(2000)
+        }
+        dns.finished.await(2, TimeUnit.SECONDS) shouldBe true
+        dns.attempts.get() shouldBe 0
+        server.requestCount.get() shouldBe 0
+    }
+
+    @Test
+    fun `transport exception text cannot set caller interrupt flag`() {
+        val server = server { exchange -> reply(exchange, 200, envelope(candidate())) }
+        val builder = OkHttpClient.Builder().addInterceptor { throw InterruptedIOException("thread interrupted") }
+        try {
+            adapter(server, builder = builder).decide(syntheticRequest) shouldBe Commentary.Absent(NoCommentary.PROVIDER_FAILED)
+            Thread.currentThread().isInterrupted shouldBe false
+        } finally {
+            Thread.interrupted()
+        }
+        server.requestCount.get() shouldBe 0
+    }
+
+    @Test
+    fun `invalid retry header does not escape async dispatcher`() {
+        val server = server { exchange ->
+            reply(exchange, 503, "unavailable", headers = mapOf("Retry-After" to "999999999999"))
+        }
+        val escaped = CompletableFuture<Boolean>()
+        val executor = object : ThreadPoolExecutor(
+            1, 1, 0, TimeUnit.SECONDS, LinkedBlockingQueue(),
+            { task -> Thread(task).apply { uncaughtExceptionHandler = Thread.UncaughtExceptionHandler { _, _ -> } } },
+        ) {
+            override fun afterExecute(task: Runnable, failure: Throwable?) {
+                escaped.complete(failure != null)
+            }
+        }
+        try {
+            val builder = OkHttpClient.Builder().dispatcher(Dispatcher(executor))
+
+            adapter(server, builder = builder).decide(syntheticRequest) shouldBe Commentary.Absent(NoCommentary.PROVIDER_FAILED)
+            server.requestCount.get() shouldBe 1
+            escaped.get(2, TimeUnit.SECONDS) shouldBe false
+        } finally {
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `redirect is not followed`() {
+        val server = server { exchange ->
+            exchange.responseHeaders.add("Location", "/v1/chat/completions/redirect")
+            reply(exchange, 302, "redirect")
+        }
+
+        adapter(server).decide(syntheticRequest) shouldBe Commentary.Absent(NoCommentary.PROVIDER_FAILED)
+        server.requestCount.get() shouldBe 1
+    }
+
+    @Test
+    fun `request exactly at byte limit is sent and multibyte request one byte over skips provider call`() {
+        val emptyDimension = syntheticRequest.copy(
+            facts = listOf(syntheticRequest.facts.single().copy(dimension = "")),
+        )
+        val baseSize = DecisionJson.encode(emptyDimension).toByteArray(UTF_8).size
+        val exactRequest = emptyDimension.copy(
+            facts = listOf(emptyDimension.facts.single().copy(dimension = "x".repeat(16_384 - baseSize))),
+        )
+        DecisionJson.encode(exactRequest).toByteArray(UTF_8).size shouldBe 16_384
+        val tooLargeBytes = 16_385 - baseSize
+        val multibyte = "я".repeat(tooLargeBytes / 2) + if (tooLargeBytes % 2 == 1) "x" else ""
+        val oversizedRequest = emptyDimension.copy(
+            facts = listOf(emptyDimension.facts.single().copy(dimension = multibyte)),
+        )
+        DecisionJson.encode(oversizedRequest).toByteArray(UTF_8).size shouldBe 16_385
+
+        val acceptedServer = server { exchange -> reply(exchange, 200, envelope(candidate())) }
+        (adapter(acceptedServer).decide(exactRequest) as Commentary.Valid).value.headline.size shouldBe 1
+        acceptedServer.requestCount.get() shouldBe 1
+
+        val rejectedServer = server { exchange -> reply(exchange, 200, envelope(candidate())) }
+        adapter(rejectedServer).decide(oversizedRequest) shouldBe Commentary.Absent(NoCommentary.INPUT_TOO_LARGE)
+        rejectedServer.requestCount.get() shouldBe 0
+    }
+
+    @Test
+    fun `timeout must be positive and no greater than thirty seconds`() {
+        val baseUrl = URI("https://example.invalid/v1")
+        val invalidTimeouts = listOf(
+            Duration.ZERO,
+            Duration.ofNanos(-1),
+            Duration.ofSeconds(30).plusNanos(1),
+            Duration.ofSeconds(31),
+        )
+
+        invalidTimeouts.forEach { timeout ->
+            val failure = shouldThrow<IllegalArgumentException> {
+                OmniRouteDecisionAdapter(baseUrl, "synthetic-secret", "synthetic-model", timeout)
+            }
+            failure.message shouldNotContain "synthetic-secret"
+            failure.message shouldNotContain "synthetic-model"
+        }
+        OmniRouteDecisionAdapter(baseUrl, "synthetic-secret", "synthetic-model", Duration.ofSeconds(30))
+    }
+
+    @Test
+    fun `default timeout allows a bounded local request`() {
+        val server = server { exchange -> reply(exchange, 200, envelope(candidate())) }
+        val adapter = OmniRouteDecisionAdapter(server.baseUri, "synthetic-secret", "synthetic-model")
+
+        (adapter.decide(syntheticRequest) as Commentary.Valid).value.headline.single().text shouldBe "Ситуация стабильна [F1]"
+        server.requestCount.get() shouldBe 1
+    }
+
+    @Test
+    fun `missing credentials model or invalid base URL fails without revealing configuration`() {
+        val invalid = listOf(
+            { OmniRouteDecisionAdapter(URI("https://example.invalid/v1"), "", "synthetic-model") },
+            { OmniRouteDecisionAdapter(URI("https://example.invalid/v1"), "synthetic-secret", " ") },
+            { OmniRouteDecisionAdapter(URI("https://example.invalid/v1?token=hidden"), "synthetic-secret", "synthetic-model") },
+            { OmniRouteDecisionAdapter(URI("https://example.invalid/v1%2f"), "synthetic-secret", "synthetic-model") },
+        )
+
+        invalid.forEach { create ->
+            val failure = shouldThrow<IllegalArgumentException>(create)
+            failure.message shouldNotContain "synthetic-secret"
+            failure.message shouldNotContain "synthetic-model"
+            failure.message shouldNotContain "hidden"
+        }
+    }
+
+    private fun adapter(
+        server: LocalServer,
+        timeout: Duration = Duration.ofSeconds(2),
+        builder: OkHttpClient.Builder = OkHttpClient.Builder(),
+    ) = OmniRouteDecisionAdapter(server.baseUri, "synthetic-secret", "synthetic-model", timeout, builder)
+
+    // A synthetic proxy hostname forces DNS even though the request and its only possible route are loopback.
+    private class BlockedDns(server: LocalServer) {
+        val entered = CountDownLatch(1)
+        val release = CompletableFuture<Unit>()
+        val finished = CountDownLatch(1)
+        val attempts = AtomicInteger()
+        val builder = OkHttpClient.Builder()
+            .proxy(Proxy(Proxy.Type.HTTP, InetSocketAddress.createUnresolved("blocked.invalid", server.baseUri.port)))
+            .dns { name ->
+                check(name == "blocked.invalid")
+                entered.countDown()
+                release.join()
+                listOf(InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1)))
+            }
+            .eventListener(object : EventListener() {
+                override fun requestHeadersStart(call: Call) { attempts.incrementAndGet() }
+                override fun callEnd(call: Call) { finished.countDown() }
+                override fun callFailed(call: Call, ioe: java.io.IOException) { finished.countDown() }
+            })
+    }
+
+    private fun server(handler: (HttpExchange) -> Unit): LocalServer {
+        val captured = mutableListOf<CapturedRequest>()
+        val requestCount = AtomicInteger()
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.executor = Executors.newCachedThreadPool { task -> Thread(task, "omniroute-test").apply { isDaemon = true } }
+        server.createContext("/v1/chat/completions") { exchange ->
+            requestCount.incrementAndGet()
+            val bytes = exchange.requestBody.use { it.readAllBytes() }
+            captured += CapturedRequest(
+                exchange.requestMethod,
+                exchange.requestURI.path,
+                exchange.requestHeaders.getFirst("Authorization"),
+                exchange.requestHeaders.getFirst("X-OmniRoute-No-Cache"),
+                Json.parseToJsonElement(bytes.toString(UTF_8)),
+            )
+            handler(exchange)
+        }
+        server.start()
+        servers += server
+        return LocalServer(URI("http://127.0.0.1:${server.address.port}/v1"), captured, requestCount)
+    }
+
+    private fun reply(
+        exchange: HttpExchange,
+        status: Int,
+        body: String,
+        headers: Map<String, String> = emptyMap(),
+        bytes: ByteArray = body.toByteArray(UTF_8),
+    ) {
+        headers.forEach { (name, value) -> exchange.responseHeaders.add(name, value) }
+        exchange.sendResponseHeaders(status, bytes.size.toLong())
+        exchange.responseBody.use { it.write(bytes) }
+    }
+
+    private fun envelope(
+        content: String,
+        finishReason: String = "stop",
+        choices: Int = 1,
+        refusal: String? = null,
+        toolCalls: Boolean = false,
+    ): String = buildJsonObject {
+        putJsonArray("choices") {
+            repeat(choices) {
+                add(buildJsonObject {
+                    put("finish_reason", finishReason)
+                    putJsonObject("message") {
+                        put("role", "assistant")
+                        put("content", content)
+                        refusal?.let { put("refusal", it) }
+                        if (toolCalls) putJsonArray("tool_calls") { add(buildJsonObject { put("id", "call-1") }) }
+                    }
+                })
+            }
+        }
+    }.toString()
+
+    private fun candidate() = buildJsonObject {
+        put("noMaterialChange", true)
+        putJsonArray("headline") {
+            add(buildJsonObject {
+                put("text", "Ситуация стабильна [F1]")
+                putJsonArray("evidence") { add(JsonPrimitive("F1")) }
+            })
+        }
+        putJsonArray("changes") { }
+        putJsonArray("watch") { }
+    }.toString()
+
+    private fun gzip(text: String): ByteArray = ByteArrayOutputStream().use { output ->
+        GZIPOutputStream(output).use { it.write(text.toByteArray(UTF_8)) }
+        output.toByteArray()
+    }
+
+    private val syntheticRequest = DecisionRequest(
+        facts = listOf(
+            Fact(
+                id = "F1",
+                metric = FactMetric.TOTAL,
+                value = FactValue.Decimal(java.math.BigDecimal("1000.01"), FactUnit.MONEY, CurrencyCode.RUB),
+                source = FactSource.TINVEST,
+                date = LocalDate.parse("2026-12-07"),
+                observedAt = Instant.parse("2026-12-07T12:00:00Z"),
+                priceBasis = PriceBasis.MAIN_SESSION_CLOSE,
+                accountRef = "A1",
+                instrumentRef = "I1",
+                dimension = "total",
+            ),
+        ),
+        instrumentCodes = mapOf("I1" to "TEST1"),
+        policy = PolicyContext(
+            status = PolicyStatus.DRAFT,
+            allocation = mapOf(AssetClass.SHARES to Band(Ratio.ofPercent("50"), Ratio.ofPercent("5"))),
+            maxDrawdownAlert = Ratio.ofPercent("20"),
+        ),
+    )
+
+    private data class CapturedRequest(
+        val method: String,
+        val path: String,
+        val authorization: String?,
+        val noCache: String?,
+        val body: JsonElement,
+    )
+
+    private data class LocalServer(
+        val baseUri: URI,
+        val captured: MutableList<CapturedRequest>,
+        val requestCount: AtomicInteger,
+    )
+}

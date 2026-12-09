@@ -34,6 +34,13 @@ invest:
   policy:
     path: ${INVEST_POLICY_PATH:/app/config/policy.yaml}
     overrides-path: ${INVEST_POLICY_OVERRIDES_PATH:/app/config/instrument-overrides.yaml}
+  digest:
+    automatic-enabled: ${DIGEST_AUTOMATIC_ENABLED:false}
+    omniroute:
+      enabled: ${DIGEST_OMNIROUTE_ENABLED:false}
+      base-url: ${OMNIROUTE_URL:}
+      api-key: ${OMNIROUTE_KEY:}
+      model: ${OMNIROUTE_DIGEST_MODEL:}
 
 logging:
   level:

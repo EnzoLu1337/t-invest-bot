@@ -13,7 +13,13 @@ import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Value
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.context.annotation.Import
+import org.springframework.context.ApplicationContext
 import ru.enzolu.invest.storage.PostgresTestcontainer
+import ru.enzolu.invest.digest.run.DigestRunner
+import ru.enzolu.invest.schedule.DailyDigestJob
+import ru.enzolu.invest.telegram.CommandRouter
+import ru.enzolu.invest.telegram.TelegramPoller
+import ru.enzolu.invest.domain.port.DecisionPort
 
 @SpringBootTest(
     webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
@@ -22,10 +28,27 @@ import ru.enzolu.invest.storage.PostgresTestcontainer
         "invest.telegram.enabled=false",
         "invest.market.sync-on-startup=false",
         "invest.schedule.collection-cron=-",
+        "invest.digest.automatic-enabled=true",
+        "invest.digest.omniroute.enabled=true",
+        "invest.digest.omniroute.base-url=invalid uri",
+        "invest.digest.omniroute.api-key=test-model-key",
+        "invest.digest.omniroute.model=test-model",
     ],
 )
 @Import(PostgresTestcontainer::class)
-class InvestApplicationTest(@Value("\${local.server.port}") private val port: Int) {
+class InvestApplicationTest(
+    @Value("\${local.server.port}") private val port: Int,
+    private val context: ApplicationContext,
+) {
+
+    @Test
+    fun `telegram disabled omits all digest runtime beans even when flags are enabled`() {
+        context.getBeanProvider(DigestRunner::class.java).ifAvailable shouldBe null
+        context.getBeanProvider(DailyDigestJob::class.java).ifAvailable shouldBe null
+        context.getBeanProvider(CommandRouter::class.java).ifAvailable shouldBe null
+        context.getBeanProvider(TelegramPoller::class.java).ifAvailable shouldBe null
+        context.getBeanProvider(DecisionPort::class.java).ifAvailable shouldBe null
+    }
 
     @Test
     fun `health endpoint reports UP with the database migrated`() {

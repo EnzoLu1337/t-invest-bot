@@ -44,9 +44,14 @@ data class PortfolioSnapshot(
     val accountId: Long,
     val tradingDate: LocalDate,
     val takenAt: Instant,
-    /** Total value in the base currency (RUB) as reported by the broker. */
+    /** Total value in the base currency (RUB); may contain a legacy fallback. */
     val totalValue: Money,
-    /** Cash in the base currency (RUB) as reported by the broker. */
+    /** Cash in the base currency (RUB); may contain a legacy fallback. */
     val cash: Money,
     val positions: List<Position>,
-)
+    val totalValueObserved: Boolean = true,
+    val cashObserved: Boolean = true,
+) {
+    val observedTotalValue: Money? get() = totalValue.takeIf { totalValueObserved }
+    val observedCash: Money? get() = cash.takeIf { cashObserved }
+}

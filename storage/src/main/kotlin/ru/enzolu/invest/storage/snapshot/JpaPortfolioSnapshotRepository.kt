@@ -20,6 +20,8 @@ class JpaPortfolioSnapshotRepository(private val jpa: PortfolioSnapshotJpaReposi
             cash = snapshot.cash.amount,
             cashCurrency = snapshot.cash.currency.code,
             positions = PortfolioSnapshotEntity.encodePositions(snapshot),
+            totalValueObserved = snapshot.totalValueObserved,
+            cashObserved = snapshot.cashObserved,
         )
     }
 

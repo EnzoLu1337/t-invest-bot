@@ -73,6 +73,14 @@ class PortfolioConsistencyTest {
     }
 
     @Test
+    fun `foreign cash alone makes the direct sum unavailable`() {
+        val mixed = snapshot("100000", "10000", position(sber, rub("90000")))
+            .copy(cash = Money.of("100", CurrencyCode.USD))
+
+        PortfolioConsistency.check(mixed, known) shouldBe ConsistencyReport(emptyList(), totalChecked = false)
+    }
+
+    @Test
     fun `the total check is skipped when a position is in a foreign currency`() {
         val usd = position(sber, Money.of("100", CurrencyCode.USD))
 

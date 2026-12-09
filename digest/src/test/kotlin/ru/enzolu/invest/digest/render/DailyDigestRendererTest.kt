@@ -1,0 +1,340 @@
+package ru.enzolu.invest.digest.render
+
+import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
+import java.math.BigDecimal
+import java.time.Instant
+import java.time.LocalDate
+import javax.xml.XMLConstants
+import javax.xml.parsers.DocumentBuilderFactory
+import org.junit.jupiter.api.Test
+import org.xml.sax.InputSource
+import java.io.StringReader
+import ru.enzolu.invest.digest.facts.DigestInput
+import ru.enzolu.invest.domain.digest.Commentary
+import ru.enzolu.invest.domain.digest.DecisionSet
+import ru.enzolu.invest.domain.digest.DigestAccount
+import ru.enzolu.invest.domain.digest.DigestRole
+import ru.enzolu.invest.domain.digest.EvidenceStatement
+import ru.enzolu.invest.domain.digest.NoCommentary
+import ru.enzolu.invest.domain.digest.DigestHolding
+import ru.enzolu.invest.domain.digest.DigestInstrument
+import ru.enzolu.invest.domain.digest.Fact
+import ru.enzolu.invest.domain.digest.FactMetric
+import ru.enzolu.invest.domain.digest.FactSheet
+import ru.enzolu.invest.domain.digest.FactSource
+import ru.enzolu.invest.domain.digest.FactUnit
+import ru.enzolu.invest.domain.digest.FactValue
+import ru.enzolu.invest.domain.digest.InputIssue
+import ru.enzolu.invest.domain.digest.MarketGap
+import ru.enzolu.invest.domain.money.CurrencyCode
+import ru.enzolu.invest.domain.policy.PolicyStatus
+import ru.enzolu.invest.analytics.policy.BreachLevel
+import ru.enzolu.invest.analytics.policy.CorporateIssuerBreach
+import ru.enzolu.invest.analytics.policy.LimitBreach
+import ru.enzolu.invest.analytics.policy.LimitKey
+import ru.enzolu.invest.analytics.policy.LimitRef
+import ru.enzolu.invest.domain.policy.LimitLevels
+import ru.enzolu.invest.domain.money.Ratio
+import ru.enzolu.invest.digest.analysis.AccountAnalysis
+import ru.enzolu.invest.digest.analysis.PolicyView
+import ru.enzolu.invest.digest.analysis.Returns
+import ru.enzolu.invest.digest.collect.AccountSync
+import ru.enzolu.invest.domain.instrument.InstrumentUid
+import ru.enzolu.invest.domain.portfolio.Account
+import ru.enzolu.invest.domain.portfolio.AccountKind
+import ru.enzolu.invest.domain.portfolio.PortfolioSnapshot
+import ru.enzolu.invest.domain.money.Money
+import ru.enzolu.invest.analytics.portfolio.CashFlowSummary
+import ru.enzolu.invest.analytics.portfolio.RateSensitivity
+import ru.enzolu.invest.analytics.portfolio.RealizedReport
+import ru.enzolu.invest.digest.policy.PolicyLoad
+import ru.enzolu.invest.domain.portfolio.BrokerAccountType
+
+class DailyDigestRendererTest {
+    private val date = LocalDate.parse("2026-12-08")
+    private val now = Instant.parse("2026-12-08T16:15:00Z")
+    private val rub = CurrencyCode.RUB
+    private val cny = CurrencyCode.CNY
+
+    private fun decimalFact(
+        id: String,
+        metric: FactMetric,
+        value: String,
+        unit: FactUnit = FactUnit.MONEY,
+        currency: CurrencyCode? = rub,
+        accountRef: String? = "A1",
+        instrumentRef: String? = null,
+        source: FactSource = FactSource.TINVEST,
+        date: LocalDate = this.date,
+        dimension: String? = null,
+    ) = Fact(
+        id, metric, FactValue.Decimal(BigDecimal(value), unit, currency), source, date,
+        accountRef = accountRef, instrumentRef = instrumentRef, dimension = dimension,
+    )
+
+    private fun input(
+        facts: List<Fact> = listOf(
+            decimalFact("F1", FactMetric.TOTAL, "1000"),
+            decimalFact("F2", FactMetric.CASH, "100"),
+        ),
+        issues: Set<InputIssue> = emptySet(),
+        holdings: List<DigestHolding> = listOf(DigestHolding("I1", "RU000A1 Акция", emptyList(),
+            displayValue = Money.of("900", rub), displayAccrued = Money.of("2", cny))),
+        accountDate: LocalDate? = date,
+        takenAt: Instant = now,
+        marketGaps: List<MarketGap> = emptyList(),
+        label: String = "Брокерский счёт",
+        analyses: Map<String, AccountAnalysis> = emptyMap(),
+    ): DigestInput {
+        val account = DigestAccount(
+            "A1", BrokerAccountType.BROKERAGE, accountDate, takenAt,
+            facts.filter { it.accountRef == "A1" && it.instrumentRef == null }.map { it.id },
+            holdings, issues,
+        )
+        val instruments = if (holdings.any { it.instrumentRef == "I1" }) {
+            listOf(DigestInstrument("I1", "RU000A1", label))
+        } else emptyList()
+        return DigestInput(
+            FactSheet(date, now, listOf(account), instruments, facts, issues, marketGaps, PolicyStatus.APPROVED, false),
+            null,
+            analyses,
+        )
+    }
+
+    private val renderer = DailyDigestRenderer()
+
+    private fun assertBalancedXml(parts: List<String>) {
+        val factory = DocumentBuilderFactory.newInstance().apply {
+            setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
+            setFeature("http://xml.org/sax/features/external-general-entities", false)
+            setFeature("http://xml.org/sax/features/external-parameter-entities", false)
+            setAttribute(XMLConstants.ACCESS_EXTERNAL_DTD, "")
+            setAttribute(XMLConstants.ACCESS_EXTERNAL_SCHEMA, "")
+        }
+        parts.forEach { part ->
+            factory.newDocumentBuilder().parse(InputSource(StringReader("<root>$part</root>")))
+        }
+    }
+
+    @Test
+    fun `supported placeholder is formatted before HTML escaping`() {
+        val outcome = Commentary.Valid(
+            DecisionSet(
+                false,
+                listOf(EvidenceStatement("Позиция & <волатильность>: [F1]", listOf("F1"))),
+                emptyList(), emptyList(),
+            ),
+        )
+        val parts = renderer.render(input(), DigestRole.PREVIEW, outcome)
+
+        parts.joinToString("\n") shouldContain "Позиция &amp; &lt;волатильность&gt;: 1 000,00 ₽"
+        parts.first() shouldContain "Предварительная сводка"
+        parts.first() shouldContain "08.12.2026 19:15 МСК"
+        parts.all { it.length <= 4096 } shouldBe true
+        assertBalancedXml(parts)
+    }
+
+    @Test
+    fun `facts show clean rub value separately from cny accrued`() {
+        val rendered = renderer.render(input(), DigestRole.OFFICIAL, Commentary.Absent(NoCommentary.DISABLED)).joinToString("\n")
+
+        rendered shouldContain "900,00 ₽"
+        rendered shouldContain "НКД 2,00 CNY"
+        rendered shouldNotContain "902,00"
+    }
+
+    @Test
+    fun `fallbacks stale snapshot no holdings and no material change stay explicit`() {
+        NoCommentary.entries.forEach { reason ->
+            val parts = renderer.render(input(issues = setOf(InputIssue.PARTIAL_POLICY)), DigestRole.OFFICIAL, Commentary.Absent(reason))
+            parts.joinToString("\n") shouldContain "Комментарий модели"
+        }
+
+        val stale = renderer.render(
+            input(accountDate = date.minusDays(1), issues = setOf(InputIssue.STALE_PORTFOLIO)),
+            DigestRole.OFFICIAL,
+            Commentary.Absent(NoCommentary.DATA_OR_POLICY),
+        ).joinToString("\n")
+        stale shouldContain "Последний сохранённый снимок"
+
+        val empty = renderer.render(
+            input(facts = emptyList(), holdings = emptyList(), issues = setOf(InputIssue.NO_CURRENT_HOLDINGS)),
+            DigestRole.OFFICIAL,
+            Commentary.Absent(NoCommentary.DATA_OR_POLICY),
+        ).joinToString("\n")
+        empty shouldContain "Нет текущих"
+
+        val noChange = renderer.render(
+            input(), DigestRole.OFFICIAL,
+            Commentary.Valid(DecisionSet(true, listOf(EvidenceStatement("Наблюдение [F1]", listOf("F1"))), emptyList(), emptyList())),
+        ).joinToString("\n")
+        noChange shouldContain "Существенных изменений не выявлено"
+        noChange shouldNotContain "сохранённая рекомендация"
+    }
+
+    @Test
+    fun `each absent reason has fixed non-sensitive text`() {
+        val expected = mapOf(
+            NoCommentary.DISABLED to "отключён",
+            NoCommentary.DATA_OR_POLICY to "недоступен для этих данных или политики",
+            NoCommentary.INPUT_TOO_LARGE to "превышает допустимый предел",
+            NoCommentary.PROVIDER_FAILED to "сервис не ответил",
+            NoCommentary.INVALID_RESPONSE to "ответ не прошёл проверку",
+        )
+        expected.forEach { (reason, phrase) ->
+            val rendered = renderer.render(input(issues = emptySet()), DigestRole.OFFICIAL, Commentary.Absent(reason)).joinToString("\n")
+            rendered shouldContain phrase
+            rendered shouldNotContain "policy.yaml"
+        }
+    }
+
+    @Test
+    fun `bad policy and override diagnostics never appear in output`() {
+        val noisy = input(issues = setOf(InputIssue.INVALID_POLICY, InputIssue.INVALID_OVERRIDES))
+        val rendered = renderer.render(noisy, DigestRole.OFFICIAL, Commentary.Absent(NoCommentary.DATA_OR_POLICY)).joinToString("\n")
+        rendered shouldContain "Политика недоступна"
+        rendered shouldNotContain "unknown-key"
+        rendered shouldNotContain "/Users/"
+    }
+
+    @Test
+    fun `long generated labels and model text split into balanced bounded parts`() {
+        val hugeLabel = "Issuer <&> " + "Л".repeat(2400)
+        val hugeText = "Комментарий <&> [F1] " + "😀".repeat(180)
+        val evidence = EvidenceStatement(hugeText, listOf("F1"))
+        val facts = listOf(decimalFact("F1", FactMetric.TOTAL, "1000"))
+        val input = input(
+            facts = facts,
+            holdings = listOf(DigestHolding("I1", hugeLabel, listOf("F1"))),
+            issues = setOf(InputIssue.MISSING_PORTFOLIO),
+            label = hugeLabel,
+        )
+        val result = renderer.render(input, DigestRole.PREVIEW, Commentary.Valid(DecisionSet(false, listOf(evidence), emptyList(), emptyList())))
+
+        result.isNotEmpty() shouldBe true
+        result.all { it.length <= 4096 } shouldBe true
+        result.all { it.isNotBlank() } shouldBe true
+        result.joinToString("\n") shouldContain "1 000,00 ₽"
+        result.joinToString("\n") shouldNotContain "policy.yaml"
+        result.joinToString("\n") shouldNotContain "/Users/"
+        result.joinToString("\n").shouldNotContain("broker-account-")
+        assertBalancedXml(result)
+    }
+
+    @Test
+    fun `market gaps and each observation date are rendered independently`() {
+        val market = listOf(
+            decimalFact("F5", FactMetric.FX, "12.5", FactUnit.RUB_PER_UNIT, cny, null, null, FactSource.CBR,
+                date.minusDays(1), "CNY"),
+            Fact("F6", FactMetric.EFFECTIVE_DATE, FactValue.Day(date.minusDays(1)), FactSource.CBR,
+                date.minusDays(1), dimension = "CNY"),
+        )
+        val rendered = renderer.render(
+            input(facts = input().sheet.facts + market, marketGaps = listOf(MarketGap(FactMetric.KEY_RATE, null, InputIssue.NO_MARKET_OBSERVATION))),
+            DigestRole.OFFICIAL,
+            Commentary.Absent(NoCommentary.DISABLED),
+        ).joinToString("\n")
+
+        rendered shouldContain "Курс CNY: 12,5000 ₽ за CNY · 07.12.2026"
+        rendered shouldContain "Дата ЦБ CNY: 07.12.2026"
+        rendered shouldContain "Нет рыночных данных: ключевая ставка (наблюдение отсутствует)."
+    }
+
+    @Test
+    fun `stale index retains dated close in HTML alongside dated CBR fact`() {
+        val yesterday = date.minusDays(1)
+        val market = listOf(
+            decimalFact("F5", FactMetric.INDEX_CLOSE, "2500", FactUnit.POINTS, null, null, null,
+                FactSource.MOEX_ISS, yesterday, "STALE"),
+            Fact("F6", FactMetric.EFFECTIVE_DATE, FactValue.Day(yesterday), FactSource.MOEX_ISS, yesterday,
+                dimension = "STALE"),
+            decimalFact("F7", FactMetric.KEY_RATE, "16", FactUnit.PERCENT, null, null, null,
+                FactSource.CBR, yesterday),
+            Fact("F8", FactMetric.EFFECTIVE_DATE, FactValue.Day(yesterday), FactSource.CBR, yesterday),
+        )
+        val rendered = renderer.render(
+            input(facts = input().sheet.facts + market), DigestRole.OFFICIAL, Commentary.Absent(NoCommentary.DISABLED),
+        ).joinToString("\n")
+
+        rendered shouldContain "Индекс STALE: 2 500,00 · 07.12.2026 · данные устарели"
+        rendered shouldContain "Ключевая ставка: 16,00 % · 07.12.2026"
+        rendered shouldContain "Дата ЦБ: 07.12.2026"
+    }
+
+    @Test
+    fun `policy deviations show their account and actual snapshot time without fallback issuer identity`() {
+        val sameDay = Instant.parse("2026-12-08T16:05:00Z")
+        val earlier = Instant.parse("2026-12-06T21:30:00Z") // 7 December in Moscow.
+        val staleDate = date.minusDays(1)
+        val actual = Ratio.ofPercent("31")
+        val maximum = Ratio.ofPercent("20")
+        val fallbackIssuer = "uid:internal-instrument"
+        val base = input(accountDate = staleDate, takenAt = earlier, issues = setOf(InputIssue.STALE_PORTFOLIO))
+        val second = base.sheet.accounts.single().copy(ref = "A2", snapshotDate = date, takenAt = sameDay,
+            factIds = emptyList(), holdings = emptyList(), issues = emptySet())
+        val input = base.copy(
+            sheet = base.sheet.copy(accounts = base.sheet.accounts + second),
+            analyses = mapOf(
+                "A1" to analysis(staleDate, earlier, CorporateIssuerBreach(fallbackIssuer, actual, maximum)),
+                "A2" to analysis(date, sameDay, LimitBreach(LimitRef(LimitKey.ISSUER_SHARE), fallbackIssuer, actual,
+                    LimitLevels(maximum, maximum), BreachLevel.HARD)),
+            ),
+        )
+
+        val rendered = renderer.render(input, DigestRole.OFFICIAL, Commentary.Absent(NoCommentary.DATA_OR_POLICY)).joinToString("\n")
+
+        rendered shouldContain "Последний сохранённый снимок: 07.12.2026 00:30 МСК"
+        rendered shouldContain "Снимок: 08.12.2026 19:05 МСК"
+        rendered shouldContain "Брокерский счёт (A1) · 07.12.2026 00:30 МСК</b>\n⚠️ Эмитент (не определён):"
+        rendered shouldContain "Брокерский счёт (A2) · 08.12.2026 19:05 МСК</b>\n⚠️ эмитент (не определён):"
+        rendered shouldNotContain fallbackIssuer
+        rendered shouldNotContain "broker-account-1"
+    }
+
+    @Test
+    fun `corporate issuer deviation with long multiline profile label is bounded and balanced`() {
+        val longIssuer = "Issuer <&>\n" + "И".repeat(5000)
+        val deviation = CorporateIssuerBreach(longIssuer, Ratio.ofPercent("31"), Ratio.ofPercent("20"))
+        val parts = renderer.render(input(analyses = mapOf("A1" to analysis(date, now, deviation))), DigestRole.OFFICIAL,
+            Commentary.Absent(NoCommentary.DATA_OR_POLICY))
+        val rendered = parts.joinToString("\n")
+        rendered shouldContain "Issuer &lt;&amp;&gt; И"
+        rendered shouldNotContain "must not show"
+        rendered shouldNotContain "\nИИ"
+        parts.all { it.length <= 4096 } shouldBe true
+        assertBalancedXml(parts)
+    }
+
+    private fun analysis(date: LocalDate, at: Instant, deviation: ru.enzolu.invest.analytics.policy.PolicyDeviation): AccountAnalysis {
+        val account = Account(1, "broker-account-1", AccountKind.REAL, "label", true, BrokerAccountType.BROKERAGE)
+        val zero = Money.of("0", rub)
+        val snapshot = PortfolioSnapshot(1, date, at, zero, zero, emptyList())
+        val sync = AccountSync(account, snapshot, ru.enzolu.invest.analytics.consistency.PortfolioConsistency.check(snapshot, emptyMap()), emptyMap(), 0)
+        val cashFlows = CashFlowSummary(zero, zero, zero, zero, zero, zero, zero, zero, 0)
+        val policyView = PolicyView(
+            PolicyLoad.Invalid(listOf("must not show")), emptyList(), listOf(deviation),
+            emptyMap(), null, null, emptyList(),
+        )
+        return AccountAnalysis(
+            sync, emptyList(), null, null, cashFlows, cashFlows, RealizedReport(zero, emptyList(), emptyList()),
+            Returns(null, null, null), emptyList(), RateSensitivity(zero, emptyMap(), emptyList()), null, policy = policyView,
+        )
+    }
+
+    @Test
+    fun `parts are packed without cutting long facts and keep markup balanced`() {
+        val label = "Account " + "A".repeat(3000)
+        val input = input(
+            facts = listOf(decimalFact("F1", FactMetric.TOTAL, "1000")),
+            holdings = emptyList(), issues = setOf(InputIssue.MISSING_PORTFOLIO), label = label,
+        )
+        val parts = renderer.render(input, DigestRole.OFFICIAL, Commentary.Absent(NoCommentary.DATA_OR_POLICY))
+
+        parts.all { it.length <= 4096 } shouldBe true
+        parts.all { it.isNotBlank() } shouldBe true
+        parts.map(String::length) shouldBe parts.map(String::length).sorted()
+        assertBalancedXml(parts)
+    }
+}

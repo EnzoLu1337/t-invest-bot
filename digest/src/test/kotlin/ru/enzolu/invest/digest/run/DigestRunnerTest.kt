@@ -1,0 +1,446 @@
+package ru.enzolu.invest.digest.run
+
+import io.kotest.assertions.throwables.shouldThrow
+import io.kotest.matchers.shouldBe
+import java.time.Instant
+import java.time.LocalDate
+import java.time.temporal.ChronoUnit
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
+import org.junit.jupiter.api.Test
+import ru.enzolu.invest.digest.facts.DigestInput
+import ru.enzolu.invest.digest.facts.modelRequest
+import ru.enzolu.invest.digest.render.DailyDigestRenderer
+import ru.enzolu.invest.domain.digest.Commentary
+import ru.enzolu.invest.domain.digest.DigestRunKind
+import ru.enzolu.invest.domain.digest.DigestRunStatus
+import ru.enzolu.invest.domain.digest.DigestRole
+import ru.enzolu.invest.domain.digest.DeliveryFailure
+import ru.enzolu.invest.domain.digest.DecisionSet
+import ru.enzolu.invest.domain.digest.EvidenceStatement
+import ru.enzolu.invest.domain.digest.MarketSession
+import ru.enzolu.invest.domain.digest.NoCommentary
+import ru.enzolu.invest.domain.digest.PartStatus
+import ru.enzolu.invest.domain.digest.SendOutcome
+import ru.enzolu.invest.domain.port.DecisionPort
+import ru.enzolu.invest.domain.port.TradingCalendar
+import ru.enzolu.invest.domain.port.DigestSender
+
+class DigestRunnerTest {
+    @Test
+    fun `interrupted send becomes unknown after recovery and blocks later parts`() {
+        val fixture = DigestRunFixture(parts = listOf("first", "second"))
+        fixture.sender = { throw AssertionError("process stopped") }
+
+        shouldThrow<AssertionError> { fixture.runner().manual("1".repeat(64)) }
+        fixture.sender = { throw AssertionError("must not submit another request") }
+        fixture.runner().recover()
+
+        fixture.store.runs.single().status shouldBe DigestRunStatus.DELIVERY_UNKNOWN
+        fixture.store.parts.map { it.status } shouldBe listOf(PartStatus.UNKNOWN, PartStatus.PENDING)
+        fixture.runner().manual("2".repeat(64)) shouldBe RunReply.DeliveryUnknown(fixture.date)
+    }
+
+    @Test
+    fun `new manual run builds once and retry resumes exact persisted parts`() {
+        val fixture = DigestRunFixture(parts = listOf("one", "two"))
+        var builds = 0
+        fixture.build = { builds++; fixture.input }
+        fixture.sender = { html ->
+            fixture.sent += html
+            if (html == "one") SendOutcome.Accepted(10) else SendOutcome.RetryAfter(30)
+        }
+
+        fixture.runner().manual("1".repeat(64)) shouldBe RunReply.Waiting
+        fixture.sent shouldBe listOf("one", "two")
+        fixture.now = fixture.now.plusSeconds(35)
+        fixture.sender = { html ->
+            fixture.sent += html
+            SendOutcome.Accepted(if (html == "two") 20 else 11)
+        }
+        fixture.runner().manual("2".repeat(64)) shouldBe RunReply.Delivered
+
+        builds shouldBe 1
+        fixture.sent shouldBe listOf("one", "two", "two")
+        fixture.store.parts.map { it.status } shouldBe listOf(PartStatus.SENT, PartStatus.SENT)
+    }
+
+    @Test
+    fun `model is skipped when input has no eligible request and fallback is rendered`() {
+        val fixture = DigestRunFixture()
+        var modelCalls = 0
+        fixture.decide = DecisionPort { modelCalls++; error("must not call model") }
+        fixture.renderWith = { _, _, commentary ->
+            commentary shouldBe Commentary.Absent(NoCommentary.DATA_OR_POLICY)
+            listOf("facts only")
+        }
+        fixture.sender = { SendOutcome.Accepted(7) }
+
+        fixture.runner().manual("1".repeat(64)) shouldBe RunReply.Delivered
+        modelCalls shouldBe 0
+        fixture.store.runs.single().status shouldBe DigestRunStatus.SENT
+    }
+
+    @Test
+    fun `invalid model candidate falls back without replacing deterministic digest`() {
+        val fixture = DigestRunFixture()
+        fixture.input = fixture.modelEligibleInput
+        fixture.decide = DecisionPort { Commentary.Valid(fixture.invalidDecision) }
+        fixture.renderWith = { _, _, commentary ->
+            commentary shouldBe Commentary.Absent(NoCommentary.INVALID_RESPONSE)
+            listOf("deterministic")
+        }
+        fixture.sender = { SendOutcome.Accepted(8) }
+
+        fixture.runner().manual("1".repeat(64)) shouldBe RunReply.Delivered
+        fixture.store.parts.single().html shouldBe "deterministic"
+    }
+
+    @Test
+    fun `provider failure becomes fallback and run still delivers`() {
+        val fixture = DigestRunFixture().apply { input = modelEligibleInput }
+        fixture.decide = DecisionPort { error("provider failure") }
+        fixture.renderWith = { _, _, commentary ->
+            commentary shouldBe Commentary.Absent(NoCommentary.PROVIDER_FAILED)
+            listOf("deterministic")
+        }
+        fixture.sender = { SendOutcome.Accepted(8) }
+
+        fixture.runner().manual("1".repeat(64)) shouldBe RunReply.Delivered
+    }
+
+    @Test
+    fun `real renderer builds Russian digest parts once and resume does not rebuild`() {
+        val fixture = DigestRunFixture()
+        fixture.input = fixture.localizedInput
+        fixture.renderWith = null
+        fixture.sender = { html ->
+            fixture.sent += html
+            if (fixture.sent.size == 1) SendOutcome.RetryAfter(20) else SendOutcome.Accepted(9)
+        }
+        fixture.now = fixture.now.plus(1, ChronoUnit.SECONDS)
+
+        fixture.runner().manual("1".repeat(64)) shouldBe RunReply.Waiting
+        val archivedHtml = fixture.store.parts.map { it.html }
+        fixture.now = fixture.now.plusSeconds(25)
+        fixture.runner().manual("2".repeat(64)) shouldBe RunReply.Delivered
+
+        fixture.buildCalls shouldBe 1
+        fixture.store.parts.map { it.html } shouldBe archivedHtml
+        archivedHtml.joinToString("\n") shouldBe fixture.render(fixture.input, DigestRole.OFFICIAL, Commentary.Absent(NoCommentary.DISABLED))
+            .joinToString("\n")
+        archivedHtml.joinToString("\n").contains("12 345,67 ₽") shouldBe true
+    }
+
+    @Test
+    fun `confirmed first part is not sent again after restart`() {
+        val fixture = DigestRunFixture(parts = listOf("first", "second"))
+        fixture.store.afterConfirm = { ordinal -> if (ordinal == 0) throw AssertionError("process stopped") }
+        fixture.sender = { html -> fixture.sent += html; SendOutcome.Accepted(31) }
+        shouldThrow<AssertionError> { fixture.runner().manual("1".repeat(64)) }
+        fixture.store.afterConfirm = null
+        fixture.sender = { html -> fixture.sent += html; SendOutcome.Accepted(32) }
+
+        fixture.runner().manual("2".repeat(64)) shouldBe RunReply.Delivered
+
+        fixture.sent shouldBe listOf("first", "second")
+        fixture.store.parts.map { it.status } shouldBe listOf(PartStatus.SENT, PartStatus.SENT)
+    }
+
+    @Test
+    fun `sent official issue makes later manual request a preview`() {
+        val fixture = DigestRunFixture()
+        fixture.sender = { SendOutcome.Accepted(41) }
+        fixture.runner().automatic(DigestRunKind.SCHEDULED) shouldBe RunReply.Delivered
+        fixture.runner().manual("2".repeat(64)) shouldBe RunReply.Delivered
+
+        fixture.store.runs.map { it.role } shouldBe listOf(DigestRole.OFFICIAL, DigestRole.PREVIEW)
+    }
+
+    @Test
+    fun `changed destination fails pending delivery without another send`() {
+        val fixture = DigestRunFixture(parts = listOf("one"))
+        fixture.sender = { SendOutcome.RetryAfter(30) }
+        fixture.runner().manual("1".repeat(64)) shouldBe RunReply.Waiting
+        fixture.now = fixture.now.plusSeconds(31)
+        fixture.destination = "different-owner-fingerprint"
+        fixture.sender = { fixture.sent += it; SendOutcome.Accepted(42) }
+
+        fixture.runner().manual("2".repeat(64)) shouldBe RunReply.DeliveryFailed(fixture.date, DeliveryFailure.DESTINATION_CHANGED)
+        fixture.sent shouldBe emptyList()
+    }
+
+    @Test
+    fun `permanent preview failure is terminal and next manual request starts new preview`() {
+        val fixture = DigestRunFixture(parts = listOf("preview"))
+        fixture.calendar = TradingCalendar { MarketSession.Closed }
+        fixture.sender = { SendOutcome.Rejected }
+
+        fixture.runner().manual("1".repeat(64)) shouldBe RunReply.DeliveryFailed(fixture.date, DeliveryFailure.REJECTED)
+        fixture.sender = { SendOutcome.Accepted(77) }
+        fixture.runner().manual("2".repeat(64)) shouldBe RunReply.Delivered
+
+        fixture.store.runs.map { it.status } shouldBe listOf(DigestRunStatus.DELIVERY_FAILED, DigestRunStatus.SENT)
+        fixture.store.runs.map { it.role } shouldBe listOf(DigestRole.PREVIEW, DigestRole.PREVIEW)
+    }
+
+    @Test
+    fun `valid no material change decision is passed to renderer and archived`() {
+        val fixture = DigestRunFixture().apply { input = modelEligibleInput }
+        fixture.decide = DecisionPort {
+            Commentary.Valid(DecisionSet(true, listOf(EvidenceStatement("Изменений нет", listOf("F1"))), emptyList(), emptyList()))
+        }
+        fixture.renderWith = { _, _, commentary ->
+            commentary shouldBe Commentary.Valid(DecisionSet(true, listOf(EvidenceStatement("Изменений нет", listOf("F1"))), emptyList(), emptyList()))
+            listOf("validated")
+        }
+        fixture.sender = { SendOutcome.Accepted(78) }
+
+        fixture.runner().manual("1".repeat(64)) shouldBe RunReply.Delivered
+
+        fixture.store.archives.single().promptVersion shouldBe ru.enzolu.invest.domain.digest.DIGEST_PROMPT_VERSION
+        fixture.store.archives.single().commentary shouldBe Commentary.Valid(
+            DecisionSet(true, listOf(EvidenceStatement("Изменений нет", listOf("F1"))), emptyList(), emptyList()),
+        )
+    }
+
+    @Test
+    fun `retry waits until not before instant then resumes without rebuilding`() {
+        val fixture = DigestRunFixture(parts = listOf("later"))
+        fixture.sender = { fixture.sent += it; SendOutcome.RetryAfter(10) }
+        fixture.runner().manual("1".repeat(64)) shouldBe RunReply.Waiting
+        fixture.now = fixture.now.plusSeconds(9)
+        fixture.runner().recover()
+        fixture.store.parts.single().status shouldBe PartStatus.PENDING
+        fixture.now = fixture.now.plusSeconds(1)
+        fixture.now = fixture.now.plusNanos(1)
+        fixture.sender = { fixture.sent += it; SendOutcome.Accepted(79) }
+
+        fixture.runner().manual("2".repeat(64)) shouldBe RunReply.Delivered
+        fixture.buildCalls shouldBe 1
+        fixture.sent shouldBe listOf("later", "later")
+    }
+
+    @Test
+    fun `unattempted official issue expires after its run-date delivery cutoff`() {
+        val fixture = DigestRunFixture(parts = listOf("old"))
+        fixture.store.seedRendered(fixture.date, fixture.now, listOf("old"), DigestRole.OFFICIAL)
+        fixture.now = Instant.parse("2026-12-08T20:00:00Z")
+        fixture.runner().recover()
+
+        fixture.store.runs.single().status shouldBe DigestRunStatus.DELIVERY_FAILED
+        fixture.store.runs.single().failure shouldBe DeliveryFailure.EXPIRED
+        fixture.sent shouldBe emptyList()
+    }
+
+    @Test
+    fun `recovery checks deadline again before sending a second resumed issue`() {
+        val fixture = DigestRunFixture().apply { now = Instant.parse("2026-12-08T19:59:58Z") }
+        fixture.store.seedRendered(fixture.date, fixture.now.minusSeconds(5), listOf("preview"))
+        fixture.store.seedRendered(fixture.date, fixture.now.minusSeconds(4), listOf("official"), DigestRole.OFFICIAL)
+        fixture.sender = { html ->
+            fixture.sent += html
+            fixture.clock.current = fixture.clock.current.plusSeconds(3)
+            SendOutcome.Accepted(3)
+        }
+
+        fixture.runner().recover()
+
+        fixture.sent shouldBe listOf("preview")
+        fixture.store.runs.first { it.role == DigestRole.PREVIEW }.status shouldBe DigestRunStatus.SENT
+        fixture.store.runs.first { it.role == DigestRole.OFFICIAL }.failure shouldBe DeliveryFailure.EXPIRED
+    }
+
+    @Test
+    fun `recovery checks remaining retry window after reading subsequent parts`() {
+        val fixture = DigestRunFixture()
+        fixture.store.seedRendered(fixture.date, fixture.now, listOf("first", "second"))
+        fixture.store.beforeReadParts = {
+            if (fixture.store.parts.first().status == PartStatus.SENT) {
+                fixture.clock.current = fixture.now.plusSeconds(3600)
+            }
+        }
+        fixture.sender = { html -> fixture.sent += html; SendOutcome.Accepted(3) }
+
+        fixture.runner().recover()
+
+        fixture.sent shouldBe listOf("first")
+        fixture.store.runs.single().failure shouldBe DeliveryFailure.EXPIRED
+    }
+
+    @Test
+    fun `recovery keeps running at exactly thirty minutes and expires just after`() {
+        val fixture = DigestRunFixture()
+        fixture.store.seedRunning(fixture.date, fixture.now.minusSeconds(1800))
+        fixture.runner().recover()
+        fixture.store.runs.single().status shouldBe DigestRunStatus.RUNNING
+        fixture.now = fixture.now.plusNanos(1)
+        fixture.runner().recover()
+        fixture.store.runs.single().status shouldBe DigestRunStatus.FAILED
+    }
+
+    @Test
+    fun `retry deadline expires at first attempt plus one hour`() {
+        val fixture = DigestRunFixture(parts = listOf("retry"))
+        fixture.sender = { SendOutcome.RetryAfter(3600) }
+
+        fixture.runner().manual("1".repeat(64)) shouldBe RunReply.DeliveryFailed(fixture.date, DeliveryFailure.EXPIRED)
+        fixture.store.runs.single().firstAttemptAt shouldBe fixture.now
+    }
+
+    @Test
+    fun `stale running record fails after thirty minutes but inflight is unknown at any age`() {
+        val old = DigestRunFixture()
+        old.store.seedRunning(old.date, old.now.minusSeconds(1801))
+        old.now = old.now.plusSeconds(1)
+        old.runner().recover()
+        old.store.runs.single().status shouldBe DigestRunStatus.FAILED
+
+        val sending = DigestRunFixture(parts = listOf("x"))
+        sending.store.seedRendered(sending.date, sending.now.minusSeconds(86400), listOf("x"))
+        sending.store.forcePartStatus(PartStatus.IN_FLIGHT)
+        sending.runner().recover()
+        sending.store.runs.single().status shouldBe DigestRunStatus.DELIVERY_UNKNOWN
+    }
+
+    @Test
+    fun `date lock contention returns busy without consuming manual receipt`() {
+        val fixture = DigestRunFixture()
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val thread = thread {
+            fixture.store.withHeldDate(fixture.date) {
+                entered.countDown()
+                release.await(5, TimeUnit.SECONDS)
+            }
+        }
+        entered.await(5, TimeUnit.SECONDS) shouldBe true
+        try {
+            fixture.runner().manual("1".repeat(64)) shouldBe RunReply.Busy
+            fixture.store.claims shouldBe emptyList()
+        } finally {
+            release.countDown()
+            thread.join(5000)
+        }
+    }
+
+    @Test
+    fun `duplicate manual request stays duplicate after run resumed`() {
+        val fixture = DigestRunFixture(parts = listOf("one"))
+        fixture.sender = { SendOutcome.RetryAfter(30) }
+        fixture.runner().manual("1".repeat(64)) shouldBe RunReply.Waiting
+        fixture.runner().manual("1".repeat(64)) shouldBe RunReply.Duplicate
+        fixture.store.runs.size shouldBe 1
+    }
+
+    @Test
+    fun `duplicate update remains duplicate after another update resumes delivery`() {
+        val fixture = DigestRunFixture(parts = listOf("single"))
+        fixture.sender = { fixture.sent += it; SendOutcome.RetryAfter(30) }
+        fixture.runner().manual("update-1") shouldBe RunReply.Waiting
+        fixture.now = fixture.now.plusSeconds(31)
+        fixture.sender = { fixture.sent += it; SendOutcome.Accepted(80) }
+        fixture.runner().manual("update-2") shouldBe RunReply.Delivered
+        fixture.runner().manual("update-1") shouldBe RunReply.Duplicate
+
+        fixture.store.runs.size shouldBe 1
+        fixture.sent shouldBe listOf("single", "single")
+        fixture.store.claims shouldBe listOf(
+            "e783bd7fae14ab8447de8c68f1319e1de23be0bf5d0be7df6539cc9e3ee30342",
+            "11b0f89003cb6268ae07b94d9e958986b892fb7cf1d2fa23711cdd9a73a128a5",
+        )
+    }
+
+    @Test
+    fun `manual cap includes failed pre-render runs`() {
+        val fixture = DigestRunFixture()
+        fixture.build = { error("failed build") }
+        repeat(3) { index ->
+            fixture.runner().manual((index + 1).toString().repeat(64)) shouldBe RunReply.InternalFailure
+        }
+        fixture.runner().manual("4".repeat(64)) shouldBe RunReply.ManualCap
+        fixture.store.runs.map { it.status } shouldBe List(3) { DigestRunStatus.FAILED }
+    }
+
+    @Test
+    fun `automatic eligibility checks local boundaries and skips calendar outside window`() {
+        val fixture = DigestRunFixture()
+        fixture.calendar = TradingCalendar { error("calendar must not be queried") }
+        fixture.now = Instant.parse("2026-12-08T16:14:59Z")
+        fixture.runner().automatic(DigestRunKind.SCHEDULED) shouldBe RunReply.Skipped
+
+        fixture.now = Instant.parse("2026-12-08T16:15:00.001Z")
+        fixture.calendar = TradingCalendar { MarketSession.Trading(Instant.parse("2026-12-08T16:15:00Z")) }
+        fixture.sender = { SendOutcome.Accepted(1) }
+        fixture.runner().automatic(DigestRunKind.SCHEDULED) shouldBe RunReply.Delivered
+
+        fixture.now = Instant.parse("2026-12-08T19:59:59.999Z")
+        fixture.runner().automatic(DigestRunKind.SCHEDULED) shouldBe RunReply.Skipped
+
+        fixture.now = Instant.parse("2026-12-08T20:00:00Z")
+        fixture.runner().automatic(DigestRunKind.SCHEDULED) shouldBe RunReply.Skipped
+        fixture.store.runs.size shouldBe 1
+    }
+
+    @Test
+    fun `startup catches missed issue only inside official window`() {
+        val fixture = DigestRunFixture()
+        fixture.now = Instant.parse("2026-12-08T16:15:00Z")
+        fixture.store.seedRendered(fixture.date, fixture.now, listOf("resume"), DigestRole.OFFICIAL)
+        fixture.store.forcePartStatus(PartStatus.IN_FLIGHT)
+        fixture.sender = { SendOutcome.Accepted(51) }
+        fixture.runner().automatic(DigestRunKind.STARTUP) shouldBe RunReply.DeliveryUnknown(fixture.date)
+        fixture.store.runs.single().status shouldBe DigestRunStatus.DELIVERY_UNKNOWN
+        fixture.store.runs.single().role shouldBe DigestRole.OFFICIAL
+        fixture.store.events.filter { it == "recovery-dates" }.size shouldBe 1
+        fixture.store.events.indexOf("recovery-dates") shouldBe 0
+        fixture.store.events.indexOfFirst { it.startsWith("send:") } shouldBe -1
+
+        val tooLate = DigestRunFixture()
+        tooLate.now = Instant.parse("2026-12-08T20:00:00Z")
+        tooLate.calendar = TradingCalendar { error("calendar must not be queried at 23:00") }
+        tooLate.runner().automatic(DigestRunKind.STARTUP) shouldBe RunReply.Skipped
+        tooLate.store.runs shouldBe emptyList()
+    }
+
+    @Test
+    fun `automatic trigger skips at 19 14 59 22 59 59 and 23 00 boundaries`() {
+        val before = DigestRunFixture().apply { now = Instant.parse("2026-12-08T16:14:59Z") }
+        before.calendar = TradingCalendar { error("calendar must not be queried before 19:15") }
+        before.runner().automatic(DigestRunKind.STARTUP) shouldBe RunReply.Skipped
+
+        val lastSecond = DigestRunFixture().apply { now = Instant.parse("2026-12-08T19:59:59Z") }
+        lastSecond.sender = { SendOutcome.Accepted(52) }
+        lastSecond.runner().automatic(DigestRunKind.STARTUP) shouldBe RunReply.Delivered
+
+        val cutoff = DigestRunFixture().apply { now = Instant.parse("2026-12-08T20:00:00Z") }
+        cutoff.calendar = TradingCalendar { error("calendar must not be queried at 23:00") }
+        cutoff.runner().automatic(DigestRunKind.STARTUP) shouldBe RunReply.Skipped
+    }
+
+    @Test
+    fun `weekend closed and unknown sessions never admit an official run`() {
+        val weekend = DigestRunFixture().apply { now = Instant.parse("2026-12-12T16:15:00Z") }
+        weekend.calendar = TradingCalendar { error("calendar must not be queried on weekend") }
+        weekend.runner().automatic(DigestRunKind.SCHEDULED) shouldBe RunReply.Skipped
+
+        listOf(MarketSession.Closed, MarketSession.Unknown,
+            MarketSession.Trading(Instant.parse("2026-12-08T16:16:00Z")))
+            .forEach { session ->
+                val fixture = DigestRunFixture()
+                fixture.calendar = TradingCalendar { session }
+                fixture.runner().automatic(DigestRunKind.SCHEDULED) shouldBe RunReply.Skipped
+                fixture.store.runs shouldBe emptyList()
+            }
+    }
+
+    @Test
+    fun `official slot requires same date trading close no later than scheduled time`() {
+        DigestTiming.officialEligible(Instant.parse("2026-12-08T16:15:00Z"), MarketSession.Trading(Instant.parse("2026-12-08T16:15:00Z"))) shouldBe true
+        DigestTiming.officialEligible(Instant.parse("2026-12-08T16:15:00Z"), MarketSession.Trading(Instant.parse("2026-12-08T16:16:00Z"))) shouldBe false
+        DigestTiming.officialEligible(Instant.parse("2026-12-08T16:15:00Z"), MarketSession.Trading(Instant.parse("2026-12-07T16:00:00Z"))) shouldBe false
+        DigestTiming.officialEligible(Instant.parse("2026-12-08T16:15:00Z"), MarketSession.Closed) shouldBe false
+        DigestTiming.officialEligible(Instant.parse("2026-12-08T16:15:00Z"), MarketSession.Unknown) shouldBe false
+    }
+}

@@ -29,3 +29,11 @@ databaseChangeLog:
       file: db/changelog/changes/014-security-info-profile.sql
   - include:
       file: db/changelog/changes/015-instrument-profile-flags.sql
+  - include:
+      file: db/changelog/changes/016-digest-run.sql
+  - include:
+      file: db/changelog/changes/017-digest-message-part.sql
+  - include:
+      file: db/changelog/changes/018-digest-manual-request.sql
+  - include:
+      file: db/changelog/changes/019-portfolio-snapshot-presence.sql

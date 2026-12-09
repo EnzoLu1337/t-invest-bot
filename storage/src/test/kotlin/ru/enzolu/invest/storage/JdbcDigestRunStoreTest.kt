@@ -1,0 +1,332 @@
+package ru.enzolu.invest.storage
+
+import io.kotest.assertions.throwables.shouldThrow
+import io.kotest.matchers.collections.shouldContainExactly
+import io.kotest.matchers.shouldBe
+import java.sql.Connection
+import java.sql.DriverManager
+import java.sql.SQLException
+import java.time.Instant
+import java.time.LocalDate
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
+import javax.sql.DataSource
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import org.junit.jupiter.api.Test
+import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.boot.jdbc.autoconfigure.JdbcConnectionDetails
+import org.springframework.boot.test.context.SpringBootTest
+import org.springframework.context.annotation.Import
+import org.springframework.dao.DataAccessException
+import ru.enzolu.invest.domain.digest.*
+import ru.enzolu.invest.domain.money.CurrencyCode
+import ru.enzolu.invest.domain.money.Ratio
+import ru.enzolu.invest.domain.policy.AssetClass
+import ru.enzolu.invest.domain.policy.Band
+import ru.enzolu.invest.domain.policy.PolicyStatus
+import ru.enzolu.invest.domain.port.LockedDigestDate
+import ru.enzolu.invest.domain.portfolio.BrokerAccountType
+import ru.enzolu.invest.storage.digest.JdbcDigestRunStore
+import ru.enzolu.invest.storage.json.DigestArchiveJson
+
+@SpringBootTest(classes = [StorageTestApplication::class])
+@Import(PostgresTestcontainer::class)
+class JdbcDigestRunStoreTest @Autowired constructor(
+    private val dataSource: DataSource,
+    private val connectionDetails: JdbcConnectionDetails,
+) {
+    private val now = Instant.parse("2026-12-08T16:15:00Z")
+    private val date = LocalDate.of(2098, 1, 1).plusDays(nextDate.getAndIncrement() * 10L)
+
+    private fun store() = JdbcDigestRunStore(dataSource) { openConnection() }
+
+    private fun openConnection(): Connection = DriverManager.getConnection(
+        connectionDetails.jdbcUrl, connectionDetails.username, connectionDetails.password,
+    )
+
+    private fun <T> external(block: (Connection) -> T): T = openConnection().use(block)
+
+    @Test
+    fun `date lock is session scoped nonblocking and released when callback throws`() {
+        val acquired = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val executor = Executors.newSingleThreadExecutor()
+        try {
+            val holder = executor.submit {
+                store().tryWithDate(date) {
+                    acquired.countDown()
+                    check(release.await(10, TimeUnit.SECONDS))
+                    error("release lock through callback failure")
+                }
+            }
+            check(acquired.await(10, TimeUnit.SECONDS))
+
+            store().tryWithDate(date) { error("same date lock must be busy") } shouldBe null
+            store().tryWithDate(date.plusDays(1)) { "other date" } shouldBe "other date"
+
+            release.countDown()
+            shouldThrow<Exception> { holder.get(10, TimeUnit.SECONDS) }
+            store().tryWithDate(date) { "reacquired" } shouldBe "reacquired"
+        } finally {
+            release.countDown()
+            executor.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `official uniqueness survives direct inserts and failed run releases official slot`() {
+        store().tryWithDate(date) { locked ->
+            val first = locked.start(DigestRunKind.SCHEDULED, DigestRole.OFFICIAL, now, destination)
+            external { connection ->
+                shouldThrow<SQLException> {
+                    connection.prepareStatement(
+                        """insert into digest_run (run_date, kind, role, status, started_at, destination)
+                            values (?, 'SCHEDULED', 'OFFICIAL', 'RUNNING', ?, ?)""",
+                    ).use { statement ->
+                        statement.setObject(1, date)
+                        statement.setObject(2, now.atOffset(java.time.ZoneOffset.UTC))
+                        statement.setString(3, destination)
+                        statement.executeUpdate()
+                    }
+                }
+            }
+
+            locked.failBeforeRender(first.id, now)
+            val replacement = locked.start(DigestRunKind.SCHEDULED, DigestRole.OFFICIAL, now, destination)
+            replacement.id shouldBe (first.id + 2)
+
+            locked.claimManualRequest(receipt) shouldBe true
+        }
+
+        store().tryWithDate(date.plusDays(2)) { locked ->
+            locked.claimManualRequest(receipt) shouldBe false
+        }
+    }
+
+    @Test
+    fun `confirmed first part survives reopening and last confirmation atomically marks run sent`() {
+        val id = checkNotNull(store().tryWithDate(date) { locked ->
+            val run = locked.start(DigestRunKind.MANUAL, DigestRole.OFFICIAL, now, destination)
+            locked.rendered(run.id, archive(), listOf("one", "two"))
+            assertCommitted(run.id, "RENDERED", "PENDING")
+            locked.beginPart(run.id, 1, now)
+            locked.runs().single().firstAttemptAt shouldBe now
+            assertCommitted(run.id, "RENDERED", "IN_FLIGHT")
+            locked.confirmPart(run.id, 1, 100, now)
+            assertCommitted(run.id, "RENDERED", "SENT")
+            run.id
+        })
+
+        val reopened = store()
+        reopened.tryWithDate(date) { locked ->
+            locked.parts(id).map { it.messageId } shouldContainExactly listOf(100L, null)
+            locked.parts(id).map { it.status } shouldContainExactly listOf(PartStatus.SENT, PartStatus.PENDING)
+            locked.beginPart(id, 2, now)
+            locked.confirmPart(id, 2, 101, now)
+            locked.runs().single().status shouldBe DigestRunStatus.SENT
+            locked.parts(id).map { it.messageId } shouldContainExactly listOf(100L, 101L)
+            assertCommittedSent(id)
+        }
+    }
+
+    @Test
+    fun `malformed render and rejected conditional transitions leave no partial mutation`() {
+        val current = store().tryWithDate(date) { locked ->
+            val run = locked.start(DigestRunKind.MANUAL, DigestRole.PREVIEW, now, destination)
+            shouldThrow<IllegalArgumentException> { locked.rendered(run.id, archive(), listOf("valid", "")) }
+            shouldThrow<DataAccessException> { locked.rendered(run.id, archive(), listOf("valid", "bad\u0000html")) }
+            locked.runs().single().status shouldBe DigestRunStatus.RUNNING
+            locked.parts(run.id) shouldBe emptyList()
+
+            locked.rendered(run.id, archive(), listOf("one", "two"))
+            shouldThrow<IllegalStateException> {
+                locked.failDelivery(run.id, 2, DeliveryFailure.REJECTED, now)
+            }
+            locked.runs().single().status shouldBe DigestRunStatus.RENDERED
+            shouldThrow<IllegalStateException> { locked.beginPart(run.id, 2, now) }
+            locked.runs().single().firstAttemptAt shouldBe null
+            locked.parts(run.id).map { it.status } shouldContainExactly listOf(PartStatus.PENDING, PartStatus.PENDING)
+
+            locked.beginPart(run.id, 1, now)
+            shouldThrow<IllegalStateException> { locked.beginPart(run.id, 1, now) }
+            locked.parts(run.id).map { it.status } shouldContainExactly listOf(PartStatus.IN_FLIGHT, PartStatus.PENDING)
+            run.id
+        }
+
+        val foreignId = checkNotNull(store().tryWithDate(date.plusDays(1)) { locked ->
+            val run = locked.start(DigestRunKind.MANUAL, DigestRole.PREVIEW, now, destination)
+            locked.rendered(run.id, archive(), listOf("foreign"))
+            run.id
+        })
+        store().tryWithDate(date) { locked ->
+            shouldThrow<IllegalStateException> { locked.beginPart(foreignId, 1, now) }
+            locked.runs().single().id shouldBe current
+            locked.parts(checkNotNull(current)).map { it.status } shouldContainExactly listOf(PartStatus.IN_FLIGHT, PartStatus.PENDING)
+        }
+        store().tryWithDate(date.plusDays(1)) { locked ->
+            locked.runs().single().status shouldBe DigestRunStatus.RENDERED
+            locked.parts(foreignId).single().status shouldBe PartStatus.PENDING
+        }
+    }
+
+    @Test
+    fun `defer respects due time and unknown and permanent failure are terminal`() {
+        val deferredId = checkNotNull(store().tryWithDate(date) { locked ->
+            val run = locked.start(DigestRunKind.MANUAL, DigestRole.PREVIEW, now, destination)
+            locked.rendered(run.id, archive(), listOf("retry"))
+            locked.beginPart(run.id, 1, now)
+            locked.deferPart(run.id, 1, now.plusSeconds(60))
+            locked.parts(run.id).single().notBefore shouldBe now.plusSeconds(60)
+            shouldThrow<IllegalStateException> { locked.beginPart(run.id, 1, now) }
+            locked.beginPart(run.id, 1, now.plusSeconds(60))
+            run.id
+        })
+        store().tryWithDate(date) { locked ->
+            locked.unknownPart(deferredId, 1, now.plusSeconds(61))
+            locked.runs().single().status shouldBe DigestRunStatus.DELIVERY_UNKNOWN
+            locked.parts(deferredId).single().status shouldBe PartStatus.UNKNOWN
+        }
+
+        val failedId = checkNotNull(store().tryWithDate(date.plusDays(1)) { locked ->
+            val run = locked.start(DigestRunKind.MANUAL, DigestRole.PREVIEW, now, destination)
+            locked.rendered(run.id, archive(), listOf("reject"))
+            locked.failDelivery(run.id, 1, DeliveryFailure.REJECTED, now)
+            locked.runs().single().status shouldBe DigestRunStatus.DELIVERY_FAILED
+            locked.parts(run.id).single().status shouldBe PartStatus.FAILED
+            run.id
+        })
+        store().tryWithDate(date.plusDays(1)) { locked ->
+            locked.runs().single().id shouldBe failedId
+        }
+    }
+
+    @Test
+    fun `in-flight state survives reopening and stale writer cannot reconnect after session closes`() {
+        val opened = AtomicInteger()
+        val stale = AtomicReference<LockedDigestDate>()
+        val trackedStore = JdbcDigestRunStore(dataSource) {
+            opened.incrementAndGet()
+            openConnection().also { /* retain physical session count, not its credentials */ }
+        }
+        val runId = checkNotNull(trackedStore.tryWithDate(date) { locked ->
+            stale.set(locked)
+            val run = locked.start(DigestRunKind.MANUAL, DigestRole.PREVIEW, now, destination)
+            locked.rendered(run.id, archive(), listOf("one"))
+            locked.beginPart(run.id, 1, now)
+            run.id
+        })
+        opened.get() shouldBe 1
+
+        shouldThrow<Exception> { stale.get().confirmPart(runId, 1, 200, now) }
+        opened.get() shouldBe 1
+        checkNotNull(store().tryWithDate(date) { locked ->
+            locked.runs().single().status shouldBe DigestRunStatus.RENDERED
+            locked.parts(runId).single().status shouldBe PartStatus.IN_FLIGHT
+            locked.parts(runId).single().messageId shouldBe null
+            Unit
+        })
+    }
+
+    @Test
+    fun `archive JSON includes typed facts and validated commentary without broker identifiers`() {
+        val encoded = DigestArchiveJson.encode(archive())
+        val root = kotlinx.serialization.json.Json.parseToJsonElement(encoded).jsonObject
+        root["schemaVersion"]!!.jsonPrimitive.content shouldBe "1"
+        val fact = root["factSheet"]!!.jsonObject["facts"]!!.let { it as kotlinx.serialization.json.JsonArray }.first().jsonObject
+        fact["value"]!!.jsonObject["amount"]!!.jsonPrimitive.content shouldBe "1234.50"
+        fact["value"]!!.jsonObject["currency"]!!.jsonPrimitive.content shouldBe "RUB"
+        fact["date"]!!.jsonPrimitive.content shouldBe date.toString()
+        val account = (root.getValue("factSheet").jsonObject.getValue("accounts") as kotlinx.serialization.json.JsonArray).single().jsonObject
+        val holding = (account.getValue("holdings") as kotlinx.serialization.json.JsonArray).single().jsonObject
+        holding.getValue("displayValue").jsonObject.getValue("amount").jsonPrimitive.content shouldBe "1000.000000000"
+        holding.containsKey("displayAccrued") shouldBe false
+        root["commentary"]!!.jsonObject["decision"]!!.jsonObject
+            .getValue("headline").toString().contains("[F1]") shouldBe true
+        encoded.contains("brokerAccountId") shouldBe false
+
+        val fallback = DigestArchiveJson.encode(archive(Commentary.Absent(NoCommentary.DATA_OR_POLICY)))
+        val commentary = kotlinx.serialization.json.Json.parseToJsonElement(fallback).jsonObject.getValue("commentary").jsonObject
+        commentary.getValue("reason").jsonPrimitive.content shouldBe "DATA_OR_POLICY"
+        commentary.containsKey("decision") shouldBe false
+        fallback.contains("brokerAccountId") shouldBe false
+    }
+
+    private fun assertCommittedSent(runId: Long) = external { connection ->
+        connection.prepareStatement("select status from digest_run where id = ? and run_date = ?").use { statement ->
+            statement.setLong(1, runId)
+            statement.setObject(2, date)
+            statement.executeQuery().use { result ->
+                check(result.next())
+                result.getString(1) shouldBe "SENT"
+            }
+        }
+        connection.prepareStatement(
+            "select status, message_id from digest_message_part where run_id = ? order by ordinal",
+        ).use { statement ->
+            statement.setLong(1, runId)
+            statement.executeQuery().use { result ->
+                check(result.next())
+                result.getString(1) shouldBe "SENT"
+                result.getLong(2) shouldBe 100L
+                check(result.next())
+                result.getString(1) shouldBe "SENT"
+                result.getLong(2) shouldBe 101L
+                check(!result.next())
+            }
+        }
+    }
+
+    private fun assertCommitted(runId: Long, runStatus: String, partStatus: String) = external { connection ->
+        connection.prepareStatement("select status from digest_run where id = ? and run_date = ?").use { statement ->
+            statement.setLong(1, runId)
+            statement.setObject(2, date)
+            statement.executeQuery().use { result ->
+                check(result.next())
+                result.getString(1) shouldBe runStatus
+            }
+        }
+        connection.prepareStatement("select status from digest_message_part where run_id = ? order by ordinal").use { statement ->
+            statement.setLong(1, runId)
+            statement.executeQuery().use { result ->
+                check(result.next())
+                result.getString(1) shouldBe partStatus
+            }
+        }
+    }
+
+    private fun archive(commentary: Commentary = Commentary.Valid(decision())): DigestArchive {
+        val fact = Fact(
+            "F1", FactMetric.TOTAL,
+            FactValue.Decimal(java.math.BigDecimal("1234.50"), FactUnit.MONEY, CurrencyCode.RUB),
+            FactSource.TINVEST, date, observedAt = now, accountRef = "A1",
+        )
+        val account = DigestAccount(
+            "A1", BrokerAccountType.BROKERAGE, date, now, listOf("F1"),
+            listOf(DigestHolding("I1", "Instrument", listOf("F1"),
+                displayValue = ru.enzolu.invest.domain.money.Money.of("1000", CurrencyCode.RUB))), emptySet(),
+        )
+        val sheet = FactSheet(
+            date, now, listOf(account), listOf(DigestInstrument("I1", "SBER", "Sberbank")), listOf(fact),
+            emptySet(), emptyList(), PolicyStatus.DRAFT, true,
+        )
+        return DigestArchive(sheet, DIGEST_PROMPT_VERSION, commentary)
+    }
+
+    private fun decision() = DecisionSet(
+        noMaterialChange = false,
+        headline = listOf(EvidenceStatement("Изменение [F1]", listOf("F1"))),
+        changes = emptyList(),
+        watch = emptyList(),
+    )
+
+    private val destination = "a".repeat(64)
+    private val receipt = "b".repeat(64)
+
+    companion object {
+        private val nextDate = AtomicInteger()
+    }
+}

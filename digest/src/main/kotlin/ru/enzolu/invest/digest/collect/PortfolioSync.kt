@@ -32,6 +32,8 @@ data class AccountSync(
     val savedOperations: Int,
 )
 
+data class StoredAccount(val account: Account, val sync: AccountSync?)
+
 /**
  * Spec §8.1 for T-Invest data: accounts, portfolio snapshot, operations, instruments, consistency check.
  * The snapshot and operations are persisted before instruments are resolved, so later failures do not lose them.
@@ -56,10 +58,17 @@ class PortfolioSync(
     }
 
     /** Latest stored snapshot of every active account, without calling the broker. */
-    fun latestStored(): List<AccountSync> = accounts.findAllActive().mapNotNull { account ->
-        val snapshot = snapshots.findLatest(account.persistedId()) ?: return@mapNotNull null
-        val known = instruments.findByUids(snapshot.positions.map { it.instrumentUid }).associateBy { it.uid }
-        AccountSync(account, snapshot, consistency(account, snapshot, known), known, savedOperations = 0)
+    fun latestStored(): List<AccountSync> = storedAccounts().mapNotNull(StoredAccount::sync)
+
+    /** Active accounts paired with their latest stored snapshot when available, without calling the broker. */
+    fun storedAccounts(): List<StoredAccount> = accounts.findAllActive().map { account ->
+        val snapshot = snapshots.findLatest(account.persistedId())
+        if (snapshot == null) {
+            StoredAccount(account, null)
+        } else {
+            val known = instruments.findByUids(snapshot.positions.map { it.instrumentUid }).associateBy { it.uid }
+            StoredAccount(account, AccountSync(account, snapshot, consistency(account, snapshot, known), known, savedOperations = 0))
+        }
     }
 
     private fun deactivateMissing(remote: List<BrokerAccount>) {

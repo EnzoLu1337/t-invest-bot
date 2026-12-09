@@ -35,7 +35,7 @@ class TelegramPollerTest {
     private val handled = mutableListOf<String>()
     private val sleeps = mutableListOf<Duration>()
 
-    private fun poller(handler: (String) -> String = { handled += it; "ответ на $it" }) =
+    private fun poller(handler: (Long, String) -> String? = { _, text -> handled += text; "ответ на $text" }) =
         TelegramPoller(api, handler, owner) { sleeps += it }
 
     private fun update(id: Long, chatId: Long, text: String?) = Update(id, Message(id, Chat(chatId), text))
@@ -61,6 +61,26 @@ class TelegramPollerTest {
     }
 
     @Test
+    fun `successful strict delivery is not copied through the poller reply path`() {
+        var receivedId: Long? = null
+        api.batches += { listOf(update(1, owner, "/digest")) }
+
+        poller { id, _ -> receivedId = id; null }.pollOnce(null) shouldBe 2L
+
+        receivedId shouldBe 1L
+        api.sent shouldBe emptyList()
+    }
+
+    @Test
+    fun `another chat cannot invoke handler even with repeated message id`() {
+        api.batches += { listOf(update(1, 666, "/digest"), update(1, owner, "/help")) }
+
+        poller().pollOnce(null) shouldBe 2L
+
+        handled shouldContainExactly listOf("/help")
+    }
+
+    @Test
     fun `empty poll keeps the offset`() {
         api.batches += { emptyList() }
 
@@ -71,7 +91,7 @@ class TelegramPollerTest {
     fun `command failure replies with an error and the offset still advances`() {
         api.batches += { listOf(update(10, owner, "/portfolio")) }
 
-        poller { error("database is down") }.pollOnce(offset = null) shouldBe 11
+        poller { _, _ -> error("database is down") }.pollOnce(offset = null) shouldBe 11
 
         api.sent shouldContainExactly listOf(owner to "Не удалось выполнить команду: внутренняя ошибка, подробности в логах.")
     }
@@ -91,7 +111,7 @@ class TelegramPollerTest {
         val reply = (1..1000).joinToString("\n") { "строка $it" }
         api.batches += { listOf(update(10, owner, "/portfolio")) }
 
-        poller { reply }.pollOnce(offset = null)
+        poller { _, _ -> reply }.pollOnce(offset = null)
 
         api.sent.size shouldBe splitMessage(reply).size
         api.sent.joinToString("\n") { it.second } shouldBe reply

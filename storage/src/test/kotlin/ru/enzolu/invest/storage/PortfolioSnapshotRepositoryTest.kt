@@ -1,6 +1,7 @@
 package ru.enzolu.invest.storage
 
 import io.kotest.matchers.collections.shouldContainExactly
+import jakarta.persistence.EntityManager
 import io.kotest.matchers.shouldBe
 import java.math.BigDecimal
 import java.time.Instant
@@ -9,6 +10,7 @@ import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.context.annotation.Import
+import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.transaction.annotation.Transactional
 import ru.enzolu.invest.domain.instrument.InstrumentUid
 import ru.enzolu.invest.domain.money.CurrencyCode
@@ -26,6 +28,8 @@ import ru.enzolu.invest.domain.portfolio.Position
 class PortfolioSnapshotRepositoryTest @Autowired constructor(
     private val accounts: AccountRepository,
     private val repository: PortfolioSnapshotRepository,
+    private val entityManager: EntityManager,
+    private val jdbc: JdbcClient,
 ) {
 
     private fun rub(amount: String) = Money.of(amount, CurrencyCode.RUB)
@@ -57,6 +61,40 @@ class PortfolioSnapshotRepositoryTest @Autowired constructor(
         repository.save(latest)
 
         repository.findLatest(accountId) shouldBe latest
+    }
+
+    @Test
+    fun `legacy snapshots do not assert presence until a new snapshot replaces them`() {
+        val accountId = accounts.upsert(Account(null, "legacy-snapshot", AccountKind.REAL, "Счёт", true)).id!!
+        entityManager.flush()
+        jdbc.sql(
+            """
+            insert into portfolio_snapshot
+                (account_id, trading_date, taken_at, total_value, total_value_currency, cash, cash_currency, positions)
+            values (:id, date '2026-10-28', timestamptz '2026-10-28 16:15:00Z', 100, 'RUB', 0, 'RUB', '[]')
+            """.trimIndent(),
+        ).param("id", accountId).update()
+        entityManager.clear()
+
+        val legacy = repository.findLatest(accountId)!!
+        legacy.totalValue shouldBe rub("100")
+        legacy.cash shouldBe rub("0")
+        legacy.observedTotalValue shouldBe null
+        legacy.observedCash shouldBe null
+
+        repository.save(legacy.copy(totalValueObserved = true))
+        entityManager.flush()
+        entityManager.clear()
+        val onlyTotal = repository.findLatest(accountId)!!
+        onlyTotal.observedTotalValue shouldBe rub("100")
+        onlyTotal.observedCash shouldBe null
+
+        repository.save(onlyTotal.copy(totalValue = rub("0"), totalValueObserved = false, cashObserved = true))
+        entityManager.flush()
+        entityManager.clear()
+        val onlyCash = repository.findLatest(accountId)!!
+        onlyCash.observedTotalValue shouldBe null
+        onlyCash.observedCash shouldBe rub("0")
     }
 
     @Test

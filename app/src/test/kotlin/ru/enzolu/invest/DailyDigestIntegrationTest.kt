@@ -1,0 +1,216 @@
+package ru.enzolu.invest
+
+import io.kotest.matchers.collections.shouldContainExactly
+import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
+import java.math.BigDecimal
+import java.nio.file.Path
+import java.time.Clock
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.util.concurrent.atomic.AtomicInteger
+import org.junit.jupiter.api.Test
+import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.boot.test.context.SpringBootTest
+import org.springframework.boot.test.context.TestConfiguration
+import org.springframework.context.annotation.Bean
+import org.springframework.context.annotation.Import
+import org.springframework.context.annotation.Primary
+import javax.sql.DataSource
+import org.springframework.test.context.DynamicPropertyRegistry
+import org.springframework.test.context.DynamicPropertySource
+import ru.enzolu.invest.domain.digest.Commentary
+import ru.enzolu.invest.domain.digest.DecisionSet
+import ru.enzolu.invest.domain.digest.EvidenceStatement
+import ru.enzolu.invest.domain.digest.MarketSession
+import ru.enzolu.invest.domain.digest.SendOutcome
+import ru.enzolu.invest.domain.instrument.Instrument
+import ru.enzolu.invest.domain.instrument.InstrumentType
+import ru.enzolu.invest.domain.instrument.InstrumentUid
+import ru.enzolu.invest.domain.market.DailyBar
+import ru.enzolu.invest.domain.market.KeyRate
+import ru.enzolu.invest.domain.market.QuoteUnit
+import ru.enzolu.invest.domain.money.CurrencyCode
+import ru.enzolu.invest.domain.money.Money
+import ru.enzolu.invest.domain.port.AccountRepository
+import ru.enzolu.invest.domain.port.BrokerAccount
+import ru.enzolu.invest.domain.port.BrokerException
+import ru.enzolu.invest.domain.port.BrokerPort
+import ru.enzolu.invest.domain.port.CbrPort
+import ru.enzolu.invest.domain.port.MoexPort
+import ru.enzolu.invest.domain.port.DecisionPort
+import ru.enzolu.invest.domain.port.DigestSender
+import ru.enzolu.invest.domain.port.InstrumentRepository
+import ru.enzolu.invest.domain.port.KeyRateRepository
+import ru.enzolu.invest.domain.port.MarketBarRepository
+import ru.enzolu.invest.domain.port.PortfolioSnapshotRepository
+import ru.enzolu.invest.domain.port.TradingCalendar
+import ru.enzolu.invest.domain.portfolio.Account
+import ru.enzolu.invest.domain.portfolio.AccountKind
+import ru.enzolu.invest.domain.portfolio.BrokerAccountType
+import ru.enzolu.invest.domain.portfolio.PortfolioSnapshot
+import ru.enzolu.invest.domain.portfolio.Position
+import ru.enzolu.invest.domain.time.MOSCOW
+import ru.enzolu.invest.storage.PostgresTestcontainer
+import ru.enzolu.invest.telegram.CommandRouter
+
+@SpringBootTest(properties = [
+    "invest.tinvest.token=test-token",
+    "invest.telegram.bot-token=123456:test-token",
+    "invest.telegram.chat-id=1001",
+    "invest.telegram.base-url=http://127.0.0.1:9",
+    "invest.market.sync-on-startup=false",
+    "invest.schedule.collection-cron=-",
+    "invest.digest.automatic-enabled=false",
+    "invest.digest.omniroute.enabled=false",
+])
+@Import(PostgresTestcontainer::class, DailyDigestIntegrationTest.FakePorts::class)
+class DailyDigestIntegrationTest @Autowired constructor(
+    private val router: CommandRouter,
+    private val sender: FakeSender,
+    private val accounts: AccountRepository,
+    private val instruments: InstrumentRepository,
+    private val snapshots: PortfolioSnapshotRepository,
+    private val bars: MarketBarRepository,
+    private val keyRates: KeyRateRepository,
+    private val dataSource: DataSource,
+    private val broker: NoCallBroker,
+    private val noCallMoex: NoCallMoex,
+    private val noCallCbr: NoCallCbr,
+) {
+    @TestConfiguration(proxyBeanMethods = false)
+    class FakePorts {
+        @Bean @Primary fun fakeClock(): Clock = Clock.fixed(Instant.parse("2026-12-08T16:15:00Z"), MOSCOW)
+        @Bean @Primary fun fakeSender(): FakeSender = FakeSender()
+        @Bean @Primary fun fakeCalendar(): TradingCalendar = TradingCalendar {
+            MarketSession.Trading(Instant.parse("2026-12-08T16:00:00Z"))
+        }
+        @Bean @Primary fun noCallBroker(): NoCallBroker = NoCallBroker()
+        @Bean @Primary fun noCallMoex(): NoCallMoex = NO_CALL_MOEX
+        @Bean @Primary fun noCallCbr(): NoCallCbr = NO_CALL_CBR
+        @Bean @Primary fun fakeDecision(): DecisionPort = DecisionPort { request ->
+            val factId = requireNotNull(request.facts.firstOrNull()).id
+            Commentary.Valid(DecisionSet(
+                noMaterialChange = true,
+                headline = listOf(EvidenceStatement("Сохранённый факт [${factId}] проверен", listOf(factId))),
+                changes = emptyList(), watch = emptyList(),
+            ))
+        }
+    }
+
+    @Test
+    fun `owner digest persists exact rendered message and suppresses a replay`() {
+        seedSyntheticPortfolio()
+
+        router.handle(120L, "/digest") shouldBe null
+        val delivered = sender.sent.toList()
+        delivered.isNotEmpty() shouldBe true
+        delivered.joinToString("\n") shouldContain "100 000,00 ₽"
+        delivered.joinToString("\n") shouldContain "Сохранённый факт"
+        delivered.joinToString("\n") shouldContain "Комментарий модели"
+        router.handle(120L, "/digest") shouldBe null
+        sender.sent shouldContainExactly delivered
+        broker.portfolioCalls.get() shouldBe 0
+        noCallMoex.calls shouldBe 0
+        noCallCbr.calls shouldBe 0
+
+        dataSource.connection.use { connection ->
+            connection.createStatement().use { statement ->
+                statement.executeQuery("select status from digest_run where run_date = '$TEST_DATE'").use { rows ->
+                    rows.next() shouldBe true
+                    rows.getString("status") shouldBe "SENT"
+                }
+                statement.executeQuery("select p.status, p.message_id, p.html from digest_message_part p join digest_run r on r.id = p.run_id where r.run_date = '$TEST_DATE'").use { rows ->
+                    rows.next() shouldBe true
+                    Triple(rows.getString("status"), rows.getLong("message_id"), rows.getString("html")) shouldBe
+                        Triple("SENT", 721L, delivered.single())
+                }
+            }
+        }
+    }
+
+    private fun seedSyntheticPortfolio() {
+        val account = accounts.upsert(Account(null, "digest-test-${System.identityHashCode(this)}", AccountKind.REAL,
+            "Тестовый счёт", true, BrokerAccountType.BROKERAGE))
+        instruments.upsert(Instrument(
+            uid = UID, figi = "test-figi", ticker = "SYNTH", classCode = "TQBR", isin = null,
+            type = InstrumentType.SHARE, name = "Синтетическая акция", sector = null, lot = 1,
+            currency = CurrencyCode.RUB, nominal = null, flags = emptySet(), emitterId = null,
+            updatedAt = TEST_NOW,
+        ))
+        snapshots.save(PortfolioSnapshot(
+            accountId = account.id!!, tradingDate = TEST_DATE, takenAt = TEST_NOW,
+            totalValue = rub("100000"), cash = rub("10000"),
+            positions = listOf(Position(UID, BigDecimal("300"), rub("90000"), rub("300"), rub("280"), null, null)),
+        ))
+        bars.saveAll(listOf(
+            DailyBar("SYNTH", "TQBR", TEST_DATE, BigDecimal("300"), QuoteUnit.CURRENCY, BigDecimal("1000000")),
+            DailyBar("IMOEX", "SNDX", TEST_DATE, BigDecimal("2800"), QuoteUnit.POINTS, null),
+            DailyBar("RGBI", "SNDX", TEST_DATE, BigDecimal("110"), QuoteUnit.POINTS, null),
+            DailyBar("RGBITR", "SNDX", TEST_DATE, BigDecimal("700"), QuoteUnit.POINTS, null),
+            DailyBar("MCFTR", "RTSI", TEST_DATE, BigDecimal("4000"), QuoteUnit.POINTS, null),
+        ))
+        keyRates.saveAll(listOf(KeyRate(TEST_DATE, BigDecimal("16.5"))))
+    }
+
+    companion object {
+        private val UID = InstrumentUid("synthetic-digest-instrument")
+        val TEST_DATE = LocalDate.parse("2026-12-08")
+        private val TEST_NOW = Instant.parse("2026-12-08T16:15:00Z")
+
+        @JvmStatic
+        @DynamicPropertySource
+        fun policyFiles(registry: DynamicPropertyRegistry) {
+            val loader = Thread.currentThread().contextClassLoader
+            registry.add("invest.policy.path") {
+                Path.of(requireNotNull(loader.getResource("policy.yaml")).toURI()).toString()
+            }
+            registry.add("invest.policy.overrides-path") {
+                Path.of(requireNotNull(loader.getResource("instrument-overrides.yaml")).toURI()).toString()
+            }
+        }
+
+        private val NO_CALL_MOEX = NoCallMoex()
+        private val NO_CALL_CBR = NoCallCbr()
+        private fun rub(value: String) = Money.of(value, CurrencyCode.RUB)
+    }
+
+    class FakeSender : DigestSender {
+        override val destination: String = "a".repeat(64)
+        val sent = mutableListOf<String>()
+        override fun send(html: String): SendOutcome {
+            sent += html
+            return SendOutcome.Accepted(721L)
+        }
+    }
+
+    class NoCallMoex : MoexPort {
+        var calls = 0
+        private fun unexpected(): Nothing { calls++; throw AssertionError("test must not call MOEX") }
+        override fun history(market: ru.enzolu.invest.domain.market.MoexMarket, board: String, secid: String, from: LocalDate, till: LocalDate): List<DailyBar> = unexpected()
+        override fun gCurve(date: LocalDate): List<ru.enzolu.invest.domain.market.GCurvePoint> = unexpected()
+        override fun bondSchedule(secid: String): ru.enzolu.invest.domain.market.BondSchedule = unexpected()
+        override fun securityInfo(secid: String): ru.enzolu.invest.domain.market.SecurityInfo? = unexpected()
+    }
+
+    class NoCallCbr : CbrPort {
+        var calls = 0
+        private fun unexpected(): Nothing { calls++; throw AssertionError("test must not call CBR") }
+        override fun fxRates(date: LocalDate): List<ru.enzolu.invest.domain.market.OfficialFx> = unexpected()
+        override fun keyRates(from: LocalDate, till: LocalDate): List<KeyRate> = unexpected()
+    }
+
+    class NoCallBroker : BrokerPort {
+        val portfolioCalls = AtomicInteger()
+        override fun accounts(): List<BrokerAccount> = throw BrokerException("test must not call broker")
+        override fun portfolio(account: Account): PortfolioSnapshot {
+            portfolioCalls.incrementAndGet()
+            throw BrokerException("test must not call broker")
+        }
+        override fun operations(account: Account, from: Instant, to: Instant) = throw BrokerException("test must not call broker")
+        override fun instrument(uid: InstrumentUid): Instrument? = throw BrokerException("test must not call broker")
+        override fun findInstrument(ticker: String): Instrument? = throw BrokerException("test must not call broker")
+        override fun lastPrice(uid: InstrumentUid) = throw BrokerException("test must not call broker")
+    }
+}

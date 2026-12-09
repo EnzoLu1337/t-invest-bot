@@ -1,0 +1,40 @@
+package ru.enzolu.invest.domain.port
+
+import java.time.Instant
+import java.time.LocalDate
+import ru.enzolu.invest.domain.digest.DeliveryFailure
+import ru.enzolu.invest.domain.digest.DigestArchive
+import ru.enzolu.invest.domain.digest.DigestPart
+import ru.enzolu.invest.domain.digest.DigestRun
+import ru.enzolu.invest.domain.digest.DigestRunKind
+import ru.enzolu.invest.domain.digest.DigestRole
+import ru.enzolu.invest.domain.digest.MarketSession
+import ru.enzolu.invest.domain.digest.SendOutcome
+
+fun interface TradingCalendar {
+    fun session(date: LocalDate): MarketSession
+}
+
+interface DigestSender {
+    val destination: String
+    fun send(html: String): SendOutcome
+}
+
+interface DigestRunStore {
+    fun recoveryDates(): List<LocalDate>
+    fun <T : Any> tryWithDate(date: LocalDate, block: (LockedDigestDate) -> T): T?
+}
+
+interface LockedDigestDate {
+    fun runs(): List<DigestRun>
+    fun parts(runId: Long): List<DigestPart>
+    fun claimManualRequest(key: String): Boolean
+    fun start(kind: DigestRunKind, role: DigestRole, now: Instant, destination: String): DigestRun
+    fun rendered(runId: Long, archive: DigestArchive, parts: List<String>)
+    fun failBeforeRender(runId: Long, now: Instant)
+    fun beginPart(runId: Long, ordinal: Int, now: Instant)
+    fun confirmPart(runId: Long, ordinal: Int, messageId: Long, now: Instant)
+    fun deferPart(runId: Long, ordinal: Int, notBefore: Instant)
+    fun unknownPart(runId: Long, ordinal: Int, now: Instant)
+    fun failDelivery(runId: Long, ordinal: Int, reason: DeliveryFailure, now: Instant)
+}

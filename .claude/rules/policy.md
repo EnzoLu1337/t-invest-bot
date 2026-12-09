@@ -7,6 +7,9 @@
   retain their `ProfileSource` and `asOf` provenance. Do not fill unknown ratings, issuer groups or bond features by guess.
 - `/portfolio` renders policy deviations only for eligible accounts; missing/invalid policy is visible and must never
   be presented as loaded. Unvalued positions are excluded from policy checks and listed explicitly.
+- The digest suppresses share-based deviations when cash or a material position cannot be valued, and drawdown
+  when the current total was not observed. Mark such checks as partial; independent holding checks can still be shown.
+  This filtering does not change `/portfolio` or `/check`.
 - `/check` is read-only what-if calculation. Never add a broker order/write method. Unknown corporate-bond rating,
   unknown bond features, insufficient liquidity, and qualified-investor restrictions remain hard blocks.
 - In `ProForma`, the hypothetical sale price determines proceeds. Value the unsold quantity at its proportional

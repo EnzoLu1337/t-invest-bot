@@ -250,30 +250,10 @@ class PortfolioReport(private val portfolio: PortfolioRenderer) {
         return lines
     }
 
-    private fun deviation(analysis: AccountAnalysis, value: PolicyDeviation): String = when (value) {
-        is AllocationBreach -> "⚠️ Доля класса «${Labels.policyAssetClass(value.assetClass).lowercase()}» ${RuFormat.percent(value.actual)} " +
-            "вне диапазона цели ${RuFormat.number(value.band.target.toPercent(), 0)} % ± ${RuFormat.number(value.band.band.toPercent(), 0)}"
-        is LimitBreach -> {
-            val label = when (value.limit.key) {
-                LimitKey.POSITION_SHARE -> "позиция"
-                LimitKey.ISSUER_SHARE -> "эмитент"
-                LimitKey.SECTOR_SHARE -> "сектор"
-                LimitKey.FACTOR_SHARE -> "фактор ${value.limit.tag?.let(Labels::factor) ?: ""}".trim()
-                LimitKey.TRANCHE_SHARE_OF_CASH -> "транш от денег"
-            }
-            val subject = if (value.limit.key == LimitKey.FACTOR_SHARE) "" else " ${escapeHtml(value.subject)}"
-            "⚠️ $label$subject: ${RuFormat.percent(value.actual)}, ${if (value.level == BreachLevel.SOFT) "мягкий" else "жёсткий"} лимит"
-        }
-        is CashBelowMinimum -> "⚠️ Доля денег ${RuFormat.percent(value.actual)} ниже минимума ${RuFormat.percent(value.minimum)}"
-        is DrawdownAlert -> "⚠️ Просадка ${RuFormat.percent(value.current)} достигла порога ${RuFormat.percent(value.threshold)}"
-        is ForbiddenFeatureHeld -> "⚠️ ${ticker(analysis, value.uid)}: запрещённая характеристика ${value.feature.key}"
-        is RatingUnknownHeld -> "⚠️ ${ticker(analysis, value.uid)}: рейтинг неизвестен"
-        is RatingBelowMinimum -> "⚠️ ${ticker(analysis, value.uid)}: рейтинг ${value.rating.grade} ниже минимума ${value.minimum.grade}"
-        is FloaterShareBreach -> "⚠️ Доля флоатеров ${RuFormat.percent(value.actual)} выше лимита ${RuFormat.percent(value.maximum)}"
-        is CorporateIssuerBreach -> "⚠️ Эмитент ${escapeHtml(value.issuerGroup)}: ${RuFormat.percent(value.actual)} выше лимита ${RuFormat.percent(value.maximum)}"
-        is IlliquidHeld -> "⚠️ ${ticker(analysis, value.uid)}: ликвидность ${value.averageTradedValue?.let { nbMoney(it) } ?: "нет данных"}, минимум ${nbMoney(value.minimum)} ₽"
-        is QualifiedOnlyHeld -> "⚠️ ${ticker(analysis, value.uid)} доступен только квалифицированным инвесторам"
-    }
+    private fun deviation(analysis: AccountAnalysis, value: PolicyDeviation): String =
+        PolicyDeviationText.render(value, subject = { it }, ticker = { uid ->
+            analysis.sync.instruments[uid]?.ticker ?: uid.value
+        })
 
     private fun nbMoney(value: BigDecimal): String = RuFormat.number(value, 0)
 }

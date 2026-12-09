@@ -1,0 +1,87 @@
+package ru.enzolu.invest.llm
+
+import java.net.URI
+import java.nio.charset.StandardCharsets
+import java.time.Duration
+import okhttp3.OkHttpClient
+import org.springframework.ai.chat.messages.SystemMessage
+import org.springframework.ai.chat.messages.UserMessage
+import org.springframework.ai.chat.model.ChatModel
+import org.springframework.ai.chat.prompt.Prompt
+import org.springframework.ai.model.tool.DefaultStructuredOutputChatOptions
+import ru.enzolu.invest.domain.digest.Commentary
+import ru.enzolu.invest.domain.digest.DIGEST_PROMPT_VERSION
+import ru.enzolu.invest.domain.digest.DecisionRequest
+import ru.enzolu.invest.domain.digest.NoCommentary
+import ru.enzolu.invest.domain.port.DecisionPort
+
+/** One bounded, evidence-only structured commentary request to an explicitly configured OmniRoute route. */
+class OmniRouteDecisionAdapter internal constructor(
+    baseUrl: URI,
+    apiKey: String,
+    model: String,
+    timeout: Duration,
+    builder: OkHttpClient.Builder,
+) : DecisionPort {
+    constructor(baseUrl: URI, apiKey: String, model: String, timeout: Duration = Duration.ofSeconds(30)) :
+        this(baseUrl, apiKey, model, timeout, OkHttpClient.Builder())
+
+    private val endpointBase = validateBaseUrl(baseUrl)
+    private val configuredKey = apiKey.takeIf(String::isNotBlank) ?: invalidConfiguration("API key is required")
+    private val configuredModel = model.takeIf(String::isNotBlank) ?: invalidConfiguration("Model is required")
+    private val durationMillis = timeout.toMillis().takeIf {
+        timeout.isPositive && timeout <= MAX_TIMEOUT && it > 0
+    } ?: invalidConfiguration("Timeout must be within (0, 30 seconds]")
+    private val promptText = resourceText("/digest/$DIGEST_PROMPT_VERSION.txt")
+    private val schemaText = resourceText("/digest/$DIGEST_PROMPT_VERSION.schema.json")
+    private val chatModel: ChatModel = OmniRouteChatModel(endpointBase, configuredKey, durationMillis, builder)
+
+    override fun decide(request: DecisionRequest): Commentary {
+        val encoded = try {
+            DecisionJson.encode(request)
+        } catch (_: Exception) {
+            return Commentary.Absent(NoCommentary.INVALID_RESPONSE)
+        }
+        if (encoded.toByteArray(StandardCharsets.UTF_8).size > MAX_REQUEST_BYTES) {
+            return Commentary.Absent(NoCommentary.INPUT_TOO_LARGE)
+        }
+
+        return try {
+            val options = DigestOptionsBuilder().model(configuredModel).outputSchema(schemaText).build()
+            val response = chatModel.call(Prompt(listOf(SystemMessage(promptText), UserMessage(encoded)), options))
+            val content = response.result?.output?.text ?: return Commentary.Absent(NoCommentary.PROVIDER_FAILED)
+            val candidate = try {
+                DecisionJson.decode(content)
+            } catch (_: Exception) {
+                return Commentary.Absent(NoCommentary.INVALID_RESPONSE)
+            }
+            Commentary.Valid(candidate)
+        } catch (_: Exception) {
+            Commentary.Absent(NoCommentary.PROVIDER_FAILED)
+        }
+    }
+
+    private fun resourceText(path: String): String =
+        javaClass.getResource(path)?.openStream()?.bufferedReader(StandardCharsets.UTF_8)?.use { it.readText() }
+            ?: invalidConfiguration("Required prompt resource is unavailable")
+
+    private fun invalidConfiguration(message: String): Nothing = throw IllegalArgumentException(message)
+
+    private fun validateBaseUrl(uri: URI): URI {
+        val localLoopback = uri.host == "127.0.0.1" || uri.host == "::1" || uri.host == "[::1]"
+        val validScheme = uri.scheme.equals("https", ignoreCase = true) ||
+            (uri.scheme.equals("http", ignoreCase = true) && localLoopback)
+        val normalizedPath = uri.rawPath?.trimEnd('/')
+        if (!uri.isAbsolute || !validScheme || uri.host.isNullOrBlank() || uri.userInfo != null ||
+            uri.query != null || uri.fragment != null || normalizedPath != "/v1"
+        ) invalidConfiguration("OmniRoute base URL must be an HTTPS /v1 endpoint")
+        return uri
+    }
+
+    private class DigestOptionsBuilder : DefaultStructuredOutputChatOptions.Builder<DigestOptionsBuilder>()
+
+    private companion object {
+        const val MAX_REQUEST_BYTES = 16_384
+        val MAX_TIMEOUT: Duration = Duration.ofSeconds(30)
+    }
+}

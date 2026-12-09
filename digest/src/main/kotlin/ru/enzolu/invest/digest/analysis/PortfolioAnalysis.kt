@@ -93,6 +93,7 @@ data class PolicyView(
     val commission: CommissionStats?,
     val benchmark: Ratio?,
     val unvalued: List<InstrumentUid>,
+    val cashValued: Boolean = true,
 )
 
 data class AccountAnalysis(
@@ -125,12 +126,16 @@ class PortfolioAnalysis(
 
     fun analyze(sync: AccountSync): AccountAnalysis = analyze(sync, policySource.load(), overridesSource.load())
 
-    internal fun analyze(sync: AccountSync, policyLoad: PolicyLoad, overridesLoad: OverridesLoad): AccountAnalysis {
+    internal fun analyze(
+        sync: AccountSync,
+        policyLoad: PolicyLoad,
+        overridesLoad: OverridesLoad,
+        now: Instant = clock.instant(),
+    ): AccountAnalysis {
         val snapshot = sync.snapshot
         val date = snapshot.tradingDate
         val base = snapshot.totalValue.currency
         val rub = base == CurrencyCode.RUB
-        val now = clock.instant()
 
         // CBR rates are RUB per unit: they convert only into a RUB snapshot.
         val fxRows = if (rub) store.fxRates.findRange(date.minusDays(FX_LOOKBACK_DAYS), date) else emptyList()
@@ -201,6 +206,7 @@ class PortfolioAnalysis(
                 commission = CommissionCalculator.of(ops, traded.associateBy { it.uid }, now),
                 benchmark = policyBenchmark,
                 unvalued = unvalued,
+                cashValued = snapshot.cash.currency == CurrencyCode.RUB || snapshot.cash.currency in fxByCurrency,
             )
         }
 

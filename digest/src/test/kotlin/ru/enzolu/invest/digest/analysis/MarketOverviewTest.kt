@@ -58,20 +58,37 @@ class MarketOverviewTest {
     }
 
     @Test
-    fun `key rate with the date it took effect and the previous rate`() {
+    fun `key rate with actual stored date and the previous rate`() {
         store.keyRates.saveAll(
             listOf("2026-10-22", "2026-10-23").map { KeyRate(date(it), BigDecimal("16.5")) } +
                 listOf("2026-10-26", "2026-10-27", "2026-10-30").map { KeyRate(date(it), BigDecimal("14")) },
         )
 
-        overview.snapshot().keyRate shouldBe KeyRateView(BigDecimal("14"), date("2026-10-26"), BigDecimal("16.5"))
+        overview.snapshot().keyRate shouldBe KeyRateView(
+            BigDecimal("14"), date("2026-10-26"), BigDecimal("16.5"), asOf = date("2026-10-30"),
+        )
     }
 
     @Test
-    fun `an unchanged key rate has no start date`() {
+    fun `an unchanged key rate retains actual stored date`() {
         store.keyRates.saveAll(listOf(KeyRate(date("2026-10-29"), BigDecimal("14")), KeyRate(date("2026-10-30"), BigDecimal("14"))))
 
-        overview.snapshot().keyRate shouldBe KeyRateView(BigDecimal("14"), null, null)
+        overview.snapshot().keyRate shouldBe KeyRateView(BigDecimal("14"), null, null, asOf = date("2026-10-30"))
+    }
+
+    @Test
+    fun `future curve dates are excluded from market snapshot`() {
+        store.gCurve.saveAll(
+            listOf(
+                GCurvePoint(date("2026-10-29"), BigDecimal("1"), BigDecimal("14")),
+                GCurvePoint(date("2026-10-31"), BigDecimal("1"), BigDecimal("15")),
+            ),
+        )
+
+        val snapshot = overview.snapshot()
+
+        snapshot.curveDate shouldBe date("2026-10-29")
+        snapshot.curve shouldContainExactly listOf(CurveTenor(BigDecimal("1"), BigDecimal("14"), null))
     }
 
     @Test

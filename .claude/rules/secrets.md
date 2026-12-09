@@ -11,7 +11,16 @@
   configuration: they log URLs and headers.
 - `application.yml` pins `io.grpc.netty.shaded.io.grpc.netty.NettyClientHandler` to INFO: at DEBUG it prints gRPC headers, including the T-Invest authorization token. Keep that pin.
 - The bot answers only `TELEGRAM_CHAT_ID`; other chats are logged by id, never by message text.
+- OmniRoute settings are optional and default off; never log their key, URL, model, request, response, or exception details.
+  Enabling the adapter transfers compact portfolio facts to the configured provider. Keep its activation independent from automatic scheduling.
+- Digest delivery uses a strict one-attempt sender with the same owner-chat and bot credentials as commands; ordinary command replies keep current retry behavior.
 - Bot replies never carry messages of internal exceptions (they may hold SQL or other internals): show «внутренняя
   ошибка, подробности в логах.» and log the exception with its stack trace. Only `BrokerException`
   messages are shown, escaped (our prefix plus the gRPC status description). `MarketDataException` messages wrap
   arbitrary causes and raw response text: decide how to display them before they reach any reply.
+- Digest scheduler failures log only the operation and exception class, never provider or request messages.
+- OkHttp 5.5.1 can throw `NumberFormatException` while parsing an out-of-range numeric `Retry-After` on HTTP 503.
+  With `enqueue`, `AsyncCall` notifies `onFailure` and then rethrows on its dispatcher thread; sanitizing only the
+  callback does not prevent a stack trace containing the raw header. Both one-attempt adapters remove `Retry-After`
+  from HTTP 503 responses in their network interceptors, before OkHttp's follow-up logic reads it. This does not
+  affect Telegram's HTTP 429 handling, which uses the validated JSON `parameters.retry_after`.

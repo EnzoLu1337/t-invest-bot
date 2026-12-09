@@ -22,16 +22,20 @@ interface PortfolioSnapshotJpaRepository : JpaRepository<PortfolioSnapshotEntity
         nativeQuery = true,
         value = """
             insert into portfolio_snapshot
-                (account_id, trading_date, taken_at, total_value, total_value_currency, cash, cash_currency, positions)
+                (account_id, trading_date, taken_at, total_value, total_value_currency, cash, cash_currency, positions,
+                 total_value_observed, cash_observed)
             values
-                (:accountId, :tradingDate, :takenAt, :totalValue, :totalValueCurrency, :cash, :cashCurrency, cast(:positions as jsonb))
+                (:accountId, :tradingDate, :takenAt, :totalValue, :totalValueCurrency, :cash, :cashCurrency, cast(:positions as jsonb),
+                 :totalValueObserved, :cashObserved)
             on conflict (account_id, trading_date) do update set
                 taken_at = excluded.taken_at,
                 total_value = excluded.total_value,
                 total_value_currency = excluded.total_value_currency,
                 cash = excluded.cash,
                 cash_currency = excluded.cash_currency,
-                positions = excluded.positions
+                positions = excluded.positions,
+                total_value_observed = excluded.total_value_observed,
+                cash_observed = excluded.cash_observed
         """,
     )
     fun upsert(
@@ -43,5 +47,7 @@ interface PortfolioSnapshotJpaRepository : JpaRepository<PortfolioSnapshotEntity
         cash: BigDecimal,
         cashCurrency: String,
         positions: String,
+        totalValueObserved: Boolean,
+        cashObserved: Boolean,
     )
 }

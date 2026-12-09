@@ -150,9 +150,10 @@ class PortfolioSyncTest {
     }
 
     @Test
-    fun `latestStored skips accounts without snapshots`() {
-        accounts.upsert(Account(null, "2000123456", AccountKind.REAL, "Брокерский счёт", true))
+    fun `storedAccounts keeps active accounts without snapshots`() {
+        val account = accounts.upsert(Account(null, "2000123456", AccountKind.REAL, "Брокерский счёт", true))
 
+        sync.storedAccounts() shouldBe listOf(StoredAccount(account, null))
         sync.latestStored() shouldBe emptyList<AccountSync>()
     }
 

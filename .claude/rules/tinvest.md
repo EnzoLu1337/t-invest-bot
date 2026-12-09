@@ -27,6 +27,8 @@ paths:
 - Accounts of type `ACCOUNT_TYPE_DFA` (digital assets) report total 0 and hold instruments unknown to
   `InstrumentsService`; the bot shows them with consistency warnings.
 - `total_amount_currencies` is the cash part of the portfolio requested in RUB (matches the T-Bank app, 2026-10-31).
+  Preserve its presence independently of `total_amount_portfolio`: a valid explicit zero is observed, an absent or
+  invalid value is not. The nonnullable amounts retain their zero fallback for legacy consumers.
 
 - `Account.type` maps to `BrokerAccountType`: TINKOFF → `BROKERAGE`, TINKOFF_IIS → `IIS`, INVEST_BOX → `INVEST_BOX`,
   DFA → `DFA`; unknown future values → `OTHER`. Stored broker type is refreshed on account sync.

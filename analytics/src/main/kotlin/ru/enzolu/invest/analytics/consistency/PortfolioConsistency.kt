@@ -26,7 +26,7 @@ object PortfolioConsistency {
             .forEach { problems += UnresolvedInstrument(it.instrumentUid) }
 
         val base = snapshot.totalValue.currency
-        val totalChecked = snapshot.positions.all {
+        val totalChecked = snapshot.cash.currency == base && snapshot.positions.all {
             it.marketValue.currency == base && (it.accruedInterest?.currency ?: base) == base
         }
         if (totalChecked) {

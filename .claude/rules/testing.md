@@ -22,6 +22,10 @@ paths:
   schedule: the only guard against a test context calling live services at 19:05 MSK); tests that run collection
   replace `BrokerPort`, `MoexPort`, `CbrPort` with `@Primary` fakes. Nothing in tests calls T-Invest, Telegram,
   MOEX or CBR.
+- Digest app integration tests use PostgreSQL with committed synthetic repository writes and `@Primary` fake `DigestSender`, `DecisionPort`, `TradingCalendar`, `Clock`, and source ports; legacy poller targets loopback only. Disable startup sync, collection cron, and digest auto-run explicitly.
+- Digest scheduler tests inject a fake scheduler and call readiness/scheduled actions directly; do not wait on real time. The digest scheduler must not share Boot's collection scheduler.
+- The opt-in boot jar smoke (`RUN_BOOT_JAR_SMOKE=true` after `:app:bootJar`) uses a disposable PostgreSQL container,
+  an empty working directory, an explicit environment allowlist and an HTTP connector bound to `127.0.0.1`.
 - Write the failing test first, run it, then implement.
 - Tests that guard termination of iterative numeric code use
   `@Timeout(value = 10, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)`: the default same-thread mode only

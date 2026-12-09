@@ -15,6 +15,12 @@ class InvestPropertiesTest {
             it shouldNotContain "SECRET"
             it shouldContain "chatId=42"
         }
+        OmniRouteProperties(enabled = true, baseUrl = "https://router.example/v1", apiKey = "model-secret", model = "model-name")
+            .toString().let {
+                it shouldNotContain "model-secret"
+                it shouldNotContain "router.example"
+                it shouldNotContain "model-name"
+            }
     }
 
     @Test

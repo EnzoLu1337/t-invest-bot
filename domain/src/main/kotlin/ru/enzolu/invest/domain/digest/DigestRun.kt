@@ -1,0 +1,46 @@
+package ru.enzolu.invest.domain.digest
+
+import java.time.Instant
+import java.time.LocalDate
+
+enum class DigestRole { OFFICIAL, PREVIEW }
+
+enum class DigestRunKind { MANUAL, SCHEDULED, STARTUP }
+enum class DigestRunStatus { RUNNING, RENDERED, SENT, FAILED, DELIVERY_UNKNOWN, DELIVERY_FAILED }
+enum class PartStatus { PENDING, IN_FLIGHT, SENT, UNKNOWN, FAILED }
+enum class DeliveryFailure { REJECTED, EXPIRED, DESTINATION_CHANGED }
+
+data class DigestRun(
+    val id: Long,
+    val date: LocalDate,
+    val kind: DigestRunKind,
+    val role: DigestRole,
+    val status: DigestRunStatus,
+    val startedAt: Instant,
+    val firstAttemptAt: Instant?,
+    val destination: String,
+    val failure: DeliveryFailure?,
+)
+
+data class DigestPart(
+    val ordinal: Int,
+    val html: String,
+    val status: PartStatus,
+    val messageId: Long?,
+    val notBefore: Instant?,
+)
+
+data class DigestArchive(val facts: FactSheet, val promptVersion: String?, val commentary: Commentary)
+
+sealed interface SendOutcome {
+    data class Accepted(val messageId: Long) : SendOutcome
+    data class RetryAfter(val seconds: Long) : SendOutcome
+    data object Rejected : SendOutcome
+    data object Unknown : SendOutcome
+}
+
+sealed interface MarketSession {
+    data class Trading(val mainEnd: Instant) : MarketSession
+    data object Closed : MarketSession
+    data object Unknown : MarketSession
+}

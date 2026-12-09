@@ -1,0 +1,106 @@
+package ru.enzolu.invest.config
+
+import io.grpc.ManagedChannel
+import java.net.URI
+import java.sql.DriverManager
+import java.time.Clock
+import javax.sql.DataSource
+import org.springframework.beans.factory.ObjectProvider
+import org.springframework.boot.autoconfigure.condition.ConditionalOnBooleanProperty
+import org.springframework.boot.context.properties.EnableConfigurationProperties
+import org.springframework.boot.jdbc.autoconfigure.JdbcConnectionDetails
+import org.springframework.context.annotation.Bean
+import org.springframework.context.annotation.Configuration
+import ru.enzolu.invest.broker.tinvest.TinvestTradingCalendar
+import ru.enzolu.invest.digest.analysis.MarketOverview
+import ru.enzolu.invest.digest.analysis.PortfolioAnalysis
+import ru.enzolu.invest.digest.collect.PortfolioSync
+import ru.enzolu.invest.digest.facts.StoredFactSheet
+import ru.enzolu.invest.digest.render.DailyDigestRenderer
+import ru.enzolu.invest.digest.run.DigestRunner
+import ru.enzolu.invest.domain.port.DecisionPort
+import ru.enzolu.invest.domain.port.DigestRunStore
+import ru.enzolu.invest.domain.port.DigestSender
+import ru.enzolu.invest.domain.port.TradingCalendar
+import ru.enzolu.invest.llm.OmniRouteDecisionAdapter
+import ru.enzolu.invest.storage.digest.JdbcDigestRunStore
+import ru.enzolu.invest.telegram.DigestCommand
+import ru.enzolu.invest.telegram.api.StrictTelegramDelivery
+
+@Configuration(proxyBeanMethods = false)
+@ConditionalOnBooleanProperty(name = ["invest.telegram.enabled"], matchIfMissing = true)
+@EnableConfigurationProperties(DailyDigestProperties::class, OmniRouteProperties::class)
+class DailyDigestConfig {
+    @Bean
+    fun digestSender(properties: TelegramProperties): DigestSender {
+        require(properties.botToken.isNotBlank()) { "TELEGRAM_BOT_TOKEN is not set" }
+        require(properties.chatId != 0L) { "TELEGRAM_CHAT_ID is not set" }
+        return StrictTelegramDelivery(properties.baseUrl, properties.botToken, properties.chatId)
+    }
+
+    @Bean
+    fun digestCalendar(channel: ManagedChannel): TradingCalendar = TinvestTradingCalendar(channel)
+
+    @Bean
+    fun digestRunStore(dataSource: DataSource, details: JdbcConnectionDetails): DigestRunStore =
+        JdbcDigestRunStore(dataSource) {
+            DriverManager.getConnection(details.jdbcUrl, details.username, details.password).also { connection ->
+                if (!connection.autoCommit) {
+                    connection.close()
+                    throw IllegalStateException("Digest session connection must use auto-commit")
+                }
+            }
+        }
+
+    @Bean
+    @ConditionalOnBooleanProperty(name = ["invest.digest.omniroute.enabled"])
+    fun digestDecisionPort(properties: OmniRouteProperties): DecisionPort {
+        check(properties.enabled) { "OmniRoute port enabled without route setting" }
+        val baseUrl = try {
+            URI(properties.baseUrl)
+        } catch (_: Exception) {
+            throw IllegalArgumentException("OmniRoute base URL is invalid")
+        }
+        return try {
+            OmniRouteDecisionAdapter(baseUrl, properties.apiKey, properties.model)
+        } catch (_: IllegalArgumentException) {
+            throw IllegalArgumentException("OmniRoute configuration is invalid")
+        }
+    }
+
+    @Bean
+    fun digestRunner(
+        clock: Clock,
+        store: DigestRunStore,
+        calendar: TradingCalendar,
+        sync: PortfolioSync,
+        analysis: PortfolioAnalysis,
+        overview: MarketOverview,
+        policy: ru.enzolu.invest.digest.policy.PolicySource,
+        overrides: ru.enzolu.invest.digest.policy.OverridesSource,
+        decisions: ObjectProvider<DecisionPort>,
+        renderer: DailyDigestRenderer,
+        sender: DigestSender,
+    ): DigestRunner {
+        val facts = StoredFactSheet(sync, analysis, overview, policy, overrides)
+        return DigestRunner(
+            clock = clock,
+            store = store,
+            calendar = calendar,
+            build = facts::build,
+            decide = decisions.getIfAvailable(),
+            render = renderer::render,
+            sender = sender,
+        )
+    }
+
+    @Bean
+    fun dailyDigestRenderer() = DailyDigestRenderer()
+
+    @Bean
+    fun digestCommand(sender: DigestSender, runner: DigestRunner) = DigestCommand(sender.destination, runner::manual)
+
+    @Bean(destroyMethod = "close")
+    fun dailyDigestJob(runner: DigestRunner, properties: DailyDigestProperties, clock: Clock) =
+        ru.enzolu.invest.schedule.DailyDigestJob(runner, properties.automaticEnabled, clock)
+}
