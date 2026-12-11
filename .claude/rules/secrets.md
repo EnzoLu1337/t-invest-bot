@@ -13,6 +13,9 @@
 - The bot answers only `TELEGRAM_CHAT_ID`; other chats are logged by id, never by message text.
 - OmniRoute settings are optional and default off; never log their key, URL, model, request, response, or exception details.
   Enabling the adapter transfers compact portfolio facts to the configured provider. Keep its activation independent from automatic scheduling.
+  The configured route returned HTTP 200 and passed schema decoding and evidence validation with one synthetic
+  `digest-watch-v1` request on 2026-12-11. Recheck with synthetic facts after changing the route, model, or schema.
+  This check does not establish whether the provider honors `X-OmniRoute-No-Cache`.
 - Digest delivery uses a strict one-attempt sender with the same owner-chat and bot credentials as commands; ordinary command replies keep current retry behavior.
 - Bot replies never carry messages of internal exceptions (they may hold SQL or other internals): show «внутренняя
   ошибка, подробности в логах.» and log the exception with its stack trace. Only `BrokerException`
