@@ -2,13 +2,17 @@ package ru.enzolu.invest.config
 
 import com.sun.net.httpserver.HttpServer
 import io.kotest.matchers.collections.shouldContainExactly
+import io.kotest.matchers.shouldBe
+import io.kotest.matchers.shouldNotBe
 import java.io.ByteArrayOutputStream
 import java.math.BigDecimal
 import java.net.InetSocketAddress
+import java.net.http.HttpClient
 import java.nio.charset.Charset
 import java.time.LocalDate
 import java.util.zip.Deflater
 import java.util.zip.DeflaterOutputStream
+import javax.net.ssl.SSLContext
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import ru.enzolu.invest.domain.market.OfficialFx
@@ -25,6 +29,16 @@ class MarketDataHttpTest {
 
     @AfterEach
     fun stop() = server.stop(0)
+
+    @Test
+    fun `MOEX uses a dedicated TLS context without changing JVM defaults or enabling redirects`() {
+        val defaultContext = SSLContext.getDefault()
+        moexHttpClient().use { client ->
+            client.sslContext() shouldNotBe defaultContext
+            client.followRedirects() shouldBe HttpClient.Redirect.NEVER
+        }
+        SSLContext.getDefault() shouldBe defaultContext
+    }
 
     @Test
     fun `CBR answer survives a server that sends raw deflate when asked for compression`() {

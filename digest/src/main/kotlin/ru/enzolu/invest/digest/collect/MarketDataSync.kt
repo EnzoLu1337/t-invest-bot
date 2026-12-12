@@ -55,6 +55,7 @@ class MarketDataSync(
     private val clock: Clock,
 ) {
     private val lock = ReentrantLock()
+    private var lastCurveGapAttempt: LocalDate? = null // Guarded by lock; only the scan order depends on it.
 
     fun sync(): MarketSyncReport = lock.withLock {
         val now = clock.instant()
@@ -85,9 +86,9 @@ class MarketDataSync(
             }
         }
 
-        daysFrom(store.gCurve.latestDates(1).firstOrNull(), today, RECENT_DAYS)
-            .filter { it.dayOfWeek != DayOfWeek.SATURDAY && it.dayOfWeek != DayOfWeek.SUNDAY }
-            .forEach { day -> attempt(warnings) { store.gCurve.saveAll(moex.gCurve(day)) } }
+        val curveDates = store.gCurve.latestDates(BACKFILL_DAYS.toInt() + 1).filter { it <= today }.toSet()
+        val recent = daysFrom(curveDates.maxOrNull(), today, RECENT_DAYS)
+        recent.filter(::isWeekday).forEach { day -> attempt(warnings) { store.gCurve.saveAll(moex.gCurve(day)) } }
         daysFrom(store.fxRates.latestDate(), today, RECENT_DAYS)
             .forEach { day -> attempt(warnings) { store.fxRates.saveAll(cbr.fxRates(day)) } }
         attempt(warnings) {
@@ -95,9 +96,35 @@ class MarketDataSync(
             store.keyRates.saveAll(cbr.keyRates(from, today))
         }
 
+        // Repair history only after current market and CBR data have been collected.
+        repairCurveGaps(today, recent.first(), curveDates, warnings)
         log.info("Market data synced: {} bars, {} warnings", savedBars, warnings.size)
         MarketSyncReport(savedBars, warnings)
     }
+
+    /** Use actual IMOEX sessions, not calendar days. Never extend history before the first stored curve. */
+    private fun repairCurveGaps(
+        today: LocalDate,
+        recentFrom: LocalDate,
+        stored: Set<LocalDate>,
+        warnings: MutableList<String>,
+    ) {
+        val first = stored.minOrNull() ?: return
+        val from = maxOf(first.plusDays(1), today.minusDays(BACKFILL_DAYS))
+        if (from >= recentFrom) return
+        val gaps = store.bars.findRange("IMOEX", "SNDX", from, recentFrom.minusDays(1))
+            .map { it.date }
+            .filter { isWeekday(it) && it !in stored }
+        // Rotate past failed or unpublished curves so they cannot block other gaps on later runs.
+        val cursor = lastCurveGapAttempt
+        val (later, earlier) = gaps.partition { cursor == null || it > cursor }
+        (later + earlier).take(CURVE_REPAIR_BATCH).forEach { day ->
+            attempt(warnings) { store.gCurve.saveAll(moex.gCurve(day)) }
+            lastCurveGapAttempt = day
+        }
+    }
+
+    private fun isWeekday(date: LocalDate) = date.dayOfWeek != DayOfWeek.SATURDAY && date.dayOfWeek != DayOfWeek.SUNDAY
 
     /** Bars from the latest stored date (re-fetched: a corrected close replaces the stored one) or a backfill. */
     private fun syncBars(series: MarketSeries, today: LocalDate): Int {
@@ -134,6 +161,7 @@ class MarketDataSync(
         /** Backfill depth of a new series and of the key rate: 400 days hold the 250 trading days of a drawdown. */
         private const val BACKFILL_DAYS = 400L
         private const val RECENT_DAYS = 10L
+        private const val CURVE_REPAIR_BATCH = 10
         private val REFERENCE_MAX_AGE: Duration = Duration.ofDays(7)
 
         /** Spec §7.1 indices (deviation 3: MOEXTL dropped; MCFTR, MOEXIT and MOEXRE are on board RTSI). */

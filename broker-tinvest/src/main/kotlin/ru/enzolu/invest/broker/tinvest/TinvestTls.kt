@@ -2,16 +2,21 @@ package ru.enzolu.invest.broker.tinvest
 
 import java.security.KeyStore
 import java.security.cert.CertificateFactory
+import javax.net.ssl.SSLContext
 import javax.net.ssl.TrustManager
 import javax.net.ssl.TrustManagerFactory
 import javax.net.ssl.X509TrustManager
 
-/** Trust for `*.tbank.ru`: JDK default anchors plus the bundled Russian Trusted Root CA (absent from JDK cacerts). */
-internal object TinvestTls {
+/** JDK anchors plus the bundled Russian Trusted Root CA, scoped to individual clients. */
+object TinvestTls {
 
     private const val ROOT_CA = "/tinvest/russian-trusted-root-ca.pem"
 
-    fun trustManagers(): Array<TrustManager> {
+    fun sslContext(): SSLContext = SSLContext.getInstance("TLS").apply {
+        init(null, trustManagers(), null)
+    }
+
+    internal fun trustManagers(): Array<TrustManager> {
         val keyStore = KeyStore.getInstance(KeyStore.getDefaultType()).apply { load(null, null) }
         defaultTrustManager().acceptedIssuers.forEachIndexed { i, cert -> keyStore.setCertificateEntry("jdk-$i", cert) }
         val pem = requireNotNull(TinvestTls::class.java.getResourceAsStream(ROOT_CA)) { "Missing resource $ROOT_CA" }

@@ -18,6 +18,11 @@ Implementation plans: `docs/superpowers/plans/`.
   (`--no-build-cache` alone leaves an up-to-date tree uncompiled).
 - Run locally (needs PostgreSQL on localhost:5432): `./gradlew :app:bootRun`
 - Docker stack: `./gradlew :app:bootJar && docker compose up -d --build`
+- To update only the running bot, build `:app:bootJar` and `docker compose build app`, then run
+  `docker compose up -d --no-deps --no-build --wait app`. For a manual-only digest rollout, pass a Compose
+  override setting `DIGEST_AUTOMATIC_ENABLED` and `DIGEST_OMNIROUTE_ENABLED` to `"false"` for `app`; shell
+  variables alone do not override `env_file`. Verify `/actuator/health` inside `app`. PostgreSQL stays running,
+  but the bot can apply Liquibase migrations on startup.
 - The app needs `TINVEST_TOKEN` (read-only), `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` in `.env`;
   `TELEGRAM_ENABLED=false` starts it without the bot. Never create or overwrite `.env`.
 

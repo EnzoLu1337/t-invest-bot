@@ -221,6 +221,75 @@ class MarketDataSyncTest {
     }
 
     @Test
+    fun `a fresh curve does not hide missing IMOEX sessions and a failed date is retried`() {
+        val first = date("2026-10-01")
+        val missing = date("2026-10-02")
+        val recentGap = date("2026-10-27")
+        val latest = date("2026-10-29")
+        val today = date("2026-10-30")
+        store.gCurve.saveAll(listOf(first, latest).map { GCurvePoint(it, BigDecimal.ONE, BigDecimal("14")) })
+        store.bars.saveAll(listOf(first.minusDays(1), first, missing, date("2026-10-03"), recentGap, latest).map {
+            DailyBar("IMOEX", "SNDX", it, BigDecimal.ONE, MoexMarket.INDEX.unit, null)
+        })
+        val flaky = object : MoexPort by moex {
+            override fun gCurve(date: LocalDate): List<GCurvePoint> {
+                if (date == missing) throw MarketDataException("curve unavailable")
+                return moex.gCurve(date)
+            }
+        }
+
+        val report = MarketDataSync(flaky, cbr, store, accounts, snapshots, instruments, clock).sync()
+
+        report.warnings shouldContainExactly listOf("curve unavailable")
+        moex.gCurveCalls shouldContainExactlyInAnyOrder listOf(latest, today, recentGap)
+        store.gCurve.findOn(missing) shouldBe emptyList()
+        moex.gCurveCalls.clear()
+        sync.sync()
+        moex.gCurveCalls shouldContainExactlyInAnyOrder listOf(today, missing)
+        store.gCurve.findOn(missing).single().date shouldBe missing
+        moex.gCurveCalls.clear()
+        sync.sync()
+        moex.gCurveCalls shouldContainExactly listOf(today)
+    }
+
+    @Test
+    fun `long downtime refreshes recent curves first and recovers older sessions in bounded batches`() {
+        val first = date("2026-09-01")
+        store.gCurve.saveAll(listOf(GCurvePoint(first, BigDecimal.ONE, BigDecimal("14"))))
+        val older = (1L..28L).map { first.plusDays(it) }.filter { it.dayOfWeek.value <= 5 }
+        store.bars.saveAll(older.map { DailyBar("IMOEX", "SNDX", it, BigDecimal.ONE, MoexMarket.INDEX.unit, null) })
+
+        sync.sync()
+
+        moex.gCurveCalls.first() shouldBe date("2026-10-20")
+        moex.gCurveCalls.filter { it in older }.size shouldBe 10
+        moex.gCurveCalls.clear()
+        sync.sync()
+        moex.gCurveCalls.filter { it in older }.size shouldBe 10
+        older.all { store.gCurve.findOn(it).isNotEmpty() } shouldBe true
+    }
+
+    @Test
+    fun `empty publications cannot starve later gaps or be stored as zero yields`() {
+        val first = date("2026-09-01")
+        val latest = date("2026-10-30")
+        store.gCurve.saveAll(listOf(first, latest).map { GCurvePoint(it, BigDecimal.ONE, BigDecimal("14")) })
+        val sessions = (1L..16L).map { first.plusDays(it) }.filter { it.dayOfWeek.value <= 5 }
+        store.bars.saveAll(sessions.map { DailyBar("IMOEX", "SNDX", it, BigDecimal.ONE, MoexMarket.INDEX.unit, null) })
+        val sparse = object : MoexPort by moex {
+            override fun gCurve(date: LocalDate): List<GCurvePoint> =
+                if (date in sessions.take(10)) emptyList() else moex.gCurve(date)
+        }
+        val collector = MarketDataSync(sparse, cbr, store, accounts, snapshots, instruments, clock)
+
+        collector.sync()
+        collector.sync()
+
+        sessions.take(10).all { store.gCurve.findOn(it).isEmpty() } shouldBe true
+        sessions.drop(10).all { store.gCurve.findOn(it).isNotEmpty() } shouldBe true
+    }
+
+    @Test
     fun `a security MOEX does not describe becomes a warning`() {
         hold()
         val undescribedSber = object : MoexPort by moex {

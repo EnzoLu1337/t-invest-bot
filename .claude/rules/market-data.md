@@ -54,6 +54,19 @@ Facts verified against the live services on 2026-11-01. Re-verify before relying
 - MOEX and CBR clients run on the JDK `HttpClient` (`MarketDataConfig`): connect timeout 10 s, read timeout 30 s as
   one deadline per request (Spring's `JdkClientHttpRequest` applies it to the whole exchange, body included), no
   redirects (JDK default).
+- A healthy app and fresh CBR rates do not imply fresh MOEX data. On 2026-12-12 the deployed app reported
+  `0 bars, 62 warnings`: all 62 MOEX requests failed TLS certificate path validation (`SSLHandshakeException`
+  caused by `SunCertPathBuilderException`), leaving older observations visible. Check the sync summary and
+  cause classes without exposing raw logs. From the app container, `iss.moex.com` presented `*.moex.com` via
+  Russian Trusted Sub CA to Russian Trusted Root CA. OpenSSL rejected the default chain (error 19) but verified
+  it and the hostname with the existing, fingerprint-checked `/tinvest/russian-trusted-root-ca.pem` alone.
+  `MarketDataConfig` uses `TinvestTls.sslContext()` (JDK anchors plus this root) only for MOEX. Keep CBR on
+  default JVM trust. Do not disable TLS certificate or hostname validation.
+- `MarketDataSync` re-fetches bars from the last stored date inclusive. The regular G-curve and FX refresh
+  starts no earlier than `today - 10 days`. After current data, each full sync also repairs up to 10 missing
+  G-curve dates from stored weekday IMOEX/SNDX sessions within the 400-day lookback, never before the first
+  stored curve. The in-memory cursor rotates past unavailable publications; a restart resets only the order.
+  This detects absent dates, not missing tenors within a published date. FX has no historical repair pass.
 - Compression is off (`enableCompression(false)`). With it on, Spring sends `Accept-Encoding: gzip, deflate` and
   inflates `deflate` as zlib, but cbr.ru (ddos-guard) answers with raw deflate: every CBR read failed with
   `ZipException: incorrect header check` (verified 2026-11-09). `MockRestServiceServer` replaces the request factory,
