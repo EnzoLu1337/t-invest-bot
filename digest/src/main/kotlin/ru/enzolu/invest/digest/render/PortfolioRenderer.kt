@@ -9,15 +9,21 @@ import ru.enzolu.invest.digest.collect.AccountSync
 import ru.enzolu.invest.domain.instrument.Instrument
 import ru.enzolu.invest.domain.money.Money
 import ru.enzolu.invest.domain.money.Ratio
+import ru.enzolu.invest.domain.portfolio.PortfolioSnapshot
 import ru.enzolu.invest.domain.portfolio.Position
 import ru.enzolu.invest.domain.time.MOSCOW
+
+internal fun PortfolioSnapshot.noPositionsLabel(): String? {
+    if (positions.isNotEmpty() || !cash.isZero() || !totalValue.isZero()) return null
+    return if (cashObserved && totalValueObserved) "счёт пуст" else "позиций нет · остатки неизвестны"
+}
 
 /** `/portfolio` text in Telegram HTML. Every tag stays within one line (the message splitter cuts at line breaks). */
 class PortfolioRenderer {
 
     fun render(syncs: List<AccountSync>, stale: Boolean): String = buildString {
         append(title(stale, syncs.isEmpty()))
-        syncs.forEach { append("\n\n").append(if (isEmpty(it)) emptyLine(it) else accountLines(it) { "" }.joinToString("\n")) }
+        syncs.forEach { append("\n\n").append(compactLine(it) ?: accountLines(it) { "" }.joinToString("\n")) }
     }
 
     internal fun title(stale: Boolean, empty: Boolean): String = buildString {
@@ -26,12 +32,9 @@ class PortfolioRenderer {
         if (empty) append("\nСчетов нет.")
     }
 
-    /** No positions, no cash and a zero broker total: shown as one line, without sections. */
-    internal fun isEmpty(sync: AccountSync): Boolean = sync.snapshot.let {
-        it.positions.isEmpty() && it.cash.isZero() && it.totalValue.isZero()
+    internal fun compactLine(sync: AccountSync): String? = sync.snapshot.noPositionsLabel()?.let { label ->
+        "<b>${escapeHtml(sync.account.name)}</b> · $label"
     }
-
-    internal fun emptyLine(sync: AccountSync): String = "<b>${escapeHtml(sync.account.name)}</b> · счёт пуст"
 
     /** Account header, position lines with [suffix] appended, and consistency warnings. */
     internal fun accountLines(sync: AccountSync, suffix: (Position) -> String): MutableList<String> {

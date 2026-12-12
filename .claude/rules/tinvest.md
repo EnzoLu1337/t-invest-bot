@@ -32,15 +32,15 @@ paths:
   `OperationLedger` counts them by `rawType` as deposits and withdrawals, both in the cash-flow summary and in the
   external flows used by XIRR and TWR.
 - Bond trade `OperationItem.price` is in points (currency `pt.`, percent of nominal), not money.
-- Accounts of type `ACCOUNT_TYPE_DFA` (digital assets) report total 0 and hold instruments unknown to
-  `InstrumentsService`; the bot shows them with consistency warnings.
 - `total_amount_currencies` is the cash part of the portfolio requested in RUB (matches the T-Bank app, 2026-10-31).
   Preserve its presence independently of `total_amount_portfolio`: a valid explicit zero is observed, an absent or
   invalid value is not. The nonnullable amounts retain their zero fallback for legacy consumers.
 
 - `Account.type` maps to `BrokerAccountType`: TINKOFF → `BROKERAGE`, TINKOFF_IIS → `IIS`, INVEST_BOX → `INVEST_BOX`,
   DFA → `DFA`; unknown future values → `OTHER`. Stored broker type is refreshed on account sync.
-- DFA accounts report total 0 and contain uids that `InstrumentsService` cannot resolve. They render as «ЦФА» and are
-  excluded from portfolio consistency warnings and policy checks. Invest Box is excluded from policy what-if checks.
+- DFA accounts may have no positions and both `cashObserved` and `totalValueObserved` false (verified 2026-12-12).
+  Zero fallbacks do not prove the account is empty. DFA holdings can have UIDs that `InstrumentsService` cannot
+  resolve. DFA renders as «ЦФА» and is excluded from portfolio consistency warnings and policy checks.
+  Invest Box is excluded from policy what-if checks.
 - Executed `BROKER_FEE` operations have `instrument_uid` and `parent_broker_op_id` resolving to a same-account BUY/SELL.
   Actual fee calculation links by `Operation.parentBrokerOpId`; only executed fees and trades in RUB are included.

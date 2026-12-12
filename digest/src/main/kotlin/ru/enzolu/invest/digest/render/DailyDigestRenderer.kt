@@ -43,12 +43,13 @@ class DailyDigestRenderer {
         val heading = "<b>${accountLabel(account)}</b>"
         val snapshotDate = account.snapshotDate
         val snapshot = input.analyses[account.ref]?.sync?.snapshot
-        if (account.type == BrokerAccountType.DFA && snapshotDate == input.sheet.date && account.issues.isEmpty() &&
-            account.holdings.isEmpty() && snapshot != null && snapshot.positions.isEmpty() &&
-            snapshot.cashObserved && snapshot.totalValueObserved && snapshot.cash.isZero() && snapshot.totalValue.isZero()
+        if (account.type == BrokerAccountType.DFA && snapshotDate == input.sheet.date &&
+            account.issues.isEmpty() && account.holdings.isEmpty()
         ) {
-            lines += "$heading · счёт пуст"
-            return
+            snapshot?.noPositionsLabel()?.let { label ->
+                lines += "$heading · $label"
+                return
+            }
         }
         lines += heading
         val accountFacts = account.factIds.mapNotNull { id -> input.sheet.facts.firstOrNull { it.id == id } }
@@ -103,7 +104,7 @@ class DailyDigestRenderer {
             val view = analysis.policy ?: return@forEach
             if (view.deviations.isEmpty() && view.unvalued.isEmpty() && view.cashValued) return@forEach
             lines += "<b>${accountLabel(account)} · ${snapshotTime(account)}</b>"
-            val text = PolicyDeviationText(analysis.sync.instruments)
+            val text = PolicyDeviationText(analysis)
             view.deviations.forEach { lines += text.render(it) }
             if (view.unvalued.isNotEmpty() || !view.cashValued) lines += "Проверки неполные."
         }
@@ -119,6 +120,9 @@ class DailyDigestRenderer {
         account.takenAt?.let { "${REQUEST_TIME.format(it)} МСК" }
             ?: account.snapshotDate?.let(RuFormat::date) ?: "дата недоступна"
 
+    private fun tenor(metric: FactMetric, dimension: String?) =
+        if (metric == FactMetric.CURVE_YIELD) dimension?.toBigDecimalOrNull() else null
+
     private fun renderMarket(input: DigestInput, lines: MutableList<String>) {
         val marketFacts = input.sheet.facts.filter { fact ->
             fact.metric != FactMetric.EFFECTIVE_DATE && fact.accountRef == null && fact.date <= input.sheet.date &&
@@ -127,13 +131,15 @@ class DailyDigestRenderer {
         val expectedClose = MarketCalendar.expectedCloseDate(input.sheet.capturedAt)
         lines += "<b>Рынок</b>"
         if (marketFacts.isEmpty()) lines += "Рыночные данные недоступны."
-        marketFacts.sortedWith(compareBy({ it.source.name }, { it.metric.name }, { it.dimension.orEmpty() }, { it.date }))
+        marketFacts.sortedWith(compareBy({ it.source.name }, { it.metric.name }, { tenor(it.metric, it.dimension) },
+            { it.dimension.orEmpty() }, { it.date }))
             .forEach { fact ->
                 val key = escapeHtml(boundSingleLine(marketLabel(fact), LABEL_LIMIT))
                 val age = if (fact.isStaleMoexObservation(input.sheet.date, expectedClose)) " · данные устарели" else ""
                 lines += "$key: ${formatValue(fact)} · ${RuFormat.date(fact.date)}$age"
             }
-        input.sheet.marketGaps.sortedWith(compareBy({ it.metric.name }, { it.dimension.orEmpty() }, { it.issue.name }))
+        input.sheet.marketGaps.sortedWith(compareBy({ it.metric.name }, { tenor(it.metric, it.dimension) },
+            { it.dimension.orEmpty() }, { it.issue.name }))
             .forEach { gap ->
                 val dimension = gap.dimension?.let { " ${escapeHtml(boundSingleLine(it, LABEL_LIMIT))}" }.orEmpty()
                 lines += "Нет рыночных данных: ${escapeHtml(marketMetricLabel(gap.metric))}$dimension (${issueLabel(gap.issue)})."

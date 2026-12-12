@@ -29,7 +29,7 @@ class PortfolioReport(private val portfolio: PortfolioRenderer) {
     }
 
     private fun account(analysis: AccountAnalysis): String {
-        if (portfolio.isEmpty(analysis.sync)) return portfolio.emptyLine(analysis.sync)
+        portfolio.compactLine(analysis.sync)?.let { return it }
         val views = analysis.positions.associateBy { it.position.instrumentUid }
         val lines = portfolio.accountLines(analysis.sync) { position -> views[position.instrumentUid]?.let(::details) ?: "" }
         analysis.allocation?.let { allocation ->
@@ -230,7 +230,7 @@ class PortfolioReport(private val portfolio: PortfolioRenderer) {
                 "${Labels.factor(tag)} ${RuFormat.percent(view.factorExposure.getValue(tag))}"
             }
         }
-        val text = PolicyDeviationText(analysis.sync.instruments)
+        val text = PolicyDeviationText(analysis)
         view.deviations.forEach { lines += text.render(it) }
         if (loaded.policy.status == PolicyStatus.DRAFT && view.deviations.isNotEmpty()) {
             lines += "⚠️ Проверки рассчитаны по черновику и не означают согласование политики"

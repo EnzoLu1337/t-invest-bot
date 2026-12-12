@@ -164,6 +164,40 @@ class DailyDigestRendererTest {
     }
 
     @Test
+    fun `DFA without positions or observed balances is compact only for a current snapshot`() {
+        val base = input(holdings = emptyList(), facts = emptyList())
+        val empty = analysis(date, now, CorporateIssuerBreach("issuer", Ratio.ZERO, Ratio.ZERO)).copy(policy = null)
+        val snapshot = empty.sync.snapshot.copy(cashObserved = false, totalValueObserved = false)
+        fun render(day: LocalDate): String {
+            val dfa = base.sheet.accounts.single().copy(type = BrokerAccountType.DFA, snapshotDate = day)
+            val local = empty.copy(sync = empty.sync.copy(snapshot = snapshot.copy(tradingDate = day)))
+            return renderer.render(base.copy(sheet = base.sheet.copy(accounts = listOf(dfa)), analyses = mapOf("A1" to local)),
+                DigestRole.PREVIEW, Commentary.Absent(NoCommentary.DISABLED)).joinToString("\n")
+        }
+        val current = render(date)
+        current shouldContain "<b>ЦФА (A1)</b> · позиций нет · остатки неизвестны"
+        current shouldNotContain "Снимок:"
+        current shouldNotContain "счёт пуст"
+        render(date.minusDays(1)) shouldContain "Последний сохранённый снимок:"
+    }
+
+    @Test
+    fun `curve observations and gaps are ordered by numeric tenor`() {
+        val tenors = listOf("10", "3", "1", "5")
+        val market = tenors.mapIndexed { index, tenor ->
+            decimalFact("F${index + 5}", FactMetric.CURVE_YIELD, "14.18", FactUnit.PERCENT, null, null, null,
+                FactSource.MOEX_ISS, date, tenor)
+        }
+        val gaps = listOf("20", "7").map { MarketGap(FactMetric.CURVE_YIELD, it, InputIssue.NO_MARKET_OBSERVATION) }
+        val lines = renderer.render(input(facts = market, marketGaps = gaps), DigestRole.PREVIEW,
+            Commentary.Absent(NoCommentary.DISABLED)).flatMap { it.lines() }
+        lines.filter { it.startsWith("Кривая ОФЗ") }.map { it.substringAfter("ОФЗ ").substringBefore(" г.") } shouldBe
+            listOf("1", "3", "5", "10")
+        lines.filter { it.startsWith("Нет рыночных данных:") }.map { it.substringAfter("ОФЗ ").substringBefore(" (") } shouldBe
+            listOf("7", "20")
+    }
+
+    @Test
     fun `facts show clean rub value separately from cny accrued`() {
         val rendered = renderer.render(input(), DigestRole.OFFICIAL, Commentary.Absent(NoCommentary.DISABLED)).joinToString("\n")
 

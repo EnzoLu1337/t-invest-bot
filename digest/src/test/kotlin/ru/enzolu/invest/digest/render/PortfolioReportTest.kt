@@ -454,6 +454,55 @@ class PortfolioReportTest {
     }
 
     @Test
+    fun `numeric issuer keys use held profile members and respect the corporate bond scope`() {
+        val group = "78901"
+        val instruments = known + mapOf(
+            corp to known.getValue(corp).copy(name = "Пример <А> & Б"),
+            ofz to known.getValue(ofz).copy(sector = "government"),
+        )
+        val profiles = instruments.mapValues { (_, instrument) ->
+            ru.enzolu.invest.analytics.profile.ProfileBuilder.build(instrument.copy(emitterId = group), null, null, null, now)
+        }
+        val levels = LimitLevels(pct("20"), pct("30"))
+        val deviations = listOf(
+            CorporateIssuerBreach(group, pct("33"), pct("20")),
+            LimitBreach(LimitRef(LimitKey.ISSUER_SHARE), group, pct("33"), levels, BreachLevel.HARD),
+            CorporateIssuerBreach("99881", pct("33"), pct("20")),
+        )
+        val analysis = fullAnalysis.copy(
+            sync = fullAnalysis.sync.copy(instruments = instruments), profiles = profiles,
+            policy = PolicyView(PolicyLoad.Loaded(draftPolicy()), emptyList(), deviations, emptyMap(), null, null, emptyList()),
+        )
+        val html = report.render(listOf(analysis), stale = false)
+        html shouldContain "Эмитент (выпуск: Пример &lt;А&gt; &amp; Б, RU000A10F397):"
+        html shouldContain "эмитент (бумаги: RU000A10F397, SBER):"
+        html shouldContain "Эмитент (название недоступно):"
+        html shouldNotContain group
+        html shouldNotContain "99881"
+    }
+
+    @Test
+    fun `liquidity warning distinguishes unsupported SPBRU from missing MOEX turnover`() {
+        val deviations = listOf(trur, sber).map { IlliquidHeld(it, null, BigDecimal("10000000")) }
+        val policy = PolicyView(PolicyLoad.Loaded(draftPolicy()), emptyList(), deviations, emptyMap(), null, null, emptyList())
+        val html = report.render(listOf(fullAnalysis.copy(policy = policy)), stale = false)
+        html shouldContain "TRUR@: ликвидность неизвестна (нет данных об обороте на SPBRU)"
+        html shouldContain "SBER: ликвидность неизвестна (недостаточно данных об обороте)"
+    }
+
+    @Test
+    fun `DFA with unobserved totals is not reported as empty in portfolio`() {
+        val missing = snapshot.copy(positions = emptyList(), totalValue = rub("0"), cash = rub("0"),
+            totalValueObserved = false, cashObserved = false)
+        val base = bareAnalysis(missing)
+        val dfa = account.copy(name = "ЦФА", brokerType = ru.enzolu.invest.domain.portfolio.BrokerAccountType.DFA)
+        val analysis = base.copy(sync = base.sync.copy(account = dfa))
+        val html = report.render(listOf(analysis), stale = false)
+        html shouldContain "<b>ЦФА</b> · позиций нет · остатки неизвестны"
+        html shouldNotContain "счёт пуст"
+    }
+
+    @Test
     fun `unvalued policy positions show tickers or unknown without internal keys`() {
         val missing = InstrumentUid("missing-uid")
         val policy = PolicyView(

@@ -14,11 +14,15 @@ import ru.enzolu.invest.analytics.policy.PolicyDeviation
 import ru.enzolu.invest.analytics.policy.QualifiedOnlyHeld
 import ru.enzolu.invest.analytics.policy.RatingBelowMinimum
 import ru.enzolu.invest.analytics.policy.RatingUnknownHeld
-import ru.enzolu.invest.domain.instrument.Instrument
+import ru.enzolu.invest.digest.analysis.AccountAnalysis
+import ru.enzolu.invest.domain.instrument.InstrumentType
 import ru.enzolu.invest.domain.instrument.InstrumentUid
+import ru.enzolu.invest.domain.market.MoexMarket
 
 /** Resolve policy subjects against this account's instruments, never exposing fallback storage keys. */
-internal class PolicyDeviationText(private val instruments: Map<InstrumentUid, Instrument>) {
+internal class PolicyDeviationText(private val analysis: AccountAnalysis) {
+    private val instruments = analysis.sync.instruments
+
     fun render(value: PolicyDeviation): String = when (value) {
         is AllocationBreach -> "⚠️ Доля класса «${escapeHtml(Labels.policyAssetClass(value.assetClass).lowercase())}» " +
             "${RuFormat.percent(value.actual)} вне диапазона цели " +
@@ -46,9 +50,19 @@ internal class PolicyDeviationText(private val instruments: Map<InstrumentUid, I
         is RatingUnknownHeld -> "⚠️ ${instrumentLabel(value.uid)}: рейтинг неизвестен"
         is RatingBelowMinimum -> "⚠️ ${instrumentLabel(value.uid)}: рейтинг ${value.rating.grade} ниже минимума ${value.minimum.grade}"
         is FloaterShareBreach -> "⚠️ Доля флоатеров ${RuFormat.percent(value.actual)} выше лимита ${RuFormat.percent(value.maximum)}"
-        is CorporateIssuerBreach -> "⚠️ Эмитент ${issuerLabel(value.issuerGroup)}: ${RuFormat.percent(value.actual)} выше лимита ${RuFormat.percent(value.maximum)}"
-        is IlliquidHeld -> "⚠️ ${instrumentLabel(value.uid)}: ликвидность ${value.averageTradedValue?.let { RuFormat.number(it, 0) } ?: "нет данных"}, " +
-            "минимум ${RuFormat.number(value.minimum, 0)} ₽"
+        is CorporateIssuerBreach -> "⚠️ Эмитент ${issuerLabel(value.issuerGroup, corporateOnly = true)}: " +
+            "${RuFormat.percent(value.actual)} выше лимита ${RuFormat.percent(value.maximum)}"
+        is IlliquidHeld -> {
+            val board = instruments[value.uid]?.classCode
+            val turnover = value.averageTradedValue
+            val liquidity = when {
+                turnover != null -> "${RuFormat.number(turnover, 0)} ₽"
+                !board.isNullOrBlank() && MoexMarket.ofBoard(board) == null ->
+                    "неизвестна (нет данных об обороте на ${safeLabel(board)})"
+                else -> "неизвестна (недостаточно данных об обороте)"
+            }
+            "⚠️ ${instrumentLabel(value.uid)}: ликвидность $liquidity, минимум ${RuFormat.number(value.minimum, 0)} ₽"
+        }
         is QualifiedOnlyHeld -> "⚠️ ${instrumentLabel(value.uid)} доступен только квалифицированным инвесторам"
     }
 
@@ -57,10 +71,30 @@ internal class PolicyDeviationText(private val instruments: Map<InstrumentUid, I
     private fun code(rawUid: String): String? =
         rawUid.takeIf { it.isNotBlank() }?.let { instruments[InstrumentUid(it)]?.ticker }
 
-    private fun issuerLabel(group: String): String {
-        if (!group.startsWith("uid:")) return safeLabel(group)
-        val ticker = code(group.removePrefix("uid:"))
-        return if (ticker.isNullOrBlank()) "(не определён)" else "(не определён, ${safeLabel(ticker)})"
+    private fun issuerLabel(group: String, corporateOnly: Boolean = false): String {
+        if (group.startsWith("uid:")) {
+            val ticker = code(group.removePrefix("uid:"))
+            return if (ticker.isNullOrBlank()) "(не определён)" else "(не определён, ${safeLabel(ticker)})"
+        }
+        if (group.any { !it.isDigit() }) return safeLabel(group)
+        // A numeric key identifies the group, not a legal name. Show the holdings behind the warning.
+        val members = analysis.profiles.values.mapNotNull { profile ->
+            if (profile.issuerGroup.value != group || profile.uid in analysis.policy?.unvalued.orEmpty()) return@mapNotNull null
+            val instrument = instruments[profile.uid] ?: return@mapNotNull null
+            when (instrument.type) {
+                InstrumentType.BOND -> instrument.takeUnless { profile.governmentBond }
+                InstrumentType.SHARE -> instrument.takeUnless { corporateOnly }
+                else -> null
+            }
+        }
+        if (members.isEmpty()) return "(название недоступно)"
+        val single = members.singleOrNull()
+        if (single != null) {
+            val kind = if (single.type == InstrumentType.BOND) "выпуск" else "акция"
+            return "($kind: ${safeLabel(single.name)}, ${safeLabel(single.ticker)})"
+        }
+        val codes = members.map { it.ticker }.distinct().sorted().joinToString(", ")
+        return "(бумаги: ${safeLabel(codes)})"
     }
 
     private companion object {

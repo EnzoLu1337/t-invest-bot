@@ -6,6 +6,8 @@ Facts verified against the live services on 2026-11-01. Re-verify before relying
 
 - T-API `classCode` equals the MOEX board: TQBR, TQTF (shares/funds), TQOB, TQCB, TQIR (bonds). Indices: board
   `SNDX`, except MCFTR, MOEXIT, MOEXRE on `RTSI`. MOEXTL is discontinued (history ends 2026-03-19).
+- `SPBRU` is not a supported MOEX board. `TRUR@` on `SPBRU` and `TRUR` on `TQTF` share an ISIN (verified
+  2026-12-12), not an order book. Never use the MOEX series as the other venue's turnover for policy checks.
 - Use `iss.meta=off` and `iss.only=<blocks>`; a block is `{"columns": [...], "data": [[...]]}`. Read decimals from
   the JSON literal, never through `Double`.
 - History: 100 rows per page; follow `history.cursor` (`INDEX`, `TOTAL`, `PAGESIZE`) with `start=`.
