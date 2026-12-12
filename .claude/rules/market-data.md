@@ -21,7 +21,9 @@ Facts verified against the live services on 2026-11-01. Re-verify before relying
   `data_source=amortization`. The client and storage keep 0 as returned; `BondMath` and `UpcomingEvents` skip rows
   with value 0 or less. Whether 0 means unknown or zero is unverified: a live-check item.
 - G-curve: `/iss/engines/stock/zcyc.json`, block `yearyields`; several `tradetime`s per day, keep the latest; empty
-  on weekends.
+  on weekends. In the digest, accept yields dated today or as far back as the previous weekday (no holiday
+  calendar). Keep older yields dated and marked stale in HTML, but exclude them and their evidence dates from
+  the model request. Index closes still require `MarketCalendar.expectedCloseDate` for the model.
 - `/iss/securities/{SECID}/dividends.json` is not served; dividends come from T-API (plan 4).
 - `YIELDCLOSE` is an effective annual yield; `DURATION` is Macaulay duration in days. The bot shows modified
   duration (`D`), so it is shorter than MOEX `DURATION`/365 (RU000A10FMY2 on 2026-11-09: 781 days = 2.14 years

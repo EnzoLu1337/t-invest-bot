@@ -26,6 +26,8 @@ paths:
 - Digest scheduler tests inject a fake scheduler and call readiness/scheduled actions directly; do not wait on real time. The digest scheduler must not share Boot's collection scheduler.
 - The opt-in boot jar smoke (`RUN_BOOT_JAR_SMOKE=true` after `:app:bootJar`) uses a disposable PostgreSQL container,
   an empty working directory, an explicit environment allowlist and an HTTP connector bound to `127.0.0.1`.
+  With Testcontainers configured and the boot jar built, `RUN_BOOT_JAR_SMOKE=true ./gradlew build test --rerun`
+  re-executes all modules' tests including the opt-in smoke, keeping the full reports instead of just the filtered test.
 - Write the failing test first, run it, then implement.
 - Tests that guard termination of iterative numeric code use
   `@Timeout(value = 10, threadMode = Timeout.ThreadMode.SEPARATE_THREAD)`: the default same-thread mode only

@@ -419,6 +419,52 @@ class PortfolioReportTest {
     }
 
     @Test
+    fun `cash only allocation shows zero for absent classes but missing valuations stay unknown`() {
+        val cash = snapshot.copy(totalValue = rub("100"), cash = rub("100"), positions = emptyList())
+        val policy = PolicyView(PolicyLoad.Loaded(draftPolicy()), emptyList(), emptyList(), emptyMap(), null, null, emptyList())
+        val account = bareAnalysis(cash).copy(
+            allocation = ru.enzolu.invest.analytics.portfolio.AllocationCalculator.of(cash, emptyMap(), emptyMap(), emptyMap()),
+            policy = policy,
+        )
+        val html = report.render(listOf(account), stale = false)
+        html shouldContain "акции 0,0 % (цель 50 % ± 10)"
+        html shouldContain "облигации 0,0 %"
+        html shouldContain "фонды 0,0 %"
+        html shouldContain "деньги 100,0 %"
+        report.render(listOf(account.copy(allocation = null)), stale = false) shouldContain "акции нет данных"
+        report.render(listOf(account.copy(policy = policy.copy(unvalued = listOf(sber)))), stale = false) shouldContain
+            "акции нет данных"
+    }
+
+    @Test
+    fun `policy warnings do not expose fallback issuer or position identifiers`() {
+        val levels = LimitLevels(pct("20"), pct("30"))
+        val deviations = listOf(
+            CorporateIssuerBreach("uid:${corp.value}", pct("33"), pct("20")),
+            LimitBreach(LimitRef(LimitKey.ISSUER_SHARE), "uid:${corp.value}", pct("33"), levels, BreachLevel.HARD),
+            LimitBreach(LimitRef(LimitKey.POSITION_SHARE), sber.value, pct("33"), levels, BreachLevel.HARD),
+        )
+        val policy = PolicyView(PolicyLoad.Loaded(draftPolicy()), emptyList(), deviations, emptyMap(), null, null, emptyList())
+        val html = report.render(listOf(fullAnalysis.copy(policy = policy)), stale = false)
+        html shouldNotContain corp.value
+        html shouldNotContain sber.value
+        html shouldContain "Эмитент (не определён, RU000A10F397):"
+        html shouldContain "эмитент (не определён, RU000A10F397):"
+        html shouldContain "позиция SBER:"
+    }
+
+    @Test
+    fun `unvalued policy positions show tickers or unknown without internal keys`() {
+        val missing = InstrumentUid("missing-uid")
+        val policy = PolicyView(
+            PolicyLoad.Loaded(draftPolicy()), emptyList(), emptyList(), emptyMap(), null, null, listOf(sber, missing),
+        )
+        val html = report.render(listOf(fullAnalysis.copy(policy = policy)), stale = false)
+        html shouldNotContain missing.value
+        html shouldContain "Не учтены в проверках политики: SBER, неизвестный инструмент"
+    }
+
+    @Test
     fun `invalid policy and dynamic deviation values are safely rendered`() {
         val invalid = PolicyView(
             load = PolicyLoad.Invalid(listOf("limits.position_share.soft меньше hard <ошибка>")),

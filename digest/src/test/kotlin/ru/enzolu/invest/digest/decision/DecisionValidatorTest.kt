@@ -174,6 +174,24 @@ class DecisionValidatorTest {
     }
 
     @Test
+    fun `weekend request retains Friday curve but excludes older yields and their effective dates`() {
+        val saturday = LocalDate.parse("2026-12-12")
+        val friday = saturday.minusDays(1)
+        val old = LocalDate.parse("2026-11-20")
+        val facts = listOf(
+            fact("F1", FactMetric.CURVE_YIELD, old, FactSource.MOEX_ISS, "1", null, null,
+                FactValue.Decimal(BigDecimal("14.18"), FactUnit.PERCENT)),
+            fact("F2", FactMetric.EFFECTIVE_DATE, old, FactSource.MOEX_ISS, "1", null, null, FactValue.Day(old)),
+            fact("F3", FactMetric.CURVE_YIELD, friday, FactSource.MOEX_ISS, "3", null, null,
+                FactValue.Decimal(BigDecimal("15.2"), FactUnit.PERCENT)),
+            fact("F4", FactMetric.EFFECTIVE_DATE, friday, FactSource.MOEX_ISS, "3", null, null, FactValue.Day(friday)),
+        )
+        val sheet = inputSheet(facts).copy(date = saturday, capturedAt = Instant.parse("2026-12-12T14:05:00Z"))
+
+        DigestInput(sheet, policy, emptyMap()).modelRequest()?.facts?.map { it.id } shouldBe listOf("F3", "F4")
+    }
+
+    @Test
     fun `request excludes stale index and its date but retains same date curve and CBR observations`() {
         val yesterday = today.minusDays(1)
         val facts = listOf(

@@ -14,16 +14,12 @@ import ru.enzolu.invest.analytics.policy.PolicyDeviation
 import ru.enzolu.invest.analytics.policy.QualifiedOnlyHeld
 import ru.enzolu.invest.analytics.policy.RatingBelowMinimum
 import ru.enzolu.invest.analytics.policy.RatingUnknownHeld
+import ru.enzolu.invest.domain.instrument.Instrument
 import ru.enzolu.invest.domain.instrument.InstrumentUid
 
-/** Central policy wording; callers provide local subject/ticker resolution without exposing storage identities. */
-internal object PolicyDeviationText {
-    internal fun render(
-        value: PolicyDeviation,
-        subject: (String) -> String,
-        ticker: (InstrumentUid) -> String,
-        issuerGroup: (String) -> String = { it },
-    ): String = when (value) {
+/** Resolve policy subjects against this account's instruments, never exposing fallback storage keys. */
+internal class PolicyDeviationText(private val instruments: Map<InstrumentUid, Instrument>) {
+    fun render(value: PolicyDeviation): String = when (value) {
         is AllocationBreach -> "⚠️ Доля класса «${escapeHtml(Labels.policyAssetClass(value.assetClass).lowercase())}» " +
             "${RuFormat.percent(value.actual)} вне диапазона цели " +
             "${RuFormat.number(value.band.target.toPercent(), 0)} % ± ${RuFormat.number(value.band.band.toPercent(), 0)}"
@@ -35,20 +31,40 @@ internal object PolicyDeviationText {
                 LimitKey.FACTOR_SHARE -> "фактор ${value.limit.tag?.let(Labels::factor) ?: ""}".trim()
                 LimitKey.TRANCHE_SHARE_OF_CASH -> "транш от денег"
             }
-            val plainSubject = if (value.limit.key == LimitKey.FACTOR_SHARE) "" else " ${escapeHtml(subject(value.subject))}"
+            val plainSubject = when (value.limit.key) {
+                LimitKey.FACTOR_SHARE -> ""
+                LimitKey.POSITION_SHARE -> " ${safeLabel(code(value.subject) ?: UNKNOWN_INSTRUMENT)}"
+                LimitKey.ISSUER_SHARE -> " ${issuerLabel(value.subject)}"
+                else -> " ${safeLabel(value.subject)}"
+            }
             "⚠️ $label$plainSubject: ${RuFormat.percent(value.actual)}, " +
                 "${if (value.level == BreachLevel.SOFT) "мягкий" else "жёсткий"} лимит"
         }
         is CashBelowMinimum -> "⚠️ Доля денег ${RuFormat.percent(value.actual)} ниже минимума ${RuFormat.percent(value.minimum)}"
         is DrawdownAlert -> "⚠️ Просадка ${RuFormat.percent(value.current)} достигла порога ${RuFormat.percent(value.threshold)}"
-        is ForbiddenFeatureHeld -> "⚠️ ${safeLabel(ticker(value.uid))}: запрещённая характеристика ${value.feature.key}"
-        is RatingUnknownHeld -> "⚠️ ${safeLabel(ticker(value.uid))}: рейтинг неизвестен"
-        is RatingBelowMinimum -> "⚠️ ${safeLabel(ticker(value.uid))}: рейтинг ${value.rating.grade} ниже минимума ${value.minimum.grade}"
+        is ForbiddenFeatureHeld -> "⚠️ ${instrumentLabel(value.uid)}: запрещённая характеристика ${value.feature.key}"
+        is RatingUnknownHeld -> "⚠️ ${instrumentLabel(value.uid)}: рейтинг неизвестен"
+        is RatingBelowMinimum -> "⚠️ ${instrumentLabel(value.uid)}: рейтинг ${value.rating.grade} ниже минимума ${value.minimum.grade}"
         is FloaterShareBreach -> "⚠️ Доля флоатеров ${RuFormat.percent(value.actual)} выше лимита ${RuFormat.percent(value.maximum)}"
-        is CorporateIssuerBreach -> "⚠️ Эмитент ${escapeHtml(issuerGroup(value.issuerGroup))}: ${RuFormat.percent(value.actual)} выше лимита ${RuFormat.percent(value.maximum)}"
-        is IlliquidHeld -> "⚠️ ${safeLabel(ticker(value.uid))}: ликвидность ${value.averageTradedValue?.let { RuFormat.number(it, 0) } ?: "нет данных"}, " +
+        is CorporateIssuerBreach -> "⚠️ Эмитент ${issuerLabel(value.issuerGroup)}: ${RuFormat.percent(value.actual)} выше лимита ${RuFormat.percent(value.maximum)}"
+        is IlliquidHeld -> "⚠️ ${instrumentLabel(value.uid)}: ликвидность ${value.averageTradedValue?.let { RuFormat.number(it, 0) } ?: "нет данных"}, " +
             "минимум ${RuFormat.number(value.minimum, 0)} ₽"
-        is QualifiedOnlyHeld -> "⚠️ ${safeLabel(ticker(value.uid))} доступен только квалифицированным инвесторам"
+        is QualifiedOnlyHeld -> "⚠️ ${instrumentLabel(value.uid)} доступен только квалифицированным инвесторам"
+    }
+
+    fun instrumentLabel(uid: InstrumentUid): String = safeLabel(instruments[uid]?.ticker ?: UNKNOWN_INSTRUMENT)
+
+    private fun code(rawUid: String): String? =
+        rawUid.takeIf { it.isNotBlank() }?.let { instruments[InstrumentUid(it)]?.ticker }
+
+    private fun issuerLabel(group: String): String {
+        if (!group.startsWith("uid:")) return safeLabel(group)
+        val ticker = code(group.removePrefix("uid:"))
+        return if (ticker.isNullOrBlank()) "(не определён)" else "(не определён, ${safeLabel(ticker)})"
+    }
+
+    private companion object {
+        const val UNKNOWN_INSTRUMENT = "неизвестный инструмент"
     }
 
     private fun safeLabel(value: String): String {

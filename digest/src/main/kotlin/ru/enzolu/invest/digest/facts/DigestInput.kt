@@ -1,5 +1,6 @@
 package ru.enzolu.invest.digest.facts
 
+import java.time.LocalDate
 import java.util.Collections
 import ru.enzolu.invest.digest.analysis.AccountAnalysis
 import ru.enzolu.invest.digest.analysis.MarketCalendar
@@ -18,6 +19,14 @@ data class DigestInput(
     val analyses: Map<String, AccountAnalysis>,
 )
 
+/** A dated curve can lag until the next publication, but not beyond the previous weekday. */
+internal fun Fact.isStaleMoexObservation(today: LocalDate, expectedClose: LocalDate): Boolean =
+    source == FactSource.MOEX_ISS && when (metric) {
+        FactMetric.INDEX_CLOSE -> date < expectedClose
+        FactMetric.CURVE_YIELD -> date < MarketCalendar.previousTradingDay(today)
+        else -> false
+    }
+
 /** Model projection contains only current eligible portfolio facts and dated market observations. */
 fun DigestInput.modelRequest(): DecisionRequest? {
     val sheet = sheet
@@ -34,8 +43,10 @@ fun DigestInput.modelRequest(): DecisionRequest? {
                     sheet.accounts.any { account -> account.ref in currentAccountRefs &&
                         account.holdings.any { it.instrumentRef == fact.instrumentRef && fact.id in it.factIds }
                     })
-            FactSource.MOEX_ISS -> fact.date <= sheet.date &&
-                (fact.metric != FactMetric.INDEX_CLOSE || fact.date == expectedIndexDate)
+            FactSource.MOEX_ISS -> fact.date <= sheet.date && when (fact.metric) {
+                FactMetric.INDEX_CLOSE -> fact.date == expectedIndexDate
+                else -> !fact.isStaleMoexObservation(sheet.date, expectedIndexDate)
+            }
             FactSource.CBR -> fact.date <= sheet.date
         }
     }

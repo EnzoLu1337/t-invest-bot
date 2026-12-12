@@ -1,7 +1,6 @@
 package ru.enzolu.invest.digest.render
 
 import java.math.BigDecimal
-import ru.enzolu.invest.analytics.policy.*
 import ru.enzolu.invest.digest.policy.PolicyLoad
 import ru.enzolu.invest.domain.policy.AssetClass
 import ru.enzolu.invest.domain.policy.FactorTag
@@ -197,8 +196,14 @@ class PortfolioReport(private val portfolio: PortfolioRenderer) {
 
         val policy = loaded.policy
         val lines = mutableListOf("<b>Политика</b> · ${if (policy.status == PolicyStatus.DRAFT) "черновик" else "утверждена"}")
+        val snapshot = analysis.sync.snapshot
+        val allocation = analysis.allocation
+        val complete = allocation != null && allocation.unconverted.isEmpty() &&
+            allocation.byClass.none { it.key == AllocationCalculator.UNKNOWN } &&
+            view.cashValued && view.unvalued.isEmpty() && snapshot.cashObserved && snapshot.totalValueObserved &&
+            snapshot.positions.all { it.currentPrice != null } && analysis.sync.consistency.ok
         val actual = buildMap<AssetClass, Ratio> {
-            analysis.allocation?.byClass.orEmpty().forEach { slice ->
+            allocation?.byClass.orEmpty().forEach { slice ->
                 val assetClass = when (slice.key) {
                     "SHARE" -> AssetClass.SHARES
                     "BOND" -> AssetClass.BONDS
@@ -212,7 +217,7 @@ class PortfolioReport(private val portfolio: PortfolioRenderer) {
         lines += "Классы: " + listOf(AssetClass.SHARES, AssetClass.BONDS, AssetClass.FUNDS, AssetClass.CASH).joinToString(" · ") { assetClass ->
             val label = Labels.policyAssetClass(assetClass)
             val band = policy.strategic.allocation.getValue(assetClass)
-            val share = actual[assetClass]
+            val share = actual[assetClass] ?: Ratio.ZERO.takeIf { complete }
             if (share == null) {
                 "$label нет данных (цель ${RuFormat.number(band.target.toPercent(), 0)} % ± ${RuFormat.number(band.band.toPercent(), 0)})"
             } else buildString {
@@ -225,7 +230,8 @@ class PortfolioReport(private val portfolio: PortfolioRenderer) {
                 "${Labels.factor(tag)} ${RuFormat.percent(view.factorExposure.getValue(tag))}"
             }
         }
-        view.deviations.forEach { lines += deviation(analysis, it) }
+        val text = PolicyDeviationText(analysis.sync.instruments)
+        view.deviations.forEach { lines += text.render(it) }
         if (loaded.policy.status == PolicyStatus.DRAFT && view.deviations.isNotEmpty()) {
             lines += "⚠️ Проверки рассчитаны по черновику и не означают согласование политики"
         }
@@ -233,7 +239,7 @@ class PortfolioReport(private val portfolio: PortfolioRenderer) {
             lines += "⚠️ Переопределения профиля: ${escapeHtml(view.overridesErrors.joinToString("; "))}"
         }
         if (view.unvalued.isNotEmpty()) {
-            lines += "⚠️ Не учтены в проверках политики: " + tickers(analysis, view.unvalued)
+            lines += "⚠️ Не учтены в проверках политики: " + view.unvalued.joinToString(", ", transform = text::instrumentLabel)
         }
         view.commission?.let { stats ->
             val target = policy.limits.commissionRate
@@ -249,11 +255,6 @@ class PortfolioReport(private val portfolio: PortfolioRenderer) {
         }
         return lines
     }
-
-    private fun deviation(analysis: AccountAnalysis, value: PolicyDeviation): String =
-        PolicyDeviationText.render(value, subject = { it }, ticker = { uid ->
-            analysis.sync.instruments[uid]?.ticker ?: uid.value
-        })
 
     private fun nbMoney(value: BigDecimal): String = RuFormat.number(value, 0)
 }

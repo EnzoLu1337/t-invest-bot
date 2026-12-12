@@ -137,6 +137,33 @@ class DailyDigestRendererTest {
     }
 
     @Test
+    fun `positions follow descending base currency value including compatible accrued interest`() {
+        val holdings = listOf(
+            DigestHolding(null, "SMALL", emptyList(), Money.of("100", rub), Money.of("900", cny)),
+            DigestHolding(null, "FOREIGN", emptyList(), Money.of("5000", cny)),
+            DigestHolding(null, "LARGE", emptyList(), Money.of("200", rub)),
+            DigestHolding(null, "BOND", emptyList(), Money.of("195", rub), Money.of("10", rub)),
+        )
+        val lines = renderer.render(input(holdings = holdings), DigestRole.OFFICIAL, Commentary.Absent(NoCommentary.DISABLED))
+            .flatMap { it.lines() }.filter { it.startsWith("• ") }
+        lines.map { it.substringAfter("• ").substringBefore(" ·") } shouldBe listOf("BOND", "LARGE", "SMALL", "FOREIGN")
+    }
+
+    @Test
+    fun `an observed empty DFA account is compact but missing cash is not treated as zero`() {
+        val empty = analysis(date, now, CorporateIssuerBreach("issuer", Ratio.ZERO, Ratio.ZERO)).copy(policy = null)
+        val base = input(holdings = emptyList())
+        val dfa = base.sheet.accounts.single().copy(type = BrokerAccountType.DFA, factIds = emptyList())
+        fun render(analysis: AccountAnalysis) = renderer.render(
+            base.copy(sheet = base.sheet.copy(accounts = listOf(dfa)), analyses = mapOf("A1" to analysis)),
+            DigestRole.PREVIEW, Commentary.Absent(NoCommentary.DISABLED),
+        ).joinToString("\n")
+
+        render(empty) shouldContain "<b>ЦФА (A1)</b> · счёт пуст"
+        render(empty.copy(sync = empty.sync.copy(snapshot = empty.sync.snapshot.copy(cashObserved = false)))) shouldNotContain "счёт пуст"
+    }
+
+    @Test
     fun `facts show clean rub value separately from cny accrued`() {
         val rendered = renderer.render(input(), DigestRole.OFFICIAL, Commentary.Absent(NoCommentary.DISABLED)).joinToString("\n")
 
@@ -238,7 +265,7 @@ class DailyDigestRendererTest {
         ).joinToString("\n")
 
         rendered shouldContain "Курс CNY: 12,5000 ₽ за CNY · 07.12.2026"
-        rendered shouldContain "Дата ЦБ CNY: 07.12.2026"
+        rendered shouldNotContain "Дата ЦБ CNY:"
         rendered shouldContain "Нет рыночных данных: ключевая ставка (наблюдение отсутствует)."
     }
 
@@ -260,7 +287,24 @@ class DailyDigestRendererTest {
 
         rendered shouldContain "Индекс STALE: 2 500,00 · 07.12.2026 · данные устарели"
         rendered shouldContain "Ключевая ставка: 16,00 % · 07.12.2026"
-        rendered shouldContain "Дата ЦБ: 07.12.2026"
+        rendered shouldNotContain "Дата ЦБ:"
+        rendered shouldNotContain "Дата MOEX"
+    }
+
+    @Test
+    fun `curve keeps its publication date and marks only yields older than the previous session`() {
+        val market = listOf(
+            decimalFact("F5", FactMetric.CURVE_YIELD, "14.18", FactUnit.PERCENT, null, null, null,
+                FactSource.MOEX_ISS, LocalDate.parse("2026-11-20"), "1"),
+            decimalFact("F6", FactMetric.CURVE_YIELD, "15.65", FactUnit.PERCENT, null, null, null,
+                FactSource.MOEX_ISS, date.minusDays(1), "3"),
+        )
+        val lines = renderer.render(
+            input(facts = input().sheet.facts + market), DigestRole.OFFICIAL, Commentary.Absent(NoCommentary.DISABLED),
+        ).flatMap { it.lines() }
+
+        lines.single { it.startsWith("Кривая ОФЗ 1 г.") } shouldBe "Кривая ОФЗ 1 г.: 14,18 % · 20.11.2026 · данные устарели"
+        lines.single { it.startsWith("Кривая ОФЗ 3 г.") } shouldBe "Кривая ОФЗ 3 г.: 15,65 % · 07.12.2026"
     }
 
     @Test

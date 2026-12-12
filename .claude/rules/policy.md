@@ -6,7 +6,9 @@
 - Instrument overrides are optional corrections, not the source of regular instrument facts. Automatic profile facts
   retain their `ProfileSource` and `asOf` provenance. Do not fill unknown ratings, issuer groups or bond features by guess.
 - `/portfolio` renders policy deviations only for eligible accounts; missing/invalid policy is visible and must never
-  be presented as loaded. Unvalued positions are excluded from policy checks and listed explicitly.
+  be presented as loaded. Unvalued positions are excluded from policy checks and listed explicitly. Show an absent
+  asset class as zero only with a complete valuation; otherwise keep it unknown. In policy warnings, resolve position
+  UIDs to tickers. A `uid:` issuer key is a fallback, not an issuer name: mark it unknown and add the ticker if known.
 - The digest suppresses share-based deviations when cash or a material position cannot be valued, and drawdown
   when the current total was not observed. Mark such checks as partial; independent holding checks can still be shown.
   This filtering does not change `/portfolio` or `/check`.
