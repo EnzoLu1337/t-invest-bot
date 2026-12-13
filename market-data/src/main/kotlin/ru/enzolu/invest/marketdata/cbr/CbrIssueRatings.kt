@@ -15,13 +15,27 @@ import ru.enzolu.invest.domain.port.MarketDataException
 class CbrIssueRatings(builder: RestClient.Builder, baseUrl: String) : IssueRatingSource {
     private val client = builder.baseUrl(baseUrl).build()
 
-    override fun search(isin: String, today: LocalDate): List<IssueRating> = try {
-        require(validIsin(isin))
-        val bytes = client.get().uri("/issues/{isin}", isin).exchange { _, response ->
+    private fun get(path: String, id: String): JsonObject {
+        val bytes = client.get().uri(path, id).exchange { _, response ->
             require(response.statusCode.value() == 200 && response.headers.contentType?.isCompatibleWith(MediaType.APPLICATION_JSON) == true)
             response.body.readNBytes(MAX_BYTES + 1).also { require(it.size <= MAX_BYTES) }
         }
-        val root = Json.parseToJsonElement(requireNotNull(bytes).decodeToString(throwOnInvalidSequence = true)).jsonObject
+        return Json.parseToJsonElement(requireNotNull(bytes).decodeToString(throwOnInvalidSequence = true)).jsonObject
+    }
+
+    override fun confirm(isin: String, row: IssueRating): Boolean {
+        if (!validIsin(isin) || !row.supportedAssignment) return false
+        return try {
+            val proof = get("/nkr/{slug}", requireNotNull(row.nkrSlug))
+            proof.text("isin") == isin && proof.text("grade") == row.grade && proof.text("published") == row.published.toString()
+        } catch (_: Exception) {
+            throw MarketDataException("Agency lookup failed")
+        }
+    }
+
+    override fun search(isin: String, today: LocalDate): List<IssueRating> = try {
+        require(validIsin(isin))
+        val root = get("/issues/{isin}", isin)
         require(root.text("status") == "success" && root.getValue("errors").jsonArray.isEmpty())
         val data = root.getValue("data").jsonObject
         val rows = data.getValue("itemList").jsonArray
@@ -46,7 +60,9 @@ class CbrIssueRatings(builder: RestClient.Builder, baseUrl: String) : IssueRatin
         val actions = row.text("ratingAction").split(',').map { it.trim().substringBefore(' ') }
         require(actions.all { it in ACTIONS })
         val grade = if ("WD" in actions) null else row.text("ratingValue").trim().also { require(GRADE.matches(it)) }
-        return IssueRating(agency, grade, date, type, actions.joinToString(","))
+        val observation = IssueRating(agency, grade, date, type, actions.joinToString(","))
+        val url = (row["releaseUrl"] as? JsonPrimitive)?.takeIf { it.isString }?.content
+        return observation.copy(releaseUrl = url).takeIf { it.supportedAssignment } ?: observation
     }
 
     private fun JsonObject.text(key: String) = getValue(key).jsonPrimitive.also { require(it.isString) }.content

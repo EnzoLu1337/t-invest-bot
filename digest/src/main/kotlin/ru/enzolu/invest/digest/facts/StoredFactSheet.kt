@@ -201,10 +201,13 @@ class StoredFactSheet internal constructor(
                     position.quantity.signum() != 0 && sync.instruments.containsKey(position.instrumentUid)
                 }
         }
-        if (!currentResolvedHolding) issueSet += InputIssue.NO_CURRENT_HOLDINGS
+        val portfolioRows = accountRows.filter { it.row.stored.account.brokerType != BrokerAccountType.DFA }
+        if (portfolioRows.isEmpty()) issueSet += InputIssue.MISSING_PORTFOLIO
+        else if (!currentResolvedHolding && portfolioRows.all { it.issues.isEmpty() }) {
+            issueSet += InputIssue.NO_CURRENT_HOLDINGS
+        }
         val commentaryAllowed = policyLoad is PolicyLoad.Loaded && overridesLoad !is OverridesLoad.Invalid &&
-            currentResolvedHolding && accountRows.filter { it.row.stored.account.brokerType != BrokerAccountType.DFA }
-                .all { row -> row.issues.isEmpty() }
+            currentResolvedHolding && portfolioRows.all { it.issues.isEmpty() }
 
         return DigestInput(
             sheet = FactSheet(

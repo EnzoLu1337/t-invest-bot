@@ -180,6 +180,16 @@ class StoredFactSheetTest {
         })
 
     @Test
+    fun `stale or missing snapshots block commentary without claiming there are no holdings`() {
+        val stale = stored(account(1), snapshot(1, date = today.minusDays(1)), mapOf(share to instrument(share)))
+        for (row in listOf(stale, stored(account(2), null))) {
+            val input = source(listOf(row)).build(now)
+            input.sheet.commentaryAllowed shouldBe false
+            input.sheet.issues.contains(InputIssue.NO_CURRENT_HOLDINGS) shouldBe false
+        }
+    }
+
+    @Test
     fun `stale and missing accounts keep their own warnings and block commentary`() {
         val current = account(1)
         val stale = account(2)

@@ -130,6 +130,11 @@ class PortfolioAnalysis(
     private val ratingHistory: IssueRatingRepository? = null,
 ) {
 
+    internal fun candidateRating(instrument: Instrument, now: Instant): RatingCheck? {
+        val isin = instrument.isin?.takeIf { instrument.type == InstrumentType.BOND } ?: return null
+        return ratingHistory?.latest(setOf(isin), now)?.get(isin)
+    }
+
     fun analyze(sync: AccountSync): AccountAnalysis = analyze(sync, policySource.load(), overridesSource.load())
 
     internal fun analyze(
@@ -182,6 +187,8 @@ class PortfolioAnalysis(
         val heldUids = snapshot.positions.map { it.instrumentUid }.toSet()
         val profileInstruments = sync.instruments.filterKeys { it in heldUids }
         val overrides = (overridesLoad as? OverridesLoad.Loaded)?.overrides.orEmpty()
+        val issues = sync.heldIssues()
+        val checks = ratingHistory?.latest(issues.values.toSet(), now).orEmpty()
         val profiles = profileInstruments.mapValues { (_, instrument) ->
             val override = (instrument.ticker.uppercase().let(overrides::get)
                 ?: instrument.isin?.uppercase()?.let(overrides::get))?.let {
@@ -189,7 +196,7 @@ class PortfolioAnalysis(
             }
             val seriesInfo = MarketDataSync.seriesOf(instrument)?.let { infos[it.secid] }
             val stats = views.firstOrNull { it.position.instrumentUid == instrument.uid }?.stats
-            ProfileBuilder.build(instrument, seriesInfo, stats, override, now)
+            ProfileBuilder.build(instrument, seriesInfo, stats, override, now, issues[instrument.uid]?.let(checks::get))
         }
         val policyView = if (!PortfolioStates.isEligible(sync)) null else {
             val fxByCurrency = fx
@@ -216,8 +223,6 @@ class PortfolioAnalysis(
             )
         }
 
-        val issues = sync.heldIssues()
-        val checks = ratingHistory?.latest(issues.values.toSet(), now).orEmpty()
         return AccountAnalysis(
             analyzedAt = now,
             registryRatings = issues.mapNotNull { (uid, isin) -> checks[isin]?.let { uid to it } }.toMap(),

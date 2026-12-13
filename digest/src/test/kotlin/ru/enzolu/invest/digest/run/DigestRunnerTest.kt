@@ -67,6 +67,18 @@ class DigestRunnerTest {
     }
 
     @Test
+    fun `disabled model takes priority over ineligible input`() {
+        val fixture = DigestRunFixture()
+        fixture.decide = null
+        fixture.renderWith = { _, _, commentary ->
+            commentary shouldBe Commentary.Absent(NoCommentary.DISABLED)
+            listOf("facts only")
+        }
+        fixture.sender = { SendOutcome.Accepted(7) }
+        fixture.runner().manual("1".repeat(64)) shouldBe RunReply.Delivered
+    }
+
+    @Test
     fun `model is skipped when input has no eligible request and fallback is rendered`() {
         val fixture = DigestRunFixture()
         var modelCalls = 0

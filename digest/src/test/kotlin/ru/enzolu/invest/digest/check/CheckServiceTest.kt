@@ -6,6 +6,13 @@ import io.kotest.matchers.types.shouldBeInstanceOf
 import java.math.BigDecimal
 import java.time.Clock
 import java.time.Instant
+import java.time.LocalDate
+import ru.enzolu.invest.analytics.policy.HardRule
+import ru.enzolu.invest.analytics.policy.HardRuleBlock
+import ru.enzolu.invest.domain.market.DailyBar
+import ru.enzolu.invest.domain.market.IssueRating
+import ru.enzolu.invest.domain.market.MoexMarket
+import ru.enzolu.invest.domain.market.RatingCheck
 import java.time.ZoneOffset
 import org.junit.jupiter.api.Test
 import ru.enzolu.invest.analytics.policy.TradeStatus
@@ -38,6 +45,57 @@ class CheckServiceTest {
     )
     private val buy = CheckRequest(TradeSide.BUY, "SBER", 1, null)
     private val sellBond = CheckRequest(TradeSide.SELL, bond.ticker, 1, BigDecimal("98"))
+
+    @Test
+    fun `missing accrued interest and owner grade avoid candidate research`() {
+        val today = LocalDate.parse("2026-11-06")
+        val candidate = bond.copy(classCode = "TQCB", sector = null, ticker = "TEST", isin = "RU0000000011")
+        delegate.foundInstrument = candidate
+        val request = buy.copy(ticker = candidate.ticker, price = BigDecimal("98"))
+        var lookups = 0
+        val history = object : IssueRatingRepository {
+            override fun reserveAgencyQuery(weekStart: LocalDate) = false
+            override fun append(check: RatingCheck) = Unit
+            override fun latest(isins: Set<String>, asOf: Instant) = emptyMap<String, RatingCheck>()
+        }
+        val ratings = IssueRatingSync(IssueRatingSource { _, _ -> lookups++; emptyList() }, history, clock)
+        service(ratings = ratings).check(request) shouldBe CheckResult.Rejected("нет НКД")
+        moex.failing = setOf(candidate.ticker)
+        store.bars.saveAll(listOf(DailyBar(candidate.ticker, "TQCB", today, BigDecimal.ONE, MoexMarket.BONDS.unit,
+            null, accruedInterest = BigDecimal.ONE)))
+        val rating = ru.enzolu.invest.domain.instrument.RatingInfo(CreditRating.parse("AAA")!!, "Тест", today)
+        val override = InstrumentOverride(candidate.ticker, null, null, rating, null)
+        service(ratings = ratings, corrections = mapOf(candidate.ticker to override)).check(request).shouldBeInstanceOf<CheckResult.Done>()
+        lookups shouldBe 0
+        service(ratings = ratings).check(request).shouldBeInstanceOf<CheckResult.Done>()
+        lookups shouldBe 1
+    }
+
+    @Test
+    fun `unheld candidate uses exact fresh issue proof and still blocks below policy minimum`() {
+        val today = LocalDate.parse("2026-11-06")
+        val candidate = bond.copy(classCode = "TQCB", sector = null, ticker = "TEST", isin = "RU0000000011")
+        delegate.foundInstrument = candidate
+        val row = IssueRating("НКР", "A+.ru", today, "TBND", "NW",
+            "https://ratings.ru/ratings/press-releases/Example-RA-061126/", now)
+        var check = RatingCheck(candidate.isin!!, now, listOf(row))
+        val history = object : IssueRatingRepository {
+            override fun reserveAgencyQuery(weekStart: LocalDate) = error("read only")
+            override fun append(check: RatingCheck) = error("read only")
+            override fun latest(isins: Set<String>, asOf: Instant) = mapOf(check.isin to check).filterKeys { it in isins }
+        }
+        val service = service(history = history)
+        fun reason(): HardRule {
+            moex.failing = setOf(candidate.ticker)
+            store.bars.saveAll(listOf(DailyBar(candidate.ticker, "TQCB", today, BigDecimal.ONE, MoexMarket.BONDS.unit,
+                null, accruedInterest = BigDecimal.ONE)))
+            val done = service.check(buy.copy(ticker = candidate.ticker, price = BigDecimal("98"))).shouldBeInstanceOf<CheckResult.Done>()
+            return done.result.outcomes.single().notes.filterIsInstance<HardRuleBlock>().single().reason
+        }
+        reason() shouldBe HardRule.RATING_BELOW_MINIMUM
+        check = check.copy(rows = listOf(row.copy(confirmedAt = null)))
+        reason() shouldBe HardRule.RATING_UNKNOWN
+    }
 
     @Test
     fun `missing policy rejects before any broker or market call`() {
@@ -134,16 +192,18 @@ class CheckServiceTest {
             CheckResult.Rejected("внутренняя ошибка, подробности в логах.")
     }
 
-    private fun service(broker: BrokerPort = delegate, source: PolicySource = PolicySource { PolicyLoad.Loaded(policy()) }): CheckService {
+    private fun service(broker: BrokerPort = delegate, source: PolicySource = PolicySource { PolicyLoad.Loaded(policy()) },
+        history: IssueRatingRepository? = null, ratings: IssueRatingSync? = null,
+        corrections: Map<String, InstrumentOverride> = emptyMap()): CheckService {
         val accounts = InMemoryAccounts()
         val instruments = InMemoryInstruments()
         val snapshots = InMemorySnapshots()
         val operations = InMemoryOperations()
         val sync = PortfolioSync(broker, accounts, instruments, snapshots, operations, clock)
         val market = MarketDataSync(moex, cbr, store, accounts, snapshots, instruments, clock)
-        val overrides = OverridesSource { OverridesLoad.Loaded(emptyMap()) }
-        val analysis = PortfolioAnalysis(store, operations, snapshots, instruments, clock, source, overrides)
-        return CheckService(broker, sync, market, analysis, source, overrides, store, clock)
+        val overrides = OverridesSource { OverridesLoad.Loaded(corrections) }
+        val analysis = PortfolioAnalysis(store, operations, snapshots, instruments, clock, source, overrides, history)
+        return CheckService(broker, sync, market, analysis, source, overrides, store, clock, ratings)
     }
 
     private fun policy(): InvestmentPolicy {

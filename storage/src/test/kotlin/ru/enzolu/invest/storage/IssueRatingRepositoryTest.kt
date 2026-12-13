@@ -17,11 +17,31 @@ import ru.enzolu.invest.domain.port.IssueRatingRepository
 @Transactional
 class IssueRatingRepositoryTest @Autowired constructor(private val repository: IssueRatingRepository) {
     @Test
+    fun `submicrosecond confirmation never becomes later than the PostgreSQL check`() {
+        val at = Instant.parse("2026-10-30T16:00:00Z")
+        val row = IssueRating("НКР", "A+.ru", LocalDate.parse("2026-07-13"), "TBND", "NW",
+            "https://ratings.ru/ratings/press-releases/Example-RA-130726/", at.plusNanos(100))
+        val isin = "RU0000000011"
+        repository.append(RatingCheck(isin, at.plusNanos(300), listOf(row)))
+        val check = repository.latest(setOf(isin), at.plusSeconds(1)).getValue(isin)
+        check.confirmedAssignment(at.plusSeconds(1))?.grade shouldBe "A+.ru"
+    }
+
+    @Test
+    fun `reservations enforce a persistent ten query weekly cap`() {
+        val monday = LocalDate.parse("2026-10-26")
+        repeat(10) { repository.reserveAgencyQuery(monday) shouldBe true }
+        repository.reserveAgencyQuery(monday) shouldBe false
+        repository.reserveAgencyQuery(monday.plusWeeks(1)) shouldBe true
+    }
+
+    @Test
     fun `as-of lookup retains all agencies and does not resurrect a grade after withdrawal or failed search`() {
         val isin = "RU0000000011"
         val now = Instant.parse("2026-10-30T16:00:00Z")
         val day = LocalDate.parse("2026-10-30")
-        val active = IssueRating("Agency", "A+.ru", day, "TBND", "NW")
+        val active = IssueRating("НКР", "A+.ru", day, "TBND", "NW",
+            "https://ratings.ru/ratings/press-releases/Example-RA-301026/", now)
         val first = RatingCheck(isin, now, listOf(active, active.copy(agency = "Other", grade = "AAA(RU)")))
         val withdrawal = RatingCheck(isin, now.plusSeconds(60), listOf(active.copy(grade = null, action = "WD")))
         val failed = RatingCheck(isin, now.plusSeconds(120), null)

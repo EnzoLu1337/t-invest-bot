@@ -27,6 +27,34 @@ class CbrIssueRatingsTest {
     }
 
     @Test
+    fun `agency evidence must independently match issue grade and publication`() {
+        val builder = RestClient.builder()
+        val server = MockRestServiceServer.bindTo(builder).build()
+        val source = CbrIssueRatings(builder, "http://localhost:8787")
+        val candidate = IssueRating("НКР", "A+.ru", LocalDate.parse("2026-07-13"), "TBND", "NW",
+            "https://ratings.ru/ratings/press-releases/Example-RA-130726/")
+        val evidence = """{"isin":"$isin","grade":"A+.ru","published":"2026-07-13"}"""
+        val responses = listOf(evidence, evidence.replace(isin, "RU0000000029"), evidence.replace("A+.ru", "A.ru"),
+            evidence.replace("07-13", "07-14"))
+        responses.forEach { server.expect(requestTo("http://localhost:8787/nkr/Example-RA-130726"))
+            .andRespond(withSuccess(it, MediaType.APPLICATION_JSON)) }
+        responses.indices.map { source.confirm(isin, candidate) } shouldBe listOf(true, false, false, false)
+        source.confirm(isin, candidate.copy(action = "WD")) shouldBe false
+        server.verify()
+    }
+
+    @Test
+    fun `keeps only an exact NKR release pointer and ignores CBR confirmation claims`() {
+        fun parse(url: String) = search(envelope(row.dropLast(1) +
+            ""","releaseUrl":"$url","confirmedAt":"2026-07-13T00:00:00Z"}""")).single()
+        val url = "https://ratings.ru/ratings/press-releases/Example-RA-130726/"
+        parse(url) shouldBe search(envelope(row)).single().copy(releaseUrl = url)
+        for (bad in listOf(url.replace("ratings.ru", "ratings.ru.example"), url + "?other", url.replace("https:", "http:"))) {
+            parse(bad) shouldBe search(envelope(row)).single()
+        }
+    }
+
+    @Test
     fun `keeps original scale, date and explicit withdrawals without a grade`() {
         val structured = row.replace("TBND", "TMNB").replace("A+.ru", "AAA(ru.sf)").replace("НКР", "АКРА (АО)")
         val withdrawn = row.replace("NW – первичное присвоение кредитного рейтинга", "WD – отзыв кредитного рейтинга").replace("A+.ru", "")

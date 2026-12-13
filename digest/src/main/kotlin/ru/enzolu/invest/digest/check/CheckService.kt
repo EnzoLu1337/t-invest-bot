@@ -11,6 +11,7 @@ import ru.enzolu.invest.analytics.profile.ProfileBuilder
 import ru.enzolu.invest.analytics.profile.ProfileOverride
 import ru.enzolu.invest.digest.analysis.PortfolioAnalysis
 import ru.enzolu.invest.digest.analysis.PortfolioStates
+import ru.enzolu.invest.digest.collect.IssueRatingSync
 import ru.enzolu.invest.digest.collect.MarketDataSync
 import ru.enzolu.invest.digest.collect.MarketStore
 import ru.enzolu.invest.digest.collect.PortfolioSync
@@ -20,6 +21,7 @@ import ru.enzolu.invest.digest.policy.PolicyLoad
 import ru.enzolu.invest.digest.policy.PolicySource
 import ru.enzolu.invest.domain.instrument.InstrumentType
 import ru.enzolu.invest.domain.money.CurrencyCode
+import ru.enzolu.invest.domain.policy.TradeSide
 import ru.enzolu.invest.domain.port.BrokerException
 import ru.enzolu.invest.domain.port.BrokerPort
 import ru.enzolu.invest.domain.time.moscowDate
@@ -33,6 +35,7 @@ class CheckService(
     private val overridesSource: OverridesSource,
     private val store: MarketStore,
     private val clock: Clock,
+    private val ratings: IssueRatingSync? = null,
 ) {
     fun check(request: CheckRequest): CheckResult = try {
         evaluate(request)
@@ -67,8 +70,7 @@ class CheckService(
         val heldPosition = accountSync.snapshot.positions.firstOrNull { it.instrumentUid == instrument.uid }
         if (heldPosition == null) marketSync.syncInstrument(instrument) // Warnings are logged, never rendered.
 
-        val now = clock.instant()
-        val today = now.moscowDate()
+        val today = clock.instant().moscowDate()
         val fxDate = accountSync.snapshot.tradingDate
         val fx = store.fxRates.findRange(fxDate.minusDays(PortfolioAnalysis.FX_LOOKBACK_DAYS), fxDate)
             .sortedBy { it.date }.associate { it.currency to it.toFxRate() }
@@ -76,22 +78,10 @@ class CheckService(
             if (currency == CurrencyCode.RUB) amount else fx[currency]?.let { amount * it.rate }
         val cash = accountSync.snapshot.cash
         if (toRub(cash.amount, cash.currency) == null) return CheckResult.Rejected("Не удалось оценить деньги в рублях")
-        val heldProfiles = analysis.analyze(accountSync, policyLoad, overridesLoad).profiles
-        val (before, unvalued) = PortfolioStates.of(accountSync, heldProfiles, fx::get)
-        if (unvalued.isNotEmpty()) return CheckResult.Rejected("Не удалось оценить все позиции в рублях")
-
         val series = MarketDataSync.seriesOf(instrument)
         val bars = series?.let {
             store.bars.findRange(it.secid, it.board, today.minusDays(PortfolioAnalysis.HISTORY_DAYS), today)
         }.orEmpty()
-        val profiles = if (instrument.uid in heldProfiles) heldProfiles else {
-            val override = (overridesLoad.overrides[instrument.ticker.uppercase()]
-                ?: instrument.isin?.uppercase()?.let(overridesLoad.overrides::get))?.let {
-                ProfileOverride(it.issuerGroup, it.tags, it.rating, it.bondFeatures)
-            }
-            val info = series?.let { store.securityInfo.findBySecids(listOf(it.secid)).singleOrNull() }
-            heldProfiles + (instrument.uid to ProfileBuilder.build(instrument, info, InstrumentStats.of(bars), override, now))
-        }
         val last = if (request.price == null) broker.lastPrice(instrument.uid) else null
         val price = (request.price ?: last?.price)?.takeIf { it.signum() > 0 }
             ?: return CheckResult.Rejected("Нет цены инструмента")
@@ -116,6 +106,23 @@ class CheckService(
             toRub(price, instrument.currency) ?: return noFx(instrument.currency)
         }
         if (unitPriceRub.signum() <= 0) return CheckResult.Rejected("Некорректная рублёвая цена")
+        val override = (overridesLoad.overrides[instrument.ticker.uppercase()]
+            ?: instrument.isin?.uppercase()?.let(overridesLoad.overrides::get))?.let {
+            ProfileOverride(it.issuerGroup, it.tags, it.rating, it.bondFeatures)
+        }
+        if (request.side == TradeSide.BUY && instrument.type == InstrumentType.BOND && override?.rating == null) {
+            ratings?.refreshCandidate(instrument)
+        }
+        val now = clock.instant()
+        val heldProfiles = analysis.analyze(accountSync, policyLoad, overridesLoad, now).profiles
+        val (before, unvalued) = PortfolioStates.of(accountSync, heldProfiles, fx::get)
+        if (unvalued.isNotEmpty()) return CheckResult.Rejected("Не удалось оценить все позиции в рублях")
+
+        val profiles = if (instrument.uid in heldProfiles) heldProfiles else {
+            val info = series?.let { store.securityInfo.findBySecids(listOf(it.secid)).singleOrNull() }
+            heldProfiles + (instrument.uid to ProfileBuilder.build(instrument, info, InstrumentStats.of(bars), override, now,
+                analysis.candidateRating(instrument, now)))
+        }
         val policy = policyLoad.policy
         val trade = ProposedTrade(instrument.uid, request.side, request.lots, instrument.lot, unitPriceRub,
             priority = 1, instrumentType = instrument.type)

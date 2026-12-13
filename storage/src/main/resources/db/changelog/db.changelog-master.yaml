@@ -39,3 +39,5 @@ databaseChangeLog:
       file: db/changelog/changes/019-portfolio-snapshot-presence.sql
   - include:
       file: db/changelog/changes/020-issue-rating-check.sql
+  - include:
+      file: db/changelog/changes/021-profile-research-budget.sql

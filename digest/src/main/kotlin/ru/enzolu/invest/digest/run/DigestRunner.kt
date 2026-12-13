@@ -129,10 +129,10 @@ class DigestRunner(
         val archive: DigestArchive
         try {
             input = build(now)
-            val request = input.modelRequest()
+            val request = decide?.let { input.modelRequest() }
             commentary = when {
-                request == null -> Commentary.Absent(NoCommentary.DATA_OR_POLICY)
                 decide == null -> Commentary.Absent(NoCommentary.DISABLED)
+                request == null -> Commentary.Absent(NoCommentary.DATA_OR_POLICY)
                 else -> try {
                     when (val result = decide.decide(request)) {
                         is Commentary.Absent -> result
@@ -145,7 +145,7 @@ class DigestRunner(
             }
             parts = render(input, role, commentary)
             require(parts.isNotEmpty()) { "Digest renderer returned no parts" }
-            archive = DigestArchive(input.sheet, DIGEST_PROMPT_VERSION.takeIf { request != null && decide != null }, commentary)
+            archive = DigestArchive(input.sheet, DIGEST_PROMPT_VERSION.takeIf { request != null }, commentary)
         } catch (_: Exception) {
             try {
                 date.failBeforeRender(run.id, clock.instant())

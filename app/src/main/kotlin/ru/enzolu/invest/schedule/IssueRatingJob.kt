@@ -27,8 +27,12 @@ class IssueRatingConfig {
         CbrIssueRatings(marketDataRestClientBuilder(), url)
 
     @Bean
-    fun issueRatingJob(portfolio: PortfolioSync, source: IssueRatingSource, repository: IssueRatingRepository, clock: Clock) =
-        IssueRatingJob { IssueRatingSync(source, repository, clock).refresh(portfolio.latestStored()) }
+    fun issueRatingSync(source: IssueRatingSource, repository: IssueRatingRepository, clock: Clock) =
+        IssueRatingSync(source, repository, clock)
+
+    @Bean
+    fun issueRatingJob(portfolio: PortfolioSync, ratings: IssueRatingSync) =
+        IssueRatingJob { ratings.refresh(portfolio.latestStored()) }
 }
 
 /** Never block the collection scheduler with browser I/O. */

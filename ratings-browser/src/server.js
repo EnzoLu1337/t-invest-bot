@@ -1,4 +1,5 @@
 import { createServer } from 'node:http';
+import { assignment } from './nkr.js';
 import { hasCaptchaPayload } from './captcha.js';
 
 const ISSUE_FIELDS = ['isin', 'objectType', 'kraName', 'ratingValue', 'releaseDate', 'ratingAction'];
@@ -25,7 +26,13 @@ function publicEnvelope(value) {
       pageCount: value.data.pageCount,
       pageNumber: value.data.pageNumber,
       itemCount: value.data.itemCount,
-      itemList: value.data.itemList.map((item) => Object.fromEntries(ISSUE_FIELDS.map((field) => [field, item[field]]))),
+      itemList: value.data.itemList.map(item => {
+        const row = Object.fromEntries(ISSUE_FIELDS.map(field => [field, item[field]]));
+        if (typeof item.releaseUrl === 'string' && /^https:\/\/ratings\.ru\/ratings\/press-releases\/[a-zA-Z0-9-]{1,100}\/$/.test(item.releaseUrl)) {
+          row.releaseUrl = item.releaseUrl;
+        }
+        return row;
+      }),
     },
   };
 }
@@ -35,7 +42,7 @@ function reply(response, status, body) {
   response.end(JSON.stringify(body));
 }
 
-export function createRatingsServer({ search, timeoutMs = DEFAULT_TIMEOUT_MS }) {
+export function createRatingsServer({ search, loadNkr, timeoutMs = DEFAULT_TIMEOUT_MS }) {
   if (typeof search !== 'function') throw new TypeError('search must be a function');
   let searching = false;
 
@@ -45,12 +52,13 @@ export function createRatingsServer({ search, timeoutMs = DEFAULT_TIMEOUT_MS }) 
       return;
     }
     const match = /^\/issues\/([A-Za-z0-9]+)$/.exec(new URL(request.url, 'http://localhost').pathname);
-    if (!match) {
+    const nkr = /^\/nkr\/([A-Za-z0-9-]{1,100})$/.exec(request.url);
+    if (!match && !nkr) {
       reply(response, 404, { error: 'Not found' });
       return;
     }
-    const isin = match[1];
-    if (!/^[A-Z]{2}[A-Z0-9]{9}[0-9]$/.test(isin)) {
+    const isin = match?.[1];
+    if (!nkr && !/^[A-Z]{2}[A-Z0-9]{9}[0-9]$/.test(isin)) {
       reply(response, 400, { error: 'Invalid ISIN' });
       return;
     }
@@ -72,7 +80,11 @@ export function createRatingsServer({ search, timeoutMs = DEFAULT_TIMEOUT_MS }) 
           reject(new Error('search deadline exceeded'));
         }, timeoutMs);
       });
-      const searchResult = Promise.resolve().then(() => search(isin, { signal: controller.signal }));
+      const searchResult = Promise.resolve().then(async () => {
+        if (!nkr) return search(isin, { signal: controller.signal });
+        const url = `https://ratings.ru/ratings/press-releases/${nkr[1]}/`;
+        return assignment(await loadNkr(url, controller.signal));
+      });
       searchResult.then(() => {
         settled = true;
         if (timedOutFlag) searching = false;
@@ -81,11 +93,11 @@ export function createRatingsServer({ search, timeoutMs = DEFAULT_TIMEOUT_MS }) 
         if (timedOutFlag) searching = false;
       });
       const value = await Promise.race([searchResult, timedOut]);
-      if (!validEnvelope(value)) {
+      if (nkr ? !value : !validEnvelope(value)) {
         reply(response, 503, GENERIC_FAILURE);
         return;
       }
-      reply(response, 200, publicEnvelope(value));
+      reply(response, 200, nkr ? value : publicEnvelope(value));
     } catch {
       reply(response, 503, GENERIC_FAILURE);
     } finally {

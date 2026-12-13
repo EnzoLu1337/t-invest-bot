@@ -164,12 +164,13 @@ class DailyDigestRendererTest {
     }
 
     @Test
-    fun `DFA without positions or observed balances is compact only for a current snapshot`() {
+    fun `compact DFA keeps unknown balances and original stale timestamp on one line`() {
         val base = input(holdings = emptyList(), facts = emptyList())
         val empty = analysis(date, now, CorporateIssuerBreach("issuer", Ratio.ZERO, Ratio.ZERO)).copy(policy = null)
         val snapshot = empty.sync.snapshot.copy(cashObserved = false, totalValueObserved = false)
         fun render(day: LocalDate): String {
-            val dfa = base.sheet.accounts.single().copy(type = BrokerAccountType.DFA, snapshotDate = day)
+            val dfa = base.sheet.accounts.single().copy(type = BrokerAccountType.DFA, snapshotDate = day,
+                takenAt = if (day == date) now else now.minusSeconds(86400))
             val local = empty.copy(sync = empty.sync.copy(snapshot = snapshot.copy(tradingDate = day)))
             return renderer.render(base.copy(sheet = base.sheet.copy(accounts = listOf(dfa)), analyses = mapOf("A1" to local)),
                 DigestRole.PREVIEW, Commentary.Absent(NoCommentary.DISABLED)).joinToString("\n")
@@ -178,7 +179,9 @@ class DailyDigestRendererTest {
         current shouldContain "<b>ЦФА (A1)</b> · позиций нет · остатки неизвестны"
         current shouldNotContain "Снимок:"
         current shouldNotContain "счёт пуст"
-        render(date.minusDays(1)) shouldContain "Последний сохранённый снимок:"
+        val stale = render(date.minusDays(1))
+        stale shouldContain "<b>ЦФА (A1)</b> · позиций нет · остатки неизвестны · последний сохранённый снимок: 07.12.2026 19:15 МСК"
+        stale shouldNotContain "счёт пуст"
     }
 
     @Test
@@ -219,6 +222,7 @@ class DailyDigestRendererTest {
             Commentary.Absent(NoCommentary.DATA_OR_POLICY),
         ).joinToString("\n")
         stale shouldContain "Последний сохранённый снимок"
+        stale.substringAfter("<b>Комментарий модели</b>") shouldContain "Нет актуального снимка портфеля"
 
         val empty = renderer.render(
             input(facts = emptyList(), holdings = emptyList(), issues = setOf(InputIssue.NO_CURRENT_HOLDINGS)),
@@ -383,6 +387,9 @@ class DailyDigestRendererTest {
             assertBalancedXml(result)
             return result.joinToString("\n")
         }
+        val assignment = ru.enzolu.invest.domain.market.IssueRating("НКР", "A+.ru", date, "TBND", "NW",
+            "https://ratings.ru/ratings/press-releases/Example-RA-081226/", now.plusSeconds(10))
+        render(listOf(assignment), now.plusSeconds(10)) shouldNotContain "подтверждено НКР"
         val current = render(listOf(row))
         current shouldContain "Рейтинги выпусков по данным ЦБ"
         current shouldContain "RU0000000011 · А &amp; Б · AAA(ru.sf) · 06.12.2026"

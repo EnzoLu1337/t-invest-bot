@@ -1,17 +1,19 @@
 package ru.enzolu.invest.digest.render
 
-import java.time.LocalDate
+import java.time.Instant
 import ru.enzolu.invest.domain.market.RatingCheck
 import ru.enzolu.invest.domain.time.moscowDate
 
-internal fun registryRatingLines(checks: Collection<RatingCheck>, today: LocalDate): List<String> = buildList {
+internal fun registryRatingLines(checks: Collection<RatingCheck>, asOf: Instant): List<String> = buildList {
+    val today = asOf.moscowDate()
     if (checks.isEmpty()) return@buildList
-    add("<b>Рейтинги выпусков по данным ЦБ</b> · справочно")
+    add("<b>Рейтинги выпусков по данным ЦБ</b>")
     for (check in checks.distinctBy { it.isin }.sortedBy { it.isin }) {
         val checked = check.checkedAt.moscowDate()
         val age = if (checked < today.minusDays(1)) " · данные устарели" else ""
         val suffix = " · проверка ${RuFormat.date(checked)}$age"
         val code = escapeHtml(check.isin)
+        val confirmed = check.confirmedAssignment(asOf)
         val rows = check.rows
         when {
             rows == null -> add("$code · проверка не удалась · ${RuFormat.date(checked)}")
@@ -24,7 +26,9 @@ internal fun registryRatingLines(checks: Collection<RatingCheck>, today: LocalDa
                     if ("DG" in actions) append(" · понижение")
                     if ("UP" in actions) append(" · повышение")
                 }
-                add("$code · ${escapeHtml(row.agency)} · $grade · ${RuFormat.date(row.published)}$note$suffix")
+                val status = if (row == confirmed) "подтверждено НКР ${RuFormat.date(requireNotNull(row.confirmedAt).moscowDate())}"
+                    else "справочно"
+                add("$code · ${escapeHtml(row.agency)} · $grade · ${RuFormat.date(row.published)}$note$suffix · $status")
             }
         }
     }

@@ -209,6 +209,7 @@ class PortfolioAnalysisTest {
         val calls = mutableListOf<String>()
         val checks = mutableMapOf<String, ru.enzolu.invest.domain.market.RatingCheck>()
         val repository = object : ru.enzolu.invest.domain.port.IssueRatingRepository {
+            override fun reserveAgencyQuery(weekStart: java.time.LocalDate) = error("unexpected research")
             override fun append(check: ru.enzolu.invest.domain.market.RatingCheck) { checks[check.isin] = check }
             override fun latest(isins: Set<String>, asOf: Instant) = checks.filterKeys { it in isins }
         }

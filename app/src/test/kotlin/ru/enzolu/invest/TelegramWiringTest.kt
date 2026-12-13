@@ -66,7 +66,8 @@ class TelegramWiringTest @Autowired constructor(private val context: Application
         reply shouldBe null
         context.getBean(FakeSender::class.java).sent.single().let { html ->
             html shouldContain "Данные портфеля недоступны."
-            html shouldContain "Нет текущих позиций для комментария"
+            html shouldContain "Комментарий модели отключён."
+            html.contains("Нет текущих позиций для комментария") shouldBe false
         }
     }
 

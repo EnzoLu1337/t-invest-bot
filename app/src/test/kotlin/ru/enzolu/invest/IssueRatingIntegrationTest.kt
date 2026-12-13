@@ -59,9 +59,14 @@ class IssueRatingIntegrationTest @Autowired constructor(
 
     class FakeSource : IssueRatingSource {
         val calls = CopyOnWriteArrayList<String>()
+        var confirmations = 0
+        override fun confirm(isin: String, row: IssueRating): Boolean {
+            confirmations++
+            return isin == "RU0000000011" && row.nkrSlug == "Example-RA-301026"
+        }
         override fun search(isin: String, today: LocalDate): List<IssueRating> {
             calls += isin
-            return listOf(IssueRating("Тест", "A+.ru", today, "TBND", "AF"))
+            return listOf(IssueRating("НКР", "A+.ru", today, "TBND", "NW", "https://ratings.ru/ratings/press-releases/Example-RA-301026/"))
         }
     }
 
@@ -78,7 +83,10 @@ class IssueRatingIntegrationTest @Autowired constructor(
         job.refreshStored()
         val input = StoredFactSheet(portfolio, analysis, market, policy, overrides).build(now)
         val text = DailyDigestRenderer().render(input, DigestRole.PREVIEW, Commentary.Absent(NoCommentary.DISABLED))
-        text.joinToString("\n") shouldContain "RU0000000011 · Тест · A+.ru · 30.10.2026"
+        text.joinToString("\n") shouldContain "RU0000000011 · НКР · A+.ru · 30.10.2026"
+        input.analyses.values.single().profiles.getValue(uid).rating?.value?.rating?.grade shouldBe "A+"
+        text.joinToString("\n") shouldContain "подтверждено НКР"
+        source.confirmations shouldBe 1
         source.calls.toList() shouldBe listOf("RU0000000011")
     }
 

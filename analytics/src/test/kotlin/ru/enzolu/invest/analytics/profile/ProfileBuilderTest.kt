@@ -12,6 +12,8 @@ import ru.enzolu.invest.domain.instrument.InstrumentType
 import ru.enzolu.invest.domain.instrument.InstrumentUid
 import ru.enzolu.invest.domain.instrument.ProfileSource
 import ru.enzolu.invest.domain.instrument.RatingInfo
+import ru.enzolu.invest.domain.market.IssueRating
+import ru.enzolu.invest.domain.market.RatingCheck
 import ru.enzolu.invest.domain.market.SecurityInfo
 import ru.enzolu.invest.domain.money.CurrencyCode
 import ru.enzolu.invest.domain.money.Money
@@ -35,6 +37,33 @@ class ProfileBuilderTest {
         currency = CurrencyCode.RUB, nominal = if (type == InstrumentType.BOND) Money.of("1000", CurrencyCode.RUB) else null,
         flags = flags, emitterId = null, updatedAt = now, qualifiedOnly = qualifiedOnly, fundFocus = fundFocus,
     )
+
+    @Test
+    fun `only latest unique supported issue proof can supply a rating and owner corrections keep precedence`() {
+        val bond = instrument("TEST", InstrumentType.BOND).copy(isin = "RU0000000011", classCode = "TQCB")
+        val row = IssueRating("ООО \"НКР\"", "A+.ru", LocalDate.parse("2026-07-13"), "TBND", "NW",
+            "https://ratings.ru/ratings/press-releases/Example-RA-130726/", now.minusSeconds(7200))
+        val other = row.copy(agency = "Другое", grade = "AAA(RU)", confirmedAt = null)
+        val check = RatingCheck(bond.isin!!, now, listOf(row, other.copy(published = row.published.minusDays(1))))
+        fun rating(record: RatingCheck, override: ProfileOverride? = null) =
+            ProfileBuilder.build(bond, null, null, override, now, record).rating
+        rating(check)?.value shouldBe RatingInfo(CreditRating.parse("A+")!!, row.agency, row.published)
+        rating(check)?.asOf shouldBe row.confirmedAt
+        rating(check)?.source?.name shouldBe "RATING_AGENCY"
+        val corrected = RatingInfo(CreditRating.parse("B")!!, "Ручной", row.published)
+        rating(check, ProfileOverride(null, null, corrected, null))?.value shouldBe corrected
+        rating(check.copy(isin = "RU0000000029")) shouldBe null
+        rating(check.copy(checkedAt = now.plusSeconds(1))) shouldBe null
+        rating(check.copy(checkedAt = now.minusSeconds(172800), rows = listOf(row.copy(confirmedAt = now.minusSeconds(172900))))) shouldBe null
+        rating(check.copy(rows = listOf(row, other))) shouldBe null
+        rating(check.copy(rows = listOf(row, other.copy(published = row.published.plusDays(1))))) shouldBe null
+        for (bad in listOf(row.copy(action = "WD"), row.copy(action = "NW,WD"), row.copy(grade = "AAA(ru.sf)"),
+            row.copy(objectType = "TMNB"), row.copy(agency = "Other"), row.copy(confirmedAt = null),
+            row.copy(confirmedAt = now.minusSeconds(90 * 86400L)), row.copy(confirmedAt = now.plusSeconds(1)),
+            row.copy(published = LocalDate.parse("2026-11-10")))) {
+            rating(check.copy(rows = listOf(bad))) shouldBe null
+        }
+    }
 
     @Test
     fun `factor tags combine sector, bond, and fund focus mappings`() {

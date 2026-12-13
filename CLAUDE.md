@@ -22,7 +22,9 @@ Implementation plans: `docs/superpowers/plans/`.
   `docker compose up -d --no-deps --no-build --wait app`. For a manual-only digest rollout, pass a Compose
   override setting `DIGEST_AUTOMATIC_ENABLED` and `DIGEST_OMNIROUTE_ENABLED` to `"false"` for `app`; shell
   variables alone do not override `env_file`. Verify `/actuator/health` inside `app`. PostgreSQL stays running,
-  but the bot can apply Liquibase migrations on startup.
+  but the bot can apply Liquibase migrations on startup. On a ratings-enabled stack include both
+  `-f docker-compose.yml -f docker-compose.ratings.yml` before any manual-only override on every Compose
+  update. Rebuild and update `ratings-browser` before `app` when the browser API changes.
 - The app needs `TINVEST_TOKEN` (read-only), `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` in `.env`;
   `TELEGRAM_ENABLED=false` starts it without the bot. Never create or overwrite `.env`.
 

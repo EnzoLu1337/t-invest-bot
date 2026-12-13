@@ -19,6 +19,11 @@
   of an unrated issue. Check the exact ISIN, object type, agency, scale and latest action (including withdrawals).
   The date shown is the press release publication date. Preserve the original grade: `AAA(ru.sf)` on structured
   finance instruments is a different scale from `AAA(RU)`. Never silently collapse them into one policy grade.
+- NKR (verified 2026-12-13): `ratings.ru` publishes issue assignments with `.npr-date`, a two-cell
+  `ISIN` table row and adjacent `.npr-left > .npr-l-p` paragraphs naming the exact issue and its grade.
+  A release can rate both issuer and issue. Never use the headline or issuer paragraph alone.
+  Stage 1 §7.5 refreshes confirmation after 90 days or an action change; §8 caps profile research at
+  10 queries per week. Daily CBR checks are separate from agency research.
 - The digest suppresses share-based deviations when cash or a material position cannot be valued, and drawdown
   when the current total was not observed. Mark such checks as partial; independent holding checks can still be shown.
   This filtering does not change `/portfolio` or `/check`.

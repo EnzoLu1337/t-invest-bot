@@ -10,8 +10,11 @@ import ru.enzolu.invest.domain.instrument.InstrumentType
 import ru.enzolu.invest.domain.instrument.ProfileField
 import ru.enzolu.invest.domain.instrument.ProfileSource
 import ru.enzolu.invest.domain.instrument.RatingInfo
+import ru.enzolu.invest.domain.market.RatingCheck
 import ru.enzolu.invest.domain.market.SecurityInfo
 import ru.enzolu.invest.domain.policy.BondFeature
+import ru.enzolu.invest.domain.market.validIsin
+import ru.enzolu.invest.domain.policy.CreditRating
 import ru.enzolu.invest.domain.policy.FactorTag
 
 /** Analytics-side override keeps analytics independent of digest YAML types. */
@@ -23,7 +26,8 @@ data class ProfileOverride(
 )
 
 object ProfileBuilder {
-    fun build(instrument: Instrument, info: SecurityInfo?, stats: InstrumentStats?, override: ProfileOverride?, now: Instant): InstrumentProfile {
+    fun build(instrument: Instrument, info: SecurityInfo?, stats: InstrumentStats?, override: ProfileOverride?,
+        now: Instant, check: RatingCheck? = null): InstrumentProfile {
         val issuer = override?.issuerGroup ?: info?.emitterId ?: instrument.emitterId
         val issuerSource = when {
             override?.issuerGroup != null -> ProfileSource.OVERRIDE
@@ -34,6 +38,7 @@ object ProfileBuilder {
             ProfileSource.OVERRIDE, ProfileSource.CALC -> now
             ProfileSource.MOEX_ISS -> info?.fetchedAt ?: instrument.updatedAt
             ProfileSource.TINVEST -> instrument.updatedAt
+            ProfileSource.RATING_AGENCY -> error("Not a source of issuer or feature data")
         }
         val bond = instrument.type == InstrumentType.BOND
         val detectedFeatures = buildSet {
@@ -56,11 +61,17 @@ object ProfileBuilder {
             ProfileSource.OVERRIDE, ProfileSource.CALC -> now
             ProfileSource.MOEX_ISS -> info!!.fetchedAt
             ProfileSource.TINVEST -> instrument.updatedAt
+            ProfileSource.RATING_AGENCY -> error("Not a source of issuer or feature data")
         }
         val features = override?.bondFeatures ?: detectedFeatures
         val rating = override?.rating?.let {
             ProfileField(it, ProfileSource.OVERRIDE, it.date.atStartOfDay().toInstant(ZoneOffset.UTC))
-        }
+        } ?: if (bond && check != null && check.isin == instrument.isin && validIsin(check.isin)) {
+            check.confirmedAssignment(now)?.let { row ->
+                val grade = row.grade?.let(CreditRating::parse) ?: return@let null
+                ProfileField(RatingInfo(grade, row.agency, row.published), ProfileSource.RATING_AGENCY, requireNotNull(row.confirmedAt))
+            }
+        } else null
         return InstrumentProfile(
             uid = instrument.uid,
             issuerGroup = ProfileField(issuer ?: "uid:${instrument.uid.value}", issuerSource, issuerAsOf),

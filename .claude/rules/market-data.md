@@ -50,6 +50,11 @@ Facts verified against the live services on 2026-11-01. Re-verify before relying
   as `pwuser` with Playwright v1.58.2's `utils/docker/seccomp_profile.json` (SHA-256
   `cc3e61cabda6bbc1e53e54d27ba4d55a9d3be829b6dd1a596f4a7b31b1cc7849`). Keep browser sandbox and TLS verification on.
 
+- On 2026-12-13 CBR `releaseUrl` pointed to `https://ratings.ru/ratings/press-releases/` for NKR and
+  `https://www.acra-ratings.ru/press-releases/` for ACRA. These are untrusted pointers, not proof.
+  The isolated browser read NKR HTML; ACRA returned HTTP 403 or a protocol error. Never bypass access
+  restrictions or count a blocked page as confirmation.
+
 ## Bank of Russia (`https://www.cbr.ru`, no key)
 
 - Daily rates: `GET /scripts/XML_daily.asp?date_req=dd/MM/yyyy`, windows-1251 XML, comma decimals, `VunitRate` is RUB

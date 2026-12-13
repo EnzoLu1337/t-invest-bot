@@ -6,7 +6,7 @@ import ru.enzolu.invest.domain.policy.BondFeature
 import ru.enzolu.invest.domain.policy.FactorTag
 
 // These declarations are the Task 7 domain interface. Do not rename types or fields.
-enum class ProfileSource { TINVEST, MOEX_ISS, OVERRIDE, CALC }
+enum class ProfileSource { TINVEST, MOEX_ISS, OVERRIDE, CALC, RATING_AGENCY }
 data class ProfileField<T>(val value: T, val source: ProfileSource, val asOf: Instant)
 // RatingInfo is declared in Task 3 (domain/instrument/RatingInfo.kt); reuse it.
 data class InstrumentProfile(

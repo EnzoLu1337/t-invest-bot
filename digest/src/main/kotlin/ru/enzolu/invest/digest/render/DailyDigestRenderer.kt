@@ -34,7 +34,7 @@ class DailyDigestRenderer {
         if (sheet.accounts.isEmpty()) lines += "Данные портфеля недоступны."
         sheet.accounts.forEach { account -> renderAccount(input, account, lines) }
         renderPolicy(input, lines)
-        lines += registryRatingLines(input.analyses.values.flatMap { it.registryRatings.values }, sheet.date)
+        lines += registryRatingLines(input.analyses.values.flatMap { it.registryRatings.values }, sheet.capturedAt)
         renderMarket(input, lines)
         renderCommentary(input, outcome, lines)
         return packDigestLines(lines)
@@ -44,11 +44,12 @@ class DailyDigestRenderer {
         val heading = "<b>${accountLabel(account)}</b>"
         val snapshotDate = account.snapshotDate
         val snapshot = input.analyses[account.ref]?.sync?.snapshot
-        if (account.type == BrokerAccountType.DFA && snapshotDate == input.sheet.date &&
+        if (account.type == BrokerAccountType.DFA && snapshotDate != null && snapshotDate <= input.sheet.date &&
             account.issues.isEmpty() && account.holdings.isEmpty()
         ) {
             snapshot?.noPositionsLabel()?.let { label ->
-                lines += "$heading · $label"
+                val date = if (snapshotDate < input.sheet.date) " · последний сохранённый снимок: ${snapshotTime(account)}" else ""
+                lines += "$heading · $label$date"
                 return
             }
         }
@@ -244,7 +245,7 @@ class DailyDigestRenderer {
 
     private fun issueLabel(issue: InputIssue): String = when (issue) {
         InputIssue.MISSING_PORTFOLIO -> "Снимок портфеля недоступен"
-        InputIssue.STALE_PORTFOLIO -> "Показан последний сохранённый снимок"
+        InputIssue.STALE_PORTFOLIO -> "Нет актуального снимка портфеля для комментария"
         InputIssue.FUTURE_PORTFOLIO -> "Снимок портфеля недоступен: дата снимка некорректна"
         InputIssue.MISSING_TOTAL -> "Нет данных об общей стоимости портфеля"
         InputIssue.MISSING_CASH -> "Нет данных об остатке денег"

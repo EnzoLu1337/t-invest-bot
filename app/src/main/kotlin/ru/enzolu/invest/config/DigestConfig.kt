@@ -78,6 +78,6 @@ class DigestConfig {
     @Bean
     fun checkService(broker: BrokerPort, sync: PortfolioSync, marketSync: MarketDataSync,
         analysis: PortfolioAnalysis, policySource: PolicySource, overridesSource: OverridesSource,
-        store: MarketStore, clock: Clock) =
-        CheckService(broker, sync, marketSync, analysis, policySource, overridesSource, store, clock)
+        store: MarketStore, clock: Clock, ratings: ru.enzolu.invest.digest.collect.IssueRatingSync?) =
+        CheckService(broker, sync, marketSync, analysis, policySource, overridesSource, store, clock, ratings)
 }
