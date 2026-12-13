@@ -162,7 +162,7 @@ class MarketDataSync(
         private const val BACKFILL_DAYS = 400L
         private const val RECENT_DAYS = 10L
         private const val CURVE_REPAIR_BATCH = 10
-        private val REFERENCE_MAX_AGE: Duration = Duration.ofDays(7)
+        internal val REFERENCE_MAX_AGE: Duration = Duration.ofDays(7)
 
         /** Spec §7.1 indices (deviation 3: MOEXTL dropped; MCFTR, MOEXIT and MOEXRE are on board RTSI). */
         val INDICES: List<MarketSeries> =

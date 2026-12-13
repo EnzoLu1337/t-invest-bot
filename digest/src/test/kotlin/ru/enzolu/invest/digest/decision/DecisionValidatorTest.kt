@@ -72,6 +72,55 @@ class DecisionValidatorTest {
     ) = DecisionSet(noMaterialChange, headline, changes, watch)
 
     @Test
+    fun `each headline and each watch entry stays within one account`() {
+        val scoped = request().copy(facts = listOf(fact("F1"), fact("F2", accountRef = "A2")))
+        val first = EvidenceStatement("Стоимость [F1]", listOf("F1"))
+        val second = EvidenceStatement("Оценка [F2]", listOf("F2"))
+        val combined = EvidenceStatement("Общая оценка [F1] и [F2]", listOf("F1", "F2"))
+        DecisionValidator.validate(scoped, candidate(headline = listOf(combined))) shouldBe null
+        val cross = WatchEntry("I1", first, second, first)
+        DecisionValidator.validate(scoped, candidate(watch = listOf(cross))) shouldBe null
+        val separate = candidate(headline = listOf(first, second))
+        DecisionValidator.validate(scoped, separate) shouldBe separate
+    }
+
+    @Test
+    fun `provider never sees orphan bond dates or expired session facts`() {
+        val event = fact("F1", FactMetric.EVENT_DATE, source = FactSource.MOEX_ISS, value = FactValue.Day(today.plusDays(2)))
+        val stale = fact("F2", FactMetric.CLOSE_TO, date = today.minusDays(10), source = FactSource.MOEX_ISS,
+            instrumentRef = null, value = FactValue.Day(today.minusDays(10)))
+        val sheet = inputSheet(emptyList()).copy(facts = listOf(event, stale), instruments = listOf(DigestInstrument("I1", "TEST", "private")))
+        DigestInput(sheet, policy, emptyMap()).modelRequest()!!.facts shouldBe emptyList()
+    }
+
+    @Test
+    fun `headline cannot use a level to claim no change or contradict an available comparison`() {
+        fun headline(text: String) = candidate(headline = listOf(EvidenceStatement(text, listOf("F1"))))
+        DecisionValidator.validate(request(), headline("Существенных изменений не выявлено. Стоимость [F1].")) shouldBe null
+        val facts = listOf(fact("F1", FactMetric.TOTAL, instrumentRef = null),
+            fact("F2", FactMetric.FLOW_ADJUSTED_CHANGE, instrumentRef = null))
+        val compared = request().copy(facts = facts, instrumentCodes = emptyMap())
+        DecisionValidator.validate(compared, headline("Предыдущего сопоставимого среза портфеля нет. Сейчас [F1].")) shouldBe null
+        val supported = headline("Текущая стоимость [F1]").copy(noMaterialChange = true)
+        DecisionValidator.validate(compared, supported) shouldBe supported
+    }
+
+    @Test
+    fun `change needs a cited comparison and cannot repeat headline or infer stability from a level`() {
+        val change = EvidenceStatement("Стоимость изменилась на [F1]", listOf("F1"))
+        val result = candidate(changes = listOf(change))
+        DecisionValidator.validate(request(), result) shouldBe null
+        DecisionValidator.validate(request(), candidate(noMaterialChange = true)) shouldBe null
+        val comparison = request().copy(facts = listOf(fact("F1", FactMetric.VALUE_CHANGE, instrumentRef = null)), instrumentCodes = emptyMap())
+        DecisionValidator.validate(comparison, result) shouldBe result
+        val mixed = comparison.copy(facts = comparison.facts + fact("F2", FactMetric.TOTAL, accountRef = "A2", instrumentRef = null))
+        DecisionValidator.validate(mixed, candidate(noMaterialChange = true)) shouldBe null
+        val wrongValue = EvidenceStatement("Изменение [F2]", listOf("F1", "F2"))
+        DecisionValidator.validate(mixed, candidate(changes = listOf(wrongValue))) shouldBe null
+        DecisionValidator.validate(comparison, result.copy(headline = listOf(change))) shouldBe null
+    }
+
+    @Test
     fun `watch reason must cite evidence scoped to watched instrument`() {
         val validHeadline = EvidenceStatement("Общий факт [F2]", listOf("F2"))
         val watch = WatchEntry(

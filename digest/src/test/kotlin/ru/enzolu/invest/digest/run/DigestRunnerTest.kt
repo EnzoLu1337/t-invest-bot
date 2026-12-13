@@ -198,13 +198,13 @@ class DigestRunnerTest {
     }
 
     @Test
-    fun `valid no material change decision is passed to renderer and archived`() {
+    fun `valid snapshot comment without a baseline is passed to renderer and archived`() {
         val fixture = DigestRunFixture().apply { input = modelEligibleInput }
         fixture.decide = DecisionPort {
-            Commentary.Valid(DecisionSet(true, listOf(EvidenceStatement("Изменений нет", listOf("F1"))), emptyList(), emptyList()))
+            Commentary.Valid(DecisionSet(false, listOf(EvidenceStatement("Текущая стоимость [F1]", listOf("F1"))), emptyList(), emptyList()))
         }
         fixture.renderWith = { _, _, commentary ->
-            commentary shouldBe Commentary.Valid(DecisionSet(true, listOf(EvidenceStatement("Изменений нет", listOf("F1"))), emptyList(), emptyList()))
+            commentary shouldBe Commentary.Valid(DecisionSet(false, listOf(EvidenceStatement("Текущая стоимость [F1]", listOf("F1"))), emptyList(), emptyList()))
             listOf("validated")
         }
         fixture.sender = { SendOutcome.Accepted(78) }
@@ -213,7 +213,7 @@ class DigestRunnerTest {
 
         fixture.store.archives.single().promptVersion shouldBe ru.enzolu.invest.domain.digest.DIGEST_PROMPT_VERSION
         fixture.store.archives.single().commentary shouldBe Commentary.Valid(
-            DecisionSet(true, listOf(EvidenceStatement("Изменений нет", listOf("F1"))), emptyList(), emptyList()),
+            DecisionSet(false, listOf(EvidenceStatement("Текущая стоимость [F1]", listOf("F1"))), emptyList(), emptyList()),
         )
     }
 

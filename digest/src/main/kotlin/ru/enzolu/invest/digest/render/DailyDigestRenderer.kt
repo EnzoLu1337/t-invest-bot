@@ -2,7 +2,11 @@ package ru.enzolu.invest.digest.render
 
 import java.time.format.DateTimeFormatter
 import ru.enzolu.invest.digest.analysis.MarketCalendar
+import ru.enzolu.invest.digest.analysis.sessionPair
 import ru.enzolu.invest.digest.facts.DigestInput
+import ru.enzolu.invest.digest.facts.highlights
+import ru.enzolu.invest.domain.time.moscowDate
+import ru.enzolu.invest.analytics.portfolio.EventKind
 import ru.enzolu.invest.digest.facts.isStaleMoexObservation
 import ru.enzolu.invest.domain.digest.Commentary
 import ru.enzolu.invest.domain.digest.DecisionSet
@@ -34,9 +38,20 @@ class DailyDigestRenderer {
         if (sheet.accounts.isEmpty()) lines += "Данные портфеля недоступны."
         sheet.accounts.forEach { account -> renderAccount(input, account, lines) }
         renderPolicy(input, lines)
-        lines += registryRatingLines(input.analyses.values.flatMap { it.registryRatings.values }, sheet.capturedAt)
+        val alerts = input.analyses.values.flatMap { it.registryRatings.values }.mapNotNull { check ->
+            val rows = check.rows
+            when {
+                check.checkedAt > sheet.capturedAt -> null
+                rows.isNullOrEmpty() || check.checkedAt.moscowDate() < sheet.date.minusDays(1) -> check
+                else -> rows.filter { row ->
+                    row.withdrawn || row.published == sheet.date || row.action.split(',').any { it == "DG" || it == "UP" }
+                }.takeIf { it.isNotEmpty() }?.let { check.copy(rows = it) }
+            }
+        }
+        lines += registryRatingLines(alerts, sheet.capturedAt)
         renderMarket(input, lines)
         renderCommentary(input, outcome, lines)
+        lines += "Подробности: /portfolio · /market"
         return packDigestLines(lines)
     }
 
@@ -53,27 +68,33 @@ class DailyDigestRenderer {
                 return
             }
         }
-        lines += heading
-        val accountFacts = account.factIds.mapNotNull { id -> input.sheet.facts.firstOrNull { it.id == id } }
+        val indexed = input.sheet.facts.associateBy { it.id }
+        val accountFacts = account.factIds.mapNotNull(indexed::get)
         val total = accountFacts.firstOrNull { it.metric == FactMetric.TOTAL }
         if (snapshotDate == null) {
-            lines += issueText(account.issues).ifEmpty { "Снимок портфеля недоступен." }
+            lines += "$heading · ${issueText(account.issues).ifEmpty { "Снимок портфеля недоступен." }}"
+            return
         } else {
             val label = if (snapshotDate == input.sheet.date) "Снимок" else "Последний сохранённый снимок"
-            lines += "$label: ${snapshotTime(account)}"
+            lines += "$heading · $label: ${snapshotTime(account)}"
             if (account.type != BrokerAccountType.DFA) {
                 val cash = accountFacts.firstOrNull { it.metric == FactMetric.CASH }
-                lines += "Всего: ${total?.let(::formatValue) ?: "нет данных"} · деньги: ${cash?.let(::formatValue) ?: "нет данных"}"
+                val share = accountFacts.find { it.metric == FactMetric.CASH_SHARE }?.let { " (${formatValue(it)})" }.orEmpty()
+                lines += "Всего: ${total?.let(::formatValue) ?: "нет данных"} · деньги: ${cash?.let(::formatValue) ?: "нет данных"}$share"
+                if (snapshotDate == input.sheet.date && snapshot != null) renderAnalysis(input, account, lines)
             }
         }
 
         val base = (total?.value as? FactValue.Decimal)?.currency ?: snapshot?.totalValue?.currency
-        account.holdings.sortedByDescending { holding ->
+        account.holdings.filter { holding ->
+            holding.instrumentRef == null || holding.displayValue == null ||
+                holding.displayAccrued?.let { it.currency != holding.displayValue?.currency } == true
+        }.sortedByDescending { holding ->
             val value = holding.displayValue?.takeIf { it.currency == base } ?: return@sortedByDescending null
             val accrued = holding.displayAccrued?.takeIf { it.currency == base }
             if (accrued == null) value.amount else (value + accrued).amount
         }.forEach { holding ->
-            val holdingFacts = holding.factIds.mapNotNull { id -> input.sheet.facts.firstOrNull { it.id == id } }
+            val holdingFacts = holding.factIds.mapNotNull(indexed::get)
             val quantity = holdingFacts.firstOrNull { it.metric == FactMetric.QUANTITY }
             val label = holding.instrumentRef?.let { ref ->
                 input.sheet.instruments.firstOrNull { it.ref == ref }?.let { "${it.code} ${it.label}" }
@@ -86,11 +107,93 @@ class DailyDigestRenderer {
             )
             lines += "• $safeLabel" + if (values.isEmpty()) " · нет данных" else " · ${values.joinToString(" · ")}"
         }
-        account.issues.filterNot { it == InputIssue.STALE_PORTFOLIO || it == InputIssue.NO_CURRENT_HOLDINGS }
+        account.issues.filterNot { it in setOf(InputIssue.STALE_PORTFOLIO, InputIssue.NO_CURRENT_HOLDINGS, InputIssue.PARTIAL_POLICY) }
             .sortedBy(Enum<*>::name).forEach { lines += issueLabel(it) }
-        if (InputIssue.PARTIAL_POLICY in account.issues || InputIssue.UNRESOLVED_HOLDING in account.issues ||
-            InputIssue.MISSING_HOLDING_PRICE in account.issues || InputIssue.CONSISTENCY in account.issues
-        ) lines += "Проверки неполные."
+    }
+
+    private fun renderAnalysis(input: DigestInput, account: DigestAccount, lines: MutableList<String>) {
+        val analysis = input.analyses.getValue(account.ref)
+        val snapshot = analysis.sync.snapshot
+        val facts = input.sheet.facts.filter { it.accountRef == account.ref && !it.metric.localOnly }
+        fun fact(metric: FactMetric) = facts.firstOrNull { it.metric == metric }
+        fun signed(fact: Fact): String {
+            val value = fact.value as FactValue.Decimal
+            return RuFormat.signedMoney(Money(value.amount, requireNotNull(value.currency)))
+        }
+        fun code(fact: Fact): String {
+            val ticker = input.sheet.instruments.firstOrNull { it.ref == fact.instrumentRef }?.code
+            return escapeHtml(boundSingleLine(ticker ?: "неизвестный инструмент", LABEL_LIMIT))
+        }
+        val previous = fact(FactMetric.COMPARISON_FROM)
+        val delta = fact(FactMetric.VALUE_CHANGE)
+        if (previous == null || delta == null) {
+            lines += "Нет сопоставимого снимка для расчёта изменения."
+        } else {
+            val since = previous.observedAt?.let { "${REQUEST_TIME.format(it)} МСК" } ?: formatValue(previous)
+            lines += "С $since: ${signed(delta)}"
+            val flow = fact(FactMetric.NET_EXTERNAL_FLOW)
+            val adjusted = fact(FactMetric.FLOW_ADJUSTED_CHANGE)
+            lines += when {
+                flow != null && adjusted != null -> "Вводы и выводы: ${signed(flow)} · без них: ${signed(adjusted)}"
+                !snapshot.operationsSynced -> "Результат без переводов не рассчитан: операции не загружены."
+                else -> "Результат без переводов не рассчитан: разные валюты."
+            }
+            val twr = fact(FactMetric.TWR)
+            if (twr != null) {
+                lines += buildString {
+                    append("TWR с ${formatValue(requireNotNull(fact(FactMetric.TWR_FROM)))}: ${formatValue(twr)}")
+                    fact(FactMetric.MCFTR_RETURN)?.let { append(" · MCFTR ${formatValue(it)}") }
+                    fact(FactMetric.POLICY_RETURN)?.let { append(" · бенчмарк политики ${formatValue(it)} (упрощённый)") }
+                }
+                analysis.comparison?.mcftr?.let { pair ->
+                    if (pair.start.date != analysis.returns.twr?.from || pair.end.date != snapshot.tradingDate) {
+                        lines += "Закрытия индексов: ${RuFormat.date(pair.start.date)} и ${RuFormat.date(pair.end.date)}"
+                    }
+                }
+                val drawdown = requireNotNull(fact(FactMetric.CURRENT_DRAWDOWN))
+                val worst = requireNotNull(fact(FactMetric.MAX_DRAWDOWN))
+                lines += "От пика: просадка ${formatValue(drawdown)}, максимальная ${formatValue(worst)}"
+            } else if (flow != null) lines += "Недостаточно данных для TWR."
+        }
+        val highlights = facts.highlights()
+        fun moves(metric: FactMetric) = facts.filter { it.id in highlights && it.metric == metric }
+            .filter { (it.value as FactValue.Decimal).amount.signum() != 0 }
+            .sortedByDescending { (it.value as FactValue.Decimal).amount.abs() }
+        val contributions = moves(FactMetric.PRICE_CONTRIBUTION)
+        if (contributions.isNotEmpty()) {
+            lines += "Между снимками, вклад цены: " + contributions.joinToString(" · ") { "${code(it)} ${signed(it)}" }
+        }
+        val changes = moves(FactMetric.CLOSE_CHANGE)
+        if (changes.isNotEmpty()) {
+            val start = requireNotNull(fact(FactMetric.CLOSE_FROM))
+            lines += "Закрытия MOEX ${formatValue(start)} → ${RuFormat.date(changes.first().date)}: " +
+                changes.joinToString(" · ") { "${code(it)} ${RuFormat.change(Ratio((it.value as FactValue.Decimal).amount))}" }
+        }
+        val expected = MarketCalendar.expectedCloseDate(input.sheet.capturedAt)
+        val gaps = analysis.positions.filter { it.position.quantity.signum() != 0 && it.series != null && it.sessionPair(expected) == null }
+        if (gaps.isNotEmpty()) {
+            val labels = PolicyDeviationText(analysis)
+            lines += "Нет пары закрытий MOEX: " + gaps.joinToString(limit = 5, truncated = "…") {
+                labels.instrumentLabel(it.position.instrumentUid)
+            }
+        }
+        val bonds = analysis.positions.filter { it.bond != null && it.position.quantity.signum() != 0 }
+        if (bonds.isNotEmpty()) {
+            val scenario = fact(FactMetric.RATE_UP_1PP)
+            lines += if (scenario == null) "Процентный риск: нет данных по всем облигациям."
+                else "Ставки +1 п.п.: ${signed(scenario)} по облигациям (оценка)"
+            if (bonds.any { it.bond?.schedule == null }) lines += "Календарь выплат неполный: нет свежего графика."
+        }
+        val events = facts.filter { it.metric == FactMetric.EVENT_DATE }.sortedBy { (it.value as FactValue.Day).date }
+        if (events.isNotEmpty()) {
+            lines += "<b>Ближайшие 14 дней по графику</b>"
+            for (event in events) {
+                val kind = EventKind.valueOf(requireNotNull(event.dimension))
+                val payment = facts.find { it.metric == FactMetric.EVENT_AMOUNT && event.id in it.inputs }
+                val amount = payment?.let { " ${formatValue(it)}" } ?: if (kind == EventKind.OFFER) "" else " · сумма неизвестна"
+                lines += "${formatValue(event)} ${Labels.event(kind)} ${code(event)}$amount"
+            }
+        }
     }
 
     private fun renderPolicy(input: DigestInput, lines: MutableList<String>) {
@@ -107,8 +210,10 @@ class DailyDigestRenderer {
             if (view.deviations.isEmpty() && view.unvalued.isEmpty() && view.cashValued) return@forEach
             lines += "<b>${accountLabel(account)} · ${snapshotTime(account)}</b>"
             val text = PolicyDeviationText(analysis)
-            view.deviations.forEach { lines += text.render(it) }
-            if (view.unvalued.isNotEmpty() || !view.cashValued) lines += "Проверки неполные."
+            view.deviations.map(text::render).distinct().forEach { lines += it }
+            view.unvalued.chunked(6).forEach { group ->
+                lines += "Без оценки: " + group.joinToString(", ", transform = text::instrumentLabel)
+            }
         }
         if (input.sheet.issues.any { it in POLICY_INCOMPLETE_ISSUES } ||
             input.sheet.accounts.any { it.issues.any { issue -> issue in POLICY_INCOMPLETE_ISSUES } }
@@ -131,9 +236,14 @@ class DailyDigestRenderer {
                 fact.source in MARKET_SOURCES
         }
         val expectedClose = MarketCalendar.expectedCloseDate(input.sheet.capturedAt)
-        lines += "<b>Рынок</b>"
-        if (marketFacts.isEmpty()) lines += "Рыночные данные недоступны."
-        marketFacts.sortedWith(compareBy({ it.source.name }, { it.metric.name }, { tenor(it.metric, it.dimension) },
+        val fxDates = marketFacts.filter { it.metric == FactMetric.FX }.map { it.date }.distinct().sorted()
+        if (fxDates.isNotEmpty()) lines += "Курсы ЦБ: ${fxDates.joinToString(transform = RuFormat::date)}"
+        if (marketFacts.isEmpty()) {
+            lines += "Рыночные данные недоступны."
+            if (input.sheet.marketGaps.all { it.issue == InputIssue.NO_MARKET_OBSERVATION }) return
+        }
+        marketFacts.filter { it.metric == FactMetric.KEY_RATE || it.isStaleMoexObservation(input.sheet.date, expectedClose) }
+            .sortedWith(compareBy({ it.source.name }, { it.metric.name }, { tenor(it.metric, it.dimension) },
             { it.dimension.orEmpty() }, { it.date }))
             .forEach { fact ->
                 val key = escapeHtml(boundSingleLine(marketLabel(fact), LABEL_LIMIT))
@@ -157,7 +267,6 @@ class DailyDigestRenderer {
     }
 
     private fun renderDecision(input: DigestInput, decision: DecisionSet, lines: MutableList<String>) {
-        if (decision.noMaterialChange) lines += "Существенных изменений не выявлено."
         val factsById = input.sheet.facts.associateBy { it.id }
         decision.headline.forEach { statement -> lines += expandStatement(statement, factsById) }
         if (decision.changes.isNotEmpty()) {
@@ -206,6 +315,7 @@ class DailyDigestRenderer {
             FactUnit.PERCENT -> RuFormat.percentValue(value.amount)
             FactUnit.PERCENT_POINTS -> RuFormat.pp(Pp(value.amount))
             FactUnit.RATIO -> RuFormat.percent(Ratio(value.amount))
+            FactUnit.YEARS -> RuFormat.number(value.amount, 2)
             FactUnit.DATE -> error("Decimal date facts are forbidden")
         }
     }
@@ -230,6 +340,7 @@ class DailyDigestRenderer {
         FactSource.TINVEST -> "T-Invest"
         FactSource.MOEX_ISS -> "MOEX"
         FactSource.CBR -> "ЦБ"
+        FactSource.POLICY -> "политика"
         FactSource.CALC -> "расчёт"
     }
 
@@ -263,7 +374,7 @@ class DailyDigestRenderer {
 
     private fun fallbackText(reason: NoCommentary, issues: Set<InputIssue>): String = when (reason) {
         NoCommentary.DISABLED -> "Комментарий модели отключён."
-        NoCommentary.DATA_OR_POLICY -> issueText(issues).ifEmpty { "Комментарий модели недоступен для этих данных или политики." }
+        NoCommentary.DATA_OR_POLICY -> issueText(issues - setOf(InputIssue.NO_MARKET_OBSERVATION, InputIssue.FUTURE_MARKET_OBSERVATION)).ifEmpty { "Комментарий модели недоступен для этих данных или политики." }
         NoCommentary.INPUT_TOO_LARGE -> "Комментарий модели пропущен: объём данных превышает допустимый предел."
         NoCommentary.PROVIDER_FAILED -> "Комментарий модели недоступен: сервис не ответил."
         NoCommentary.INVALID_RESPONSE -> "Комментарий модели отклонён: ответ не прошёл проверку."

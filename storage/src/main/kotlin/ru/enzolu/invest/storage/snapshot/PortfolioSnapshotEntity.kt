@@ -35,6 +35,7 @@ class PortfolioSnapshotEntity(
     @Column(name = "cash_currency", nullable = false) var cashCurrency: String,
     @Column(name = "total_value_observed", nullable = false) var totalValueObserved: Boolean,
     @Column(name = "cash_observed", nullable = false) var cashObserved: Boolean,
+    @Column(name = "operations_synced", nullable = false) var operationsSynced: Boolean,
     @JdbcTypeCode(SqlTypes.JSON)
     @Column(nullable = false)
     var positions: String,
@@ -48,6 +49,7 @@ class PortfolioSnapshotEntity(
         positions = storageJson.decodeFromString(positionsSerializer, positions).map { it.toDomain() },
         totalValueObserved = totalValueObserved,
         cashObserved = cashObserved,
+        operationsSynced = operationsSynced,
     )
 
     companion object {

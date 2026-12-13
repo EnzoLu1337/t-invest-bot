@@ -81,12 +81,14 @@ class PortfolioSync(
     private fun syncAccount(remote: BrokerAccount, now: Instant): AccountSync {
         val account = accounts.upsert(Account(null, remote.brokerAccountId, AccountKind.REAL, remote.name, active = true, brokerType = remote.type))
         val accountId = account.persistedId()
-        val snapshot = broker.portfolio(account)
-        snapshots.save(snapshot)
+        val pending = broker.portfolio(account).copy(operationsSynced = false)
+        snapshots.save(pending)
 
         val from = operations.latestTs(accountId)?.minus(OPERATIONS_OVERLAP) ?: remote.openedAt ?: HISTORY_START
-        val window = broker.operations(account, from, now)
+        val window = broker.operations(account, from, maxOf(now, pending.takenAt))
         operations.replaceSince(accountId, from, window)
+        val snapshot = pending.copy(operationsSynced = true)
+        snapshots.save(snapshot)
 
         val uids = snapshot.positions.map { it.instrumentUid } + window.mapNotNull { it.instrumentUid }
         val known = resolve(uids.toSet(), now)

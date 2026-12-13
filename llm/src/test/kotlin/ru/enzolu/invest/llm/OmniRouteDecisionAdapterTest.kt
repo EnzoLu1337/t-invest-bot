@@ -70,6 +70,44 @@ class OmniRouteDecisionAdapterTest {
     }
 
     @Test
+    fun `projection with two accounts and twenty holdings fits byte budget without truncation`() {
+        val sample = syntheticRequest.facts.single()
+        val facts = buildList {
+            fun addFact(metric: FactMetric, account: String?, instrument: String? = null) {
+                val dateMetric = metric in setOf(FactMetric.EFFECTIVE_DATE, FactMetric.COMPARISON_FROM, FactMetric.TWR_FROM, FactMetric.EVENT_DATE)
+                val value = when {
+                    dateMetric -> FactValue.Day(sample.date)
+                    metric == FactMetric.QUANTITY -> FactValue.Decimal(java.math.BigDecimal("125"), FactUnit.PIECES)
+                    else -> sample.value
+                }
+                add(sample.copy(id = "F${1000 + size}", metric = metric, accountRef = account, instrumentRef = instrument,
+                    value = value, dimension = if (account == null) "MCFTR" else null,
+                    priceBasis = if (metric == FactMetric.INDEX_CLOSE) PriceBasis.MAIN_SESSION_CLOSE else null,
+                    observedAt = sample.observedAt.takeIf { metric in setOf(FactMetric.QUANTITY, FactMetric.CASH, FactMetric.TOTAL) }))
+            }
+            for (account in listOf("A1", "A2")) {
+                for (metric in listOf(FactMetric.TOTAL, FactMetric.CASH, FactMetric.CASH_SHARE, FactMetric.COMPARISON_FROM,
+                    FactMetric.TWR, FactMetric.TWR_FROM, FactMetric.CURRENT_DRAWDOWN, FactMetric.MAX_DRAWDOWN,
+                    FactMetric.VALUE_CHANGE, FactMetric.NET_EXTERNAL_FLOW, FactMetric.FLOW_ADJUSTED_CHANGE,
+                    FactMetric.MCFTR_RETURN, FactMetric.POLICY_RETURN, FactMetric.EFFECTIVE_DATE)) addFact(metric, account)
+                repeat(4) { addFact(FactMetric.OUTSIDE_BAND, account) }
+            }
+            repeat(20) { addFact(FactMetric.QUANTITY, "A1", "I${it + 1}") }
+            repeat(3) {
+                addFact(FactMetric.PRICE_CONTRIBUTION, "A1", "I${it + 1}")
+                addFact(FactMetric.CLOSE_CHANGE, "A1", "I${it + 1}")
+                addFact(FactMetric.EVENT_DATE, "A1", "I${it + 1}")
+                addFact(FactMetric.EVENT_AMOUNT, "A1", "I${it + 1}")
+            }
+            repeat(12) { addFact(FactMetric.INDEX_CLOSE, null); addFact(FactMetric.EFFECTIVE_DATE, null) }
+        }
+        val request = syntheticRequest.copy(facts = facts, instrumentCodes = (1..20).associate { "I$it" to "TEST$it" })
+        val encoded = DecisionJson.encode(request)
+        (encoded.toByteArray(UTF_8).size <= 16_384) shouldBe true
+        Json.parseToJsonElement(encoded).jsonObject.getValue("facts").jsonArray.size shouldBe facts.size
+    }
+
+    @Test
     fun `strict single request contains only scoped data and preserves decimal text`() {
         val server = server { exchange -> reply(exchange, 200, envelope(candidate())) }
 
@@ -87,7 +125,7 @@ class OmniRouteDecisionAdapterTest {
         val format = request.body.jsonObject.getValue("response_format").jsonObject
         format.getValue("type").jsonPrimitive.content shouldBe "json_schema"
         val schema = format.getValue("json_schema").jsonObject
-        schema.getValue("name").jsonPrimitive.content shouldBe "digest_watch_v1"
+        schema.getValue("name").jsonPrimitive.content shouldBe "digest_watch_v2"
         schema.getValue("strict").jsonPrimitive.content shouldBe "true"
         val rootSchema = schema.getValue("schema").jsonObject
         rootSchema.getValue("type").jsonPrimitive.content shouldBe "object"

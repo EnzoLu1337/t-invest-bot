@@ -11,6 +11,10 @@ paths:
 - TLS trusts JDK anchors plus the bundled Russian Trusted Root CA (`tinvest/russian-trusted-root-ca.pem`,
   sha256 `D2:6D:2D:02:31:B7:C3:9F:92:CC:73:85:12:BA:54:10:35:19:E4:40:5D:68:B5:BD:70:3E:97:88:CA:8E:CF:31`).
 - `BrokerPort` is read-only: no order, sandbox-pay-in or any write RPC in stage 1.
+- A stored snapshot alone does not prove that operations were fetched. `TinvestBroker.portfolio` timestamps the
+  response after the RPC, later than collection start. Request operations through at least `takenAt`. Persist
+  `operationsSynced` only after successful replacement; false on old rows and failed refreshes. Digest flow and
+  trade checks use the right endpoint's coverage and the interval `(previous.takenAt, current.takenAt]`.
 - `OperationItem.id` may change over time: operations sync replaces a time window, never merges by id alone.
 - Positions with `instrument_type == "currency"` are cash, not holdings.
 - `TinvestBroker` uses a 30 s deadline and retries UNAVAILABLE, DEADLINE_EXCEEDED and RESOURCE_EXHAUSTED with
@@ -31,6 +35,8 @@ paths:
   (checked 2026-11-04). The broker mapping keeps them as `OTHER` (stored operations are not re-synced);
   `OperationLedger` counts them by `rawType` as deposits and withdrawals, both in the cash-flow summary and in the
   external flows used by XIRR and TWR.
+- Keep explicit zero bond `current_nkd` distinct from missing data. Legacy nulls may represent either; the digest
+  excludes incomplete duration scenarios rather than assuming zero accrual.
 - Bond trade `OperationItem.price` is in points (currency `pt.`, percent of nominal), not money.
 - `total_amount_currencies` is the cash part of the portfolio requested in RUB (matches the T-Bank app, 2026-10-31).
   Preserve its presence independently of `total_amount_portfolio`: a valid explicit zero is observed, an absent or

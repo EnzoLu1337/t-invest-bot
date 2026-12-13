@@ -83,6 +83,7 @@ data class PositionView(
     val freshness: Freshness,
     /** Set for bonds only. */
     val bond: BondView?,
+    val recentBars: List<DailyBar> = emptyList(),
 )
 
 /** XIRR since the first operation, TWR since the first stored snapshot, MCFTR over the TWR window. */
@@ -97,6 +98,8 @@ data class PolicyView(
     val benchmark: Ratio?,
     val unvalued: List<InstrumentUid>,
     val cashValued: Boolean = true,
+    val state: ru.enzolu.invest.analytics.policy.PortfolioState? = null,
+    val fx: Map<CurrencyCode, ru.enzolu.invest.domain.money.FxRate> = emptyMap(),
 )
 
 data class AccountAnalysis(
@@ -116,6 +119,7 @@ data class AccountAnalysis(
     val policy: PolicyView? = null,
     val registryRatings: Map<InstrumentUid, RatingCheck> = emptyMap(),
     val analyzedAt: Instant = sync.snapshot.takenAt,
+    val comparison: SnapshotComparison? = null,
 )
 
 /** Spec §7.2–§7.4 metrics of one account from its snapshot, stored operations, snapshots and market data. */
@@ -137,11 +141,15 @@ class PortfolioAnalysis(
 
     fun analyze(sync: AccountSync): AccountAnalysis = analyze(sync, policySource.load(), overridesSource.load())
 
+    internal fun analyzeForDigest(sync: AccountSync, policy: PolicyLoad, overrides: OverridesLoad, now: Instant) =
+        analyze(sync, policy, overrides, now, digest = true)
+
     internal fun analyze(
         sync: AccountSync,
         policyLoad: PolicyLoad,
         overridesLoad: OverridesLoad,
         now: Instant = clock.instant(),
+        digest: Boolean = false,
     ): AccountAnalysis {
         val snapshot = sync.snapshot
         val date = snapshot.tradingDate
@@ -157,7 +165,9 @@ class PortfolioAnalysis(
         }
         val secids = series.values.filterNotNull().map { it.secid }
         val infos = store.securityInfo.findBySecids(secids).associateBy { it.secid }
-        val schedules = store.bondSchedules.findBySecids(secids).associateBy { it.secid }
+        val schedules = store.bondSchedules.findBySecids(secids).filter {
+            !digest || (it.fetchedAt <= now && it.fetchedAt > now.minus(MarketDataSync.REFERENCE_MAX_AGE))
+        }.associateBy { it.secid }
 
         val views = snapshot.positions.map { position ->
             val instrument = sync.instruments[position.instrumentUid]
@@ -183,7 +193,12 @@ class PortfolioAnalysis(
             .map { it.uid }
             .toSet()
 
-        val accountReturns = returns(snapshot, ops)
+        val history = snapshots.findRange(snapshot.accountId, LocalDate.EPOCH, date)
+            .filter { it.tradingDate < date }.sortedBy { it.tradingDate }
+        val loadedPolicy = (policyLoad as? PolicyLoad.Loaded)?.policy
+        val comparison = if (digest) SnapshotComparison.of(snapshot, history, ops, store, loadedPolicy) else null
+        val accountReturns = if (digest) Returns(null, comparison?.twr, comparison?.mcftr?.change)
+            else returns(snapshot, ops, history)
         val heldUids = snapshot.positions.map { it.instrumentUid }.toSet()
         val profileInstruments = sync.instruments.filterKeys { it in heldUids }
         val overrides = (overridesLoad as? OverridesLoad.Loaded)?.overrides.orEmpty()
@@ -201,9 +216,8 @@ class PortfolioAnalysis(
         val policyView = if (!PortfolioStates.isEligible(sync)) null else {
             val fxByCurrency = fx
             val (policyState, unvalued) = PortfolioStates.of(sync, profiles) { currency -> fxByCurrency[currency] }
-            val loadedPolicy = (policyLoad as? PolicyLoad.Loaded)?.policy
             val currentDrawdown = accountReturns.twr?.currentDrawdown
-            val policyBenchmark = loadedPolicy?.let { policy ->
+            val policyBenchmark = if (digest) comparison?.policyReturn else loadedPolicy?.let { policy ->
                 accountReturns.twr?.let { twr ->
                     val rgbitr = indexReturn("RGBITR", "SNDX", twr.from, twr.to)
                     val keyRates = store.keyRates.findRange(twr.from.minusDays(400), twr.to)
@@ -212,6 +226,8 @@ class PortfolioAnalysis(
                 }
             }
             PolicyView(
+                state = if (digest) policyState else null,
+                fx = fx,
                 load = policyLoad,
                 overridesErrors = (overridesLoad as? OverridesLoad.Invalid)?.errors.orEmpty(),
                 deviations = loadedPolicy?.let { PolicyCheck.check(it, policyState, currentDrawdown) }.orEmpty(),
@@ -224,6 +240,7 @@ class PortfolioAnalysis(
         }
 
         return AccountAnalysis(
+            comparison = comparison,
             analyzedAt = now,
             registryRatings = issues.mapNotNull { (uid, isin) -> checks[isin]?.let { uid to it } }.toMap(),
             profiles = profiles,
@@ -262,7 +279,7 @@ class PortfolioAnalysis(
         }
         val lastBar = bars.maxByOrNull { it.date }
         val bond = bondInstrument?.let { bondView(position, it, schedule, info, lastBar, date) }
-        return PositionView(position, instrument, series, stats, freshness, bond)
+        return PositionView(position, instrument, series, stats, freshness, bond, bars.sortedBy { it.date }.takeLast(2))
     }
 
     private fun bondView(
@@ -320,13 +337,11 @@ class PortfolioAnalysis(
      * date. A flow counts in the first snapshot taken at or after it: a deposit after the evening snapshot is in the
      * next day's value, not in that evening's. Flows after the analysed snapshot was taken are in neither return.
      */
-    private fun returns(snapshot: PortfolioSnapshot, ops: List<Operation>): Returns {
+    private fun returns(snapshot: PortfolioSnapshot, ops: List<Operation>, prior: List<PortfolioSnapshot>): Returns {
         val base = snapshot.totalValue.currency
         val reflected = ops.filter { it.ts <= snapshot.takenAt }
         val xirr = Xirr.of(OperationLedger.xirrFlows(reflected, snapshot.totalValue, snapshot.tradingDate))
-        val history = snapshots.findRange(snapshot.accountId, LocalDate.EPOCH, snapshot.tradingDate)
-            .filter { it.tradingDate < snapshot.tradingDate && it.totalValue.currency == base }
-            .sortedBy { it.tradingDate } + snapshot
+        val history = prior.filter { it.totalValue.currency == base } + snapshot
         val opsBySnapshot = reflected.groupBy { op -> history.indexOfFirst { it.takenAt >= op.ts } }
         val twr = Twr.of(
             history.mapIndexed { index, day ->

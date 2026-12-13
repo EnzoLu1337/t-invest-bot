@@ -41,3 +41,5 @@ databaseChangeLog:
       file: db/changelog/changes/020-issue-rating-check.sql
   - include:
       file: db/changelog/changes/021-profile-research-budget.sql
+  - include:
+      file: db/changelog/changes/022-snapshot-operations-synced.sql

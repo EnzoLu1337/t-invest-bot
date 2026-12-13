@@ -62,7 +62,7 @@ class StoredFactSheet internal constructor(
         overview: MarketOverview,
         policy: PolicySource,
         overrides: OverridesSource,
-    ) : this(sync::storedAccounts, analysis::analyze, overview::snapshot, policy, overrides)
+    ) : this(sync::storedAccounts, analysis::analyzeForDigest, overview::snapshot, policy, overrides)
 
     fun build(now: Instant): DigestInput {
         val today = now.moscowDate()
@@ -153,7 +153,6 @@ class StoredFactSheet internal constructor(
                 candidates += Candidate(
                     FactMetric.QUANTITY, FactValue.Decimal(position.quantity, FactUnit.PIECES), FactSource.TINVEST,
                     snapshot.tradingDate, snapshot.takenAt, accountRow.ref, instrumentRef,
-                    holderKey = key,
                 )
             }
         }
@@ -161,18 +160,23 @@ class StoredFactSheet internal constructor(
         val marketGaps = addMarketCandidates(marketSnapshot, now, candidates)
         addEffectiveDateCandidates(candidates)
         val orderedCandidates = candidates.sortedWith(CANDIDATE_ORDER)
-        val facts = orderedCandidates.mapIndexed { index, candidate -> candidate.toFact("F${index + 1}") }
-        val factById = orderedCandidates.zip(facts).associate { it.first to it.second.id }
+        val facts = orderedCandidates.mapIndexedTo(mutableListOf()) { index, candidate -> candidate.toFact("F${index + 1}") }
 
         val digestAccounts = accountRows.map { accountRow ->
             val sync = accountRow.row.sync
             val snapshot = sync?.snapshot
-            val accountFacts = candidates.filter { it.accountRef == accountRow.ref && it.instrumentRef == null }
-                .mapNotNull(factById::get)
+            val ref = accountRow.ref
+            val analysis = accountRow.row.analysis
+            if (analysis != null && snapshot?.tradingDate == today && sync.account.brokerType != BrokerAccountType.DFA &&
+                InputIssue.CONSISTENCY !in accountRow.issues) {
+                AnalyticalFacts(facts, ref, analysis, instrumentRefs).append(now)
+            }
+            val scoped = facts.filter { it.accountRef == ref && !it.metric.localOnly }.groupBy { it.instrumentRef }
+            val accountFacts = scoped[null].orEmpty().map { it.id }
             val holdingRows = digestHoldings.filterKeys { it.first == accountRow.ref }.entries
                 .sortedBy { it.key.second.value }
-                .map { (key, holding) ->
-                    val factIds = candidates.filter { it.holderKey == key }.mapNotNull(factById::get)
+                .map { (_, holding) ->
+                    val factIds = holding.instrumentRef?.let { scoped[it] }.orEmpty().map { it.id }
                     DigestHolding(holding.instrumentRef, holding.label, factIds, holding.value, holding.accrued)
                 }
             DigestAccount(
@@ -349,8 +353,8 @@ class StoredFactSheet internal constructor(
     }
 
     private fun addEffectiveDateCandidates(candidates: MutableList<Candidate>) {
-        val sourceDates = candidates.filter { it.metric != FactMetric.EFFECTIVE_DATE }
-            .distinctBy { listOf(it.source, it.date, it.accountRef, it.instrumentRef, it.dimension, it.holderKey) }
+        val sourceDates = candidates.filter { it.instrumentRef == null }
+            .distinctBy { listOf(it.source, it.date, it.accountRef, it.instrumentRef, it.dimension) }
         sourceDates.forEach { source ->
             candidates += Candidate(
                 FactMetric.EFFECTIVE_DATE,
@@ -362,7 +366,6 @@ class StoredFactSheet internal constructor(
                 source.instrumentRef,
                 source.dimension,
                 source.priceBasis,
-                source.holderKey,
             )
         }
     }
@@ -393,7 +396,6 @@ class StoredFactSheet internal constructor(
         val instrumentRef: String? = null,
         val dimension: String? = null,
         val priceBasis: PriceBasis? = null,
-        val holderKey: Pair<String, InstrumentUid>? = null,
     ) {
         fun toFact(id: String) = Fact(
             id = id,

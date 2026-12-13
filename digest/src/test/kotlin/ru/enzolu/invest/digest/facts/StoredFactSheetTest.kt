@@ -52,10 +52,19 @@ import ru.enzolu.invest.domain.digest.MarketGap
 import ru.enzolu.invest.domain.instrument.Instrument
 import ru.enzolu.invest.domain.instrument.InstrumentType
 import ru.enzolu.invest.domain.instrument.InstrumentUid
+import ru.enzolu.invest.domain.market.Amortization
+import ru.enzolu.invest.domain.market.BondSchedule
+import ru.enzolu.invest.domain.market.Coupon
+import ru.enzolu.invest.domain.market.DailyBar
+import ru.enzolu.invest.domain.market.KeyRate
 import ru.enzolu.invest.domain.market.OfficialFx
+import ru.enzolu.invest.domain.market.QuoteUnit
 import ru.enzolu.invest.domain.money.CurrencyCode
 import ru.enzolu.invest.domain.money.Money
 import ru.enzolu.invest.domain.money.Ratio
+import ru.enzolu.invest.domain.operation.Operation
+import ru.enzolu.invest.domain.operation.OperationState
+import ru.enzolu.invest.domain.operation.OperationType
 import ru.enzolu.invest.domain.policy.InvestmentPolicy
 import ru.enzolu.invest.domain.policy.PolicyStatus
 import ru.enzolu.invest.domain.portfolio.Account
@@ -105,7 +114,7 @@ class StoredFactSheetTest {
         cash: Money = money("50"),
         positions: List<Position> = listOf(position()),
         takenAt: Instant = now,
-    ) = PortfolioSnapshot(id, date, takenAt, total, cash, positions)
+    ) = PortfolioSnapshot(id, date, takenAt, total, cash, positions, operationsSynced = true)
 
     private fun sync(
         account: Account,
@@ -167,7 +176,7 @@ class StoredFactSheetTest {
         stored = { storedAccounts },
         analyze = { sync, loaded, overrides, at ->
             val (cashValued, unvalued) = analysisOptions[sync.account.id] ?: (true to emptyList())
-            realAnalysis?.analyze(sync, loaded, overrides, at) ?: analyzed(sync, loaded, overrides, cashValued, unvalued)
+            realAnalysis?.analyzeForDigest(sync, loaded, overrides, at) ?: analyzed(sync, loaded, overrides, cashValued, unvalued)
         },
         market = { market },
         policy = PolicySource { counts.policy++; policyLoad },
@@ -178,6 +187,211 @@ class StoredFactSheetTest {
         StoredAccount(account, snapshot?.let { storedSnapshot ->
             sync(account, storedSnapshot, instruments ?: storedSnapshot.positions.associate { it.instrumentUid to instrument(it.instrumentUid) })
         })
+
+    private val history = InMemorySnapshots()
+    private val ledger = InMemoryOperations()
+    private val marketStore = inMemoryMarketStore()
+    private val yesterday = today.minusDays(1)
+    private val previous = snapshot(1, yesterday, total = money("900"), cash = money("50"),
+        positions = listOf(position(value = "850", price = money("170"))), takenAt = now.minusSeconds(86400))
+
+    private fun analytical(current: PortfolioSnapshot = snapshot(1), instruments: Map<InstrumentUid, Instrument>? = null): DigestInput {
+        val analysis = PortfolioAnalysis(marketStore, ledger, history, InMemoryInstruments(), Clock.fixed(now, ZoneOffset.UTC),
+            PolicySource { PolicyLoad.Loaded(loadedPolicy) }, OverridesSource { OverridesLoad.Loaded(emptyMap()) })
+        return source(listOf(stored(account(1), current, instruments)), realAnalysis = analysis).build(now)
+    }
+
+    private fun flow(id: String, at: Instant, value: String) = Operation(
+        id, 1, null, at, OperationType.INPUT, "INPUT",
+        OperationState.EXECUTED, null, null, null, money(value))
+
+    @Test
+    fun `concentration evidence reports excess over hard thresholds without issuer identities`() {
+        val input = analytical()
+        val request = input.modelRequest()!!
+        val limits = request.facts.filter { it.metric == FactMetric.LIMIT_EXCESS }
+        val position = limits.single { it.dimension == "POSITION_SHARE_HARD" }
+        position.instrumentRef shouldBe "I1"
+        (position.value as FactValue.Decimal).amount.setScale(2, java.math.RoundingMode.HALF_EVEN) shouldBe BigDecimal("83.24")
+        val issuer = limits.single { it.dimension == "ISSUER_SHARE_HARD" }
+        (issuer.value as FactValue.Decimal).amount.setScale(2, java.math.RoundingMode.HALF_EVEN) shouldBe BigDecimal("77.24")
+        request.facts.any { it.dimension?.contains(share.value) == true } shouldBe false
+    }
+
+    @Test
+    fun `stale or absent closes are reported rather than silently suggesting a flat market`() {
+        val html = DailyDigestRenderer().render(analytical(), DigestRole.PREVIEW,
+            Commentary.Absent(NoCommentary.DISABLED)).joinToString("\n")
+        html shouldContain "Нет пары закрытий MOEX: SAME"
+        html.lines().count { it.startsWith("Нет рыночных данных:") } shouldBe 0
+        html shouldContain "Рыночные данные недоступны."
+    }
+
+    @Test
+    fun `only three largest moves are projected and their dates can be cited`() {
+        val holdings = (1..5).map { position(uid = InstrumentUid("share-$it"), quantity = "1", value = "200") }
+        val instruments = holdings.mapIndexed { index, position ->
+            position.instrumentUid to instrument(position.instrumentUid, "TEST${index + 1}")
+        }.toMap()
+        marketStore.bars.saveAll((1..5).flatMap { n -> listOf(
+            DailyBar("TEST$n", "TQBR", yesterday, BigDecimal("100"), QuoteUnit.CURRENCY, null),
+            DailyBar("TEST$n", "TQBR", today, BigDecimal(100 - n), QuoteUnit.CURRENCY, null),
+        ) })
+        val input = analytical(snapshot(1, positions = holdings), instruments)
+        input.sheet.facts.count { it.metric == FactMetric.CLOSE_CHANGE } shouldBe 5
+        val request = input.modelRequest()!!
+        val moves = request.facts.filter { it.metric == FactMetric.CLOSE_CHANGE }
+        moves.map { request.instrumentCodes[it.instrumentRef] }.toSet() shouldBe setOf("TEST3", "TEST4", "TEST5")
+        request.facts.single { it.metric == FactMetric.CLOSE_FROM }.value shouldBe FactValue.Day(yesterday)
+        request.facts.single { it.metric == FactMetric.CLOSE_TO }.value shouldBe FactValue.Day(today)
+    }
+
+    @Test
+    fun `a missing intermediate session cannot be described as a daily move`() {
+        marketStore.bars.saveAll(listOf(
+            DailyBar("SAME", "TQBR", today.minusDays(4), BigDecimal("100"), QuoteUnit.CURRENCY, null),
+            DailyBar("SAME", "TQBR", today, BigDecimal("80"), QuoteUnit.CURRENCY, null),
+        ))
+        analytical().modelRequest()!!.facts.none { it.metric == FactMetric.CLOSE_CHANGE } shouldBe true
+    }
+
+    @Test
+    fun `returns use observed suffix and benchmarks require both matching closes`() {
+        history.save(previous.copy(tradingDate = today.minusDays(4), takenAt = now.minusSeconds(345600), totalValueObserved = false))
+        history.save(previous)
+        fun bar(code: String, board: String, date: LocalDate, value: String) =
+            DailyBar(code, board, date, BigDecimal(value), QuoteUnit.POINTS, null)
+        marketStore.keyRates.saveAll(listOf(KeyRate(yesterday, BigDecimal("12"))))
+        marketStore.bars.saveAll(listOf(bar("MCFTR", "RTSI", yesterday, "100"), bar("RGBITR", "SNDX", yesterday, "200")))
+        fun metrics() = analytical().modelRequest()!!.facts.associate { it.metric to it.value }
+        val incomplete = metrics()
+        incomplete[FactMetric.TWR_FROM] shouldBe FactValue.Day(yesterday)
+        incomplete[FactMetric.MCFTR_RETURN] shouldBe null
+        incomplete[FactMetric.POLICY_RETURN] shouldBe null
+        marketStore.bars.saveAll(listOf(bar("MCFTR", "RTSI", today, "90"), bar("RGBITR", "SNDX", today, "202")))
+        val result = metrics()
+        (result[FactMetric.MCFTR_RETURN] as FactValue.Decimal).amount.compareTo(BigDecimal("-0.1")) shouldBe 0
+        (result[FactMetric.POLICY_RETURN] as FactValue.Decimal).amount.signum() shouldBe -1
+        (result[FactMetric.CURRENT_DRAWDOWN] as FactValue.Decimal).amount.signum() shouldBe 0
+        val text = DailyDigestRenderer().render(analytical(), DigestRole.PREVIEW, Commentary.Absent(NoCommentary.DISABLED)).joinToString("\n")
+        text shouldContain "MCFTR -10,0 %"
+        text shouldContain "бенчмарк политики"
+        text shouldContain "просадка"
+    }
+
+    @Test
+    fun `bond scenario and scheduled coupon are dated and stay available without commentary`() {
+        val bond = instrument(share, "BOND").copy(type = InstrumentType.BOND, classCode = "TQCB", nominal = money("200"))
+        val schedule = BondSchedule("BOND", rub, listOf(Coupon(today.plusDays(5), null, null, BigDecimal("3"), null)),
+            listOf(Amortization(today.plusYears(1), BigDecimal("200"), true)), emptyList(), now)
+        fun digest() = analytical(snapshot(1, positions = listOf(position(accrued = money("0")))), mapOf(share to bond))
+        fun text(input: DigestInput) = DailyDigestRenderer().render(input, DigestRole.PREVIEW,
+            Commentary.Absent(NoCommentary.INVALID_RESPONSE)).joinToString("\n")
+        text(digest()) shouldContain "Процентный риск: нет данных"
+        marketStore.bondSchedules.upsert(schedule)
+        val result = digest()
+        val facts = result.modelRequest()!!.facts
+        val amount = facts.single { it.metric == FactMetric.EVENT_AMOUNT }
+        amount.instrumentRef shouldBe "I1"
+        amount.dimension shouldBe "COUPON"
+        (amount.value as FactValue.Decimal).amount.compareTo(BigDecimal("15")) shouldBe 0
+        facts.single { it.metric == FactMetric.EVENT_DATE }.value shouldBe FactValue.Day(today.plusDays(5))
+        (facts.single { it.metric == FactMetric.RATE_UP_1PP }.value as FactValue.Decimal).amount.signum() shouldBe -1
+        text(result) shouldContain "13.12.2026 купон BOND 15,00 ₽"
+        text(result) shouldContain "+1 п.п."
+        marketStore.bondSchedules.upsert(schedule.copy(fetchedAt = now.plusSeconds(1)))
+        digest().modelRequest()!!.facts.none { it.metric in setOf(FactMetric.RATE_UP_1PP, FactMetric.EVENT_DATE, FactMetric.EVENT_AMOUNT) } shouldBe true
+    }
+
+    @Test
+    fun `digest omits full position list and directs reader to detailed reports`() {
+        val html = DailyDigestRenderer().render(analytical(), DigestRole.PREVIEW,
+            Commentary.Absent(NoCommentary.DISABLED)).joinToString("\n")
+        html shouldNotContain "5 шт"
+        html shouldContain "/portfolio"
+        html shouldContain "/market"
+    }
+
+    @Test
+    fun `compares only observed snapshots and nets executed transfers in the exact time interval`() {
+        history.save(previous)
+        ledger.saveAll(listOf(flow("before", previous.takenAt, "55"), flow("in", now.minusSeconds(30), "120"),
+            flow("out", now, "-20").copy(type = OperationType.OTHER,
+                rawType = "OPERATION_TYPE_OUT_MULTI"), flow("late", now.plusSeconds(1), "300"),
+            flow("cancel", now, "999").copy(state = OperationState.CANCELED)))
+        val input = analytical()
+        val facts = input.modelRequest()!!.facts
+        fun amount(name: FactMetric) = (facts.single { it.metric == name }.value as FactValue.Decimal).amount
+        amount(FactMetric.VALUE_CHANGE).compareTo(BigDecimal("150")) shouldBe 0
+        amount(FactMetric.NET_EXTERNAL_FLOW).compareTo(BigDecimal("100")) shouldBe 0
+        amount(FactMetric.FLOW_ADJUSTED_CHANGE).compareTo(BigDecimal("50")) shouldBe 0
+        amount(FactMetric.PRICE_CONTRIBUTION).compareTo(BigDecimal("150")) shouldBe 0
+        amount(FactMetric.TWR).setScale(5, java.math.RoundingMode.HALF_EVEN) shouldBe BigDecimal("0.05556")
+        amount(FactMetric.CASH_SHARE).setScale(5, java.math.RoundingMode.HALF_EVEN) shouldBe BigDecimal("0.04762")
+        facts.any { it.metric == FactMetric.OUTSIDE_BAND && it.dimension == "SHARES" } shouldBe true
+        facts.any { it.metric == FactMetric.COMPARISON_FROM && it.value == FactValue.Day(yesterday) } shouldBe true
+        facts.filter { it.source == FactSource.CALC }.all { fact -> fact.inputs.all { id -> input.sheet.facts.any { it.id == id } } } shouldBe true
+        facts.none { it.metric.localOnly } shouldBe true
+        val html = DailyDigestRenderer().render(input, DigestRole.PREVIEW, Commentary.Absent(NoCommentary.PROVIDER_FAILED)).joinToString("\n")
+        html shouldContain "07.12.2026"
+        html shouldContain "+150,00 ₽"
+        html shouldContain "+50,00 ₽"
+        html shouldContain "TWR"
+        html shouldContain "4,8 %"
+        html shouldContain "вклад цены"
+    }
+
+    @Test
+    fun `unknown or out of order baseline is not evidence of unchanged value`() {
+        for (invalid in listOf(previous.copy(totalValueObserved = false), previous.copy(takenAt = now.plusSeconds(1)),
+            previous.copy(totalValue = money("900", usd)))) {
+            history.save(invalid)
+            val input = analytical()
+            input.modelRequest()!!.facts.none { it.metric in setOf(FactMetric.VALUE_CHANGE, FactMetric.TWR, FactMetric.PRICE_CONTRIBUTION) } shouldBe true
+            DailyDigestRenderer().render(input, DigestRole.PREVIEW, Commentary.Absent(NoCommentary.DISABLED))
+                .joinToString("\n") shouldContain "Нет сопоставимого снимка"
+        }
+    }
+
+    @Test
+    fun `missing operation window never implies no transfers or trades`() {
+        history.save(previous)
+        val input = analytical(snapshot(1).copy(operationsSynced = false))
+        val metrics = input.modelRequest()!!.facts.map { it.metric }
+        (FactMetric.VALUE_CHANGE in metrics) shouldBe true
+        metrics.none { it in setOf(FactMetric.NET_EXTERNAL_FLOW, FactMetric.PRICE_CONTRIBUTION, FactMetric.TWR) } shouldBe true
+        DailyDigestRenderer().render(input, DigestRole.PREVIEW, Commentary.Absent(NoCommentary.DISABLED))
+            .joinToString("\n") shouldContain "операции не загружены"
+    }
+
+    @Test
+    fun `foreign transfers and round trips cannot become investment return or price contribution`() {
+        history.save(previous)
+        ledger.saveAll(listOf(flow("foreign", now, "10").copy(amount = money("10", usd)),
+            flow("trade", now.minusSeconds(1), "-200").copy(type = OperationType.BUY, instrumentUid = share),
+            flow("exit", now, "200").copy(type = OperationType.SELL, instrumentUid = share)))
+        val metrics = analytical().modelRequest()!!.facts.map { it.metric }
+        (FactMetric.VALUE_CHANGE in metrics) shouldBe true
+        metrics.none { it in setOf(FactMetric.FLOW_ADJUSTED_CHANGE, FactMetric.NET_EXTERNAL_FLOW, FactMetric.PRICE_CONTRIBUTION, FactMetric.TWR) } shouldBe true
+    }
+
+    @Test
+    fun `only consecutive fresh main session moves enter the model with instrument evidence`() {
+        fun bar(day: LocalDate, close: String) = DailyBar("SAME", "TQBR", day,
+            BigDecimal(close), QuoteUnit.CURRENCY, null)
+        marketStore.bars.saveAll(listOf(bar(yesterday.minusDays(4), "100"), bar(yesterday, "90")))
+        analytical().modelRequest()!!.facts.none { it.metric == FactMetric.CLOSE_CHANGE } shouldBe true
+        marketStore.bars.saveAll(listOf(bar(today, "81")))
+        val input = analytical()
+        val move = input.modelRequest()!!.facts.single { it.metric == FactMetric.CLOSE_CHANGE }
+        move.instrumentRef shouldBe "I1"
+        move.accountRef shouldBe "A1"
+        move.date shouldBe today
+        (move.value as FactValue.Decimal).amount.compareTo(BigDecimal("-0.1")) shouldBe 0
+        val text = DailyDigestRenderer().render(input, DigestRole.PREVIEW, Commentary.Absent(NoCommentary.DISABLED)).joinToString("\n")
+        text shouldContain "SAME -10,0 %"
+        text shouldContain "08.12.2026"
+    }
 
     @Test
     fun `stale or missing snapshots block commentary without claiming there are no holdings`() {

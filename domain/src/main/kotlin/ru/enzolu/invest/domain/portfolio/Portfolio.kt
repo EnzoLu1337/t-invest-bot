@@ -51,6 +51,8 @@ data class PortfolioSnapshot(
     val positions: List<Position>,
     val totalValueObserved: Boolean = true,
     val cashObserved: Boolean = true,
+    /** The operation window through takenAt was successfully replaced. */
+    val operationsSynced: Boolean = false,
 ) {
     val observedTotalValue: Money? get() = totalValue.takeIf { totalValueObserved }
     val observedCash: Money? get() = cash.takeIf { cashObserved }

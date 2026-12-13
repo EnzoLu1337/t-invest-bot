@@ -1,5 +1,7 @@
 package ru.enzolu.invest.llm
 
+import ru.enzolu.invest.domain.digest.DIGEST_PROMPT_VERSION
+
 import java.io.IOException
 import java.net.URI
 import java.nio.ByteBuffer
@@ -96,7 +98,7 @@ internal class OmniRouteChatModel(
                 putJsonObject("response_format") {
                     put("type", "json_schema")
                     putJsonObject("json_schema") {
-                        put("name", "digest_watch_v1")
+                        put("name", DIGEST_PROMPT_VERSION.replace('-', '_'))
                         put("strict", true)
                         put("schema", schema)
                     }

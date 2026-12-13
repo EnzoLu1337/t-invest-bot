@@ -185,7 +185,7 @@ class DailyDigestRendererTest {
     }
 
     @Test
-    fun `curve observations and gaps are ordered by numeric tenor`() {
+    fun `current curve stays in market report and gaps retain numeric order`() {
         val tenors = listOf("10", "3", "1", "5")
         val market = tenors.mapIndexed { index, tenor ->
             decimalFact("F${index + 5}", FactMetric.CURVE_YIELD, "14.18", FactUnit.PERCENT, null, null, null,
@@ -194,8 +194,7 @@ class DailyDigestRendererTest {
         val gaps = listOf("20", "7").map { MarketGap(FactMetric.CURVE_YIELD, it, InputIssue.NO_MARKET_OBSERVATION) }
         val lines = renderer.render(input(facts = market, marketGaps = gaps), DigestRole.PREVIEW,
             Commentary.Absent(NoCommentary.DISABLED)).flatMap { it.lines() }
-        lines.filter { it.startsWith("Кривая ОФЗ") }.map { it.substringAfter("ОФЗ ").substringBefore(" г.") } shouldBe
-            listOf("1", "3", "5", "10")
+        lines.none { it.startsWith("Кривая ОФЗ") } shouldBe true
         lines.filter { it.startsWith("Нет рыночных данных:") }.map { it.substringAfter("ОФЗ ").substringBefore(" (") } shouldBe
             listOf("7", "20")
     }
@@ -235,7 +234,7 @@ class DailyDigestRendererTest {
             input(), DigestRole.OFFICIAL,
             Commentary.Valid(DecisionSet(true, listOf(EvidenceStatement("Наблюдение [F1]", listOf("F1"))), emptyList(), emptyList())),
         ).joinToString("\n")
-        noChange shouldContain "Существенных изменений не выявлено"
+        noChange shouldNotContain "Существенных изменений не выявлено"
         noChange shouldNotContain "сохранённая рекомендация"
     }
 
@@ -302,7 +301,8 @@ class DailyDigestRendererTest {
             Commentary.Absent(NoCommentary.DISABLED),
         ).joinToString("\n")
 
-        rendered shouldContain "Курс CNY: 12,5000 ₽ за CNY · 07.12.2026"
+        rendered shouldContain "Курсы ЦБ: 07.12.2026"
+        rendered shouldNotContain "12,5000"
         rendered shouldNotContain "Дата ЦБ CNY:"
         rendered shouldContain "Нет рыночных данных: ключевая ставка (наблюдение отсутствует)."
     }
@@ -342,7 +342,7 @@ class DailyDigestRendererTest {
         ).flatMap { it.lines() }
 
         lines.single { it.startsWith("Кривая ОФЗ 1 г.") } shouldBe "Кривая ОФЗ 1 г.: 14,18 % · 20.11.2026 · данные устарели"
-        lines.single { it.startsWith("Кривая ОФЗ 3 г.") } shouldBe "Кривая ОФЗ 3 г.: 15,65 % · 07.12.2026"
+        lines.none { it.startsWith("Кривая ОФЗ 3 г.") } shouldBe true
     }
 
     @Test
@@ -391,9 +391,9 @@ class DailyDigestRendererTest {
             "https://ratings.ru/ratings/press-releases/Example-RA-081226/", now.plusSeconds(10))
         render(listOf(assignment), now.plusSeconds(10)) shouldNotContain "подтверждено НКР"
         val current = render(listOf(row))
-        current shouldContain "Рейтинги выпусков по данным ЦБ"
-        current shouldContain "RU0000000011 · А &amp; Б · AAA(ru.sf) · 06.12.2026"
-        current shouldContain "структурированное финансирование"
+        current shouldNotContain "Рейтинги выпусков по данным ЦБ"
+        render(listOf(row.copy(action = "DG"))) shouldContain "RU0000000011 · А &amp; Б · AAA(ru.sf) · 06.12.2026"
+        current shouldNotContain "структурированное финансирование"
         current shouldContain "для политики рейтинг не подтверждён"
         current shouldNotContain "private-uid"
         render(listOf(row.copy(action = "DG"))) shouldContain "структурированное финансирование · понижение"
@@ -433,6 +433,19 @@ class DailyDigestRendererTest {
             sync, emptyList(), null, null, cashFlows, cashFlows, RealizedReport(zero, emptyList(), emptyList()),
             Returns(null, null, null), emptyList(), RateSensitivity(zero, emptyMap(), emptyList()), null, policy = policyView,
         )
+    }
+
+    @Test
+    fun `many unvalued holdings cannot break the Telegram line limit`() {
+        val base = analysis(date, now, CorporateIssuerBreach("issuer", Ratio.ZERO, Ratio.ZERO))
+        val unvalued = (1..200).map { InstrumentUid("private-$it") }
+        val partial = base.copy(policy = base.policy!!.copy(unvalued = unvalued))
+        val parts = renderer.render(input(analyses = mapOf("A1" to partial), issues = setOf(InputIssue.PARTIAL_POLICY)),
+            DigestRole.PREVIEW, Commentary.Absent(NoCommentary.DISABLED))
+        parts.all { it.length <= 4096 } shouldBe true
+        parts.joinToString("\n") shouldContain "Без оценки"
+        parts.joinToString("\n") shouldNotContain "private-"
+        assertBalancedXml(parts)
     }
 
     @Test

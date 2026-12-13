@@ -35,6 +35,13 @@ class PortfolioMappingTest {
         .setCurrentNkd(moneyValue("12.34")).setExpectedYield(quotation("-100")).build()
 
     @Test
+    fun `explicit zero accrued interest on bonds is distinct from missing data`() {
+        bond.toBuilder().setCurrentNkd(moneyValue("0")).build().toPosition().accruedInterest shouldBe rub("0")
+        bond.toBuilder().clearCurrentNkd().build().toPosition().accruedInterest shouldBe null
+        share.toBuilder().setCurrentNkd(moneyValue("0")).build().toPosition().accruedInterest shouldBe null
+    }
+
+    @Test
     fun `portfolio maps totals, cash and non-currency positions`() {
         val response = PortfolioResponse.newBuilder()
             .setTotalAmountPortfolio(moneyValue("49973.4")).setTotalAmountCurrencies(moneyValue("10000"))

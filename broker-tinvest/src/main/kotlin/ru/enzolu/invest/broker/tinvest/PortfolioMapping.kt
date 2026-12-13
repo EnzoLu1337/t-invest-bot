@@ -50,7 +50,7 @@ internal fun PortfolioPosition.toPosition(): Position {
         marketValue = price?.times(pieces) ?: Money.zero(currency),
         currentPrice = price,
         averagePrice = average,
-        accruedInterest = currentNkd.toMoneyOrNull()?.takeUnless { it.isZero() }?.times(pieces),
+        accruedInterest = currentNkd.toMoneyOrNull()?.takeUnless { it.isZero() && instrumentType != "bond" }?.times(pieces),
         expectedYield = Money(expectedYield.toDecimal(), currency),
     )
 }

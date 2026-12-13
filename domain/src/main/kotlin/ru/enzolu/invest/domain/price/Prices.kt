@@ -4,7 +4,7 @@ import java.math.BigDecimal
 import java.time.Instant
 import ru.enzolu.invest.domain.money.Money
 
-enum class PriceBasis { MAIN_SESSION_CLOSE, LAST_TRADE, BID, ASK }
+enum class PriceBasis { MAIN_SESSION_CLOSE, LAST_TRADE, BID, ASK, PORTFOLIO_SNAPSHOT }
 
 /** Price of one unit of a share, fund or currency. */
 data class Price(val value: Money, val basis: PriceBasis, val asOf: Instant) {

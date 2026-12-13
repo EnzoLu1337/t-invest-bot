@@ -6,12 +6,20 @@ import ru.enzolu.invest.domain.digest.DecisionSet
 import ru.enzolu.invest.domain.digest.EvidenceStatement
 import ru.enzolu.invest.domain.digest.Fact
 import ru.enzolu.invest.domain.digest.WatchEntry
+import ru.enzolu.invest.domain.digest.FactMetric
 
 /** Independent structural/reference check for optional model commentary. */
 object DecisionValidator {
     private val factReference = Regex("\\[F[1-9][0-9]*]")
     private val instrumentCode = Regex("[A-Z0-9_./-]{1,32}")
     private val number = Regex("\\p{N}")
+
+    private val changeMetrics = setOf(FactMetric.VALUE_CHANGE, FactMetric.FLOW_ADJUSTED_CHANGE, FactMetric.NET_EXTERNAL_FLOW,
+        FactMetric.PRICE_CONTRIBUTION, FactMetric.CLOSE_CHANGE, FactMetric.TWR)
+
+    // Guard recurring unsupported claims, not a general semantic proof of free text.
+    private val stability = Regex("""изменений (?:нет|не (?:видно|выявлено|обнаружено))|не изменил[аио]?сь|без изменений""")
+    private val missingBaseline = Regex("""(?:предыдущ|сопоставим)[а-яё ]{1,60}(?:нет|отсутству)|нет (?:предыдущ|сопоставим)""")
 
     fun validate(request: DecisionRequest, candidate: DecisionSet): DecisionSet? {
         val factsById = request.facts.associateBy { it.id }
@@ -21,7 +29,18 @@ object DecisionValidator {
             request.instrumentCodes.values.any { it.isNotEmpty() && !instrumentCode.matches(it) }
         ) return null
         if (candidate.headline.size !in 1..2 || candidate.changes.size > 5 || candidate.watch.size > 3) return null
-        if (candidate.noMaterialChange && (candidate.changes.isNotEmpty() || candidate.watch.isNotEmpty())) return null
+        val accounts = request.facts.filter { it.metric == FactMetric.TOTAL }.mapNotNull { it.accountRef }.toSet()
+        val compared = request.facts.filter { it.metric == FactMetric.FLOW_ADJUSTED_CHANGE }.mapNotNull { it.accountRef }.toSet()
+        val comparable = accounts.isNotEmpty() && compared.containsAll(accounts)
+        if (candidate.noMaterialChange) {
+            if (candidate.changes.isNotEmpty() || candidate.watch.isNotEmpty()) return null
+            if (!comparable) return null
+        }
+        val statements = candidate.headline + candidate.changes
+        val texts = statements.map { it.text.trim().lowercase().replace(Regex("""\s+"""), " ") }
+        if (texts.distinct().size != texts.size) return null
+        if (!candidate.noMaterialChange && texts.any(stability::containsMatchIn)) return null
+        if (comparable && texts.any(missingBaseline::containsMatchIn)) return null
         if (candidate.watch.any { it.instrumentRef !in allowedInstrumentRefs } ||
             candidate.watch.map { it.instrumentRef }.distinct().size != candidate.watch.size
         ) return null
@@ -29,10 +48,15 @@ object DecisionValidator {
         val headline = candidate.headline.map {
             validateStatement(it, factsById, request.instrumentCodes) ?: return null
         }
-        val changes = candidate.changes.map {
-            validateStatement(it, factsById, request.instrumentCodes) ?: return null
+        val changes = candidate.changes.map { statement ->
+            val valid = validateStatement(statement, factsById, request.instrumentCodes) ?: return null
+            val cited = factReference.findAll(valid.text).map { factsById.getValue(it.value.drop(1).dropLast(1)) }.toList()
+            if (cited.none { it.metric in changeMetrics }) return null
+            valid
         }
         val watch = candidate.watch.map { entry ->
+            val evidence = listOf(entry.reason, entry.counterArgument, entry.uncertainty).flatMap { it.evidence }
+            if (evidence.mapNotNull { factsById[it]?.accountRef }.distinct().size > 1) return null
             WatchEntry(
                 entry.instrumentRef,
                 validateStatement(entry.reason, factsById, request.instrumentCodes, entry.instrumentRef) ?: return null,
@@ -55,6 +79,7 @@ object DecisionValidator {
         requiredInstrumentRef: String? = null,
     ): EvidenceStatement? {
         val facts = referencedFacts(statement, factsById) ?: return null
+        if (facts.mapNotNull { it.accountRef }.distinct().size > 1) return null
         if (requiredInstrumentRef != null && facts.none { it.instrumentRef == requiredInstrumentRef }) return null
         if (statement.text.length !in 1..300 || statement.text.isBlank() || !wellFormedPlainText(statement.text)) return null
         val evidence = statement.evidence.distinct()

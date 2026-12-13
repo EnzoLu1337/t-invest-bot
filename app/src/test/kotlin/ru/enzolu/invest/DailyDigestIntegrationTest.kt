@@ -22,6 +22,7 @@ import org.springframework.test.context.DynamicPropertyRegistry
 import org.springframework.test.context.DynamicPropertySource
 import ru.enzolu.invest.domain.digest.Commentary
 import ru.enzolu.invest.domain.digest.DecisionSet
+import ru.enzolu.invest.domain.digest.FactMetric
 import ru.enzolu.invest.domain.digest.EvidenceStatement
 import ru.enzolu.invest.domain.digest.MarketSession
 import ru.enzolu.invest.domain.digest.SendOutcome
@@ -90,9 +91,10 @@ class DailyDigestIntegrationTest @Autowired constructor(
         @Bean @Primary fun noCallMoex(): NoCallMoex = NO_CALL_MOEX
         @Bean @Primary fun noCallCbr(): NoCallCbr = NO_CALL_CBR
         @Bean @Primary fun fakeDecision(): DecisionPort = DecisionPort { request ->
-            val factId = requireNotNull(request.facts.firstOrNull()).id
+            request.facts.none { it.metric.localOnly } shouldBe true
+            val factId = request.facts.single { it.metric == FactMetric.FLOW_ADJUSTED_CHANGE }.id
             Commentary.Valid(DecisionSet(
-                noMaterialChange = true,
+                noMaterialChange = false,
                 headline = listOf(EvidenceStatement("Сохранённый факт [${factId}] проверен", listOf(factId))),
                 changes = emptyList(), watch = emptyList(),
             ))
@@ -107,7 +109,7 @@ class DailyDigestIntegrationTest @Autowired constructor(
         val delivered = sender.sent.toList()
         delivered.isNotEmpty() shouldBe true
         delivered.joinToString("\n") shouldContain "100 000,00 ₽"
-        delivered.joinToString("\n") shouldContain "Сохранённый факт"
+        delivered.joinToString("\n") shouldContain "Сохранённый факт 300,00 ₽"
         delivered.joinToString("\n") shouldContain "Комментарий модели"
         router.handle(120L, "/digest") shouldBe null
         sender.sent shouldContainExactly delivered
@@ -117,9 +119,19 @@ class DailyDigestIntegrationTest @Autowired constructor(
 
         dataSource.connection.use { connection ->
             connection.createStatement().use { statement ->
-                statement.executeQuery("select status from digest_run where run_date = '$TEST_DATE'").use { rows ->
+                statement.executeQuery("""
+                    select status, archive ->> 'promptVersion' as prompt,
+                        exists (select 1 from jsonb_array_elements(archive -> 'factSheet' -> 'facts') f
+                          where f ->> 'metric' = 'FLOW_ADJUSTED_CHANGE' and jsonb_array_length(f -> 'inputs') = 2) as linked,
+                        exists (select 1 from jsonb_array_elements(archive -> 'factSheet' -> 'facts') f
+                          where f ->> 'metric' = 'INPUT_TOTAL') as baseline
+                    from digest_run where run_date = '$TEST_DATE'
+                """.trimIndent()).use { rows ->
                     rows.next() shouldBe true
                     rows.getString("status") shouldBe "SENT"
+                    rows.getString("prompt") shouldBe "digest-watch-v2"
+                    rows.getBoolean("linked") shouldBe true
+                    rows.getBoolean("baseline") shouldBe true
                 }
                 statement.executeQuery("select p.status, p.message_id, p.html from digest_message_part p join digest_run r on r.id = p.run_id where r.run_date = '$TEST_DATE'").use { rows ->
                     rows.next() shouldBe true
@@ -140,7 +152,12 @@ class DailyDigestIntegrationTest @Autowired constructor(
             updatedAt = TEST_NOW,
         ))
         snapshots.save(PortfolioSnapshot(
-            accountId = account.id!!, tradingDate = TEST_DATE, takenAt = TEST_NOW,
+            accountId = account.id!!, tradingDate = TEST_DATE.minusDays(1), takenAt = TEST_NOW.minusSeconds(86400),
+            totalValue = rub("99700"), cash = rub("10000"),
+            positions = listOf(Position(UID, BigDecimal("300"), rub("89700"), rub("299"), rub("280"), null, null)),
+        ))
+        snapshots.save(PortfolioSnapshot(
+            accountId = account.id!!, tradingDate = TEST_DATE, takenAt = TEST_NOW, operationsSynced = true,
             totalValue = rub("100000"), cash = rub("10000"),
             positions = listOf(Position(UID, BigDecimal("300"), rub("90000"), rub("300"), rub("280"), null, null)),
         ))

@@ -47,6 +47,8 @@ object OperationLedger {
     /** [Operation.type], with cash moved between accounts counted as INPUT or OUTPUT. */
     private fun Operation.ledgerType(): OperationType = TRANSFERS[rawType] ?: type
 
+    fun isExternal(op: Operation): Boolean = op.state == OperationState.EXECUTED && op.ledgerType() in EXTERNAL
+
     fun summarize(operations: List<Operation>, currency: CurrencyCode, from: Instant? = null): CashFlowSummary {
         val executed = operations.filter { it.state == OperationState.EXECUTED && (from == null || it.ts >= from) }
         val (same, foreign) = executed.partition { it.amount.currency == currency }
@@ -69,7 +71,7 @@ object OperationLedger {
     fun externalFlowsByDate(operations: List<Operation>, currency: CurrencyCode): Map<LocalDate, BigDecimal> =
         operations
             .filter {
-                it.state == OperationState.EXECUTED && it.ledgerType() in EXTERNAL && it.amount.currency == currency
+                isExternal(it) && it.amount.currency == currency
             }
             .groupBy { it.ts.moscowDate() }
             .mapValues { (_, ops) -> ops.fold(BigDecimal.ZERO) { acc, op -> acc + op.amount.amount } }

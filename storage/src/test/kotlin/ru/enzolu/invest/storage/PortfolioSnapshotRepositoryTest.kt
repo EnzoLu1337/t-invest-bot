@@ -81,13 +81,15 @@ class PortfolioSnapshotRepositoryTest @Autowired constructor(
         legacy.cash shouldBe rub("0")
         legacy.observedTotalValue shouldBe null
         legacy.observedCash shouldBe null
+        legacy.operationsSynced shouldBe false
 
-        repository.save(legacy.copy(totalValueObserved = true))
+        repository.save(legacy.copy(totalValueObserved = true, operationsSynced = true))
         entityManager.flush()
         entityManager.clear()
         val onlyTotal = repository.findLatest(accountId)!!
         onlyTotal.observedTotalValue shouldBe rub("100")
         onlyTotal.observedCash shouldBe null
+        onlyTotal.operationsSynced shouldBe true
 
         repository.save(onlyTotal.copy(totalValue = rub("0"), totalValueObserved = false, cashObserved = true))
         entityManager.flush()

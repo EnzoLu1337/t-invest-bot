@@ -9,6 +9,7 @@ import ru.enzolu.invest.domain.digest.Fact
 import ru.enzolu.invest.domain.digest.FactMetric
 import ru.enzolu.invest.domain.digest.FactSheet
 import ru.enzolu.invest.domain.digest.FactSource
+import ru.enzolu.invest.domain.digest.FactValue
 import ru.enzolu.invest.domain.digest.PolicyContext
 import ru.enzolu.invest.domain.policy.InvestmentPolicy
 
@@ -36,20 +37,34 @@ fun DigestInput.modelRequest(): DecisionRequest? {
         account.snapshotDate == sheet.date && account.issues.isEmpty()
     }.map { it.ref }.toSet()
     val expectedIndexDate = MarketCalendar.expectedCloseDate(sheet.capturedAt)
-    val observations = sheet.facts.filter { it.metric != FactMetric.EFFECTIVE_DATE }.filter { fact ->
+    fun scoped(fact: Fact): Boolean = fact.accountRef in currentAccountRefs &&
+        (fact.instrumentRef == null || sheet.accounts.any { account ->
+            account.ref == fact.accountRef && account.holdings.any {
+                it.instrumentRef == fact.instrumentRef && fact.id in it.factIds
+            }
+        })
+    val eligible = sheet.facts.filter { !it.metric.localOnly && it.metric != FactMetric.EFFECTIVE_DATE }.filter { fact ->
         when (fact.source) {
-            FactSource.TINVEST, FactSource.CALC -> fact.accountRef in currentAccountRefs &&
-                (fact.instrumentRef == null || sheet.instruments.any { it.ref == fact.instrumentRef } &&
-                    sheet.accounts.any { account -> account.ref in currentAccountRefs &&
-                        account.holdings.any { it.instrumentRef == fact.instrumentRef && fact.id in it.factIds }
-                    })
+            FactSource.POLICY -> false
+            FactSource.TINVEST -> scoped(fact) && fact.date <= sheet.date
+            FactSource.CALC -> scoped(fact) && when (fact.metric) {
+                FactMetric.CLOSE_CHANGE -> fact.date == expectedIndexDate
+                FactMetric.EVENT_AMOUNT -> fact.date > sheet.date && fact.date <= sheet.date.plusDays(14)
+                else -> fact.date == sheet.date
+            }
             FactSource.MOEX_ISS -> fact.date <= sheet.date && when (fact.metric) {
+                FactMetric.CLOSE_FROM -> scoped(fact) && fact.date == MarketCalendar.previousTradingDay(expectedIndexDate)
+                FactMetric.CLOSE_TO -> scoped(fact) && fact.date == expectedIndexDate
+                FactMetric.EVENT_DATE -> fact.instrumentRef != null && scoped(fact) &&
+                    (fact.value as? FactValue.Day)?.date?.let { it > sheet.date && it <= sheet.date.plusDays(14) } == true
                 FactMetric.INDEX_CLOSE -> fact.date == expectedIndexDate
                 else -> !fact.isStaleMoexObservation(sheet.date, expectedIndexDate)
             }
             FactSource.CBR -> fact.date <= sheet.date
         }
     }
+    val highlights = eligible.highlights()
+    val observations = eligible.filter { it.metric !in RANKED || it.id in highlights }
     val effectiveDates = sheet.facts.filter { it.metric == FactMetric.EFFECTIVE_DATE }.filter { effective ->
         observations.any { observation ->
             observation.source == effective.source && observation.date == effective.date &&
@@ -72,3 +87,10 @@ fun DigestInput.modelRequest(): DecisionRequest? {
         policy = PolicyContext(policy.status, immutableAllocation, policy.strategic.maxDrawdownAlert),
     )
 }
+
+// v2 covers the three largest absolute moves of each kind per account, not the whole price table.
+private val RANKED = setOf(FactMetric.PRICE_CONTRIBUTION, FactMetric.CLOSE_CHANGE)
+internal fun List<Fact>.highlights(): Set<String> = filter { it.metric in RANKED }
+    .groupBy { it.accountRef to it.metric }.values.flatMap { group ->
+        group.sortedByDescending { (it.value as FactValue.Decimal).amount.abs() }.take(3).map { it.id }
+    }.toSet()

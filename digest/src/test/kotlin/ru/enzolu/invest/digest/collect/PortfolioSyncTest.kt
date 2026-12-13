@@ -28,12 +28,20 @@ class PortfolioSyncTest {
     private val sync = PortfolioSync(broker, accounts, instruments, snapshots, operations, Clock.fixed(now, ZoneOffset.UTC))
 
     @Test
+    fun `operation range reaches the snapshot even after slow account discovery`() {
+        val earlier = Clock.fixed(now.minusSeconds(30), ZoneOffset.UTC)
+        PortfolioSync(broker, accounts, instruments, snapshots, operations, earlier).syncAll()
+        broker.operationRequests.single().second shouldBe now
+    }
+
+    @Test
     fun `first sync stores account, snapshot, operations and instruments`() {
         val result = sync.syncAll().single()
 
         result.account shouldBe Account(1, "2000123456", AccountKind.REAL, "Брокерский счёт", true)
         snapshots.findLatest(1) shouldBe result.snapshot
         operations.findSince(1, Instant.EPOCH).map { it.brokerOpId } shouldBe listOf("op-1")
+        result.snapshot.operationsSynced shouldBe true
         result.savedOperations shouldBe 1
         broker.operationRequests.single() shouldBe (Instant.parse("2024-01-10T00:00:00Z") to now)
         instruments.findByUid(SBER) shouldBe sberInstrument(now)
@@ -75,7 +83,7 @@ class PortfolioSyncTest {
 
         shouldThrow<BrokerException> { sync.syncAll() }
 
-        snapshots.findLatest(1) shouldBe broker.portfolio(accounts.findByBrokerAccountId("2000123456")!!)
+        snapshots.findLatest(1) shouldBe broker.portfolio(accounts.findByBrokerAccountId("2000123456")!!).copy(operationsSynced = false)
     }
 
     @Test
