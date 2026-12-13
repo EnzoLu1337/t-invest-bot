@@ -200,6 +200,38 @@ class PortfolioAnalysisTest {
     private fun cny(amount: String) = Money.of(amount, CurrencyCode.CNY)
 
     @Test
+    fun `daily registry checks deduplicate real held issues and never change policy eligibility`() {
+        val isin = "RU0000000011"
+        val bond = known.getValue(corp).copy(isin = isin, sector = null)
+        val held = sync.copy(instruments = known + (corp to bond))
+        val other = held.copy(instruments = known + (corp to bond.copy(isin = "RU0000000029")))
+        val dfa = other.copy(account = account.copy(brokerType = BrokerAccountType.DFA))
+        val calls = mutableListOf<String>()
+        val checks = mutableMapOf<String, ru.enzolu.invest.domain.market.RatingCheck>()
+        val repository = object : ru.enzolu.invest.domain.port.IssueRatingRepository {
+            override fun append(check: ru.enzolu.invest.domain.market.RatingCheck) { checks[check.isin] = check }
+            override fun latest(isins: Set<String>, asOf: Instant) = checks.filterKeys { it in isins }
+        }
+        val row = ru.enzolu.invest.domain.market.IssueRating("Agency", "AAA(RU)", date("2026-10-29"), "TBND", "NW")
+        val source = ru.enzolu.invest.domain.port.IssueRatingSource { code, _ ->
+            calls += code
+            if (code != isin) throw ru.enzolu.invest.domain.port.MarketDataException("unavailable")
+            listOf(row)
+        }
+        val clock = Clock.fixed(now, ZoneOffset.UTC)
+        val collector = ru.enzolu.invest.digest.collect.IssueRatingSync(source, repository, clock)
+        collector.refresh(listOf(held, held, dfa))
+        calls shouldBe listOf(isin)
+        collector.refresh(listOf(held, other))
+        calls shouldBe listOf(isin, "RU0000000029")
+        checks.getValue("RU0000000029").rows shouldBe null
+        val result = PortfolioAnalysis(store, operations, snapshots, instruments, clock, policySource, overridesSource, repository).analyze(held)
+        result.registryRatings.getValue(corp).rows shouldBe listOf(row)
+        result.profiles.getValue(corp).rating shouldBe null
+        result.policy!!.deviations.any { it is ru.enzolu.invest.analytics.policy.RatingUnknownHeld && it.uid == corp } shouldBe true
+    }
+
+    @Test
     fun `positions get statistics, freshness and bond metrics`() {
         given()
 

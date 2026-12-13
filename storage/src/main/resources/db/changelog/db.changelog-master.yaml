@@ -37,3 +37,5 @@ databaseChangeLog:
       file: db/changelog/changes/018-digest-manual-request.sql
   - include:
       file: db/changelog/changes/019-portfolio-snapshot-presence.sql
+  - include:
+      file: db/changelog/changes/020-issue-rating-check.sql

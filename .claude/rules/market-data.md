@@ -43,6 +43,13 @@ Facts verified against the live services on 2026-11-01. Re-verify before relying
 - `MarketDataSync.syncInstrument(instrument)` refreshes one candidate's market bars and bond references using the same
   locking, age, and warning behavior as collection of held instruments.
 
+## Bank of Russia rating repository
+
+- Separate opt-in `docker-compose.ratings.yml`; use no credentials, shared app volumes or published ports for the
+  browser. Under Colima the default container profile failed with `No usable sandbox`; sandboxed Chromium launched
+  as `pwuser` with Playwright v1.58.2's `utils/docker/seccomp_profile.json` (SHA-256
+  `cc3e61cabda6bbc1e53e54d27ba4d55a9d3be829b6dd1a596f4a7b31b1cc7849`). Keep browser sandbox and TLS verification on.
+
 ## Bank of Russia (`https://www.cbr.ru`, no key)
 
 - Daily rates: `GET /scripts/XML_daily.asp?date_req=dd/MM/yyyy`, windows-1251 XML, comma decimals, `VunitRate` is RUB

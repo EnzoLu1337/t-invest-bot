@@ -31,6 +31,9 @@ invest:
     cbr-base-url: https://www.cbr.ru
     sync-on-startup: true
 
+  ratings:
+    enabled: ${RATINGS_ENABLED:false}
+    browser-url: ${RATINGS_BROWSER_URL:http://127.0.0.1:8787}
   policy:
     path: ${INVEST_POLICY_PATH:/app/config/policy.yaml}
     overrides-path: ${INVEST_POLICY_OVERRIDES_PATH:/app/config/instrument-overrides.yaml}

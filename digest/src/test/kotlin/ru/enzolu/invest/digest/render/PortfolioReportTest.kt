@@ -503,6 +503,16 @@ class PortfolioReportTest {
     }
 
     @Test
+    fun `portfolio shows registry evidence separately from policy and marks a downgrade`() {
+        val row = ru.enzolu.invest.domain.market.IssueRating("Агентство", "A+.ru", date("2026-10-20"), "TBND", "DG")
+        val check = ru.enzolu.invest.domain.market.RatingCheck("RU0000000011", now, listOf(row))
+        val html = report.render(listOf(fullAnalysis.copy(registryRatings = mapOf(corp to check))), stale = false)
+        html shouldContain "RU0000000011 · Агентство · A+.ru · 20.10.2026 · понижение"
+        val stale = fullAnalysis.copy(registryRatings = mapOf(corp to check), analyzedAt = now.plusSeconds(172800))
+        report.render(listOf(stale), stale = true) shouldContain "проверка 30.10.2026 · данные устарели"
+    }
+
+    @Test
     fun `unvalued policy positions show tickers or unknown without internal keys`() {
         val missing = InstrumentUid("missing-uid")
         val policy = PolicyView(

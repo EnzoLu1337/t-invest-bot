@@ -23,6 +23,9 @@ paths:
   replace `BrokerPort`, `MoexPort`, `CbrPort` with `@Primary` fakes. Nothing in tests calls T-Invest, Telegram,
   MOEX or CBR.
 - Digest app integration tests use PostgreSQL with committed synthetic repository writes and `@Primary` fake `DigestSender`, `DecisionPort`, `TradingCalendar`, `Clock`, and source ports; legacy poller targets loopback only. Disable startup sync, collection cron, and digest auto-run explicitly.
+- App tests force the ratings browser off in the Gradle test environment. An enabled Spring integration test must
+  use a primary fake `IssueRatingSource` and `invest.ratings.cron=-`; the readiness event still runs. Test the
+  separate browser adapter with `npm --prefix ratings-browser test` after `npm --prefix ratings-browser ci --ignore-scripts`.
 - Digest scheduler tests inject a fake scheduler and call readiness/scheduled actions directly; do not wait on real time. The digest scheduler must not share Boot's collection scheduler.
 - The opt-in boot jar smoke (`RUN_BOOT_JAR_SMOKE=true` after `:app:bootJar`) uses a disposable PostgreSQL container,
   an empty working directory, an explicit environment allowlist and an HTTP connector bound to `127.0.0.1`.

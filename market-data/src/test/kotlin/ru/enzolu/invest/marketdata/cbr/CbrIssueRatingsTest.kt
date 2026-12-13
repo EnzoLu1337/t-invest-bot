@@ -1,0 +1,52 @@
+package ru.enzolu.invest.marketdata.cbr
+
+import io.kotest.assertions.throwables.shouldThrow
+import io.kotest.matchers.shouldBe
+import java.time.LocalDate
+import org.junit.jupiter.api.Test
+import org.springframework.http.MediaType
+import org.springframework.test.web.client.MockRestServiceServer
+import org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo
+import org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess
+import org.springframework.web.client.RestClient
+import ru.enzolu.invest.domain.market.IssueRating
+import ru.enzolu.invest.domain.port.MarketDataException
+
+class CbrIssueRatingsTest {
+    private val isin = "RU0000000011"
+    private val day = LocalDate.parse("2026-10-30")
+    private val row = """{"isin":"$isin","objectType":"TBND – облигационный займ","kraName":"НКР","ratingValue":"A+.ru","releaseDate":"13.07.2026","ratingAction":"NW – первичное присвоение кредитного рейтинга"}"""
+    private fun envelope(rows: String, count: Int = 1) =
+        """{"status":"success","errors":[],"data":{"pageCount":1,"pageNumber":1,"itemCount":$count,"itemList":[$rows]}}"""
+
+    private fun search(response: String): List<IssueRating> {
+        val builder = RestClient.builder()
+        val server = MockRestServiceServer.bindTo(builder).build()
+        server.expect(requestTo("http://localhost:8787/issues/$isin")).andRespond(withSuccess(response, MediaType.APPLICATION_JSON))
+        return CbrIssueRatings(builder, "http://localhost:8787").search(isin, day).also { server.verify() }
+    }
+
+    @Test
+    fun `keeps original scale, date and explicit withdrawals without a grade`() {
+        val structured = row.replace("TBND", "TMNB").replace("A+.ru", "AAA(ru.sf)").replace("НКР", "АКРА (АО)")
+        val withdrawn = row.replace("NW – первичное присвоение кредитного рейтинга", "WD – отзыв кредитного рейтинга").replace("A+.ru", "")
+        search(envelope("$structured,$withdrawn", 2)) shouldBe listOf(
+            IssueRating("АКРА (АО)", "AAA(ru.sf)", LocalDate.parse("2026-07-13"), "TMNB", "NW"),
+            IssueRating("НКР", null, LocalDate.parse("2026-07-13"), "TBND", "WD"),
+        )
+        search(envelope("", 0)) shouldBe emptyList()
+    }
+
+    @Test
+    fun `challenge error partial response mismatched ISIN non-bond future publication or unknown action fails closed`() {
+        listOf(
+            """{"status":"success","data":{"captchaResult":false}}""", envelope(row).replace("success", "error"),
+            envelope(row, 2), envelope(row).replace("pageCount\":1", "pageCount\":2"),
+            envelope(row.replace(isin, "RU0000000029")), envelope(row.replace("TBND", "BANK")),
+            envelope(row.replace("13.07.2026", "31.10.2026")), envelope(row.replace("NW –", "XY –")),
+            envelope(row.replace("A+.ru", "")), envelope(row.replace("НКР", "<script>")),
+        ).forEach { response ->
+            shouldThrow<MarketDataException> { search(response) }.message shouldBe "Rating lookup failed"
+        }
+    }
+}

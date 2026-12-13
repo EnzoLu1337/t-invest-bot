@@ -42,6 +42,9 @@ import ru.enzolu.invest.analytics.returns.TwrResult
 import ru.enzolu.invest.analytics.returns.Xirr
 import ru.enzolu.invest.digest.collect.AccountSync
 import ru.enzolu.invest.digest.collect.MarketDataSync
+import ru.enzolu.invest.digest.collect.heldIssues
+import ru.enzolu.invest.domain.market.RatingCheck
+import ru.enzolu.invest.domain.port.IssueRatingRepository
 import ru.enzolu.invest.digest.collect.MarketSeries
 import ru.enzolu.invest.digest.collect.MarketStore
 import ru.enzolu.invest.domain.instrument.BondFlag
@@ -111,6 +114,8 @@ data class AccountAnalysis(
     val cashCost: CashOpportunityCost?,
     val profiles: Map<InstrumentUid, InstrumentProfile> = emptyMap(),
     val policy: PolicyView? = null,
+    val registryRatings: Map<InstrumentUid, RatingCheck> = emptyMap(),
+    val analyzedAt: Instant = sync.snapshot.takenAt,
 )
 
 /** Spec §7.2–§7.4 metrics of one account from its snapshot, stored operations, snapshots and market data. */
@@ -122,6 +127,7 @@ class PortfolioAnalysis(
     private val clock: Clock,
     private val policySource: PolicySource,
     private val overridesSource: OverridesSource,
+    private val ratingHistory: IssueRatingRepository? = null,
 ) {
 
     fun analyze(sync: AccountSync): AccountAnalysis = analyze(sync, policySource.load(), overridesSource.load())
@@ -210,7 +216,11 @@ class PortfolioAnalysis(
             )
         }
 
+        val issues = sync.heldIssues()
+        val checks = ratingHistory?.latest(issues.values.toSet(), now).orEmpty()
         return AccountAnalysis(
+            analyzedAt = now,
+            registryRatings = issues.mapNotNull { (uid, isin) -> checks[isin]?.let { uid to it } }.toMap(),
             profiles = profiles,
             policy = policyView,
             sync = sync,

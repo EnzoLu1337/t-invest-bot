@@ -19,6 +19,7 @@ import ru.enzolu.invest.digest.analysis.PositionView
 import ru.enzolu.invest.domain.instrument.InstrumentType
 import ru.enzolu.invest.domain.instrument.InstrumentUid
 import ru.enzolu.invest.domain.money.Ratio
+import ru.enzolu.invest.domain.time.moscowDate
 
 /** Extended `/portfolio`: the plan 2 account block with per-position metrics, then the spec §7.4 sections. */
 class PortfolioReport(private val portfolio: PortfolioRenderer) {
@@ -47,6 +48,7 @@ class PortfolioReport(private val portfolio: PortfolioRenderer) {
             }
         }
         lines += policy(analysis)
+        lines += registryRatingLines(analysis.registryRatings.values, analysis.analyzedAt.moscowDate())
         lines += returns(analysis)
         lines += income(analysis)
         if (analysis.positions.any { it.instrument?.type == InstrumentType.BOND }) lines += bonds(analysis)

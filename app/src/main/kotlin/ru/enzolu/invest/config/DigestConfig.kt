@@ -59,8 +59,9 @@ class DigestConfig {
 
     @Bean
     fun portfolioAnalysis(store: MarketStore, operations: OperationRepository, snapshots: PortfolioSnapshotRepository,
-        instruments: InstrumentRepository, clock: Clock, policySource: PolicySource, overridesSource: OverridesSource) =
-        PortfolioAnalysis(store, operations, snapshots, instruments, clock, policySource, overridesSource)
+        instruments: InstrumentRepository, clock: Clock, policySource: PolicySource, overridesSource: OverridesSource,
+        ratings: ru.enzolu.invest.domain.port.IssueRatingRepository) =
+        PortfolioAnalysis(store, operations, snapshots, instruments, clock, policySource, overridesSource, ratings)
 
     @Bean
     fun marketOverview(store: MarketStore, clock: Clock) = MarketOverview(store, clock)

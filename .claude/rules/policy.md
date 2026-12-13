@@ -11,9 +11,14 @@
   UIDs to tickers. A `uid:` issuer key is a fallback, not an issuer name: mark it unknown and add the ticker if known.
   `ProfileBuilder` also uses numeric emitter IDs as issuer group keys. `PolicyCheck` aggregates by this key, so
   keep it intact for calculations and resolve any display label separately, accounting for multiple issues per group.
-- The Bank of Russia rating repository (`https://ratings.cbr.ru/`, checked 2026-12-12) offers ISIN search for
-  financial instruments and covers withdrawals as well as assignments. This is not a verified API. Do not infer
-  a bond's current rating from an issuer rating or a historical action without checking issue, scale and status.
+- The Bank of Russia rating repository (`https://ratings.cbr.ru/`, checked 2026-12-12) returned issue-level
+  records for three distinct ISINs via the public quick search in a clean browser. The form loads results
+  dynamically and can require CAPTCHA; this is not a documented integration API. A stateless form POST returned
+  `invalid_csrf`; use normal browser interaction only and stop on manual challenges. Per stage 1 §7.5 the public
+  repository is informational, not agency confirmation for BUY. A failed search is not evidence
+  of an unrated issue. Check the exact ISIN, object type, agency, scale and latest action (including withdrawals).
+  The date shown is the press release publication date. Preserve the original grade: `AAA(ru.sf)` on structured
+  finance instruments is a different scale from `AAA(RU)`. Never silently collapse them into one policy grade.
 - The digest suppresses share-based deviations when cash or a material position cannot be valued, and drawdown
   when the current total was not observed. Mark such checks as partial; independent holding checks can still be shown.
   This filtering does not change `/portfolio` or `/check`.

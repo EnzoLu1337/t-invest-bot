@@ -51,6 +51,12 @@ class InvestApplicationTest(
     }
 
     @Test
+    fun `ratings browser and schedule are absent unless opted in`() {
+        context.getBeanProvider(ru.enzolu.invest.domain.port.IssueRatingSource::class.java).ifAvailable shouldBe null
+        context.getBeanProvider(ru.enzolu.invest.schedule.IssueRatingJob::class.java).ifAvailable shouldBe null
+    }
+
+    @Test
     fun `health endpoint reports UP with the database migrated`() {
         val response = HttpClient.newHttpClient().send(
             HttpRequest.newBuilder(URI("http://localhost:$port/actuator/health")).GET().build(),

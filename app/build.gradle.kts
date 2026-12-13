@@ -16,6 +16,12 @@ dependencies {
     testImplementation("org.springframework.boot:spring-boot-testcontainers")
 }
 
+// Never inherit opt-in live issue lookups from a developer shell in Spring tests.
+tasks.test {
+    environment("RATINGS_ENABLED", "false")
+    environment("INVEST_RATINGS_ENABLED", "false")
+}
+
 tasks.bootJar {
     archiveFileName.set("app.jar")
 }

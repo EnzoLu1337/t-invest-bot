@@ -372,6 +372,33 @@ class DailyDigestRendererTest {
     }
 
     @Test
+    fun `registry observations remain separate from policy and show withdrawals failures and stale checks`() {
+        val uid = InstrumentUid("private-uid")
+        val local = analysis(date, now, ru.enzolu.invest.analytics.policy.RatingUnknownHeld(uid))
+        val row = ru.enzolu.invest.domain.market.IssueRating("А & Б", "AAA(ru.sf)", date.minusDays(2), "TMNB", "AF")
+        fun render(rows: List<ru.enzolu.invest.domain.market.IssueRating>?, at: Instant = now): String {
+            val check = ru.enzolu.invest.domain.market.RatingCheck("RU0000000011", at, rows)
+            val result = renderer.render(input(analyses = mapOf("A1" to local.copy(registryRatings = mapOf(uid to check)))),
+                DigestRole.PREVIEW, Commentary.Absent(NoCommentary.DISABLED))
+            assertBalancedXml(result)
+            return result.joinToString("\n")
+        }
+        val current = render(listOf(row))
+        current shouldContain "Рейтинги выпусков по данным ЦБ"
+        current shouldContain "RU0000000011 · А &amp; Б · AAA(ru.sf) · 06.12.2026"
+        current shouldContain "структурированное финансирование"
+        current shouldContain "для политики рейтинг не подтверждён"
+        current shouldNotContain "private-uid"
+        render(listOf(row.copy(action = "DG"))) shouldContain "структурированное финансирование · понижение"
+        val withdrawn = render(listOf(row.copy(action = "WD")))
+        withdrawn shouldContain "рейтинг отозван"
+        withdrawn shouldNotContain "AAA(ru.sf)"
+        render(null) shouldContain "проверка не удалась"
+        render(emptyList()) shouldContain "выпуск не найден"
+        render(listOf(row), now.minusSeconds(172800)) shouldContain "данные устарели"
+    }
+
+    @Test
     fun `corporate issuer deviation with long multiline profile label is bounded and balanced`() {
         val longIssuer = "Issuer <&>\n" + "И".repeat(5000)
         val deviation = CorporateIssuerBreach(longIssuer, Ratio.ofPercent("31"), Ratio.ofPercent("20"))

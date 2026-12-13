@@ -47,7 +47,9 @@ internal class PolicyDeviationText(private val analysis: AccountAnalysis) {
         is CashBelowMinimum -> "⚠️ Доля денег ${RuFormat.percent(value.actual)} ниже минимума ${RuFormat.percent(value.minimum)}"
         is DrawdownAlert -> "⚠️ Просадка ${RuFormat.percent(value.current)} достигла порога ${RuFormat.percent(value.threshold)}"
         is ForbiddenFeatureHeld -> "⚠️ ${instrumentLabel(value.uid)}: запрещённая характеристика ${value.feature.key}"
-        is RatingUnknownHeld -> "⚠️ ${instrumentLabel(value.uid)}: рейтинг неизвестен"
+        is RatingUnknownHeld -> if (value.uid in analysis.registryRatings) {
+            "⚠️ ${instrumentLabel(value.uid)}: для политики рейтинг не подтверждён"
+        } else "⚠️ ${instrumentLabel(value.uid)}: рейтинг неизвестен"
         is RatingBelowMinimum -> "⚠️ ${instrumentLabel(value.uid)}: рейтинг ${value.rating.grade} ниже минимума ${value.minimum.grade}"
         is FloaterShareBreach -> "⚠️ Доля флоатеров ${RuFormat.percent(value.actual)} выше лимита ${RuFormat.percent(value.maximum)}"
         is CorporateIssuerBreach -> "⚠️ Эмитент ${issuerLabel(value.issuerGroup, corporateOnly = true)}: " +

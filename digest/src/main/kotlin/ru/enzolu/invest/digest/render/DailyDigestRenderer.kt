@@ -34,6 +34,7 @@ class DailyDigestRenderer {
         if (sheet.accounts.isEmpty()) lines += "Данные портфеля недоступны."
         sheet.accounts.forEach { account -> renderAccount(input, account, lines) }
         renderPolicy(input, lines)
+        lines += registryRatingLines(input.analyses.values.flatMap { it.registryRatings.values }, sheet.date)
         renderMarket(input, lines)
         renderCommentary(input, outcome, lines)
         return packDigestLines(lines)
