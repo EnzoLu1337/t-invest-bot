@@ -85,7 +85,8 @@ class PortfolioSync(
         snapshots.save(pending)
 
         val from = operations.latestTs(accountId)?.minus(OPERATIONS_OVERLAP) ?: remote.openedAt ?: HISTORY_START
-        val window = broker.operations(account, from, maxOf(now, pending.takenAt))
+        // BrokerPort excludes `to`; the reconciled snapshot includes operations exactly at takenAt.
+        val window = broker.operations(account, from, maxOf(now, pending.takenAt.plusNanos(1)))
         operations.replaceSince(accountId, from, window)
         val snapshot = pending.copy(operationsSynced = true)
         snapshots.save(snapshot)

@@ -23,12 +23,17 @@ interface OperationJpaRepository : JpaRepository<OperationEntity, Long> {
         value = """
             insert into operation
                 (broker_op_id, account_id, parent_broker_op_id, ts, type, raw_type, state, instrument_uid,
-                 quantity, price, price_currency, amount, amount_currency)
+                 position_uid, asset_uid, figi, instrument_kind, quantity, price, price_currency, amount, amount_currency)
             values
                 (:brokerOpId, :accountId, :parentBrokerOpId, :ts, :type, :rawType, :state, :instrumentUid,
-                 :quantity, :price, :priceCurrency, :amount, :amountCurrency)
+                 :positionUid, :assetUid, :figi, :instrumentKind, :quantity, :price, :priceCurrency, :amount, :amountCurrency)
             on conflict (account_id, broker_op_id) do update set
                 state = excluded.state,
+                instrument_uid = excluded.instrument_uid,
+                position_uid = excluded.position_uid,
+                asset_uid = excluded.asset_uid,
+                figi = excluded.figi,
+                instrument_kind = excluded.instrument_kind,
                 quantity = excluded.quantity,
                 price = excluded.price,
                 price_currency = excluded.price_currency,
@@ -45,6 +50,10 @@ interface OperationJpaRepository : JpaRepository<OperationEntity, Long> {
         rawType: String,
         state: String,
         instrumentUid: String?,
+        positionUid: String?,
+        assetUid: String?,
+        figi: String?,
+        instrumentKind: String?,
         quantity: BigDecimal?,
         price: BigDecimal?,
         priceCurrency: String?,

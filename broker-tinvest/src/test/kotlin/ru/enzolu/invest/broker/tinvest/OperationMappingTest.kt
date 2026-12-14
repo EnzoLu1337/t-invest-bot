@@ -25,12 +25,46 @@ class OperationMappingTest {
         .build()
 
     @Test
+    fun `executed trades use filled quantities even when unfilled remainders cancel out`() {
+        val purchase = buy.toBuilder().setQuantity(10).setQuantityDone(5).setQuantityRest(5)
+            .setPayment(moneyValue("-50")).build()
+        val sale = purchase.toBuilder().setType(ProtoOperationType.OPERATION_TYPE_SELL).setQuantity(8)
+            .setQuantityDone(3).setPayment(moneyValue("90")).build()
+        purchase.toOperation(3).quantity shouldBe BigDecimal("5")
+        sale.toOperation(3).quantity shouldBe BigDecimal("3")
+        purchase.toBuilder().clearQuantityDone().build().toOperation(3).quantity shouldBe null
+        purchase.toBuilder().setQuantityDone(11).build().toOperation(3).quantity shouldBe null
+    }
+
+    @Test
     fun `a buy maps to a domain operation with signed amount`() {
         buy.toOperation(3) shouldBe Operation(
             brokerOpId = "op-1", accountId = 3, parentBrokerOpId = null, ts = Instant.parse("2026-10-28T10:00:00Z"),
             type = OperationType.BUY, rawType = "OPERATION_TYPE_BUY", state = OperationState.EXECUTED,
             instrumentUid = InstrumentUid("sber-uid"), quantity = BigDecimal("5"), price = rub("293.4"), amount = rub("-1467"),
         )
+    }
+
+    @Test
+    fun `derivative kinds and unknown wire numbers are not lost when the catalogue cannot model them`() {
+        for (kind in listOf("INSTRUMENT_TYPE_FUTURES", "INSTRUMENT_TYPE_OPTION")) {
+            val proto = ru.tinkoff.piapi.contract.v1.InstrumentType.valueOf(kind)
+            buy.toBuilder().setInstrumentKind(proto).build().toOperation(3).instrumentKind.toString() shouldBe kind
+        }
+        buy.toBuilder().setInstrumentKindValue(999).build().toOperation(3).instrumentKind.toString() shouldBe "UNRECOGNIZED:999"
+    }
+
+    @Test
+    fun `trade identity evidence survives even without an instrument uid`() {
+        val mapped = buy.toBuilder().clearInstrumentUid().setPositionUid("pos").setAssetUid("asset")
+            .setFigi("figi").setInstrumentKind(ru.tinkoff.piapi.contract.v1.InstrumentType.INSTRUMENT_TYPE_ETF)
+            .build().toOperation(3)
+        mapped.instrumentUid shouldBe null
+        mapped.positionUid shouldBe "pos"
+        mapped.assetUid shouldBe "asset"
+        mapped.figi shouldBe "figi"
+        mapped.instrumentKind shouldBe "INSTRUMENT_TYPE_ETF"
+        buy.toBuilder().setPositionUid("  ").build().toOperation(3).positionUid shouldBe null
     }
 
     @Test

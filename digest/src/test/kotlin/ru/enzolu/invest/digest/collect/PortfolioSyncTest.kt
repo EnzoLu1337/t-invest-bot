@@ -30,8 +30,16 @@ class PortfolioSyncTest {
     @Test
     fun `operation range reaches the snapshot even after slow account discovery`() {
         val earlier = Clock.fixed(now.minusSeconds(30), ZoneOffset.UTC)
-        PortfolioSync(broker, accounts, instruments, snapshots, operations, earlier).syncAll()
-        broker.operationRequests.single().second shouldBe now
+        val boundary = object : BrokerPort by broker {
+            override fun operations(account: Account, from: Instant, to: Instant) =
+                broker.operations(account, from, to).single().let {
+                    listOf(it.copy(ts = now), it.copy(ts = now.plusNanos(1), brokerOpId = "later"))
+                        .filter { op -> op.ts >= from && op.ts < to }
+                }
+        }
+        val result = PortfolioSync(boundary, accounts, instruments, snapshots, operations, earlier).syncAll().single()
+        operations.findSince(1, Instant.EPOCH).map { it.ts } shouldBe listOf(now)
+        result.snapshot.operationsSynced shouldBe true
     }
 
     @Test
@@ -43,7 +51,7 @@ class PortfolioSyncTest {
         operations.findSince(1, Instant.EPOCH).map { it.brokerOpId } shouldBe listOf("op-1")
         result.snapshot.operationsSynced shouldBe true
         result.savedOperations shouldBe 1
-        broker.operationRequests.single() shouldBe (Instant.parse("2024-01-10T00:00:00Z") to now)
+        broker.operationRequests.single() shouldBe (Instant.parse("2024-01-10T00:00:00Z") to now.plusNanos(1))
         instruments.findByUid(SBER) shouldBe sberInstrument(now)
         result.instruments shouldBe mapOf(SBER to sberInstrument(now))
         result.consistency.ok shouldBe true
@@ -63,7 +71,7 @@ class PortfolioSyncTest {
         sync.syncAll()
         sync.syncAll()
 
-        broker.operationRequests[1] shouldBe (OP_TS.minus(Duration.ofDays(7)) to now)
+        broker.operationRequests[1] shouldBe (OP_TS.minus(Duration.ofDays(7)) to now.plusNanos(1))
         operations.findSince(1, Instant.EPOCH).size shouldBe 1
     }
 

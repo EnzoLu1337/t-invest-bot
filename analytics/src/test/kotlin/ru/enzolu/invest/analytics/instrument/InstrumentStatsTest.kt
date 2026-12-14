@@ -18,6 +18,36 @@ class InstrumentStatsTest {
     }
 
     @Test
+    fun `only same uid splits through last close rescale history without changing currency turnover`() {
+        val uid = ru.enzolu.invest.domain.instrument.InstrumentUid("share")
+        val other = ru.enzolu.invest.domain.instrument.InstrumentUid("other")
+        fun event(day: Long, new: Int, old: Int) = ru.enzolu.invest.analytics.portfolio.InstrumentAction(
+            uid, uid, start.plusDays(day).atStartOfDay(java.time.ZoneId.of("Europe/Moscow")).toInstant(), new, old, "test",
+        )
+        val events = ru.enzolu.invest.analytics.portfolio.InstrumentActions(listOf(
+            event(0, 3, 1), event(240, 10, 1), event(249, 1, 2), event(250, 7, 1),
+            event(248, 4, 1).copy(from = other, to = other),
+        ))
+        val raw = bars(List(240) { "500" } + List(9) { "50" } + "100")
+        val splits = events.splits(uid)
+        val stats = InstrumentStats.of(raw.reversed(), splits)!!
+        stats.dayChange shouldBe Ratio.ZERO
+        stats.volatility20 shouldBe Ratio.ZERO
+        stats.drawdown20 shouldBe Ratio.ZERO
+        stats.drawdown250 shouldBe Ratio.ZERO
+        stats.averageTradedValue20!!.compareTo(BigDecimal("1000")) shouldBe 0
+        raw.first().close shouldBe BigDecimal("500")
+        InstrumentStats.of(raw, splits) shouldBe stats
+        InstrumentStats.of(raw.take(240), splits)!!.lastClose shouldBe BigDecimal("500")
+        val replacement = ru.enzolu.invest.analytics.portfolio.InstrumentActions(listOf(event(249, 5, 1).copy(to = other)))
+        InstrumentStats.of(raw, replacement.splits(uid)) shouldBe InstrumentStats.of(raw)
+        val invalid = InstrumentStats.of(raw, null)!!
+        invalid.volatility20 shouldBe null
+        invalid.drawdown250 shouldBe null
+        invalid.averageTradedValue20 shouldBe stats.averageTradedValue20
+    }
+
+    @Test
     fun `statistics over a full twenty-day window`() {
         // 21 closes alternating 100 and 110: log returns ±ln(1.1), mean 0.
         val closes = List(21) { if (it % 2 == 0) "100" else "110" }

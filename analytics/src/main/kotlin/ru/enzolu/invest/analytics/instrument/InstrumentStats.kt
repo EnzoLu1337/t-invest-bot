@@ -3,6 +3,7 @@ package ru.enzolu.invest.analytics.instrument
 import java.math.BigDecimal
 import java.time.LocalDate
 import ru.enzolu.invest.analytics.math.BigMath
+import ru.enzolu.invest.analytics.portfolio.SplitHistory
 import ru.enzolu.invest.domain.market.DailyBar
 import ru.enzolu.invest.domain.market.canonical
 import ru.enzolu.invest.domain.money.Ratio
@@ -27,10 +28,13 @@ data class InstrumentStats(
         private const val LONG_WINDOW = 250
         private val TRADING_DAYS = BigDecimal(252)
 
-        fun of(bars: List<DailyBar>): InstrumentStats? {
+        fun of(bars: List<DailyBar>, splits: SplitHistory? = SplitHistory.NONE): InstrumentStats? {
             val sorted = bars.sortedBy { it.date }
             val last = sorted.lastOrNull() ?: return null
-            val closes = sorted.map { it.close }
+            // An unreadable history leaves single observations and turnover usable, not comparisons.
+            val closes = if (splits == null) emptyList() else sorted.map { bar ->
+                splits.between(bar.date, last.date)?.adjusted(bar.close) ?: bar.close
+            }
             return InstrumentStats(
                 lastDate = last.date,
                 lastClose = last.close,

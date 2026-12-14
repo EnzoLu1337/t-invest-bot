@@ -6,8 +6,16 @@ Facts verified against the live services on 2026-11-01. Re-verify before relying
 
 - T-API `classCode` equals the MOEX board: TQBR, TQTF (shares/funds), TQOB, TQCB, TQIR (bonds). Indices: board
   `SNDX`, except MCFTR, MOEXIT, MOEXRE on `RTSI`. MOEXTL is discontinued (history ends 2026-03-19).
-- `SPBRU` is not a supported MOEX board. `TRUR@` on `SPBRU` and `TRUR` on `TQTF` share an ISIN (verified
-  2026-12-12), not an order book. Never use the MOEX series as the other venue's turnover for policy checks.
+- MOEX's 2026-06-22 board consolidation maps RUB fund boards TQTF/TQIF to TQBR, not to SPBRU
+  (`https://www.moex.com/n99974`, `https://www.moex.com/media/version-2026-2.pdf`, p. 5). On 2026-12-14
+  T-Invest `GetInstrumentBy` matched ISIN, position UID and asset UID, but not FIGI or instrument UID,
+  for GOLD, OBLG and TPAY across TQTF/TQBR. A board change is not a sale or a change of unit count.
+- `SPBRU` is not a supported MOEX board. `TRUR@` on `SPBRU` and `TRUR` on `TQTF` share ISIN and asset UID,
+  but have different position UIDs and FIGIs (verified 2026-12-14). Do not infer a transfer or use the MOEX
+  series as the other venue's turnover for policy checks.
+- MOEX confirmed a 1:10 split for T (RU000A107UL4), trading resumed on 2026-04-17. The adjusted reference
+  close for April 16 was 319.68 RUB; the lot remained one share. Do not equate the trading boundary with an
+  exact depository posting time. See `https://www.moex.com/n99355` and `https://www.moex.com/n99222`.
 - Use `iss.meta=off` and `iss.only=<blocks>`; a block is `{"columns": [...], "data": [[...]]}`. Read decimals from
   the JSON literal, never through `Double`.
 - History: 100 rows per page; follow `history.cursor` (`INDEX`, `TOTAL`, `PAGESIZE`) with `start=`.

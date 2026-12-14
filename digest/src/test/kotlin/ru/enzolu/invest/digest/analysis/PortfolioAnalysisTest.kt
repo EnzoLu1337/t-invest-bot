@@ -157,6 +157,38 @@ class PortfolioAnalysisTest {
         state = state, instrumentUid = uid, quantity = quantity?.let(::BigDecimal), price = null, amount = rub(amount),
     )
 
+    @Test
+    fun `split adjusts daily change once in both reports and preserves observed prices`() {
+        given()
+        val split = ru.enzolu.invest.analytics.portfolio.InstrumentAction(SBER, SBER,
+            Instant.parse("2026-10-29T21:00:00Z"), 2, 1, "issuer")
+        var reads = 0
+        val service = PortfolioAnalysis(store, operations, snapshots, instruments, Clock.fixed(now, ZoneOffset.UTC),
+            policySource, overridesSource, instrumentActions = InstrumentActionsSource {
+                reads++
+                ru.enzolu.invest.analytics.portfolio.InstrumentActions(listOf(split))
+            })
+        val view = service.analyze(sync).positions.single { it.position.instrumentUid == SBER }
+        val pair = view.sessionPair(date("2026-10-30"))!!
+        val expected = Ratio(BigDecimal("296.4").divide(BigDecimal("147.225"), java.math.MathContext.DECIMAL128) - BigDecimal.ONE)
+        view.stats!!.dayChange shouldBe expected
+        pair.change shouldBe expected
+        pair.start.close shouldBe BigDecimal("294.45")
+        pair.end.close shouldBe BigDecimal("296.4")
+        reads shouldBe 1
+    }
+
+    @Test
+    fun `unreadable split evidence suppresses price comparisons but not last close`() {
+        given()
+        val service = PortfolioAnalysis(store, operations, snapshots, instruments, Clock.fixed(now, ZoneOffset.UTC),
+            policySource, overridesSource, instrumentActions = InstrumentActionsSource { null })
+        val view = service.analyze(sync).positions.single { it.position.instrumentUid == SBER }
+        view.stats!!.lastClose shouldBe BigDecimal("296.4")
+        view.stats.dayChange shouldBe null
+        view.sessionPair(date("2026-10-30")) shouldBe null
+    }
+
     private fun given(ofzYield: String = "15.81") {
         known.values.forEach(instruments::upsert)
         store.bars.saveAll(
@@ -391,6 +423,43 @@ class PortfolioAnalysisTest {
         result.rateSensitivity.missing shouldBe emptyList()
         result.rateSensitivity.total.isNegative() shouldBe true
         result.cashCost!!.perYear shouldBe rub("5971.0658")
+    }
+
+    @Test
+    fun `FIFO marks held fund without trades and unknown historical trade without counting later sales`() {
+        given()
+        val unknown = InstrumentUid("uncatalogued")
+        operations.saveAll(listOf(
+            operation("missing", now.minusSeconds(1).toString(), OperationType.BUY, "-10", unknown, "1"),
+            operation("late", now.plusSeconds(1).toString(), OperationType.SELL, "500", SBER, "1"),
+        ))
+        val result = analysis.analyze(sync)
+        result.realized.total shouldBe rub("100")
+        result.realized.unmatched.toSet() shouldBe setOf(trur, unknown)
+    }
+
+    @Test
+    fun `confirmed replacement ties historic trades to current holding without changing market identity`() {
+        given()
+        val former = InstrumentUid("former")
+        instruments.upsert(known.getValue(trur).copy(uid = former, classCode = "TQTF", ticker = "TRUR"))
+        operations.saveAll(listOf(
+            operation("old-fund", "2026-03-05T10:00:00Z", OperationType.BUY, "-80", former, "6"),
+            operation("new-fund", "2026-10-10T10:00:00Z", OperationType.SELL, "30", trur, "2"),
+        ))
+        val action = ru.enzolu.invest.analytics.portfolio.InstrumentAction(former, trur,
+            Instant.parse("2026-06-05T10:00:00Z"), 2, 1, "synthetic bulletin")
+        val service = PortfolioAnalysis(store, operations, snapshots, instruments, Clock.fixed(now, ZoneOffset.UTC),
+            policySource, overridesSource, instrumentActions = InstrumentActionsSource {
+                ru.enzolu.invest.analytics.portfolio.InstrumentActions(listOf(action))
+            })
+        val result = service.analyze(sync)
+        result.realized.partial shouldBe false
+        result.realized.total shouldBe rub("116.666666667")
+        result.realized.appliedActions shouldBe 1
+        result.sync.instruments.getValue(trur).classCode shouldBe "SPBRU"
+        result.sync.instruments.containsKey(former) shouldBe false
+        result.returns.twr shouldBe analysis.analyze(sync).returns.twr
     }
 
     @Test

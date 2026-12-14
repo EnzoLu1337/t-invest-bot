@@ -1,7 +1,7 @@
 package ru.enzolu.invest.analytics.portfolio
 
 import java.math.BigDecimal
-import java.math.MathContext
+import ru.enzolu.invest.analytics.math.BigMath
 import ru.enzolu.invest.domain.instrument.InstrumentUid
 import ru.enzolu.invest.domain.money.CurrencyCode
 import ru.enzolu.invest.domain.money.Money
@@ -12,86 +12,92 @@ import ru.enzolu.invest.domain.operation.OperationType
 
 data class RealizedPnl(val instrumentUid: InstrumentUid, val result: Money)
 
-/**
- * Realized trade results. [unmatched] instruments are left out of [total] because FIFO cannot match their trades:
- * shares moved in or out by a securities transfer (no BUY or SELL), or a trade without a positive quantity.
- */
-data class RealizedReport(val total: Money, val byInstrument: List<RealizedPnl>, val unmatched: List<InstrumentUid>)
+/** Only matched closed lots contribute to the subtotal. Never display an unavailable subtotal as zero. */
+data class RealizedReport(
+    val total: Money,
+    val byInstrument: List<RealizedPnl>,
+    val unmatched: List<InstrumentUid>,
+    val missingUidCount: Int = 0,
+    val candidates: Set<InstrumentUid> = emptySet(),
+    val appliedActions: Int = 0,
+    val unavailable: Boolean = false,
+) {
+    val partial: Boolean get() = unavailable || missingUidCount > 0 || unmatched.isNotEmpty()
+}
 
-/**
- * FIFO over EXECUTED BUY and SELL of the given instruments, long and short alike: a trade first closes the open lots
- * of the other side, oldest first, and opens a lot with the rest, so a sale beyond the long lots opens a short lot and
- * a purchase beyond the short lots opens a long one. The result of a closed quantity is its sale proceeds minus its
- * purchase cost. Costs and proceeds are trade payments, so commissions (separate BROKER_FEE operations) are not
- * included. Instruments without a closed lot are omitted; instruments with an EXECUTED securities transfer or a trade
- * without a positive quantity are unmatched.
- */
+/** Signed remaining payments avoid rounding a unit price at every split. Fees are separate operations. */
+internal class FifoBook {
+    private class Lot(val long: Boolean, var quantity: BigDecimal, var payment: BigDecimal) {
+        fun take(units: BigDecimal): BigDecimal {
+            val part = if (units.compareTo(quantity) == 0) payment else (payment * units).divide(quantity, BigMath.MC)
+            payment -= part
+            quantity -= units
+            return part
+        }
+    }
+
+    private val lots = ArrayDeque<Lot>()
+    // All lots share an exact denominator, even when a lot represents one third of a new share.
+    private var unitsPerShare = BigDecimal.ONE
+    private val units: BigDecimal get() = lots.fold(BigDecimal.ZERO) { sum, lot ->
+        if (lot.long) sum + lot.quantity else sum - lot.quantity
+    }
+    fun matches(quantity: BigDecimal) = units.compareTo(quantity * unitsPerShare) == 0
+    var realized: BigDecimal? = null
+        private set
+    var appliedActions = 0
+        private set
+
+    /** No basis for allocating cash in lieu of fractional units. Discard the whole book on failure. */
+    fun convert(event: InstrumentAction): Boolean {
+        if (lots.isEmpty()) return true
+        if (event.newUnits != event.oldUnits) {
+            val factor = event.newUnits.toBigDecimal()
+            val denominator = unitsPerShare * event.oldUnits.toBigDecimal()
+            if ((units * factor).remainder(denominator).signum() != 0) return false
+            lots.forEach { it.quantity *= factor }
+            unitsPerShare = denominator
+        }
+        appliedActions++
+        return true
+    }
+
+    fun trade(op: Operation): Boolean {
+        val quantity = op.quantity?.takeIf { it.signum() > 0 } ?: return false
+        if (lots.isEmpty()) unitsPerShare = BigDecimal.ONE
+        val incoming = Lot(op.type == OperationType.BUY, quantity * unitsPerShare, op.amount.amount)
+        while (incoming.quantity.signum() > 0) {
+            val open = lots.firstOrNull()?.takeIf { it.long != incoming.long } ?: break
+            val matched = open.quantity.min(incoming.quantity)
+            realized = (realized ?: BigDecimal.ZERO) + open.take(matched) + incoming.take(matched)
+            if (open.quantity.signum() == 0) lots.removeFirst()
+        }
+        if (incoming.quantity.signum() > 0) lots.addLast(incoming)
+        return true
+    }
+}
+
+/** Trade-only view for callers without a reconciliation snapshot. */
 object RealizedPnlCalculator {
-
-    /**
-     * Raw T-API types that move shares in or out without a BUY or SELL (stored as OTHER): from another depository, out
-     * of the account, from an IIS, between brokerage accounts. FIFO would take moved-in shares that are later sold for
-     * a short sale, and moved-out shares for an open lot.
-     */
-    private val SECURITY_TRANSFERS = setOf(
-        "OPERATION_TYPE_INPUT_SECURITIES",
-        "OPERATION_TYPE_OUTPUT_SECURITIES",
-        "OPERATION_TYPE_TRANS_IIS_BS",
-        "OPERATION_TYPE_TRANS_BS_BS",
+    private val securityTransfers = setOf(
+        "OPERATION_TYPE_INPUT_SECURITIES", "OPERATION_TYPE_OUTPUT_SECURITIES",
+        "OPERATION_TYPE_TRANS_IIS_BS", "OPERATION_TYPE_TRANS_BS_BS",
     )
-
-    /** Open [quantity] that was bought ([long]) or sold short, at [unitPayment]: the signed trade payment per unit. */
-    private class Lot(val long: Boolean, var quantity: BigDecimal, val unitPayment: BigDecimal)
-
-    private class Fifo(val realized: BigDecimal, val closed: Boolean)
 
     fun of(operations: List<Operation>, uids: Set<InstrumentUid>, currency: CurrencyCode): RealizedReport {
         val relevant = operations.filter {
             it.state == OperationState.EXECUTED && it.instrumentUid in uids &&
-                (it.isTransfer() || it.isTradeIn(currency))
+                (it.rawType in securityTransfers || it.isTrade() && it.amount.currency == currency)
         }
         val results = mutableListOf<RealizedPnl>()
         val unmatched = mutableListOf<InstrumentUid>()
         relevant.groupBy { it.instrumentUid!! }.forEach { (uid, ops) ->
-            val fifo = if (ops.any { it.isTransfer() }) null else fifo(ops.sortedBy { it.ts })
-            when {
-                fifo == null -> unmatched += uid
-                fifo.closed -> results += RealizedPnl(uid, Money(fifo.realized, currency))
-            }
+            val book = FifoBook()
+            if (ops.sortedBy { it.ts }.any { it.rawType in securityTransfers || !book.trade(it) }) unmatched += uid
+            else book.realized?.let { results += RealizedPnl(uid, Money(it, currency)) }
         }
         return RealizedReport(results.map { it.result }.sum(currency), results, unmatched)
     }
-
-    private fun Operation.isTransfer() = rawType in SECURITY_TRANSFERS
-
-    private fun Operation.isTradeIn(currency: CurrencyCode) =
-        (type == OperationType.BUY || type == OperationType.SELL) && amount.currency == currency
-
-    /**
-     * Null when a trade has no positive quantity. Open lots are all on one side: a trade adds a lot only after it has
-     * closed every lot of the other side.
-     */
-    private fun fifo(trades: List<Operation>): Fifo? {
-        val lots = ArrayDeque<Lot>()
-        var realized = BigDecimal.ZERO
-        var closed = false
-        for (trade in trades) {
-            val quantity = trade.quantity?.takeIf { it.signum() > 0 } ?: return null
-            val buy = trade.type == OperationType.BUY
-            val unitPayment = trade.amount.amount.divide(quantity, MathContext.DECIMAL128)
-            var remaining = quantity
-            while (remaining.signum() > 0) {
-                val lot = lots.firstOrNull()?.takeIf { it.long != buy } ?: break
-                val taken = remaining.min(lot.quantity)
-                // Payments are signed (purchases negative), so their sum is the proceeds minus the cost.
-                realized += taken * (lot.unitPayment + unitPayment)
-                closed = true
-                lot.quantity -= taken
-                remaining -= taken
-                if (lot.quantity.signum() == 0) lots.removeFirst()
-            }
-            if (remaining.signum() > 0) lots.addLast(Lot(buy, remaining, unitPayment))
-        }
-        return Fifo(realized, closed)
-    }
 }
+
+internal fun Operation.isTrade() = type == OperationType.BUY || type == OperationType.SELL

@@ -52,7 +52,8 @@ paths:
   had content and none had a summary. Do not rely on complete tagging, timestamp ordering, or a historical
   backfill. This sample does not establish a fixed retention period or trading-day coverage.
 - A stored snapshot alone does not prove that operations were fetched. `TinvestBroker.portfolio` timestamps the
-  response after the RPC, later than collection start. Request operations through at least `takenAt`. Persist
+  response after the RPC, later than collection start. `BrokerPort.operations` excludes `to` and the adapter
+  filters out `ts == to`; request through at least `takenAt + 1 ns` to cover the snapshot endpoint. Persist
   `operationsSynced` only after successful replacement; false on old rows and failed refreshes. Digest flow and
   trade checks use the right endpoint's coverage and the interval `(previous.takenAt, current.takenAt]`.
   Changesets `019` (total/cash presence) and `022` (operations sync) default existing rows to false. A
@@ -60,6 +61,21 @@ paths:
   flags from arithmetic alone. Only one snapshot survives per account and Moscow date; for an earlier intraday
   digest use its archived `factSheet` and account `takenAt`, not the latest same-day snapshot.
 - `OperationItem.id` may change over time: operations sync replaces a time window, never merges by id alone.
+  `PortfolioSync` starts at the latest stored operation timestamp minus seven days, not seven days before
+  the snapshot. Normal sync does not enrich older rows outside that window.
+- Contract 1.51 exposes `position_uid`, `asset_uid`, FIGI, ticker, class code and instrument kind on both
+  `OperationItem` and `Instrument`. Changeset `026` adds optional position UID, asset UID, FIGI and raw
+  broker kind to operations (open text like `raw_type`, including `UNRECOGNIZED:<number>`); legacy rows
+  remain null. Never assume historical responses populated them. The contract has no dedicated equity split
+  RPC in `InstrumentsService`; matching identifiers alone cannot date a split.
+- `GetInstrumentBy` can identify historical futures and options even when `toDomainType()` returns null.
+  Distinguish unsupported `INSTRUMENT_TYPE_FUTURES`/`INSTRUMENT_TYPE_OPTION` from `NOT_FOUND`. Contract 1.51
+  defines `OPERATION_TYPE_SERVICE_FEE`, `OPERATION_TYPE_MARGIN_FEE`, `OPERATION_TYPE_ACCRUING_VARMARGIN` and
+  `OPERATION_TYPE_WRITING_OFF_VARMARGIN` as cash charges or credits, not unidentified share trades. Do not
+  generalize this to arbitrary `OTHER` rows.
+- Contract 1.51 `OperationItem.quantity_done` is filled quantity, `quantity_rest` unfilled. On executed trades
+  use positive filled units when available; reject contradictory breakdowns. Use positive `quantity` only
+  when both breakdown fields are zero. Equal net balances can hide two offsetting partial fills.
 - Contract 1.51 distinguishes `OPERATION_TYPE_DIVIDEND` (payment) from `OPERATION_TYPE_DIVIDEND_TRANSFER`
   (transfer of dividend income, mapped to `OTHER`). Do not count the latter as a second payout. Neither
   `Dividend` nor `OperationItem` provides a shared corporate event ID. A payment match is inferred, not a

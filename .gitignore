@@ -46,3 +46,6 @@ bin/
 .DS_Store
 ### Secrets ###
 .env
+
+### Local instrument evidence ###
+/config/instrument-actions.yaml

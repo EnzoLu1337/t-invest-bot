@@ -80,7 +80,8 @@ internal class AnalyticalFacts(
             moves.forEach { (view, pair) ->
                 val ref = requireNotNull(ref(view))
                 val currency = view.instrument?.currency ?: return@forEach
-                calc(CLOSE_CHANGE, pair.change.decimal(), "end / start - 1", closes(pair, ref, currency), ref,
+                val formula = pair.split?.let { "end / (start * ${it.oldUnits} / ${it.newUnits}) - 1" } ?: "end / start - 1"
+                calc(CLOSE_CHANGE, pair.change.decimal(), formula, closes(pair, ref, currency), ref,
                     date = expected, basis = PriceBasis.MAIN_SESSION_CLOSE)
             }
         }
@@ -158,6 +159,8 @@ internal class AnalyticalFacts(
         day.tradingDate, ref, at = day.takenAt, basis = PriceBasis.PORTFOLIO_SNAPSHOT)
 
     private fun contribution(view: PositionView, previous: PortfolioSnapshot) {
+        val splits = view.splits ?: return
+        if (splits.crosses(previous.takenAt, snapshot.takenAt)) return
         val ref = ref(view) ?: return
         val position = view.position
         val old = previous.positions.singleOrNull { it.instrumentUid == position.instrumentUid } ?: return

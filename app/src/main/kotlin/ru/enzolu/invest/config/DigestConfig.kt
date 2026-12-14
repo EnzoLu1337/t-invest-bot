@@ -2,6 +2,7 @@ package ru.enzolu.invest.config
 
 import ru.enzolu.invest.digest.check.CheckRenderer
 import ru.enzolu.invest.digest.check.CheckService
+import ru.enzolu.invest.digest.analysis.FileInstrumentActionsSource
 import ru.enzolu.invest.digest.policy.PolicySource
 import ru.enzolu.invest.digest.policy.FilePolicySource
 import ru.enzolu.invest.digest.policy.OverridesSource
@@ -60,8 +61,9 @@ class DigestConfig {
     @Bean
     fun portfolioAnalysis(store: MarketStore, operations: OperationRepository, snapshots: PortfolioSnapshotRepository,
         instruments: InstrumentRepository, clock: Clock, policySource: PolicySource, overridesSource: OverridesSource,
-        ratings: ru.enzolu.invest.domain.port.IssueRatingRepository) =
-        PortfolioAnalysis(store, operations, snapshots, instruments, clock, policySource, overridesSource, ratings)
+        ratings: ru.enzolu.invest.domain.port.IssueRatingRepository, properties: PolicyProperties) =
+        PortfolioAnalysis(store, operations, snapshots, instruments, clock, policySource, overridesSource, ratings,
+            FileInstrumentActionsSource(properties.overridesPath.resolveSibling("instrument-actions.yaml")))
 
     @Bean
     fun marketOverview(store: MarketStore, clock: Clock) = MarketOverview(store, clock)

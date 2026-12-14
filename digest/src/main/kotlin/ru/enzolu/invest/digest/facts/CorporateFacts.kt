@@ -58,6 +58,8 @@ internal class CorporateFacts(private val instrumentRefs: Map<InstrumentUid, Str
                 val instrument = position.instrument?.takeIf { position.position.quantity.signum() > 0 } ?: continue
                 val move = moves[instrumentRefs[instrument.uid]] ?: continue
                 val pair = position.sessionPair(expected) ?: continue
+                // The dividend's per-share basis is not established across a split.
+                if (pair.split != null) continue
                 val history = calendar.histories[CorporateKey(instrument.uid, CorporateKind.DIVIDEND)] ?: continue
                 val ratio = DividendMath.adjusted(instrument, history, pair.start, pair.end) ?: continue
                 val row = history.active.filterIsInstance<DividendRow>()

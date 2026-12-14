@@ -214,11 +214,39 @@ class PortfolioReportTest {
             <b>Доходы и расходы</b>
             С начала года: купоны 0,00 ₽ · дивиденды 0,00 ₽ · погашения 0,00 ₽ · комиссии 0,00 ₽ · налоги 0,00 ₽
             За всё время: пополнения 0,00 ₽ · выводы 0,00 ₽ · купоны 0,00 ₽ · дивиденды 0,00 ₽ · погашения 0,00 ₽ · комиссии 0,00 ₽ · налоги 0,00 ₽
-            Реализованный результат по акциям и фондам (FIFO, без комиссий): 0,00 ₽ · ⚠️ неполные данные о сделках: gazp-uid
+            Реализованный результат по акциям и фондам (FIFO, без комиссий): нет данных
+            ⚠️ Не удалось сверить историю: 1 без названия.
             <b>Деньги</b>
             Упущенный доход по ключевой ставке: нет данных
             """.trimIndent(),
         )
+    }
+
+    @Test
+    fun `partial FIFO is a subtotal and invalid evidence is not zero or raw source text`() {
+        val bare = PortfolioSnapshot(1, date("2026-10-30"), now, rub("1000"), rub("1000"), emptyList())
+        val uid = InstrumentUid("private-old")
+        val matched = ru.enzolu.invest.analytics.portfolio.RealizedPnl(InstrumentUid("ok"), rub("10"))
+        val partial = RealizedReport(rub("10"), listOf(matched), listOf(uid), 2, setOf(uid), 1)
+        fun render(value: RealizedReport) = report.render(listOf(bareAnalysis(bare, value)), stale = false)
+        val text = render(partial)
+        text shouldContain "частичный итог +10,00 ₽"
+        text shouldContain "без идентификатора: 2"
+        text shouldContain "возможная смена UID"
+        text shouldContain "Учтено преобразований: 1"
+        text shouldNotContain "private-old"
+        render(partial.copy(unavailable = true)) shouldContain "FIFO, без комиссий): нет данных"
+    }
+
+    @Test
+    fun `empty holdings do not hide closed lots or a partial history`() {
+        val empty = PortfolioSnapshot(1, date("2026-10-30"), now, rub("0"), rub("0"), emptyList(), operationsSynced = true)
+        val result = ru.enzolu.invest.analytics.portfolio.RealizedPnl(InstrumentUid("sold"), rub("12"))
+        val analysis = bareAnalysis(empty, RealizedReport(rub("12"), listOf(result), emptyList(), missingUidCount = 1))
+        val text = report.render(listOf(analysis), stale = false)
+        text shouldContain "счёт пуст"
+        text shouldContain "частичный итог +12,00 ₽"
+        text shouldContain "операций без идентификатора: 1"
     }
 
     @Test

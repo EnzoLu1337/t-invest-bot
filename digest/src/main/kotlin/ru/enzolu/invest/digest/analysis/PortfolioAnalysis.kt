@@ -31,7 +31,9 @@ import ru.enzolu.invest.analytics.portfolio.CashOpportunityCost
 import ru.enzolu.invest.analytics.portfolio.OperationLedger
 import ru.enzolu.invest.analytics.portfolio.RateSensitivity
 import ru.enzolu.invest.analytics.portfolio.RateSensitivityCalculator
-import ru.enzolu.invest.analytics.portfolio.RealizedPnlCalculator
+import ru.enzolu.invest.analytics.portfolio.InstrumentActions
+import ru.enzolu.invest.analytics.portfolio.SplitHistory
+import ru.enzolu.invest.analytics.portfolio.InstrumentHistory
 import ru.enzolu.invest.analytics.portfolio.RealizedReport
 import ru.enzolu.invest.analytics.portfolio.UpcomingEvents
 import ru.enzolu.invest.analytics.returns.TwrResult
@@ -79,6 +81,7 @@ data class PositionView(
     /** Set for bonds only. */
     val bond: BondView?,
     val recentBars: List<DailyBar> = emptyList(),
+    val splits: SplitHistory? = SplitHistory.NONE,
 )
 
 /** XIRR since the first operation, TWR over the latest usable snapshot chain, MCFTR over the TWR window. */
@@ -127,6 +130,7 @@ class PortfolioAnalysis(
     private val policySource: PolicySource,
     private val overridesSource: OverridesSource,
     private val ratingHistory: IssueRatingRepository? = null,
+    private val instrumentActions: InstrumentActionsSource = InstrumentActionsSource { InstrumentActions(emptyList()) },
 ) {
 
     internal fun candidateRating(instrument: Instrument, now: Instant): RatingCheck? {
@@ -164,11 +168,17 @@ class PortfolioAnalysis(
             !digest || (it.fetchedAt <= now && it.fetchedAt > now.minus(MarketDataSync.REFERENCE_MAX_AGE))
         }.associateBy { it.secid }
 
+        val actions = instrumentActions.load()
         val views = snapshot.positions.map { position ->
             val instrument = sync.instruments[position.instrumentUid]
             val positionSeries = series[position.instrumentUid]
+            val splits = when (instrument?.type) {
+                // A stored intraday portfolio can precede both the split and the close being compared.
+                InstrumentType.SHARE, InstrumentType.ETF -> actions?.splits(position.instrumentUid, now)
+                else -> SplitHistory.NONE
+            }
             positionView(position, instrument, positionSeries, positionSeries?.let { infos[it.secid] },
-                positionSeries?.let { schedules[it.secid] }, date, now)
+                positionSeries?.let { schedules[it.secid] }, date, now, splits)
         }
         val issuers = views.mapNotNull { view ->
             view.series?.let { infos[it.secid]?.emitterId }?.let { view.position.instrumentUid to it }
@@ -182,11 +192,8 @@ class PortfolioAnalysis(
 
         val ops = operations.findSince(snapshot.accountId, Instant.EPOCH)
         val yearStart = date.withDayOfYear(1).atStartOfDay(MOSCOW).toInstant()
-        val traded = instruments.findByUids(ops.mapNotNull { it.instrumentUid }.toSet())
-        val tradedFunds = traded
-            .filter { it.type == InstrumentType.SHARE || it.type == InstrumentType.ETF }
-            .map { it.uid }
-            .toSet()
+        val traded = instruments.findByUids(ops.mapNotNull { it.instrumentUid }.toSet() + actions?.uids.orEmpty())
+        val catalogue = traded.associateBy { it.uid } + sync.instruments
 
         val history = snapshots.findRange(snapshot.accountId, LocalDate.EPOCH, date)
             .filter { it.tradingDate < date }.sortedBy { it.tradingDate }
@@ -243,7 +250,10 @@ class PortfolioAnalysis(
             fxDate = fxRows.maxOfOrNull { it.date },
             incomeTotal = OperationLedger.summarize(ops, base),
             incomeYear = OperationLedger.summarize(ops, base, yearStart),
-            realized = RealizedPnlCalculator.of(ops, tradedFunds, base),
+            realized = InstrumentHistory.reconcile(
+                snapshot, ops, catalogue.mapValues { it.value.type }, actions,
+                catalogue.mapNotNull { (uid, item) -> item.isin?.let { uid to it } }.toMap(),
+            ),
             returns = accountReturns,
             events = UpcomingEvents.of(bonds.map { it.position }, bondSchedules, date),
             rateSensitivity = RateSensitivityCalculator.of(exposures, base),
@@ -260,9 +270,10 @@ class PortfolioAnalysis(
         schedule: BondSchedule?,
         date: LocalDate,
         now: Instant,
+        splits: SplitHistory?,
     ): PositionView {
         val bars = series?.let { store.bars.findRange(it.secid, it.board, date.minusDays(HISTORY_DAYS), date) }.orEmpty()
-        val stats = InstrumentStats.of(bars)
+        val stats = InstrumentStats.of(bars, splits)
         val bondInstrument = instrument?.takeIf { it.type == InstrumentType.BOND }
         val freshness = if (series == null) {
             Freshness.NO_DATA
@@ -271,7 +282,7 @@ class PortfolioAnalysis(
         }
         val lastBar = bars.maxByOrNull { it.date }
         val bond = bondInstrument?.let { bondView(position, it, schedule, info, lastBar, date) }
-        return PositionView(position, instrument, series, stats, freshness, bond, bars.sortedBy { it.date }.takeLast(2))
+        return PositionView(position, instrument, series, stats, freshness, bond, bars.sortedBy { it.date }.takeLast(2), splits)
     }
 
     private fun bondView(

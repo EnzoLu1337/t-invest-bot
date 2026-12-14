@@ -248,7 +248,7 @@ class CorporateEventsRepositoryTest @Autowired constructor(
 
     @Test
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
-    fun `Liquibase rolls back and reapplies only the corporate tables and share subtype column`() {
+    fun `Liquibase rolls back and reapplies operation evidence and corporate metadata in order`() {
         val schema = "corporate_migration_test"
         postgres.createConnection("").use { connection ->
             connection.createStatement().use { it.executeUpdate("create schema $schema") }
@@ -263,14 +263,33 @@ class CorporateEventsRepositoryTest @Autowired constructor(
                 Liquibase("db/changelog/db.changelog-master.yaml", ClassLoaderResourceAccessor(), database).use { liquibase ->
                     liquibase.update(Contexts(), LabelExpression())
                     migrationState(schemaJdbc, schema) shouldBe listOf(true, true, true, true)
+                    fun evidenceColumns() = schemaJdbc.sql("""
+                        select count(*) from information_schema.columns where table_schema = :schema
+                        and table_name = 'operation' and column_name in ('asset_uid', 'position_uid', 'figi', 'instrument_kind')
+                    """.trimIndent()).param("schema", schema).query(Long::class.java).single()
+                    evidenceColumns() shouldBe 4L
+                    liquibase.rollback(1, Contexts(), LabelExpression())
+                    evidenceColumns() shouldBe 0L
+                    migrationState(schemaJdbc, schema) shouldBe listOf(true, true, true, true)
                     liquibase.rollback(3, Contexts(), LabelExpression())
                     migrationState(schemaJdbc, schema) shouldBe listOf(false, false, false, true)
+                    schemaJdbc.sql("""
+                        with owner as (insert into account (broker_account_id, kind, name)
+                            values ('synthetic', 'REAL', 'Legacy') returning id)
+                        insert into operation (account_id, broker_op_id, ts, type, raw_type, state, amount, amount_currency)
+                        select id, 'legacy', now(), 'BUY', 'BUY', 'EXECUTED', -1, 'RUB' from owner
+                    """.trimIndent()).update() shouldBe 1
                     schemaJdbc.sql("""
                         insert into instrument (uid, figi, ticker, class_code, type, name, lot, currency, updated_at)
                         values ('migration-legacy', 'legacy-figi', 'LEGACY', 'TQBR', 'SHARE', 'Legacy', 1, 'RUB', now())
                     """.trimIndent()).update() shouldBe 1
                     liquibase.update(Contexts(), LabelExpression())
                     migrationState(schemaJdbc, schema) shouldBe listOf(true, true, true, true)
+                    evidenceColumns() shouldBe 4L
+                    schemaJdbc.sql("""
+                        select position_uid is null and asset_uid is null and figi is null and instrument_kind is null
+                        from operation where broker_op_id = 'legacy'
+                    """.trimIndent()).query(Boolean::class.java).single() shouldBe true
                     schemaJdbc.sql("select share_type is null from instrument where uid = 'migration-legacy'")
                         .query(Boolean::class.java).single() shouldBe true
                 }

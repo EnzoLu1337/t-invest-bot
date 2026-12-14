@@ -55,6 +55,24 @@ class OperationRepositoryTest @Autowired constructor(
     }
 
     @Test
+    fun `optional trade identifiers survive replacement and can be corrected together`() {
+        val accountId = accounts.upsert(Account(null, "2000123456", AccountKind.REAL, "Счёт", true)).id!!
+        val original = buy(accountId, OperationState.EXECUTED)
+        val enriched = original.copy(positionUid = "pos", assetUid = "asset", figi = "figi",
+            instrumentKind = "INSTRUMENT_TYPE_SHARE")
+        repository.replaceSince(accountId, original.ts, listOf(enriched))
+        repository.findSince(accountId, original.ts) shouldContainExactly listOf(enriched)
+        for (kind in listOf("INSTRUMENT_TYPE_OPTION", "INSTRUMENT_TYPE_FUTURES", "UNRECOGNIZED:999")) {
+            val updated = enriched.copy(instrumentKind = kind)
+            repository.saveAll(listOf(updated))
+            repository.findSince(accountId, original.ts) shouldContainExactly listOf(updated)
+        }
+        val corrected = original.copy(instrumentUid = InstrumentUid("corrected"))
+        repository.saveAll(listOf(corrected))
+        repository.findSince(accountId, original.ts) shouldContainExactly listOf(corrected)
+    }
+
+    @Test
     fun `quantity ten round-trips without negative scale`() {
         val accountId = accounts.upsert(Account(null, "2000123456", AccountKind.REAL, "Счёт", true)).id!!
         val operation = buy(accountId, OperationState.EXECUTED).copy(quantity = BigDecimal("10"))

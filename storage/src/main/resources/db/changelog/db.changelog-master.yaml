@@ -49,3 +49,5 @@ databaseChangeLog:
       file: db/changelog/changes/024-corporate-check.sql
   - include:
       file: db/changelog/changes/025-instrument-share-type.sql
+  - include:
+      file: db/changelog/changes/026-operation-instrument-evidence.sql

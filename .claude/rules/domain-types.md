@@ -21,6 +21,15 @@ paths:
   A fund can have distinct UIDs on `TQTF` and `TQBR` with the same ticker and ISIN. Equal ISIN and matching
   totals can flag a reconciliation candidate, not establish a dated transfer or interchangeable trading venues.
   A historical position also needs evidence of any splits, conversions or transfers, not just net executed trades.
+  `InstrumentHistory` applies only dated owner-supplied whole-issue events from `instrument-actions.yaml`
+  beside the overrides file. Reconcile open quantity at snapshot time per account. A reverse split can leave
+  fractional FIFO lots while the aggregate holding is whole: keep an exact shared denominator, and reject
+  unknown fractional settlements at the position level. Never apply UID replacements to market series or policy.
+  For same-UID splits use the Moscow trading day, not the UTC date. Compare raw closes on the last bar's
+  unit basis using old/new units over (start, end]. Never rescale turnover or stored bars. Keep both raw
+  closes and the ratio in the archive; omit cross-split dividend scenarios and snapshot price attribution.
+  The close pair can be newer than the intraday portfolio snapshot. For snapshot attribution check actual
+  instants in (previous.takenAt, current.takenAt], not just trading dates.
 - Trading dates are Moscow dates: use `Instant.moscowDate()`.
 - `SnapshotComparison` selects one contiguous suffix for both reports, including benchmarks and drawdown.
   Use executed transfers in `(start.takenAt, end.takenAt]`; skip neither a bad interval nor a zero base.

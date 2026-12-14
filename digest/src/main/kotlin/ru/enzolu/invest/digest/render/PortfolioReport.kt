@@ -30,7 +30,15 @@ class PortfolioReport(private val portfolio: PortfolioRenderer) {
 
     private fun account(analysis: AccountAnalysis): String {
         portfolio.compactLine(analysis.sync)?.let { label ->
-            return if (analysis.returns.twr == null) label else (listOf(label) + performanceLines(analysis)).joinToString("\n")
+            return buildList {
+                add(label)
+                if (analysis.returns.twr != null) addAll(performanceLines(analysis))
+                val realized = analysis.realized
+                if (analysis.sync.snapshot.totalValueObserved && analysis.sync.snapshot.cashObserved &&
+                    (realized.byInstrument.isNotEmpty() || realized.partial && !realized.unavailable)) {
+                    addAll(realizedLines(analysis))
+                }
+            }.joinToString("\n")
         }
         val views = analysis.positions.associateBy { it.position.instrumentUid }
         val lines = portfolio.accountLines(analysis.sync) { position -> views[position.instrumentUid]?.let(::details) ?: "" }
@@ -110,10 +118,36 @@ class PortfolioReport(private val portfolio: PortfolioRenderer) {
         )
         val otherCurrency = maxOf(analysis.incomeYear.otherCurrencyCount, analysis.incomeTotal.otherCurrencyCount)
         if (otherCurrency > 0) lines += "⚠️ Не учтены операции в другой валюте: $otherCurrency"
+        lines += realizedLines(analysis)
+        return lines
+    }
+
+    private fun realizedLines(analysis: AccountAnalysis): List<String> {
+        val lines = mutableListOf<String>()
         val realized = analysis.realized
-        // Unmatched: a securities transfer or a trade without a positive quantity (see RealizedReport).
-        lines += "Реализованный результат по акциям и фондам (FIFO, без комиссий): ${RuFormat.signedMoney(realized.total)}" +
-            (if (realized.unmatched.isEmpty()) "" else " · ⚠️ неполные данные о сделках: " + tickers(analysis, realized.unmatched))
+        val result = when {
+            realized.unavailable || realized.partial && realized.byInstrument.isEmpty() -> NO_DATA
+            realized.partial -> "частичный итог ${RuFormat.signedMoney(realized.total)}"
+            else -> RuFormat.signedMoney(realized.total)
+        }
+        lines += "Реализованный результат по акциям и фондам (FIFO, без комиссий): $result"
+        if (realized.unavailable) {
+            lines += if (!analysis.sync.snapshot.operationsSynced) "⚠️ Синхронизация операций не подтверждена."
+                else "⚠️ Не удалось проверить файл преобразований инструментов."
+            return lines
+        }
+        if (realized.appliedActions > 0) lines += "Учтено преобразований: ${realized.appliedActions}."
+        if (realized.partial) {
+            val labels = realized.unmatched.mapNotNull { analysis.sync.instruments[it]?.ticker?.let(::escapeHtml) }
+            val unknown = realized.unmatched.size - labels.size
+            val issues = buildList {
+                if (labels.isNotEmpty()) add(labels.joinToString(limit = 6))
+                if (unknown > 0) add("$unknown без названия")
+                if (realized.missingUidCount > 0) add("операций без идентификатора: ${realized.missingUidCount}")
+                if (realized.candidates.isNotEmpty()) add("возможная смена UID, нужна проверка")
+            }
+            lines += "⚠️ Не удалось сверить историю: ${issues.joinToString("; ")}."
+        }
         return lines
     }
 

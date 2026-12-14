@@ -27,6 +27,12 @@ data class Operation(
     val price: Money?,
     /** Signed cash effect: negative for outflows (buys, fees, taxes). */
     val amount: Money,
+    /** Optional broker evidence, not aliases for instrumentUid. Legacy rows have none. */
+    val positionUid: String? = null,
+    val assetUid: String? = null,
+    val figi: String? = null,
+    /** Raw broker kind, including derivatives and future wire values outside the instrument catalogue. */
+    val instrumentKind: String? = null,
 ) {
     init {
         quantity?.let(::requireNormalizedQuantity)

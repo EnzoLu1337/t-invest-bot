@@ -2,6 +2,7 @@ package ru.enzolu.invest.digest.analysis
 
 import java.math.BigDecimal
 import ru.enzolu.invest.analytics.math.BigMath
+import ru.enzolu.invest.analytics.portfolio.SplitFactor
 import ru.enzolu.invest.analytics.portfolio.OperationLedger
 import ru.enzolu.invest.analytics.returns.DayValue
 import ru.enzolu.invest.analytics.returns.KeyRateAccrual
@@ -26,8 +27,8 @@ import ru.enzolu.invest.domain.port.SnapshotFlags
 import ru.enzolu.invest.domain.portfolio.PortfolioSnapshot
 import ru.enzolu.invest.domain.time.moscowDate
 
-data class ClosePair(val start: DailyBar, val end: DailyBar) {
-    val change = Ratio(end.close.divide(start.close, BigMath.MC) - BigDecimal.ONE)
+data class ClosePair(val start: DailyBar, val end: DailyBar, val split: SplitFactor? = null) {
+    val change = Ratio(end.close.divide(split?.adjusted(start.close) ?: start.close, BigMath.MC) - BigDecimal.ONE)
 }
 
 internal fun PositionView.sessionPair(expected: java.time.LocalDate): ClosePair? {
@@ -35,7 +36,8 @@ internal fun PositionView.sessionPair(expected: java.time.LocalDate): ClosePair?
     val (start, end) = recentBars
     if (end.date != expected || start.date != MarketCalendar.previousTradingDay(expected)) return null
     if (recentBars.any { it.board != series.board || it.secid != series.secid || it.unit != end.unit }) return null
-    return ClosePair(start, end)
+    val history = splits ?: return null
+    return ClosePair(start, end, history.between(start.date, end.date))
 }
 
 data class SnapshotLink(

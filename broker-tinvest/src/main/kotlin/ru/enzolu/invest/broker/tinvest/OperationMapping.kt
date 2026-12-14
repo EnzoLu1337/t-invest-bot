@@ -24,11 +24,33 @@ internal fun OperationItem.toOperation(accountId: Long): Operation = Operation(
         else -> OperationState.PROGRESS
     },
     instrumentUid = instrumentUid.ifBlank { null }?.let(::InstrumentUid),
-    quantity = quantity.takeIf { it > 0 }?.let { BigDecimal.valueOf(it) },
+    positionUid = positionUid.ifBlank { null },
+    assetUid = assetUid.ifBlank { null },
+    figi = figi.ifBlank { null },
+    instrumentKind = when {
+        instrumentKindValue == 0 -> null
+        instrumentKind == ru.tinkoff.piapi.contract.v1.InstrumentType.UNRECOGNIZED -> "UNRECOGNIZED:$instrumentKindValue"
+        else -> instrumentKind.name
+    },
+    quantity = filledQuantity()?.let { BigDecimal.valueOf(it) },
     // Bond trades carry the price in points (currency "pt.", percent of nominal), which is not money; payment is.
     price = price.takeUnless { it.currency == POINTS }?.toMoneyOrNull()?.takeUnless { it.isZero() },
     amount = payment.toMoneyOrNull() ?: Money.zero(CurrencyCode.RUB),
 )
+
+private fun OperationItem.filledQuantity(): Long? {
+    val total = quantity.takeIf { it > 0 }
+    if (state != ProtoOperationState.OPERATION_STATE_EXECUTED) return total
+    when (OperationTypes.map(type)) {
+        OperationType.BUY, OperationType.SELL -> Unit
+        else -> return total
+    }
+    // Proto3 zeroes can mean both optional breakdown fields were omitted on a fully executed trade.
+    if (quantityDone == 0L && quantityRest == 0L) return total
+    if (quantityDone <= 0 || quantityRest < 0 || quantity < 0) return null
+    if (total != null && (quantityDone > total || quantityRest > 0 && total - quantityDone != quantityRest)) return null
+    return quantityDone
+}
 
 private const val POINTS = "pt."
 

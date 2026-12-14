@@ -227,9 +227,13 @@ class StoredFactSheetTest {
     private val previous = snapshot(1, yesterday, total = money("900"), cash = money("50"),
         positions = listOf(position(value = "850", price = money("170"))), takenAt = now.minusSeconds(86400))
 
-    private fun analyticalSource(accounts: List<StoredAccount>, corporate: CorporateCalendar? = null): StoredFactSheet {
+    private fun analyticalSource(
+        accounts: List<StoredAccount>, corporate: CorporateCalendar? = null,
+        actions: List<ru.enzolu.invest.analytics.portfolio.InstrumentAction> = emptyList(),
+    ): StoredFactSheet {
         val analysis = PortfolioAnalysis(marketStore, ledger, history, InMemoryInstruments(), Clock.fixed(now, ZoneOffset.UTC),
-            PolicySource { PolicyLoad.Loaded(loadedPolicy) }, OverridesSource { OverridesLoad.Loaded(emptyMap()) })
+            PolicySource { PolicyLoad.Loaded(loadedPolicy) }, OverridesSource { OverridesLoad.Loaded(emptyMap()) },
+            instrumentActions = { ru.enzolu.invest.analytics.portfolio.InstrumentActions(actions) })
         return source(accounts, realAnalysis = analysis, corporateCalendar = corporate)
     }
 
@@ -324,6 +328,53 @@ class StoredFactSheetTest {
         moves.map { request.instrumentCodes[it.instrumentRef] }.toSet() shouldBe setOf("TEST3", "TEST4", "TEST5")
         request.facts.single { it.metric == FactMetric.CLOSE_FROM }.value shouldBe FactValue.Day(yesterday)
         request.facts.single { it.metric == FactMetric.CLOSE_TO }.value shouldBe FactValue.Day(today)
+    }
+
+    @Test
+    fun `evening closes include a split after the intraday portfolio snapshot but not tomorrow's split`() {
+        val accounts = listOf(stored(account(1), snapshot(1, takenAt = today.utc().plusSeconds(7 * 3600)),
+            mapOf(share to corporateShare(share, "TEST"))))
+        closes("TEST", "50")
+        val split = ru.enzolu.invest.analytics.portfolio.InstrumentAction(share, share, today.utc().plusSeconds(9 * 3600), 2, 1, "issuer")
+        val input = analyticalSource(accounts, actions = listOf(split, split.copy(effectiveAt = today.plusDays(1).utc()))).build(now)
+        val move = input.sheet.facts.single { it.metric == FactMetric.CLOSE_CHANGE }
+        (move.value as FactValue.Decimal).amount.signum() shouldBe 0
+        move.formula shouldBe "end / (start * 1 / 2) - 1"
+    }
+
+    @Test
+    fun `snapshot attribution excludes splits after the opening observation even on the same Moscow date`() {
+        val accounts = listOf(stored(account(1), snapshot(1), mapOf(share to corporateShare(share, "TEST"))))
+        val start = yesterday.utc().plusSeconds(7 * 3600)
+        history.save(previous.copy(takenAt = start))
+        val split = ru.enzolu.invest.analytics.portfolio.InstrumentAction(share, share, start, 2, 1, "issuer")
+        fun contributions(at: Instant) = analyticalSource(accounts, actions = listOf(split.copy(effectiveAt = at)))
+            .build(now).sheet.facts.count { it.metric == FactMetric.PRICE_CONTRIBUTION }
+        contributions(start) shouldBe 1
+        contributions(start.plusSeconds(3600)) shouldBe 0
+        contributions(now) shouldBe 0
+        contributions(now.plusSeconds(1)) shouldBe 1
+    }
+
+    @Test
+    fun `split keeps original close inputs and excludes ambiguous dividend and price contributions`() {
+        val equity = corporateShare(share, "TEST")
+        val accounts = listOf(stored(account(1), snapshot(1), mapOf(share to equity)))
+        history.save(previous)
+        closes("TEST", "51")
+        check(share, CorporateKind.DIVIDEND, 17, dividend())
+        val split = ru.enzolu.invest.analytics.portfolio.InstrumentAction(share, share, today.utc().minusSeconds(10800), 2, 1, "private")
+        val input = analyticalSource(accounts, corporateCalendar(listOf(equity)), listOf(split)).build(now)
+        val move = input.sheet.facts.single { it.metric == FactMetric.CLOSE_CHANGE }
+        (move.value as FactValue.Decimal).amount.compareTo(BigDecimal("0.02")) shouldBe 0
+        move.formula shouldBe "end / (start * 1 / 2) - 1"
+        input.sheet.facts.filter { it.id in move.inputs }.map {
+            (it.value as FactValue.Decimal).amount.intValueExact()
+        } shouldBe listOf(100, 51)
+        input.sheet.corporate.orEmpty().none { it.role == "ADJUSTED_CLOSE" } shouldBe true
+        input.sheet.facts.none { it.metric == FactMetric.PRICE_CONTRIBUTION } shouldBe true
+        input.sheet.facts.any { it.metric == FactMetric.TWR } shouldBe true
+        input.modelRequest()!!.toString() shouldNotContain "private"
     }
 
     @Test
