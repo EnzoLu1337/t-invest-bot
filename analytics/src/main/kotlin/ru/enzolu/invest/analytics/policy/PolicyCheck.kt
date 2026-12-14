@@ -49,10 +49,7 @@ object PolicyCheck {
         state.holdings.forEach { holding ->
             addLimit(LimitKey.POSITION_SHARE, subject = holding.uid.value, value = holding.valueRub, levels = policy.limits.positionShare)
         }
-        val eligibleForIssuer = state.holdings.filterNot {
-            it.type == InstrumentType.ETF || (it.type == InstrumentType.BOND && it.profile.governmentBond)
-        }
-        eligibleForIssuer.groupBy { it.profile.issuerGroup.value }.forEach { (issuer, holdings) ->
+        issuerGroups(state).forEach { (issuer, holdings) ->
             addLimit(LimitKey.ISSUER_SHARE, subject = issuer, value = holdings.sumOf { it.valueRub }, levels = policy.limits.issuerShare)
         }
         state.holdings.filter { it.type == InstrumentType.SHARE || (it.type == InstrumentType.BOND && !it.profile.governmentBond) }
@@ -111,6 +108,10 @@ object PolicyCheck {
         }
         return result
     }
+
+    fun issuerGroups(state: PortfolioState): Map<String, List<Holding>> = state.holdings.filterNot {
+        it.type == InstrumentType.ETF || (it.type == InstrumentType.BOND && it.profile.governmentBond)
+    }.groupBy { it.profile.issuerGroup.value }
 
     /** Sum each tag's held value divided by total portfolio value, largest exposure first. */
     fun factorExposure(state: PortfolioState): Map<FactorTag, Ratio> {

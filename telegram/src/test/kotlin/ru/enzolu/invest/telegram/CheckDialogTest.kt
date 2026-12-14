@@ -8,6 +8,10 @@ import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
 import org.junit.jupiter.api.Test
+import ru.enzolu.invest.digest.check.CheckSuggestion
+import ru.enzolu.invest.domain.instrument.InstrumentType
+import ru.enzolu.invest.domain.instrument.InstrumentUid
+import ru.enzolu.invest.domain.money.CurrencyCode
 import ru.enzolu.invest.digest.check.CheckRenderer
 import ru.enzolu.invest.digest.check.CheckRequest
 import ru.enzolu.invest.digest.check.CheckResult
@@ -23,9 +27,41 @@ class CheckDialogTest {
     }
     private val calls = mutableListOf<CheckRequest>()
     private val check = CheckCommand({ calls += it; CheckResult.Rejected("<отказ>") }, CheckRenderer())
-    private val dialog = CheckDialog(check, clock) { listOf("TEST") }
+    private val share = CheckSuggestion(InstrumentUid("fixture"), "TEST", InstrumentType.SHARE, 10, CurrencyCode.RUB)
+    private val bond = share.copy(uid = InstrumentUid("bond"), ticker = "TESTB", type = InstrumentType.BOND, lot = 1)
+    private val dialog = CheckDialog(check, clock) { listOf(share, bond) }
     private fun Reply.data(label: String) = (markup as Markup.Inline).rows.flatten().single { it.text == label }.data
     private fun Reply.tap(label: String) = checkNotNull(dialog.resolve(data(label))).invoke()
+
+    @Test
+    fun `all pages are reachable and lot metadata survives paging and typed selection`() {
+        var reads = 0
+        val many = CheckDialog(check, clock) {
+            reads++
+            (1..13).map { share.copy(ticker = "T$it", uid = InstrumentUid("id-$it")) }
+        }
+        fun Reply.next(label: String) = many.resolve(data(label))!!.invoke()
+        val first = many.start().next("Покупка")
+        first.html shouldContain "1 из 3"
+        val second = first.next("Далее →")
+        many.resolve(first.data("T1")) shouldBe null
+        val last = second.next("Далее →")
+        last.html shouldContain "3 из 3"
+        last.next("← Ранее").next("Далее →").next("T13").next("Назад").html shouldContain "3 из 3"
+        many.text("T1")!!.html shouldContain "1 лот = 10 шт."
+        reads shouldBe 1
+        calls shouldBe emptyList()
+    }
+
+    @Test
+    fun `typed held bond uses percent hints and unknown input does not assume a security type`() {
+        dialog.start().tap("Продажа")
+        dialog.text("testb")!!.tap("1").html shouldContain "от номинала"
+        dialog.start().tap("Покупка")
+        val unknown = dialog.text("OTHER")!!
+        unknown.html shouldNotContain "1 лот ="
+        unknown.tap("1").html shouldContain "облигаций"
+    }
 
     @Test
     fun `issued choices are single step and final evaluation happens once`() {
@@ -34,13 +70,15 @@ class CheckDialogTest {
         dialog.resolve(first.data("Продажа")) shouldBe null
         ticker.data("TEST") shouldNotContain "TEST"
         val price = ticker.tap("TEST").tap("5")
-        price.html shouldContain "номинала"
+        price.html shouldNotContain "номинала"
+        price.html shouldContain "50 шт."
+        price.html shouldContain "RUB"
         calls shouldBe emptyList()
         val result = price.tap("Последняя цена")
         result.html shouldContain "&lt;отказ&gt;"
         dialog.resolve(price.data("Последняя цена")) shouldBe null
         dialog.text("200") shouldBe null
-        calls shouldBe listOf(CheckRequest(TradeSide.BUY, "TEST", 5, null))
+        calls shouldBe listOf(CheckRequest(TradeSide.BUY, "TEST", 5, null, share))
     }
 
     @Test

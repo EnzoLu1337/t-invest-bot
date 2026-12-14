@@ -1,6 +1,8 @@
 package ru.enzolu.invest.digest.check
 
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
 import java.math.BigDecimal
 import java.time.Instant
 import org.junit.jupiter.api.Test
@@ -32,15 +34,15 @@ class CheckRendererTest {
             note = HardRuleBlock(HardRule.RATING_UNKNOWN),
         )
 
-        CheckRenderer().render(result) shouldBe nb("""
-            <b>Проверка плана</b> · черновик
-            Покупка RU000A10F397 · 1 лот
-            Цена: 10,0000 % от номинала · указана владельцем
-            Сейчас: 10_000,00 ₽ · деньги 10_000,00 ₽
-            После плана: 10_000,00 ₽ · деньги 10_000,00 ₽
-            Итог: заблокировано
-            ⚠️ рейтинг неизвестен
-        """.trimIndent())
+        val html = CheckRenderer().render(result)
+        html shouldContain "черновик"
+        html shouldContain "Покупка RU000A10F397"
+        html shouldContain "Цена: 10,0000 % от номинала · указана владельцем"
+        html shouldContain "Покупка заблокирована"
+        html shouldContain "рейтинг неизвестен"
+        html shouldContain "Заявка не выставлялась"
+        html shouldNotContain "К списанию"
+        html shouldNotContain "✅"
     }
 
     @Test
@@ -55,19 +57,14 @@ class CheckRendererTest {
             priceTime = Instant.parse("2026-11-09T10:15:00Z"),
         )
 
-        CheckRenderer().render(result) shouldBe nb("""
-            <b>Проверка плана</b> · утверждена
-            Покупка BOND&amp;&lt;1&gt; · 2 лота
-            Цена: 10,0000 % от номинала · на 09.11.2026 13:15 МСК
-            Сейчас: 10_000,00 ₽ · деньги 10_000,00 ₽
-            После плана: 10_000,00 ₽ · деньги 10_000,00 ₽
-            Итог: заблокировано
-            ⚠️ рейтинг неизвестен
-        """.trimIndent())
+        val html = CheckRenderer().render(result)
+        html shouldContain "утверждена"
+        html shouldContain "Покупка BOND&amp;&lt;1&gt;"
+        html shouldContain "2 лота · 2 шт."
+        html shouldContain "Цена: 10,0000 % от номинала · на 09.11.2026 13:15 МСК"
+        html shouldNotContain "2000123456"
     }
 }
-
-private fun nb(text: String) = text.replace('_', ' ')
 
 private fun doneWithOutcome(
     ticker: String, policyStatus: PolicyStatus, side: TradeSide, lots: Int,

@@ -5,7 +5,7 @@ import java.util.Locale
 import ru.enzolu.invest.domain.policy.TradeSide
 
 object CheckParser {
-    private val tickerPattern = Regex("[A-Z0-9][A-Z0-9._-]*")
+    private val tickerPattern = Regex("[A-Z0-9][A-Z0-9._-]*@?")
     private val lotsPattern = Regex("[0-9]+")
     private val pricePattern = Regex("[0-9]+(?:\\.[0-9]+)?")
 

@@ -58,7 +58,7 @@ class TelegramConfig {
         digest.getIfAvailable(),
         corporate.getIfAvailable(),
         clock,
-        checkService::suggestedTickers,
+        checkService::suggestions,
     )
 
     @Bean(initMethod = "start", destroyMethod = "close")

@@ -11,6 +11,9 @@ paths:
 - TLS trusts JDK anchors plus the bundled Russian Trusted Root CA (`tinvest/russian-trusted-root-ca.pem`,
   sha256 `D2:6D:2D:02:31:B7:C3:9F:92:CC:73:85:12:BA:54:10:35:19:E4:40:5D:68:B5:BD:70:3E:97:88:CA:8E:CF:31`).
 - `BrokerPort` is read-only: no order, sandbox-pay-in or any write RPC in stage 1.
+- Live lot check (2026-12-14): `GetInstrumentBy` and `ShareBy` by UID both returned `lot=1` for SBER on TQBR
+  (ISIN RU0009029540), matching `securities.LOTSIZE` on MOEX ISS for that board. Use the instrument's lot size,
+  not a hard-coded multiplier; this observation does not establish historical lot sizes or those of other boards.
 - `InstrumentsService` contract 1.51 (inspected 2026-12-13, not a live access check): `GetDividends` accepts
   UID, FIGI or `ticker_classCode` and filters by UTC `record_date`, not `payment_date`. Include past record
   dates when looking for pending payments. Keep declaration, last buy, record and payment dates distinct.

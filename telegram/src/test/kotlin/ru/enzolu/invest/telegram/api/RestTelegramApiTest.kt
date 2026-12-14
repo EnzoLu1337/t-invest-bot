@@ -39,6 +39,19 @@ class RestTelegramApiTest {
         .body("""{"ok":false,"error_code":429,"description":"Too Many Requests: retry after 2","parameters":{"retry_after":2}}""")
 
     @Test
+    fun `edit replaces the owner's prompt with HTML and removal uses an empty inline keyboard`() {
+        server.expect(requestTo("$base/editMessageText")).andExpect(content().json(
+            """{"chat_id":10,"message_id":20,"text":"<b>Лоты</b>","parse_mode":"HTML","link_preview_options":{"is_disabled":true},"reply_markup":{"inline_keyboard":[[{"text":"Назад","callback_data":"a"}]]}}""",
+            JsonCompareMode.STRICT,
+        )).andRespond(json("""{"ok":true,"result":{"message_id":20}}"""))
+        server.expect(requestTo("$base/editMessageReplyMarkup")).andExpect(content().json(
+            """{"chat_id":10,"message_id":20,"reply_markup":{"inline_keyboard":[]}}""", JsonCompareMode.STRICT,
+        )).andRespond(json("""{"ok":true,"result":{"message_id":20}}"""))
+        api.editMessage(10, 20, "<b>Лоты</b>", Markup.Inline(listOf(listOf(Button("Назад", "a")))))
+        api.removeButtons(10, 20)
+    }
+
+    @Test
     fun `getUpdates long-polls and parses messages`() {
         server.expect(requestTo("$base/getUpdates"))
             .andExpect(method(HttpMethod.POST))
@@ -75,7 +88,7 @@ class RestTelegramApiTest {
                 JsonCompareMode.STRICT,
             ))
             .andRespond(json("""{"ok":true,"result":{"message_id":9,"date":1,"chat":{"id":1001,"type":"private"}}}"""))
-        api.sendMessage(1001, "<b>Портфель</b>")
+        api.sendMessage(1001, "<b>Портфель</b>") shouldBe 9L
     }
 
     @Test

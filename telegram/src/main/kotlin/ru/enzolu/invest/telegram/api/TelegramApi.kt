@@ -6,7 +6,9 @@ import kotlinx.serialization.Serializable
 /** Implementations never put the bot token or raw responses into exception messages. */
 interface TelegramApi {
     fun getUpdates(offset: Long?, timeoutSeconds: Int): List<Update>
-    fun sendMessage(chatId: Long, html: String, markup: Markup? = null)
+    fun sendMessage(chatId: Long, html: String, markup: Markup? = null): Long?
+    fun editMessage(chatId: Long, messageId: Long, html: String, markup: Markup.Inline?)
+    fun removeButtons(chatId: Long, messageId: Long)
     fun setMyCommands(chatId: Long, commands: List<BotCommand>)
     fun answerCallbackQuery(id: String, text: String? = null)
 }

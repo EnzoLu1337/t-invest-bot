@@ -2,6 +2,8 @@ package ru.enzolu.invest.digest.check
 
 import io.kotest.matchers.comparables.shouldBeEqualComparingTo
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
 import io.kotest.matchers.types.shouldBeInstanceOf
 import java.math.BigDecimal
 import java.time.Clock
@@ -47,8 +49,110 @@ class CheckServiceTest {
     private val sellBond = CheckRequest(TradeSide.SELL, bond.ticker, 1, BigDecimal("98"))
 
     @Test
+    fun `sell subtracts the fee from proceeds and keeps the unsold position at snapshot price`() {
+        val policy = policy().let { it.copy(limits = it.limits.copy(commissionRate = Ratio.ofPercent("0.1"))) }
+        val result = service(source = PolicySource { PolicyLoad.Loaded(policy) })
+            .check(buy.copy(side = TradeSide.SELL, lots = 10, price = BigDecimal("310")))
+        val text = CheckRenderer().render(result).replace(' ', ' ')
+        text shouldContain "Комиссия по политике: 3,10 ₽"
+        text shouldContain "К получению: 3 096,90 ₽"
+        text shouldContain "Всего: 100 000,00 ₽ → 100 096,90 ₽"
+        text shouldContain "В позиции: 300 → 290 шт."
+    }
+
+    @Test
+    fun `tranche reduction and missing liquidity give different explanations`() {
+        val limits = policy().limits
+        fun render(changed: Limits): String {
+            val source = PolicySource { PolicyLoad.Loaded(policy().copy(limits = changed)) }
+            return CheckRenderer().render(service(source = source).check(buy.copy(lots = 5, price = BigDecimal("300"))))
+        }
+        val reduced = render(limits.copy(trancheShareOfCash = LimitLevels(Ratio.ofPercent("10"), Ratio.ofPercent("20"))))
+        reduced shouldContain "Допустимо: 3 лота"
+        reduced shouldContain "К списанию: 900,00 ₽"
+        reduced shouldContain "9,00 % · лимит 10,00 %"
+        reduced shouldContain "мягкий лимит: доля покупки"
+        val blocked = render(limits.copy(liquidity = LiquidityLimits(BigDecimal.ONE, BigDecimal.ZERO)))
+        blocked shouldContain "нет данных об обороте"
+        blocked shouldNotContain "К списанию"
+        blocked shouldNotContain "Допустимо:"
+    }
+
+    @Test
+    fun `stale suggested lot or changed identity cannot silently change quantity`() {
+        val service = service()
+        val hint = CheckSuggestion(SBER, "SBER", InstrumentType.SHARE, 1, CurrencyCode.RUB)
+        for (old in listOf(hint.copy(lot = 10), hint.copy(uid = InstrumentUid("other")), hint.copy(type = InstrumentType.ETF))) {
+            service.check(buy.copy(expected = old)).shouldBeInstanceOf<CheckResult.Rejected>().reason shouldContain "изменились"
+        }
+    }
+
+    @Test
+    fun `issuer exposure includes another issue and excludes funds from the same group`() {
+        val a = sberInstrument(now).copy(emitterId = "123")
+        val b = a.copy(uid = InstrumentUid("uid-b"), ticker = "OTHER")
+        val c = a.copy(uid = InstrumentUid("uid-c"), ticker = "FUND", type = InstrumentType.ETF)
+        delegate.catalogue = listOf(a, b, c).associateBy { it.uid }
+        val broker = object : BrokerPort by delegate {
+            override fun portfolio(account: Account) = delegate.portfolio(account).let { snapshot ->
+                snapshot.copy(positions = listOf(a, b, c).map {
+                    snapshot.positions.single().copy(instrumentUid = it.uid, quantity = BigDecimal("100"), marketValue = rub("30000"))
+                })
+            }
+        }
+        val html = CheckRenderer().render(service(broker).check(buy.copy(price = BigDecimal("300"))))
+        html shouldContain "Группа эмитента: 60,00 % → 60,30 %"
+        html shouldContain "Доля позиции: 30,00 % → 30,30 %"
+    }
+
+    @Test
+    fun `check reports gross commission net cash and exposure for the actual lot size`() {
+        delegate.catalogue = mapOf(SBER to sberInstrument(now).copy(lot = 10, emitterId = "123"))
+        val policy = policy().let { it.copy(limits = it.limits.copy(commissionRate = Ratio.ofPercent("0.1"))) }
+        val service = service(source = PolicySource { PolicyLoad.Loaded(policy) })
+        val html = CheckRenderer().render(service.check(buy.copy(lots = 2, price = BigDecimal("300")))).replace(' ', ' ')
+        html shouldContain "Счёт: Брокерский счёт"
+        html shouldContain "1 лот = 10 шт."
+        html shouldContain "2 лота · 20 шт."
+        html shouldContain "Стоимость бумаг: 6 000,00 ₽"
+        html shouldContain "Комиссия по политике: 6,00 ₽"
+        html shouldContain "К списанию: 6 006,00 ₽"
+        html shouldContain "В позиции: 300 → 320 шт."
+        html shouldContain "Акции: 90,00 % → 96,01 %"
+        html shouldContain "Группа эмитента: 90,00 % → 96,01 %"
+        html shouldContain "Деньги: 10 000,00 ₽ → 3 994,00 ₽"
+        html shouldContain "Заявка не выставлялась"
+        html shouldNotContain "принято"
+        html shouldNotContain "ликвидность проверена"
+    }
+
+    @Test
+    fun `reduced buy and sale distinguish requested and allowed cash flows`() {
+        val service = service()
+        val buyText = CheckRenderer().render(service.check(buy.copy(lots = 40, price = BigDecimal("300")))).replace(' ', ' ')
+        buyText shouldContain "Запрошено: 40 лотов · 40 шт."
+        buyText shouldContain "Допустимо: 33 лота · 33 шт."
+        buyText shouldContain "К списанию: 9 900,00 ₽"
+        buyText shouldContain "не хватает денег"
+        buyText shouldContain "Группа эмитента: неизвестна"
+        val sellText = CheckRenderer().render(service.check(buy.copy(side = TradeSide.SELL, lots = 400, price = BigDecimal("310")))).replace(' ', ' ')
+        sellText shouldContain "Допустимо: 300 лотов · 300 шт."
+        sellText shouldContain "К получению: 93 000,00 ₽"
+        sellText shouldContain "В позиции: 300 → 0 шт."
+        sellText shouldContain "лимиты покупки не применяются"
+    }
+
+    @Test
+    fun `missing cash is not a verified balance`() {
+        val broker = object : BrokerPort by delegate {
+            override fun portfolio(account: Account) = delegate.portfolio(account).copy(cashObserved = false)
+        }
+        service(broker).check(buy.copy(price = BigDecimal.ONE)) shouldBe CheckResult.Rejected("Неизвестен остаток денег на счёте")
+    }
+
+    @Test
     fun `suggestions use stored positions only and skip ambiguous tickers`() {
-        val instruments = listOf("Z", "DUP", "DUP", "BAD@", "A", "B", "C", "D", "E", "F").mapIndexed { i, ticker ->
+        val instruments = listOf("Z", "DUP", "DUP", "BAD/", "A", "B", "C", "D", "E", "F", "TEST@").mapIndexed { i, ticker ->
             sberInstrument(now).copy(uid = InstrumentUid("test-$i"), ticker = ticker)
         }
         delegate.catalogue = instruments.associateBy { it.uid }
@@ -60,10 +164,10 @@ class CheckServiceTest {
             }
         }
         val service = service(broker)
-        service.suggestedTickers() shouldBe emptyList()
+        service.suggestions().map { it.ticker } shouldBe emptyList()
         reads shouldBe 0
         service.check(buy.copy(ticker = "A", price = BigDecimal.ONE))
-        service.suggestedTickers() shouldBe listOf("A", "B", "C", "D", "E", "F")
+        service.suggestions().map { it.ticker } shouldBe listOf("A", "B", "C", "D", "E", "F", "TEST@", "Z")
         reads shouldBe 1
     }
 
@@ -179,6 +283,11 @@ class CheckServiceTest {
 
         val done = service(broker).check(sellBond).shouldBeInstanceOf<CheckResult.Done>()
 
+        val html = CheckRenderer().render(done)
+        html shouldContain "Сумма с НКД: 990,00 ₽"
+        html shouldContain "К получению: 990,00 ₽"
+        html shouldContain "В позиции: 2 → 1 шт."
+        html shouldNotContain "Ликвидность:"
         done.priceTime shouldBe null
         done.result.outcomes.single().trade.unitPriceRub shouldBeEqualComparingTo BigDecimal("990")
     }

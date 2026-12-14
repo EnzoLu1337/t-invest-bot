@@ -20,6 +20,7 @@ import ru.enzolu.invest.digest.policy.OverridesLoad
 import ru.enzolu.invest.digest.policy.OverridesSource
 import ru.enzolu.invest.digest.policy.PolicyLoad
 import ru.enzolu.invest.digest.policy.PolicySource
+import ru.enzolu.invest.domain.instrument.Instrument
 import ru.enzolu.invest.domain.instrument.InstrumentType
 import ru.enzolu.invest.domain.money.CurrencyCode
 import ru.enzolu.invest.domain.policy.TradeSide
@@ -41,15 +42,18 @@ class CheckService(
     private fun List<AccountSync>.largestEligible() = filter(PortfolioStates::isEligible)
         .maxByOrNull { it.snapshot.totalValue.amount }
 
-    /** Suggestions are input shortcuts, not a binding account or security selection. */
-    fun suggestedTickers(): List<String> {
+    private fun Instrument.suggestion() = CheckSuggestion(uid, ticker.uppercase(), type, lot, currency)
+
+    fun suggestions(): List<CheckSuggestion> {
         val stored = sync.latestStored().largestEligible() ?: return emptyList()
         return stored.snapshot.positions.mapNotNull { position ->
-            val ticker = stored.instruments[position.instrumentUid]?.ticker?.let(CheckParser::ticker) ?: return@mapNotNull null
-            ticker to position
-        }.groupBy({ it.first }, { it.second })
-            .filterValues { positions -> positions.singleOrNull()?.quantity?.signum() == 1 }
-            .keys.sorted().take(6)
+            val instrument = stored.instruments[position.instrumentUid] ?: return@mapNotNull null
+            val ticker = CheckParser.ticker(instrument.ticker) ?: return@mapNotNull null
+            if (ticker.length > 64) return@mapNotNull null
+            instrument.suggestion() to position.quantity
+        }.groupBy { it.first.ticker }.values.mapNotNull { matches ->
+            matches.singleOrNull()?.takeIf { it.second.signum() > 0 }?.first
+        }.sortedBy { it.ticker }
     }
 
     fun check(request: CheckRequest): CheckResult = try {
@@ -76,11 +80,16 @@ class CheckService(
         }
         val accountSync = sync.syncAll().largestEligible()
             ?: return CheckResult.Rejected("Нет подходящего брокерского счёта или ИИС")
-        val heldInstrument = accountSync.snapshot.positions.firstNotNullOfOrNull { position ->
+        if (!accountSync.snapshot.cashObserved) return CheckResult.Rejected("Неизвестен остаток денег на счёте")
+        val matches = accountSync.snapshot.positions.mapNotNull { position ->
             accountSync.instruments[position.instrumentUid]?.takeIf { it.ticker.equals(request.ticker, ignoreCase = true) }
         }
-        val instrument = heldInstrument ?: broker.findInstrument(request.ticker)
+        if (matches.size > 1) return CheckResult.Rejected("Тикер неоднозначен: несколько позиций на счёте")
+        val instrument = matches.singleOrNull() ?: broker.findInstrument(request.ticker)
             ?: return CheckResult.Rejected("Инструмент не найден: ${request.ticker}")
+        if (request.expected != null && request.expected != instrument.suggestion()) {
+            return CheckResult.Rejected("Инструмент или условия лота изменились. Начните заново: /check")
+        }
         val heldPosition = accountSync.snapshot.positions.firstOrNull { it.instrumentUid == instrument.uid }
         if (heldPosition == null) marketSync.syncInstrument(instrument) // Warnings are logged, never rendered.
 
@@ -141,7 +150,8 @@ class CheckService(
         val trade = ProposedTrade(instrument.uid, request.side, request.lots, instrument.lot, unitPriceRub,
             priority = 1, instrumentType = instrument.type)
         val result = ProForma.run(policy, before, profiles, listOf(trade), tranchePlanOverride = false)
-        return CheckResult.Done(accountSync.account, instrument, price, last?.time, result, policy.status, before)
+        return CheckResult.Done(accountSync.account, instrument, price, last?.time, result, policy.status, before,
+            CheckContext(profiles.getValue(instrument.uid), policy.limits))
     }
 
     private companion object {

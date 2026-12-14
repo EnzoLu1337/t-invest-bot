@@ -8,7 +8,6 @@ import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonObject
@@ -64,18 +63,38 @@ class RestTelegramApi(
         if (response.result != true) throw response.failure(method)
     }
 
-    override fun sendMessage(chatId: Long, html: String, markup: Markup?) {
+    @Serializable
+    private data class SentMessage(@SerialName("message_id") val id: Long? = null)
+
+    private fun payload(chatId: Long, html: String, markup: Markup?, messageId: Long? = null) = buildJsonObject {
+        put("chat_id", chatId)
+        if (messageId != null) put("message_id", messageId)
+        put("text", html)
+        put("parse_mode", "HTML")
+        markup?.let { put("reply_markup", it.json()) }
+        putJsonObject("link_preview_options") { put("is_disabled", true) }
+    }
+
+    override fun editMessage(chatId: Long, messageId: Long, html: String, markup: Markup.Inline?) {
+        val request = payload(chatId, html, markup ?: Markup.Inline(emptyList()), messageId)
+        call("editMessageText", request, SentMessage.serializer())
+    }
+
+    override fun removeButtons(chatId: Long, messageId: Long) {
         val request = buildJsonObject {
             put("chat_id", chatId)
-            put("text", html)
-            put("parse_mode", "HTML")
-            markup?.let { put("reply_markup", it.json()) }
-            putJsonObject("link_preview_options") { put("is_disabled", true) }
+            put("message_id", messageId)
+            put("reply_markup", Markup.Inline(emptyList()).json())
         }
+        call("editMessageReplyMarkup", request, SentMessage.serializer())
+    }
+
+    override fun sendMessage(chatId: Long, html: String, markup: Markup?): Long? {
+        val request = payload(chatId, html, markup)
         var retries = 0
         while (true) {
-            val response = call("sendMessage", request, JsonElement.serializer(), throwOnError = false)
-            if (response.ok) return
+            val response = call("sendMessage", request, SentMessage.serializer(), throwOnError = false)
+            if (response.ok) return response.result?.id?.takeIf { it > 0 }
             val retryAfter = response.parameters?.retryAfter
             if (response.errorCode != TOO_MANY_REQUESTS || retryAfter == null || retries == MAX_RETRIES) {
                 throw response.failure("sendMessage")

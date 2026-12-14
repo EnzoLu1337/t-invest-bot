@@ -1,6 +1,7 @@
 package ru.enzolu.invest.telegram
 
 import java.time.Clock
+import ru.enzolu.invest.digest.check.CheckSuggestion
 import ru.enzolu.invest.telegram.api.Markup
 
 /** The poller authorizes the owner before entering this serial session. */
@@ -11,11 +12,12 @@ class CommandRouter(
     private val digest: DigestCommand? = null,
     private val corporate: CorporateCommand? = null,
     clock: Clock = Clock.systemUTC(),
-    suggestions: () -> List<String> = { emptyList() },
+    suggestions: () -> List<CheckSuggestion> = { emptyList() },
 ) : TelegramHandler {
     private val navigation = Navigation(digest != null, corporate != null)
     private val dialog = CheckDialog(check, clock, suggestions)
     override val commands = navigation.commands
+    override val checking: Boolean get() = dialog.active
 
     fun handle(text: String): String = checkNotNull(message(null, text)).html
     fun handle(messageId: Long, text: String): String? = message(messageId, text)?.html

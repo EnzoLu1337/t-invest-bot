@@ -29,6 +29,10 @@
   This filtering does not change `/portfolio` or `/check`.
 - `/check` is read-only what-if calculation. Never add a broker order/write method. Unknown corporate-bond rating,
   unknown bond features, insufficient liquidity, and qualified-investor restrictions remain hard blocks.
+- For a single `/check`, `TradeOutcome.amountRub` already includes commission (gross plus fee for a buy,
+  gross minus fee for a sale). Use the allowed `outcome.lots`, not requested `trade.lots`, for cash flows.
+  `ProForma` checks held whole lots for a sale and skips buy-only gates. `PolicyCheck.issuerGroups` excludes
+  ETFs and government bonds; use the same grouping for before/after exposure and never label a fallback as known.
 - In `ProForma`, the hypothetical sale price determines proceeds. Value the unsold quantity at its proportional
   snapshot value; do not subtract sale proceeds from the position's snapshot value.
 - Do not expose internal exceptions, policy file contents, or source response bodies in bot replies. Escape dynamic text

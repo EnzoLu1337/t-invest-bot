@@ -4,11 +4,13 @@ import java.time.Duration
 import org.slf4j.LoggerFactory
 import ru.enzolu.invest.telegram.api.BotCommand
 import ru.enzolu.invest.telegram.api.CallbackQuery
+import ru.enzolu.invest.telegram.api.Markup
 import ru.enzolu.invest.telegram.api.TelegramApi
 import ru.enzolu.invest.telegram.api.Update
 
 interface TelegramHandler {
     val commands: List<BotCommand>
+    val checking: Boolean get() = false
     fun message(messageId: Long?, text: String, interactive: Boolean = true): Reply?
     fun callback(queryId: String, data: String): (() -> Reply?)?
 }
@@ -86,6 +88,9 @@ class TelegramPoller(
         return next
     }
 
+    // Only IDs returned by our own sendMessage are editable. Never trust a callback as an edit target.
+    private var promptId: Long? = null
+
     private fun handle(update: Update) {
         val reply = try {
             val callback = update.callback
@@ -106,14 +111,39 @@ class TelegramPoller(
         } catch (e: Exception) {
             log.error("Command failed", e)
             Reply(COMMAND_FAILED)
-        } ?: return
+        }
+        val previous = promptId
+        if (previous != null && !handler.checking && reply?.checkStep != true) removePromptButtons(previous)
+        if (reply == null) return
         try {
             val parts = splitMessage(reply.html)
+            if (reply.checkStep && previous != null) {
+                if (parts.size == 1) {
+                    try {
+                        api.editMessage(allowedChatId, previous, reply.html, reply.markup as? Markup.Inline)
+                        if (!handler.checking) promptId = null
+                        return
+                    } catch (e: RuntimeException) {
+                        log.warn("Telegram check edit failed: {}", e.javaClass.simpleName)
+                    }
+                }
+                removePromptButtons(previous)
+            }
             parts.forEachIndexed { index, html ->
-                api.sendMessage(allowedChatId, html, reply.markup.takeIf { index == parts.lastIndex })
+                val id = api.sendMessage(allowedChatId, html, reply.markup.takeIf { index == parts.lastIndex })
+                if (reply.checkStep && handler.checking && index == parts.lastIndex) promptId = id
             }
         } catch (e: RuntimeException) {
             log.warn("Telegram reply failed: {}", e.javaClass.simpleName)
+        }
+    }
+
+    private fun removePromptButtons(id: Long) {
+        promptId = null
+        try {
+            api.removeButtons(allowedChatId, id)
+        } catch (e: RuntimeException) {
+            log.warn("Telegram check cleanup failed: {}", e.javaClass.simpleName)
         }
     }
 

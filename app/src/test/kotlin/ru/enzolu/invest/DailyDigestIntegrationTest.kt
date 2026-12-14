@@ -271,6 +271,8 @@ class DailyDigestIntegrationTest @Autowired constructor(
 
         override fun setMyCommands(chatId: Long, commands: List<BotCommand>) = Unit
         override fun answerCallbackQuery(id: String, text: String?): Unit = error("Unexpected callback")
-        override fun sendMessage(chatId: Long, html: String, markup: Markup?): Unit = throw AssertionError("unexpected Telegram reply")
+        override fun sendMessage(chatId: Long, html: String, markup: Markup?): Long = throw AssertionError("unexpected Telegram reply")
+        override fun editMessage(chatId: Long, messageId: Long, html: String, markup: Markup.Inline?): Unit = error("Unexpected edit")
+        override fun removeButtons(chatId: Long, messageId: Long): Unit = error("Unexpected cleanup")
     }
 }

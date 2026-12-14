@@ -23,6 +23,14 @@ class TelegramPollerTest {
         val offsets = mutableListOf<Long?>()
         val sent = mutableListOf<Pair<Long, String>>()
         var failSend = false
+        var failEdit = false
+        val edits = mutableListOf<Pair<Long, String>>()
+        val removed = mutableListOf<Long>()
+        override fun editMessage(chatId: Long, messageId: Long, html: String, markup: Markup.Inline?) {
+            if (failEdit) throw TelegramException("Edit failed")
+            edits += messageId to html
+        }
+        override fun removeButtons(chatId: Long, messageId: Long) { removed += messageId }
         val events = mutableListOf<String>()
         val markups = mutableListOf<Markup?>()
         var failControl = false
@@ -40,10 +48,11 @@ class TelegramPollerTest {
             events += "ack:$id:${text != null}"
             if (failControl) throw TelegramException("ack failed")
         }
-        override fun sendMessage(chatId: Long, html: String, markup: Markup?) {
+        override fun sendMessage(chatId: Long, html: String, markup: Markup?): Long {
             if (failSend) throw TelegramException("Telegram sendMessage failed: 500 Internal")
             sent += chatId to html
             markups += markup
+            return 100L + sent.size
         }
     }
 
@@ -63,6 +72,54 @@ class TelegramPollerTest {
         }, owner) { sleeps += it }
 
     private fun update(id: Long, chatId: Long, text: String?) = Update(id, Message(id, Chat(chatId, "private"), text, 1, User(chatId)))
+
+    private fun dialogPoller() = TelegramPoller(api, object : TelegramHandler {
+        override val commands = emptyList<BotCommand>()
+        override var checking = false
+        override fun message(messageId: Long?, text: String, interactive: Boolean): Reply? {
+            handled += text
+            checking = text == "/check" || text == "TEST"
+            return when (text) {
+                "/digest" -> null
+                "finish" -> Reply(text, checkStep = true)
+                else -> Reply(text, checkStep = checking)
+            }
+        }
+        override fun callback(queryId: String, data: String): (() -> Reply?)? = null
+    }, owner)
+
+    @Test
+    fun `check steps and result replace one bot prompt but never replace the next report`() {
+        val poller = dialogPoller()
+        api.batches += { listOf(update(1, owner, "/check"), update(2, owner, "TEST"),
+            update(3, owner, "finish"), update(4, owner, "/market")) }
+        poller.pollOnce(null) shouldBe 5L
+        api.sent.map { it.second } shouldBe listOf("/check", "/market")
+        api.edits shouldBe listOf(101L to "TEST", 101L to "finish")
+    }
+
+    @Test
+    fun `abandoning a check removes only its own buttons even for silent digest delivery`() {
+        val poller = dialogPoller()
+        api.batches += { listOf(update(1, owner, "/check"), update(2, owner, "/digest")) }
+        poller.pollOnce(null) shouldBe 3L
+        api.removed shouldBe listOf(101L)
+        api.sent.map { it.second } shouldBe listOf("/check")
+    }
+
+    @Test
+    fun `failed edit recovers with a fresh prompt and does not repeat command work`() {
+        val poller = dialogPoller()
+        api.failEdit = true
+        api.batches += { listOf(update(1, owner, "/check"), update(2, owner, "TEST")) }
+        poller.pollOnce(null)
+        api.failEdit = false
+        api.batches += { listOf(update(3, owner, "finish")) }
+        poller.pollOnce(3)
+        api.sent.map { it.second } shouldBe listOf("/check", "TEST")
+        api.edits shouldBe listOf(102L to "finish")
+        handled shouldBe listOf("/check", "TEST", "finish")
+    }
 
     @Test
     fun `failed registration does not stop polling or send a greeting`() {
