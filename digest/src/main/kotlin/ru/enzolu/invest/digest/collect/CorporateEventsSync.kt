@@ -45,12 +45,9 @@ class CorporateEventsSync(
 
             var next = began
             for ((key, window) in queue.take(60)) {
-                val now = clock.instant()
-                if (thread.isInterrupted || now >= stopAt || next >= stopAt) break
-                val wait = Duration.between(now, next)
-                if (!wait.isNegative && !wait.isZero) pause(wait)
-                val start = clock.instant()
-                if (thread.isInterrupted || start >= stopAt || start < next) break
+                if (next >= stopAt) break
+                val start = awaitStart(next) ?: break
+                if (start >= stopAt) break
                 next = start.plusSeconds(1)
                 val timeout = minOf(Duration.ofSeconds(5), Duration.between(start, stopAt))
                 val failure = window.fetchAndPublish(key, start, timeout)
@@ -59,6 +56,22 @@ class CorporateEventsSync(
         } catch (_: InterruptedException) {
             thread.interrupt()
         }
+    }
+
+    private fun awaitStart(next: Instant): Instant? {
+        // Sleep can return before the wall-clock target. Bound rechecks if the clock stalls or moves back.
+        var waits = 0
+        while (!Thread.currentThread().isInterrupted) {
+            val now = clock.instant()
+            if (now >= next) return now
+            if (waits >= MAX_PACING_WAITS) {
+                log.warn("Corporate refresh stopped: pacing clock did not reach the next start")
+                return null
+            }
+            pause(minOf(Duration.between(now, next), Duration.ofSeconds(1)))
+            waits++
+        }
+        return null
     }
 
     private fun CorporateCheck.skippable(required: EventWindow, asOf: Instant): Boolean =
@@ -92,6 +105,7 @@ class CorporateEventsSync(
     private data class Candidate(val key: CorporateKey, val window: EventWindow, val attemptedAt: Instant?, val priority: Int)
 
     private companion object {
+        const val MAX_PACING_WAITS = 5
         val log = LoggerFactory.getLogger(CorporateEventsSync::class.java)
     }
 }

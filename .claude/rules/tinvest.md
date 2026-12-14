@@ -39,6 +39,11 @@ paths:
   production windows and UTC guard days. Both SBER Q4 2026 report rows echoed the exact UID and arrived
   in reverse date order. X5 and PHOR returned valid empty report lists; their dividend rows retained blank
   types and the same record dates and per-share amounts as the ticker-based check. No ticker fallback needed.
+- On 2026-12-14 under Colima, `Thread.sleep(Duration)` returned about 110 ms before the target measured
+  by `Clock.systemUTC()` during corporate collection. `CorporateEventsSync` rechecks the clock and waits
+  out the remainder, with at most five waits per start to handle a stalled clock. Keep the one-second
+  spacing and never repeat a completed RPC to handle an early wakeup. Compare expected UID/kind windows
+  with completed checks: successful checks alone do not prove a complete pass.
 - Live read-only `News` check (2026-12-13, weekend): `limit=500` returned 366 distinct IDs spanning less
   than 24 hours, `has_next=false`, not strictly ordered by `ts`. Only two items had instrument UIDs; 260
   had content and none had a summary. Do not rely on complete tagging, timestamp ordering, or a historical

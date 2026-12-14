@@ -332,6 +332,59 @@ class CorporateEventsSyncTest {
     }
 
     @Test
+    fun `early wakeups wait only the remainder and do not drop or repeat requests`() {
+        val first = account()
+        listOf(a, b).forEach(::share)
+        save(first, now, a to 1, b to 1)
+        source.respond = { clock.current += Duration.ofMillis(70) }
+        val waits = mutableListOf<Duration>()
+
+        collector { wait ->
+            waits += wait
+            clock.current += when (waits.size) {
+                1 -> wait.minusMillis(110)
+                2 -> wait.minusMillis(5)
+                else -> wait
+            }
+        }.refresh()
+
+        val expected = listOf(dividend(a), dividend(b), report(a), report(b))
+        starts shouldBe expected.mapIndexed { index, key -> key to now.plusSeconds(index.toLong()) }
+        repository.appended.map { it.key } shouldBe expected
+        waits shouldBe listOf(930L, 110L, 5L, 930L, 930L).map(Duration::ofMillis)
+    }
+
+    @Test
+    fun `a stalled clock cannot cause unbounded waiting or an early request`() {
+        val first = account()
+        share(a)
+        save(first, now, a to 1)
+        var waits = 0
+
+        collector { check(++waits <= 10) { "unbounded wait" } }.refresh()
+
+        starts shouldBe listOf(dividend(a) to now)
+    }
+
+    @Test
+    fun `an interruption while waiting out the remainder stops the queue`() {
+        val first = account()
+        share(a)
+        save(first, now, a to 1)
+        try {
+            collector { wait ->
+                if (clock.current == now) clock.current += wait.minusMillis(110)
+                else throw InterruptedException()
+            }.refresh()
+
+            starts shouldBe listOf(dividend(a) to now)
+            Thread.interrupted() shouldBe true
+        } finally {
+            Thread.interrupted()
+        }
+    }
+
+    @Test
     fun `clips the deadline for a last start and stops at the total budget`() {
         val first = account()
         val holdings = (1..18).map { InstrumentUid("m-$it") }.onEach(::share)
