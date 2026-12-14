@@ -34,7 +34,12 @@ data class DecisionRequest(
     val policy: PolicyContext,
 )
 
-enum class NoCommentary { DISABLED, DATA_OR_POLICY, INPUT_TOO_LARGE, PROVIDER_FAILED, INVALID_RESPONSE }
+/** Fixed, non-sensitive reasons shared by the archive, diagnostics and bot. */
+enum class NoCommentary {
+    DISABLED, DATA_OR_POLICY, INPUT_TOO_LARGE, PROVIDER_FAILED, INVALID_RESPONSE,
+    TIMEOUT, NETWORK_ERROR, RATE_LIMITED, SERVER_ERROR, HTTP_ERROR,
+    RESPONSE_TOO_LARGE, INVALID_ENVELOPE, VALIDATION_FAILED,
+}
 
 sealed interface Commentary {
     data class Valid(val value: DecisionSet) : Commentary

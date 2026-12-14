@@ -357,8 +357,16 @@ class DailyDigestRenderer {
         NoCommentary.DISABLED -> "Комментарий модели отключён."
         NoCommentary.DATA_OR_POLICY -> issueText(issues - setOf(InputIssue.NO_MARKET_OBSERVATION, InputIssue.FUTURE_MARKET_OBSERVATION)).ifEmpty { "Комментарий модели недоступен для этих данных или политики." }
         NoCommentary.INPUT_TOO_LARGE -> "Комментарий модели пропущен: объём данных превышает допустимый предел."
-        NoCommentary.PROVIDER_FAILED -> "Комментарий модели недоступен: сервис не ответил."
-        NoCommentary.INVALID_RESPONSE -> "Комментарий модели отклонён: ответ не прошёл проверку."
+        NoCommentary.PROVIDER_FAILED -> "Не удалось получить комментарий модели."
+        NoCommentary.TIMEOUT -> "Комментарий модели недоступен: истекло время ожидания."
+        NoCommentary.NETWORK_ERROR -> "Комментарий модели недоступен: ошибка соединения."
+        NoCommentary.RATE_LIMITED -> "Комментарий модели недоступен: сервис ограничил частоту запросов."
+        NoCommentary.SERVER_ERROR -> "Комментарий модели недоступен: ошибка на стороне сервиса."
+        NoCommentary.HTTP_ERROR -> "Комментарий модели недоступен: ошибка HTTP."
+        NoCommentary.RESPONSE_TOO_LARGE -> "Комментарий модели отклонён: слишком большой ответ."
+        NoCommentary.INVALID_ENVELOPE -> "Комментарий модели отклонён: неожиданный формат ответа сервиса."
+        NoCommentary.INVALID_RESPONSE -> "Комментарий модели отклонён: ответ не прошёл проверку формата."
+        NoCommentary.VALIDATION_FAILED -> "Комментарий модели не прошёл проверку содержания и ссылок на факты."
     }
 
     private fun boundSingleLine(value: String, maxUnits: Int): String {

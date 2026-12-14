@@ -1,13 +1,16 @@
 package ru.enzolu.invest.llm
 
 import ru.enzolu.invest.domain.digest.DIGEST_PROMPT_VERSION
+import ru.enzolu.invest.domain.digest.NoCommentary
 
 import java.io.IOException
+import java.net.SocketTimeoutException
 import java.net.URI
 import java.nio.ByteBuffer
 import java.nio.charset.CodingErrorAction
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit.MILLISECONDS
 import java.util.concurrent.TimeUnit.NANOSECONDS
@@ -54,6 +57,8 @@ internal class OmniRouteChatModel(
         .followRedirects(false)
         .followSslRedirects(false)
         .retryOnConnectionFailure(false)
+        // Non-streaming completions can be silent until the entire answer is ready.
+        .readTimeout(timeoutMillis, MILLISECONDS)
         .callTimeout(timeoutMillis, MILLISECONDS)
         .addNetworkInterceptor { chain ->
             val request = chain.request()
@@ -128,12 +133,16 @@ internal class OmniRouteChatModel(
             call.enqueue(object : Callback {
                 override fun onFailure(call: Call, e: IOException) {
                     slots.release()
-                    result.completeExceptionally(OmniRouteCallException())
+                    result.completeExceptionally(attempt.transportFailure(e))
                 }
 
                 override fun onResponse(call: Call, response: Response) {
                     try {
                         result.complete(response.use(::readContent))
+                    } catch (failure: OmniRouteCallException) {
+                        result.completeExceptionally(failure)
+                    } catch (failure: IOException) {
+                        result.completeExceptionally(attempt.transportFailure(failure))
                     } catch (_: Exception) {
                         result.completeExceptionally(OmniRouteCallException())
                     } finally {
@@ -149,9 +158,11 @@ internal class OmniRouteChatModel(
             val content = result.get(attempt.remainingNanos(), NANOSECONDS)
             if (attempt.remainingNanos() <= 0L) throw TimeoutException()
             content
+        } catch (failure: ExecutionException) {
+            throw (failure.cause as? OmniRouteCallException ?: OmniRouteCallException())
         } catch (_: TimeoutException) {
             call.cancel()
-            throw OmniRouteCallException()
+            throw OmniRouteCallException(NoCommentary.TIMEOUT)
         } catch (_: InterruptedException) {
             call.cancel()
             Thread.currentThread().interrupt()
@@ -160,23 +171,35 @@ internal class OmniRouteChatModel(
     }
 
     private fun readContent(response: Response): String {
-        if (response.code !in 200..299) throw OmniRouteCallException()
+        when (response.code) {
+            in 200..299 -> Unit
+            429 -> throw OmniRouteCallException(NoCommentary.RATE_LIMITED)
+            in 500..599 -> throw OmniRouteCallException(NoCommentary.SERVER_ERROR)
+            else -> throw OmniRouteCallException(NoCommentary.HTTP_ERROR)
+        }
         val body = response.body.byteStream().readNBytes(MAX_RESPONSE_BYTES + 1)
-        if (body.size > MAX_RESPONSE_BYTES) throw OmniRouteCallException()
-        return decodeEnvelope(decodeUtf8(body) ?: throw OmniRouteCallException())
+        if (body.size > MAX_RESPONSE_BYTES) throw OmniRouteCallException(NoCommentary.RESPONSE_TOO_LARGE)
+        return decodeEnvelope(decodeUtf8(body) ?: invalidEnvelope())
     }
 
+    private fun invalidEnvelope(): Nothing = throw OmniRouteCallException(NoCommentary.INVALID_ENVELOPE)
+
     private fun decodeEnvelope(text: String): String {
-        val root = readStrict(text) ?: throw OmniRouteCallException()
-        val choices = root.get("choices")?.takeIf(JsonNode::isArray) ?: throw OmniRouteCallException()
-        if (choices.size() != 1) throw OmniRouteCallException()
+        // Jackson parser failures are not network failures, even when reading an HTTP response.
+        val root = try {
+            readStrict(text)
+        } catch (_: Exception) {
+            invalidEnvelope()
+        } ?: invalidEnvelope()
+        val choices = root.get("choices")?.takeIf(JsonNode::isArray) ?: invalidEnvelope()
+        if (choices.size() != 1) invalidEnvelope()
         val choice = choices.get(0)
-        if (choice.get("finish_reason")?.textOrNull() != "stop") throw OmniRouteCallException()
-        val message = choice.get("message")?.takeIf(JsonNode::isObject) ?: throw OmniRouteCallException()
-        if (message.get("role")?.textOrNull() != "assistant") throw OmniRouteCallException()
-        if (message.get("refusal") != null && !message.get("refusal").isNull) throw OmniRouteCallException()
-        if (message.get("tool_calls") != null) throw OmniRouteCallException()
-        return message.get("content")?.textOrNull() ?: throw OmniRouteCallException()
+        if (choice.get("finish_reason")?.textOrNull() != "stop") invalidEnvelope()
+        val message = choice.get("message")?.takeIf(JsonNode::isObject) ?: invalidEnvelope()
+        if (message.get("role")?.textOrNull() != "assistant") invalidEnvelope()
+        if (message.get("refusal") != null && !message.get("refusal").isNull) invalidEnvelope()
+        if (message.get("tool_calls") != null) invalidEnvelope()
+        return message.get("content")?.textOrNull() ?: invalidEnvelope()
     }
 
     private fun readStrict(text: String): JsonNode? = mapper.readTree(text)
@@ -194,6 +217,10 @@ internal class OmniRouteChatModel(
     private class Attempt(private val deadlineNanos: Long) {
         val used = AtomicBoolean()
         fun remainingNanos(): Long = deadlineNanos - System.nanoTime()
+
+        fun transportFailure(error: IOException) = OmniRouteCallException(
+            if (error is SocketTimeoutException || remainingNanos() <= 0L) NoCommentary.TIMEOUT else NoCommentary.NETWORK_ERROR,
+        )
     }
 
     companion object {
@@ -206,4 +233,5 @@ internal class OmniRouteChatModel(
     }
 }
 
-internal class OmniRouteCallException : RuntimeException("OmniRoute request failed")
+internal class OmniRouteCallException(val reason: NoCommentary = NoCommentary.PROVIDER_FAILED) :
+    RuntimeException("OmniRoute request failed")

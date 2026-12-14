@@ -18,8 +18,15 @@
   Only send the scoped analytical results. Rank close moves and clean price contributions separately per account
   (up to three of each). Never trim an oversized encoded request to fit the 16 KiB limit; skip commentary.
   The configured route passed schema decoding and evidence validation with one synthetic `digest-watch-v2`
-  request on 2026-12-13. Recheck with synthetic facts after changing the route, model, or schema.
+  request on 2026-12-13. On 2026-12-14 a synthetic completion returned HTTP 200 and decoded, but failed
+  `DecisionValidator`. Schema compliance does not establish evidence validity. Recheck both with synthetic
+  facts after changing the route, model, or schema.
   This check does not establish whether the provider honors `X-OmniRoute-No-Cache`.
+  A successful `/v1/models` check does not verify `/v1/chat/completions`. In OkHttp 5.5.1, `callTimeout`
+  does not override the 10 s default read timeout. Set `readTimeout` explicitly to the same budget for
+  non-streaming generation. Log only the fixed `NoCommentary` category and elapsed milliseconds on failure.
+  Older `PROVIDER_FAILED` records also cover non-2xx responses and rejected completion envelopes; do not
+  infer a timeout from that code.
 - Digest delivery uses a strict one-attempt sender with the same owner-chat and bot credentials as commands; ordinary command replies keep current retry behavior.
 - Bot replies never carry messages of internal exceptions (they may hold SQL or other internals): show «внутренняя
   ошибка, подробности в логах.» and log the exception with its stack trace. Only `BrokerException`

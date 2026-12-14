@@ -326,9 +326,18 @@ class DailyDigestRendererTest {
             NoCommentary.DISABLED to "отключён",
             NoCommentary.DATA_OR_POLICY to "недоступен для этих данных или политики",
             NoCommentary.INPUT_TOO_LARGE to "превышает допустимый предел",
-            NoCommentary.PROVIDER_FAILED to "сервис не ответил",
-            NoCommentary.INVALID_RESPONSE to "ответ не прошёл проверку",
+            NoCommentary.PROVIDER_FAILED to "Не удалось получить комментарий модели",
+            NoCommentary.INVALID_RESPONSE to "ответ не прошёл проверку формата",
+            NoCommentary.TIMEOUT to "истекло время ожидания",
+            NoCommentary.NETWORK_ERROR to "ошибка соединения",
+            NoCommentary.RATE_LIMITED to "сервис ограничил частоту запросов",
+            NoCommentary.SERVER_ERROR to "ошибка на стороне сервиса",
+            NoCommentary.HTTP_ERROR to "ошибка HTTP",
+            NoCommentary.RESPONSE_TOO_LARGE to "слишком большой ответ",
+            NoCommentary.INVALID_ENVELOPE to "неожиданный формат ответа сервиса",
+            NoCommentary.VALIDATION_FAILED to "не прошёл проверку содержания и ссылок на факты",
         )
+        expected.keys shouldBe NoCommentary.entries.toSet()
         expected.forEach { (reason, phrase) ->
             val rendered = renderer.render(input(issues = emptySet()), DigestRole.OFFICIAL, Commentary.Absent(reason)).joinToString("\n")
             rendered shouldContain phrase

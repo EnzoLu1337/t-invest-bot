@@ -1,5 +1,12 @@
 package ru.enzolu.invest
 
+import ch.qos.logback.classic.Level
+import ch.qos.logback.classic.Logger
+import ch.qos.logback.classic.spi.ILoggingEvent
+import ch.qos.logback.core.read.ListAppender
+import org.slf4j.LoggerFactory
+import ru.enzolu.invest.digest.run.DigestRunner
+
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
@@ -104,8 +111,9 @@ class DailyDigestIntegrationTest @Autowired constructor(
         @Bean @Primary fun noCallCbr(): NoCallCbr = NO_CALL_CBR
         @Bean fun decisionCalls() = AtomicInteger()
         @Bean @Primary fun fakeDecision(decisionCalls: AtomicInteger): DecisionPort = DecisionPort { request ->
-            decisionCalls.incrementAndGet()
+            val attempt = decisionCalls.incrementAndGet()
             request.facts.none { it.metric.localOnly } shouldBe true
+            if (attempt == 3) error("private provider details")
             val factId = request.facts.single { it.metric == FactMetric.FLOW_ADJUSTED_CHANGE }.id
             Commentary.Valid(DecisionSet(
                 noMaterialChange = false,
@@ -170,7 +178,20 @@ class DailyDigestIntegrationTest @Autowired constructor(
         router.callback("120", "n1:digest")!!.invoke() shouldBe null
         sender.sent.size shouldBe 2
         decisionCalls.get() shouldBe 2
-        router.message(121, "📰 Сводка") shouldBe null
+        val logger = LoggerFactory.getLogger(DigestRunner::class.java) as Logger
+        val events = ListAppender<ILoggingEvent>()
+        events.start()
+        logger.addAppender(events)
+        try {
+            router.message(121, "📰 Сводка") shouldBe null
+        } finally {
+            logger.detachAppender(events)
+            events.stop()
+        }
+        val diagnostic = events.list.single { it.level == Level.WARN }
+        diagnostic.throwableProxy shouldBe null
+        diagnostic.formattedMessage.matches(Regex("Digest commentary unavailable: reason=PROVIDER_FAILED elapsedMs=[0-9]+")) shouldBe true
+        sender.sent.last() shouldNotContain "private provider details"
         router.callback("121", "n1:digest")!!.invoke()!!.html shouldContain "Лимит"
         sender.sent.size shouldBe 3
         decisionCalls.get() shouldBe 3

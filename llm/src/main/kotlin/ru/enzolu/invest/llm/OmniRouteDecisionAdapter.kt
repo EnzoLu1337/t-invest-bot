@@ -49,13 +49,15 @@ class OmniRouteDecisionAdapter internal constructor(
         return try {
             val options = DigestOptionsBuilder().model(configuredModel).outputSchema(schemaText).build()
             val response = chatModel.call(Prompt(listOf(SystemMessage(promptText), UserMessage(encoded)), options))
-            val content = response.result?.output?.text ?: return Commentary.Absent(NoCommentary.PROVIDER_FAILED)
+            val content = response.result?.output?.text ?: return Commentary.Absent(NoCommentary.INVALID_ENVELOPE)
             val candidate = try {
                 DecisionJson.decode(content)
             } catch (_: Exception) {
                 return Commentary.Absent(NoCommentary.INVALID_RESPONSE)
             }
             Commentary.Valid(candidate)
+        } catch (failure: OmniRouteCallException) {
+            Commentary.Absent(failure.reason)
         } catch (_: Exception) {
             Commentary.Absent(NoCommentary.PROVIDER_FAILED)
         }

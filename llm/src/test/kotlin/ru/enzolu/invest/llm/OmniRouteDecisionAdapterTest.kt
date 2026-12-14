@@ -177,6 +177,44 @@ class OmniRouteDecisionAdapterTest {
     }
 
     @Test
+    fun `one request can wait for headers past the inherited read timeout within its call budget`() {
+        val server = server { exchange ->
+            Thread.sleep(150)
+            reply(exchange, 200, envelope(candidate()))
+        }
+        val builder = OkHttpClient.Builder().readTimeout(40, TimeUnit.MILLISECONDS)
+        val outcome = adapter(server, builder = builder).decide(syntheticRequest)
+        server.requestCount.get() shouldBe 1
+        (outcome is Commentary.Valid) shouldBe true
+    }
+
+    @Test
+    fun `http failures surface a fixed category only and never retry`() {
+        for ((status, reason) in listOf(
+            401 to NoCommentary.HTTP_ERROR, 429 to NoCommentary.RATE_LIMITED,
+            500 to NoCommentary.SERVER_ERROR, 503 to NoCommentary.SERVER_ERROR,
+        )) {
+            val server = server { exchange -> reply(exchange, status, "private upstream details", mapOf("Retry-After" to "0")) }
+            val result = adapter(server).decide(syntheticRequest) as Commentary.Absent
+            server.requestCount.get() shouldBe 1
+            result.reason shouldBe reason
+            result.toString() shouldNotContain "private"
+        }
+    }
+
+    @Test
+    fun `socket timeout and transport error are classified by type not exception text`() {
+        val server = server { error("No request expected") }
+        for ((error, expected) in listOf(java.net.SocketTimeoutException("secret") to NoCommentary.TIMEOUT,
+            java.io.IOException("timeout private") to NoCommentary.NETWORK_ERROR)) {
+            val builder = OkHttpClient.Builder().addInterceptor { throw error }
+            val result = adapter(server, builder = builder).decide(syntheticRequest) as Commentary.Absent
+            result.reason shouldBe expected
+            server.requestCount.get() shouldBe 0
+        }
+    }
+
+    @Test
     fun `refusal tool calls wrong finish and multiple choices fail closed`() {
         val responses = listOf(
             envelope(candidate(), refusal = "I cannot comply"),
@@ -189,7 +227,7 @@ class OmniRouteDecisionAdapterTest {
         )
         responses.forEach { response ->
             val server = server { exchange -> reply(exchange, 200, response) }
-            adapter(server).decide(syntheticRequest) shouldBe Commentary.Absent(NoCommentary.PROVIDER_FAILED)
+            adapter(server).decide(syntheticRequest) shouldBe Commentary.Absent(NoCommentary.INVALID_ENVELOPE)
             server.captured.size shouldBe 1
         }
     }
@@ -203,10 +241,11 @@ class OmniRouteDecisionAdapterTest {
             { exchange -> exchange.close() },
             { exchange -> Thread.sleep(500); runCatching { reply(exchange, 200, envelope(candidate())) }; Unit },
         )
+        val reasons = listOf(NoCommentary.SERVER_ERROR, NoCommentary.RESPONSE_TOO_LARGE, NoCommentary.NETWORK_ERROR, NoCommentary.TIMEOUT)
         responses.forEachIndexed { index, respond ->
             val server = server(respond)
             val timeout = if (index == 3) Duration.ofMillis(100) else Duration.ofSeconds(2)
-            adapter(server, timeout = timeout).decide(syntheticRequest) shouldBe Commentary.Absent(NoCommentary.PROVIDER_FAILED)
+            adapter(server, timeout = timeout).decide(syntheticRequest) shouldBe Commentary.Absent(reasons[index])
             server.requestCount.get() shouldBe 1
         }
     }
@@ -220,7 +259,7 @@ class OmniRouteDecisionAdapterTest {
         val caller = thread(isDaemon = true) { decide.run() }
         try {
             dns.entered.await(2, TimeUnit.SECONDS) shouldBe true
-            decide.get(2, TimeUnit.SECONDS) shouldBe (Commentary.Absent(NoCommentary.PROVIDER_FAILED) to false)
+            decide.get(2, TimeUnit.SECONDS) shouldBe (Commentary.Absent(NoCommentary.TIMEOUT) to false)
         } finally {
             dns.release.complete(Unit)
             caller.join(2000)
@@ -255,7 +294,7 @@ class OmniRouteDecisionAdapterTest {
         val server = server { exchange -> reply(exchange, 200, envelope(candidate())) }
         val builder = OkHttpClient.Builder().addInterceptor { throw InterruptedIOException("thread interrupted") }
         try {
-            adapter(server, builder = builder).decide(syntheticRequest) shouldBe Commentary.Absent(NoCommentary.PROVIDER_FAILED)
+            adapter(server, builder = builder).decide(syntheticRequest) shouldBe Commentary.Absent(NoCommentary.NETWORK_ERROR)
             Thread.currentThread().isInterrupted shouldBe false
         } finally {
             Thread.interrupted()
@@ -280,7 +319,7 @@ class OmniRouteDecisionAdapterTest {
         try {
             val builder = OkHttpClient.Builder().dispatcher(Dispatcher(executor))
 
-            adapter(server, builder = builder).decide(syntheticRequest) shouldBe Commentary.Absent(NoCommentary.PROVIDER_FAILED)
+            adapter(server, builder = builder).decide(syntheticRequest) shouldBe Commentary.Absent(NoCommentary.SERVER_ERROR)
             server.requestCount.get() shouldBe 1
             escaped.get(2, TimeUnit.SECONDS) shouldBe false
         } finally {
@@ -295,7 +334,7 @@ class OmniRouteDecisionAdapterTest {
             reply(exchange, 302, "redirect")
         }
 
-        adapter(server).decide(syntheticRequest) shouldBe Commentary.Absent(NoCommentary.PROVIDER_FAILED)
+        adapter(server).decide(syntheticRequest) shouldBe Commentary.Absent(NoCommentary.HTTP_ERROR)
         server.requestCount.get() shouldBe 1
     }
 

@@ -130,6 +130,7 @@ class DigestRunner(
         try {
             input = build(now)
             val request = decide?.let { input.modelRequest() }
+            val started = System.nanoTime()
             commentary = when {
                 decide == null -> Commentary.Absent(NoCommentary.DISABLED)
                 request == null -> Commentary.Absent(NoCommentary.DATA_OR_POLICY)
@@ -137,11 +138,15 @@ class DigestRunner(
                     when (val result = decide.decide(request)) {
                         is Commentary.Absent -> result
                         is Commentary.Valid -> DecisionValidator.validate(request, result.value)
-                            ?.let(Commentary::Valid) ?: Commentary.Absent(NoCommentary.INVALID_RESPONSE)
+                            ?.let(Commentary::Valid) ?: Commentary.Absent(NoCommentary.VALIDATION_FAILED)
                     }
                 } catch (_: Exception) {
                     Commentary.Absent(NoCommentary.PROVIDER_FAILED)
                 }
+            }
+            if (request != null && commentary is Commentary.Absent) {
+                val elapsedMs = (System.nanoTime() - started) / 1_000_000
+                logger.warn("Digest commentary unavailable: reason={} elapsedMs={}", commentary.reason.name, elapsedMs)
             }
             parts = render(input, role, commentary)
             require(parts.isNotEmpty()) { "Digest renderer returned no parts" }

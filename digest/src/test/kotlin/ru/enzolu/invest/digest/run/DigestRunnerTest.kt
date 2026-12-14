@@ -101,7 +101,7 @@ class DigestRunnerTest {
         fixture.input = fixture.modelEligibleInput
         fixture.decide = DecisionPort { Commentary.Valid(fixture.invalidDecision) }
         fixture.renderWith = { _, _, commentary ->
-            commentary shouldBe Commentary.Absent(NoCommentary.INVALID_RESPONSE)
+            commentary shouldBe Commentary.Absent(NoCommentary.VALIDATION_FAILED)
             listOf("deterministic")
         }
         fixture.sender = { SendOutcome.Accepted(8) }
