@@ -104,7 +104,9 @@ Facts verified against the live services on 2026-11-01. Re-verify before relying
   `ZipException: incorrect header check` (verified 2026-11-09). `MockRestServiceServer` replaces the request factory,
   so transport behaviour is tested against a local `HttpServer` (`MarketDataHttpTest`).
 - The daily collection cron is `invest.schedule.collection-cron` (default `0 5 19 * * MON-FRI`, zone
-  Europe/Moscow); app tests set it to `-`, which disables the schedule.
+  Europe/Moscow); app tests set it to `-`, which disables the schedule. Avoid replacing `app` during that run.
+  `DailyCollectionJob.syncOnStartup` refreshes only market data, not a missed portfolio snapshot. A positive
+  bar count with zero warnings does not prove that the expected closing date is available.
 
 ## Rules
 

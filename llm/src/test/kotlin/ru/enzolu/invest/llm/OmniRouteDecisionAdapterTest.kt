@@ -365,13 +365,14 @@ class OmniRouteDecisionAdapterTest {
     }
 
     @Test
-    fun `timeout must be positive and no greater than thirty seconds`() {
+    fun `timeout must be at least one millisecond and no greater than two minutes`() {
         val baseUrl = URI("https://example.invalid/v1")
         val invalidTimeouts = listOf(
             Duration.ZERO,
             Duration.ofNanos(-1),
-            Duration.ofSeconds(30).plusNanos(1),
-            Duration.ofSeconds(31),
+            Duration.ofNanos(999_999),
+            Duration.ofMinutes(2).plusNanos(1),
+            Duration.ofSeconds(121),
         )
 
         invalidTimeouts.forEach { timeout ->
@@ -381,7 +382,25 @@ class OmniRouteDecisionAdapterTest {
             failure.message shouldNotContain "synthetic-secret"
             failure.message shouldNotContain "synthetic-model"
         }
-        OmniRouteDecisionAdapter(baseUrl, "synthetic-secret", "synthetic-model", Duration.ofSeconds(30))
+        OmniRouteDecisionAdapter(baseUrl, "synthetic-secret", "synthetic-model", Duration.ofMinutes(2))
+    }
+
+    @Test
+    fun `default request gives both read and call two minutes without retrying`() {
+        val server = server { exchange -> reply(exchange, 200, envelope(candidate())) }
+        val readMillis = AtomicInteger()
+        val callMillis = AtomicInteger()
+        val builder = OkHttpClient.Builder().addInterceptor { chain ->
+            readMillis.set(chain.readTimeoutMillis())
+            callMillis.set(TimeUnit.NANOSECONDS.toMillis(chain.call().timeout().timeoutNanos()).toInt())
+            chain.proceed(chain.request())
+        }
+        val adapter = OmniRouteDecisionAdapter(server.baseUri, "synthetic-secret", "synthetic-model", builder = builder)
+
+        (adapter.decide(syntheticRequest) is Commentary.Valid) shouldBe true
+        readMillis.get() shouldBe 120_000
+        callMillis.get() shouldBe 120_000
+        server.requestCount.get() shouldBe 1
     }
 
     @Test

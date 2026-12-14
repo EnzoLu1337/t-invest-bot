@@ -24,7 +24,8 @@
   This check does not establish whether the provider honors `X-OmniRoute-No-Cache`.
   A successful `/v1/models` check does not verify `/v1/chat/completions`. In OkHttp 5.5.1, `callTimeout`
   does not override the 10 s default read timeout. Set `readTimeout` explicitly to the same budget for
-  non-streaming generation. Log only the fixed `NoCommentary` category and elapsed milliseconds on failure.
+  non-streaming generation. The digest adapter defaults to and caps a single attempt at 2 minutes, including
+  reading the response. Log only the fixed `NoCommentary` category and elapsed milliseconds on failure.
   Older `PROVIDER_FAILED` records also cover non-2xx responses and rejected completion envelopes; do not
   infer a timeout from that code.
 - Digest delivery uses a strict one-attempt sender with the same owner-chat and bot credentials as commands; ordinary command replies keep current retry behavior.
