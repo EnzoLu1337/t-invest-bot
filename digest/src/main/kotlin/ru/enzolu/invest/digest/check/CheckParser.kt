@@ -17,14 +17,15 @@ object CheckParser {
             "sell", "продать" -> TradeSide.SELL
             else -> return null
         }
-        val ticker = parts[1].uppercase(Locale.ROOT)
-        if (!tickerPattern.matches(ticker)) return null
-        if (!lotsPattern.matches(parts[2])) return null
-        val lots = parts[2].toIntOrNull()?.takeIf { it > 0 } ?: return null
-        val price = if (parts.size == 4) {
-            if (!pricePattern.matches(parts[3])) return null
-            runCatching { BigDecimal(parts[3]) }.getOrNull()?.takeIf { it.signum() > 0 } ?: return null
-        } else null
+        val ticker = ticker(parts[1]) ?: return null
+        val lots = lots(parts[2]) ?: return null
+        val price = if (parts.size == 4) price(parts[3]) ?: return null else null
         return CheckRequest(side, ticker, lots, price)
     }
+
+    fun ticker(input: String): String? = input.uppercase(Locale.ROOT).takeIf(tickerPattern::matches)
+
+    fun lots(input: String): Int? = input.takeIf(lotsPattern::matches)?.toIntOrNull()?.takeIf { it > 0 }
+
+    fun price(input: String): BigDecimal? = input.takeIf(pricePattern::matches)?.toBigDecimalOrNull()?.takeIf { it.signum() > 0 }
 }

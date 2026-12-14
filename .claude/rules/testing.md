@@ -37,6 +37,9 @@ paths:
   use a primary fake `IssueRatingSource` and `invest.ratings.cron=-`; the readiness event still runs. Test the
   separate browser adapter with `npm --prefix ratings-browser test` after `npm --prefix ratings-browser ci --ignore-scripts`.
 - Digest scheduler tests inject a fake scheduler and call readiness/scheduled actions directly; do not wait on real time. The digest scheduler must not share Boot's collection scheduler.
+- Do not run overlapping Gradle invocations that rebuild module jars in the same checkout during `:app:test`.
+  Spring scans dependency jars while creating each JPA context. A concurrent replacement of `telegram.jar` during
+  that scan produced `ZipFile invalid LOC header (bad signature)` even though the finished jar passed CRC checks.
 - The opt-in boot jar smoke (`RUN_BOOT_JAR_SMOKE=true` after `:app:bootJar`) uses a disposable PostgreSQL container,
   an empty working directory, an explicit environment allowlist and an HTTP connector bound to `127.0.0.1`.
   With Testcontainers configured and the boot jar built, `RUN_BOOT_JAR_SMOKE=true ./gradlew build test --rerun`

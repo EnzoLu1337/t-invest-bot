@@ -5,6 +5,7 @@ import ru.enzolu.invest.telegram.DigestCommand
 import ru.enzolu.invest.digest.check.CheckRenderer
 import ru.enzolu.invest.digest.check.CheckService
 import java.net.http.HttpClient
+import java.time.Clock
 import java.time.Duration
 import org.springframework.beans.factory.ObjectProvider
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBooleanProperty
@@ -42,7 +43,7 @@ class TelegramConfig {
     @Bean
     fun commandRouter(sync: PortfolioSync, analysis: PortfolioAnalysis, report: PortfolioReport,
         renderer: PortfolioRenderer, overview: MarketOverview, marketRenderer: MarketRenderer,
-        checkService: CheckService, checkRenderer: CheckRenderer,
+        checkService: CheckService, checkRenderer: CheckRenderer, clock: Clock,
         digest: ObjectProvider<DigestCommand>, corporate: ObjectProvider<CorporateCommand>,
     ) = CommandRouter(
         PortfolioCommand(
@@ -56,13 +57,15 @@ class TelegramConfig {
         CheckCommand(checkService::check, checkRenderer),
         digest.getIfAvailable(),
         corporate.getIfAvailable(),
+        clock,
+        checkService::suggestedTickers,
     )
 
     @Bean(initMethod = "start", destroyMethod = "close")
     fun telegramPoller(api: TelegramApi, router: CommandRouter, properties: TelegramProperties): TelegramPoller {
         require(properties.botToken.isNotBlank()) { "TELEGRAM_BOT_TOKEN is not set" }
         require(properties.chatId != 0L) { "TELEGRAM_CHAT_ID is not set" }
-        return TelegramPoller(api, { id, text -> router.handle(id, text) }, properties.chatId, POLL_TIMEOUT_SECONDS)
+        return TelegramPoller(api, router, properties.chatId, POLL_TIMEOUT_SECONDS)
     }
     private companion object { const val POLL_TIMEOUT_SECONDS = 50 }
 }

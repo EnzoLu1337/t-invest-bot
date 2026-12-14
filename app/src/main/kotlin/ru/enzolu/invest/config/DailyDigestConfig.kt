@@ -25,7 +25,9 @@ import ru.enzolu.invest.domain.port.DigestSender
 import ru.enzolu.invest.domain.port.TradingCalendar
 import ru.enzolu.invest.llm.OmniRouteDecisionAdapter
 import ru.enzolu.invest.storage.digest.JdbcDigestRunStore
+import ru.enzolu.invest.telegram.CorporateCommand
 import ru.enzolu.invest.telegram.DigestCommand
+import ru.enzolu.invest.telegram.Navigation
 import ru.enzolu.invest.telegram.api.StrictTelegramDelivery
 
 @Configuration(proxyBeanMethods = false)
@@ -33,10 +35,13 @@ import ru.enzolu.invest.telegram.api.StrictTelegramDelivery
 @EnableConfigurationProperties(DailyDigestProperties::class, OmniRouteProperties::class)
 class DailyDigestConfig {
     @Bean
-    fun digestSender(properties: TelegramProperties): DigestSender {
+    fun digestSender(properties: TelegramProperties, corporate: ObjectProvider<CorporateCommand>): DigestSender {
         require(properties.botToken.isNotBlank()) { "TELEGRAM_BOT_TOKEN is not set" }
         require(properties.chatId != 0L) { "TELEGRAM_CHAT_ID is not set" }
-        return StrictTelegramDelivery(properties.baseUrl, properties.botToken, properties.chatId)
+        val buttons = if (properties.chatId > 0) {
+            Navigation(digest = true, corporate = corporate.getIfAvailable() != null).digestButtons()
+        } else null
+        return StrictTelegramDelivery(properties.baseUrl, properties.botToken, properties.chatId, buttons = buttons)
     }
 
     @Bean

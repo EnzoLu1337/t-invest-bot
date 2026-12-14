@@ -2,8 +2,16 @@ package ru.enzolu.invest.telegram
 
 import java.time.Duration
 import org.slf4j.LoggerFactory
+import ru.enzolu.invest.telegram.api.BotCommand
+import ru.enzolu.invest.telegram.api.CallbackQuery
 import ru.enzolu.invest.telegram.api.TelegramApi
 import ru.enzolu.invest.telegram.api.Update
+
+interface TelegramHandler {
+    val commands: List<BotCommand>
+    fun message(messageId: Long?, text: String, interactive: Boolean = true): Reply?
+    fun callback(queryId: String, data: String): (() -> Reply?)?
+}
 
 /**
  * Long-polling loop on its own daemon thread. Serves only [allowedChatId]; other chats are ignored (logged by id,
@@ -11,7 +19,7 @@ import ru.enzolu.invest.telegram.api.Update
  */
 class TelegramPoller(
     private val api: TelegramApi,
-    private val handler: (Long, String) -> String?,
+    private val handler: TelegramHandler,
     private val allowedChatId: Long,
     private val pollTimeoutSeconds: Int = 50,
     private val sleeper: (Duration) -> Unit = { Thread.sleep(it) },
@@ -40,6 +48,13 @@ class TelegramPoller(
     /** Polls until [close]; transport failures back off 2, 4, 8 … 60 s. */
     internal fun runLoop() {
         running = true
+        if (allowedChatId > 0) {
+            try {
+                api.setMyCommands(allowedChatId, handler.commands)
+            } catch (e: RuntimeException) {
+                log.warn("Telegram menu registration failed: {}", e.javaClass.simpleName)
+            }
+        }
         var offset: Long? = null
         var failures = 0
         while (running) {
@@ -72,24 +87,50 @@ class TelegramPoller(
     }
 
     private fun handle(update: Update) {
-        val message = update.message ?: return
-        val text = message.text ?: return
-        if (message.chat.id != allowedChatId) {
-            log.warn("Ignored message from chat {}", message.chat.id)
-            return
-        }
         val reply = try {
-            handler(message.messageId, text)
+            val callback = update.callback
+            if (callback != null) {
+                if (update.message != null) return
+                onCallback(callback)
+            } else {
+                val message = update.message ?: return
+                val text = message.text ?: return
+                if (message.chat.id != allowedChatId) {
+                    log.warn("Ignored message from chat {}", message.chat.id)
+                    return
+                }
+                val interactive = allowedChatId > 0
+                if (interactive && (message.chat.type != "private" || message.from?.id != allowedChatId)) return
+                handler.message(message.messageId, text, interactive)
+            }
         } catch (e: Exception) {
             log.error("Command failed", e)
-            COMMAND_FAILED
-        }
-        if (reply == null) return
+            Reply(COMMAND_FAILED)
+        } ?: return
         try {
-            splitMessage(reply).forEach { api.sendMessage(message.chat.id, it) }
+            val parts = splitMessage(reply.html)
+            parts.forEachIndexed { index, html ->
+                api.sendMessage(allowedChatId, html, reply.markup.takeIf { index == parts.lastIndex })
+            }
         } catch (e: RuntimeException) {
-            log.warn("Reply not sent: {}", e.message)
+            log.warn("Telegram reply failed: {}", e.javaClass.simpleName)
         }
+    }
+
+    private fun onCallback(query: CallbackQuery): Reply? {
+        val source = query.message ?: return null
+        if (allowedChatId <= 0 || query.from?.id != allowedChatId || source.chat.id != allowedChatId ||
+            source.chat.type != "private" || source.date <= 0 || source.messageId <= 0 || query.id.isBlank() ||
+            query.inlineMessageId != null || query.game != null) return null
+
+        val work = query.data?.let { handler.callback(query.id, it) }
+        val notice = if (work == null) "Кнопка устарела. Откройте /menu или начните заново: /check" else null
+        try {
+            api.answerCallbackQuery(query.id, notice)
+        } catch (e: RuntimeException) {
+            log.warn("Telegram callback acknowledgement failed: {}", e.javaClass.simpleName)
+        }
+        return work?.invoke()
     }
 
     private fun backoff(failures: Int): Duration =

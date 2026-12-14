@@ -4,8 +4,12 @@ import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.shouldBe
 import java.time.Duration
 import org.junit.jupiter.api.Test
+import ru.enzolu.invest.telegram.api.CallbackQuery
+import ru.enzolu.invest.telegram.api.User
 import ru.enzolu.invest.telegram.api.Chat
 import ru.enzolu.invest.telegram.api.Message
+import ru.enzolu.invest.telegram.api.BotCommand
+import ru.enzolu.invest.telegram.api.Markup
 import ru.enzolu.invest.telegram.api.TelegramApi
 import ru.enzolu.invest.telegram.api.TelegramException
 import ru.enzolu.invest.telegram.api.Update
@@ -19,15 +23,27 @@ class TelegramPollerTest {
         val offsets = mutableListOf<Long?>()
         val sent = mutableListOf<Pair<Long, String>>()
         var failSend = false
+        val events = mutableListOf<String>()
+        val markups = mutableListOf<Markup?>()
+        var failControl = false
 
         override fun getUpdates(offset: Long?, timeoutSeconds: Int): List<Update> {
             offsets += offset
             return batches.removeFirst()()
         }
 
-        override fun sendMessage(chatId: Long, html: String) {
+        override fun setMyCommands(chatId: Long, commands: List<BotCommand>) {
+            events += "register:$chatId:${commands.single().command}"
+            if (failControl) throw TelegramException("registration failed")
+        }
+        override fun answerCallbackQuery(id: String, text: String?) {
+            events += "ack:$id:${text != null}"
+            if (failControl) throw TelegramException("ack failed")
+        }
+        override fun sendMessage(chatId: Long, html: String, markup: Markup?) {
             if (failSend) throw TelegramException("Telegram sendMessage failed: 500 Internal")
             sent += chatId to html
+            markups += markup
         }
     }
 
@@ -36,9 +52,59 @@ class TelegramPollerTest {
     private val sleeps = mutableListOf<Duration>()
 
     private fun poller(handler: (Long, String) -> String? = { _, text -> handled += text; "ответ на $text" }) =
-        TelegramPoller(api, handler, owner) { sleeps += it }
+        TelegramPoller(api, object : TelegramHandler {
+            override val commands = listOf(BotCommand("help", "Справка"))
+            override fun message(messageId: Long?, text: String, interactive: Boolean) =
+                handler(checkNotNull(messageId), text)?.let { Reply(it, if (interactive) Markup.Remove else null) }
+            override fun callback(queryId: String, data: String): (() -> Reply?)? {
+                if (data != "n1:market") return null
+                return { api.events += "run:$queryId"; Reply("рынок") }
+            }
+        }, owner) { sleeps += it }
 
-    private fun update(id: Long, chatId: Long, text: String?) = Update(id, Message(id, Chat(chatId), text))
+    private fun update(id: Long, chatId: Long, text: String?) = Update(id, Message(id, Chat(chatId, "private"), text, 1, User(chatId)))
+
+    @Test
+    fun `failed registration does not stop polling or send a greeting`() {
+        val poller = poller()
+        api.failControl = true
+        api.batches += { listOf(update(1, owner, "/help")) }
+        api.batches += { poller.close(); emptyList() }
+        poller.runLoop()
+        api.events shouldBe listOf("register:1001:help")
+        api.sent shouldBe listOf(owner to "ответ на /help")
+    }
+
+    @Test
+    fun `a private message from another sender is not an owner input`() {
+        api.batches += { listOf(Update(42, Message(3, Chat(owner, "private"), "/portfolio", 1, User(666)))) }
+        poller().pollOnce(null) shouldBe 43L
+        handled shouldBe emptyList()
+        api.sent shouldBe emptyList()
+    }
+
+    @Test
+    fun `only accessible owner callbacks run and failed acknowledgement does not replay work`() {
+        val source = Message(8, Chat(owner, "private"), date = 10)
+        val query = CallbackQuery("q", User(owner), source, "n1:market")
+        api.failControl = true
+        api.batches += { listOf(
+            Update(1, callback = query.copy(from = User(2))),
+            Update(2, callback = query.copy(message = source.copy(chat = Chat(2, "private")))),
+            Update(3, callback = query.copy(message = source.copy(date = 0))),
+            Update(4, callback = query.copy(message = null, inlineMessageId = "x")),
+            Update(5, callback = query.copy(inlineMessageId = "x")),
+            Update(6, source.copy(text = "/market"), query),
+            Update(7, callback = query.copy(message = source.copy(chat = Chat(owner, "group")))),
+            Update(8, callback = query.copy(id = "")),
+            Update(9, callback = query.copy(id = "old", data = "old")),
+            Update(10, callback = query),
+            update(11, owner, "/help"),
+        ) }
+        poller().pollOnce(null) shouldBe 12L
+        api.events shouldBe listOf("ack:old:true", "ack:q:false", "run:q")
+        api.sent shouldBe listOf(owner to "рынок", owner to "ответ на /help")
+    }
 
     @Test
     fun `replies to the owner, skips non-text messages and advances the offset`() {
@@ -116,6 +182,7 @@ class TelegramPollerTest {
 
         poller { _, _ -> reply }.pollOnce(offset = null)
 
+        api.markups shouldBe List(api.sent.size - 1) { null } + Markup.Remove
         api.sent.size shouldBe splitMessage(reply).size
         api.sent.joinToString("\n") { it.second } shouldBe reply
     }

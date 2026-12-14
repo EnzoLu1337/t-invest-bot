@@ -55,6 +55,8 @@ import ru.enzolu.invest.domain.portfolio.Position
 import ru.enzolu.invest.domain.time.MOSCOW
 import ru.enzolu.invest.storage.PostgresTestcontainer
 import ru.enzolu.invest.telegram.CommandRouter
+import ru.enzolu.invest.telegram.api.BotCommand
+import ru.enzolu.invest.telegram.api.Markup
 import ru.enzolu.invest.telegram.api.TelegramApi
 import ru.enzolu.invest.telegram.api.Update
 
@@ -77,6 +79,7 @@ import ru.enzolu.invest.telegram.api.Update
 @Import(PostgresTestcontainer::class, DailyDigestIntegrationTest.FakePorts::class)
 class DailyDigestIntegrationTest @Autowired constructor(
     private val router: CommandRouter,
+    private val decisionCalls: AtomicInteger,
     private val sender: FakeSender,
     private val accounts: AccountRepository,
     private val instruments: InstrumentRepository,
@@ -99,7 +102,9 @@ class DailyDigestIntegrationTest @Autowired constructor(
         @Bean @Primary fun noCallBroker(): NoCallBroker = NoCallBroker()
         @Bean @Primary fun noCallMoex(): NoCallMoex = NO_CALL_MOEX
         @Bean @Primary fun noCallCbr(): NoCallCbr = NO_CALL_CBR
-        @Bean @Primary fun fakeDecision(): DecisionPort = DecisionPort { request ->
+        @Bean fun decisionCalls() = AtomicInteger()
+        @Bean @Primary fun fakeDecision(decisionCalls: AtomicInteger): DecisionPort = DecisionPort { request ->
+            decisionCalls.incrementAndGet()
             request.facts.none { it.metric.localOnly } shouldBe true
             val factId = request.facts.single { it.metric == FactMetric.FLOW_ADJUSTED_CHANGE }.id
             Commentary.Valid(DecisionSet(
@@ -155,6 +160,17 @@ class DailyDigestIntegrationTest @Autowired constructor(
                 }
             }
         }
+
+        router.callback("120", "n1:digest")!!.invoke() shouldBe null
+        router.callback("120", "n1:digest")!!.invoke() shouldBe null
+        sender.sent.size shouldBe 2
+        decisionCalls.get() shouldBe 2
+        router.message(121, "📰 Сводка") shouldBe null
+        router.callback("121", "n1:digest")!!.invoke()!!.html shouldContain "Лимит"
+        sender.sent.size shouldBe 3
+        decisionCalls.get() shouldBe 3
+        sender.finalParts shouldBe listOf(true, true, true)
+        broker.calls.get() shouldBe 0
     }
 
     private fun seedSyntheticPortfolio() {
@@ -211,7 +227,9 @@ class DailyDigestIntegrationTest @Autowired constructor(
     class FakeSender : DigestSender {
         override val destination: String = "a".repeat(64)
         val sent = mutableListOf<String>()
-        override fun send(html: String): SendOutcome {
+        val finalParts = mutableListOf<Boolean>()
+        override fun send(html: String, finalPart: Boolean): SendOutcome {
+            finalParts += finalPart
             sent += html
             return SendOutcome.Accepted(721L)
         }
@@ -251,6 +269,8 @@ class DailyDigestIntegrationTest @Autowired constructor(
             return emptyList()
         }
 
-        override fun sendMessage(chatId: Long, html: String): Unit = throw AssertionError("unexpected Telegram reply")
+        override fun setMyCommands(chatId: Long, commands: List<BotCommand>) = Unit
+        override fun answerCallbackQuery(id: String, text: String?): Unit = error("Unexpected callback")
+        override fun sendMessage(chatId: Long, html: String, markup: Markup?): Unit = throw AssertionError("unexpected Telegram reply")
     }
 }

@@ -1,55 +1,89 @@
 package ru.enzolu.invest.telegram
 
-/** Maps an incoming text to an HTML reply. Commands may carry a `@botname` suffix and arguments. */
+import java.time.Clock
+import ru.enzolu.invest.telegram.api.Markup
+
+/** The poller authorizes the owner before entering this serial session. */
 class CommandRouter(
     private val portfolio: PortfolioCommand,
     private val market: MarketCommand,
     private val check: CheckCommand,
     private val digest: DigestCommand? = null,
     private val corporate: CorporateCommand? = null,
-) {
-    private val help = buildString {
-        append(HELP)
-        if (digest != null) append("\n/digest — получить сводку")
-        if (corporate != null) append("\n/calendar: календарь событий\n/dividends: дивиденды\n/income: зачисления с начала года")
+    clock: Clock = Clock.systemUTC(),
+    suggestions: () -> List<String> = { emptyList() },
+) : TelegramHandler {
+    private val navigation = Navigation(digest != null, corporate != null)
+    private val dialog = CheckDialog(check, clock, suggestions)
+    override val commands = navigation.commands
+
+    fun handle(text: String): String = checkNotNull(message(null, text)).html
+    fun handle(messageId: Long, text: String): String? = message(messageId, text)?.html
+
+    override fun message(messageId: Long?, text: String, interactive: Boolean): Reply? {
+        val input = text.trim()
+        if (!input.startsWith('/')) {
+            if (!interactive) return Reply(FREE_TEXT)
+            val action = navigation.shortcut(input) ?: return dialog.text(input)?.let(::withCheckButtons) ?: Reply(FREE_TEXT)
+            return dispatch(action, messageId = messageId)
+        }
+        val end = input.indexOfFirst(Char::isWhitespace).takeIf { it >= 0 } ?: input.length
+        val token = input.substring(1, end).substringBefore('@').lowercase()
+        val action = if (token == "start") {
+            if (interactive) Action.MENU else Action.HELP
+        } else navigation.command(token) ?: return Reply(UNKNOWN)
+        if (!interactive && action in listOf(Action.MENU, Action.HIDE, Action.CANCEL)) return Reply(UNKNOWN)
+        // Preserve the legacy space delimiter for non-corporate commands.
+        if (input.getOrNull(end)?.let { it != ' ' } == true &&
+            action !in listOf(Action.CALENDAR, Action.DIVIDENDS, Action.INCOME)) return Reply(UNKNOWN)
+        return dispatch(action, input.substring(end).trim(), messageId, interactive = interactive)
     }
 
-    fun handle(text: String): String = checkNotNull(route(null, text))
+    /** Resolve without doing I/O so the poller can acknowledge before executing the action. */
+    override fun callback(queryId: String, data: String): (() -> Reply?)? {
+        if (queryId.isBlank() || data.toByteArray().size !in 1..64) return null
+        val target = navigation.target(data)
+        if (target != null) return { dispatch(target, queryId = queryId) }
+        val step = dialog.resolve(data) ?: return null
+        return { withCheckButtons(step()) }
+    }
 
-    fun handle(messageId: Long, text: String): String? = route(messageId, text)
+    private fun withCheckButtons(reply: Reply): Reply =
+        if (reply.markup == null) reply.copy(markup = navigation.related(Action.CHECK)) else reply
 
-    private fun route(messageId: Long?, text: String): String? {
-        val trimmed = text.trim()
-        if (!trimmed.startsWith("/")) return FREE_TEXT
-        if (corporate != null) {
-            val end = trimmed.indexOfFirst(Char::isWhitespace).takeIf { it >= 0 } ?: trimmed.length
-            val command = trimmed.substring(0, end).substringBefore('@').lowercase()
-            if (command in CORPORATE_TOKENS) return corporate.run(command, trimmed.substring(end).trim())
+    private fun dispatch(
+        action: Action,
+        args: String = "",
+        messageId: Long? = null,
+        queryId: String? = null,
+        interactive: Boolean = true,
+    ): Reply? {
+        if (action == Action.CANCEL) return dialog.cancel()
+        if (interactive) dialog.clear()
+        val html = when (action) {
+            Action.MENU -> return Reply("<b>Главное меню</b>\nВыберите действие. Справка: /help · Скрыть клавиатуру: /hide", navigation.keyboard)
+            Action.HIDE -> return Reply("Клавиатура скрыта. Вернуть: /menu", Markup.Remove)
+            Action.HELP -> return Reply(navigation.help(interactive))
+            Action.PORTFOLIO -> portfolio.run()
+            Action.MARKET -> market.run()
+            Action.CHECK -> if (interactive && args.isBlank()) return dialog.start() else check.run(args)
+            Action.CALENDAR, Action.DIVIDENDS, Action.INCOME -> checkNotNull(corporate).run("/${action.token}", args)
+            Action.DIGEST -> {
+                val command = checkNotNull(digest)
+                val status = when {
+                    queryId != null -> command.callback(queryId)
+                    messageId != null -> command.run(messageId, args)
+                    else -> "Запустите /digest сообщением в Telegram"
+                }
+                return status?.let { Reply(it) }
+            }
+            Action.CANCEL -> error("Cancel handled before clearing the draft")
         }
-        val token = trimmed.substringBefore(' ')
-        val command = token.substringBefore('@').lowercase()
-        val args = trimmed.substringAfter(' ', "").trim()
-        return when (command) {
-            "/start", "/help" -> help
-            "/portfolio" -> portfolio.run()
-            "/market" -> market.run()
-            "/check" -> check.run(args)
-            "/digest" -> if (digest == null) UNKNOWN else if (messageId == null) DIGEST_NEEDS_MESSAGE else digest.run(messageId, args)
-            else -> UNKNOWN
-        }
+        return Reply(html, if (interactive) navigation.related(action) else null)
     }
 
     private companion object {
-        val CORPORATE_TOKENS = setOf("/calendar", "/dividends", "/income")
-        val HELP = """
-                <b>Команды</b>
-                /portfolio — портфель по данным T-Invest: позиции, структура, доходность, доходы, облигации (сохраняет снимок дня)
-                /market — рынок: индексы, ключевая ставка, курсы ЦБ, кривая ОФЗ (данные на последний сбор)
-                /check &lt;buy|sell|купить|продать&gt; &lt;ТИКЕР&gt; &lt;лоты&gt; [цена] — проверить план без выставления заявки
-                /help — эта справка
-        """.trimIndent()
         const val UNKNOWN = "Неизвестная команда. Список команд: /help"
         const val FREE_TEXT = "Вопросы свободным текстом пока не поддерживаются. Список команд: /help"
-        const val DIGEST_NEEDS_MESSAGE = "Запустите /digest сообщением в Telegram"
     }
 }

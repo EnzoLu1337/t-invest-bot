@@ -63,6 +63,7 @@ class DigestRunnerTest {
 
         builds shouldBe 1
         fixture.sent shouldBe listOf("one", "two", "two")
+        fixture.finalParts shouldBe listOf(false, true, true)
         fixture.store.parts.map { it.status } shouldBe listOf(PartStatus.SENT, PartStatus.SENT)
     }
 

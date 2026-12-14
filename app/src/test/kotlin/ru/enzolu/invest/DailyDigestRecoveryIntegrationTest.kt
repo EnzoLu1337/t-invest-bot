@@ -109,7 +109,7 @@ class DailyDigestRecoveryIntegrationTest @Autowired constructor(
     class RecoverySender : DigestSender {
         override val destination = "d".repeat(64)
         val sent = mutableListOf<String>()
-        override fun send(html: String): SendOutcome {
+        override fun send(html: String, finalPart: Boolean): SendOutcome {
             sent += html
             return SendOutcome.Accepted(99)
         }

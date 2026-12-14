@@ -29,7 +29,9 @@ import okhttp3.Dispatcher
 import okhttp3.EventListener
 import okhttp3.OkHttpClient
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
+import ru.enzolu.invest.telegram.Navigation
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
@@ -67,6 +69,23 @@ class StrictTelegramDeliveryTest {
         request["text"]?.jsonPrimitive?.content shouldBe "<b>Дайджест</b>"
         request["parse_mode"]?.jsonPrimitive?.content shouldBe "HTML"
         request["link_preview_options"]?.jsonObject?.get("is_disabled")?.jsonPrimitive?.content shouldBe "true"
+    }
+
+    @Test
+    fun `only the final strict POST includes currently available buttons and credentials still identify destination`() {
+        val server = server { exchange -> reply(exchange, 200, """{"ok":true,"result":{"message_id":321}}""") }
+        val delivery = StrictTelegramDelivery(server.url, "test-token", 1001,
+            buttons = Navigation(digest = true, corporate = false).digestButtons())
+        delivery.destination shouldBe delivery(server).destination
+        delivery.send("first", false) shouldBe SendOutcome.Accepted(321)
+        delivery.send("last", true) shouldBe SendOutcome.Accepted(321)
+        server.requests shouldBe 2
+        val (first, last) = server.bodies.map { Json.parseToJsonElement(it).jsonObject }
+        first["reply_markup"] shouldBe null
+        last["text"]!!.jsonPrimitive.content shouldBe "last"
+        val rows = last["reply_markup"]!!.jsonObject["inline_keyboard"]!!.jsonArray
+        rows.single().jsonArray.map { it.jsonObject["callback_data"]!!.jsonPrimitive.content } shouldBe
+            listOf("n1:portfolio", "n1:market")
     }
 
     @Test

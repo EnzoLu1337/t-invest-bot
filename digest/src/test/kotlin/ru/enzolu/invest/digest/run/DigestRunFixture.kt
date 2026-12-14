@@ -36,6 +36,7 @@ internal class DigestRunFixture(parts: List<String> = listOf("digest")) {
     var sender: (String) -> SendOutcome = { SendOutcome.Accepted(1) }
     var destination = "owner-fingerprint"
     val sent = mutableListOf<String>()
+    val finalParts = mutableListOf<Boolean>()
     val modelEligibleInput: DigestInput = eligibleInput()
     val invalidDecision = DecisionSet(false, listOf(EvidenceStatement("Неверный [F99]", listOf("F99"))), emptyList(), emptyList())
     val localizedInput: DigestInput = localizedInput()
@@ -54,7 +55,8 @@ internal class DigestRunFixture(parts: List<String> = listOf("digest")) {
         render = renderWith ?: render,
         sender = object : DigestSender {
             override val destination: String get() = this@DigestRunFixture.destination
-            override fun send(html: String): SendOutcome {
+            override fun send(html: String, finalPart: Boolean): SendOutcome {
+                finalParts += finalPart
                 check(store.parts.any { part -> part.html == html && part.status == PartStatus.IN_FLIGHT }) {
                     "send called before persisted IN_FLIGHT"
                 }

@@ -212,7 +212,7 @@ class DigestRunner(
 
             date.beginPart(run.id, pending.ordinal, attemptAt)
             val outcome = try {
-                sender.send(pending.html)
+                sender.send(pending.html, finalPart = pending.ordinal == parts.last().ordinal)
             } catch (_: Exception) {
                 SendOutcome.Unknown
             }

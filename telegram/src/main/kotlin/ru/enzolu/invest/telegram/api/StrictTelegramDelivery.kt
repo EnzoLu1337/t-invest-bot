@@ -36,9 +36,12 @@ class StrictTelegramDelivery internal constructor(
     private val chatId: Long,
     private val timeout: Duration,
     builder: OkHttpClient.Builder,
+    private val buttons: Markup.Inline? = null,
 ) : ru.enzolu.invest.domain.port.DigestSender {
-    constructor(baseUrl: String, token: String, chatId: Long, timeout: Duration = Duration.ofSeconds(15)) :
-        this(baseUrl, token, chatId, timeout, OkHttpClient.Builder())
+    constructor(
+        baseUrl: String, token: String, chatId: Long, timeout: Duration = Duration.ofSeconds(15),
+        buttons: Markup.Inline? = null,
+    ) : this(baseUrl, token, chatId, timeout, OkHttpClient.Builder(), buttons)
 
     private val endpoint = "${baseUrl.trimEnd('/')}/bot$token/sendMessage"
     override val destination: String = sha256Hex("telegram-v1\n${baseUrl.trimEnd('/')}\n$token\n$chatId")
@@ -74,11 +77,12 @@ class StrictTelegramDelivery internal constructor(
         }
     }
 
-    override fun send(html: String): SendOutcome = try {
+    override fun send(html: String, finalPart: Boolean): SendOutcome = try {
         val payload = buildJsonObject {
             put("chat_id", chatId)
             put("text", html)
             put("parse_mode", "HTML")
+            if (finalPart && buttons != null) put("reply_markup", buttons.json())
             putJsonObject("link_preview_options") { put("is_disabled", true) }
         }
         val attempt = Attempt(System.nanoTime() + timeout.toNanos())

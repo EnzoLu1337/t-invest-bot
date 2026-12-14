@@ -5,6 +5,8 @@ import kotlinx.serialization.KSerializer
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.builtins.serializer
+import kotlinx.serialization.json.encodeToJsonElement
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -37,16 +39,37 @@ class RestTelegramApi(
         val request = buildJsonObject {
             if (offset != null) put("offset", offset)
             put("timeout", timeoutSeconds)
-            putJsonArray("allowed_updates") { add("message") }
+            putJsonArray("allowed_updates") { add("message"); add("callback_query") }
         }
         return call("getUpdates", request, ListSerializer(Update.serializer())).result ?: emptyList()
     }
 
-    override fun sendMessage(chatId: Long, html: String) {
+    override fun setMyCommands(chatId: Long, commands: List<BotCommand>) {
+        require(chatId > 0)
+        booleanCall("setMyCommands", buildJsonObject {
+            putJsonObject("scope") { put("type", "chat"); put("chat_id", chatId) }
+            put("commands", JSON.encodeToJsonElement(commands))
+        })
+    }
+
+    override fun answerCallbackQuery(id: String, text: String?) {
+        booleanCall("answerCallbackQuery", buildJsonObject {
+            put("callback_query_id", id)
+            if (text != null) put("text", text)
+        })
+    }
+
+    private fun booleanCall(method: String, request: JsonObject) {
+        val response = call(method, request, Boolean.serializer())
+        if (response.result != true) throw response.failure(method)
+    }
+
+    override fun sendMessage(chatId: Long, html: String, markup: Markup?) {
         val request = buildJsonObject {
             put("chat_id", chatId)
             put("text", html)
             put("parse_mode", "HTML")
+            markup?.let { put("reply_markup", it.json()) }
             putJsonObject("link_preview_options") { put("is_disabled", true) }
         }
         var retries = 0
@@ -74,12 +97,12 @@ class RestTelegramApi(
                 .body(request.toString())
                 .exchange<String?>({ _, response -> response.bodyTo(String::class.java) }, true)
         } catch (e: RestClientException) {
-            throw TelegramException("Telegram $method failed: ${maskSecret(e.message ?: e.javaClass.simpleName, token)}")
+            throw TelegramException("Telegram $method failed: ${e.javaClass.simpleName}")
         }
         val response = try {
             JSON.decodeFromString(ApiResponse.serializer(resultSerializer), body ?: "")
         } catch (e: IllegalArgumentException) {
-            throw TelegramException("Telegram $method failed: unreadable response (${e.message})")
+            throw TelegramException("Telegram $method failed: unreadable response")
         }
         if (throwOnError && !response.ok) throw response.failure(method)
         return response
@@ -90,10 +113,9 @@ class RestTelegramApi(
         val ok: Boolean,
         val result: T? = null,
         @SerialName("error_code") val errorCode: Int? = null,
-        val description: String? = null,
         val parameters: ResponseParameters? = null,
     ) {
-        fun failure(method: String) = TelegramException("Telegram $method failed: $errorCode $description")
+        fun failure(method: String) = TelegramException("Telegram $method failed: $errorCode")
     }
 
     @Serializable

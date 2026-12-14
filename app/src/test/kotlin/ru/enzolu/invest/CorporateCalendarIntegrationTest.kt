@@ -295,6 +295,7 @@ class CorporateCalendarIntegrationTest @Autowired constructor(
         runner.recover()
 
         sender.sent shouldBe listOf(html)
+        sender.finalParts shouldBe listOf(true)
         storedPart(runId) shouldBe before.copy(runStatus = "SENT", partStatus = "SENT", messageId = 721L)
         corporateRepository.readCounts shouldBe readsBeforeRecovery
         source.calls shouldBe sourceCalls

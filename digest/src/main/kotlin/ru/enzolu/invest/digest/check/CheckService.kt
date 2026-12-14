@@ -11,6 +11,7 @@ import ru.enzolu.invest.analytics.profile.ProfileBuilder
 import ru.enzolu.invest.analytics.profile.ProfileOverride
 import ru.enzolu.invest.digest.analysis.PortfolioAnalysis
 import ru.enzolu.invest.digest.analysis.PortfolioStates
+import ru.enzolu.invest.digest.collect.AccountSync
 import ru.enzolu.invest.digest.collect.IssueRatingSync
 import ru.enzolu.invest.digest.collect.MarketDataSync
 import ru.enzolu.invest.digest.collect.MarketStore
@@ -37,6 +38,20 @@ class CheckService(
     private val clock: Clock,
     private val ratings: IssueRatingSync? = null,
 ) {
+    private fun List<AccountSync>.largestEligible() = filter(PortfolioStates::isEligible)
+        .maxByOrNull { it.snapshot.totalValue.amount }
+
+    /** Suggestions are input shortcuts, not a binding account or security selection. */
+    fun suggestedTickers(): List<String> {
+        val stored = sync.latestStored().largestEligible() ?: return emptyList()
+        return stored.snapshot.positions.mapNotNull { position ->
+            val ticker = stored.instruments[position.instrumentUid]?.ticker?.let(CheckParser::ticker) ?: return@mapNotNull null
+            ticker to position
+        }.groupBy({ it.first }, { it.second })
+            .filterValues { positions -> positions.singleOrNull()?.quantity?.signum() == 1 }
+            .keys.sorted().take(6)
+    }
+
     fun check(request: CheckRequest): CheckResult = try {
         evaluate(request)
     } catch (e: BrokerException) {
@@ -59,8 +74,7 @@ class CheckService(
             is OverridesLoad.Loaded -> load
             is OverridesLoad.Invalid -> return CheckResult.Rejected("Ошибка в файле ручных уточнений")
         }
-        val accountSync = sync.syncAll().filter(PortfolioStates::isEligible)
-            .maxByOrNull { it.snapshot.totalValue.amount }
+        val accountSync = sync.syncAll().largestEligible()
             ?: return CheckResult.Rejected("Нет подходящего брокерского счёта или ИИС")
         val heldInstrument = accountSync.snapshot.positions.firstNotNullOfOrNull { position ->
             accountSync.instruments[position.instrumentUid]?.takeIf { it.ticker.equals(request.ticker, ignoreCase = true) }

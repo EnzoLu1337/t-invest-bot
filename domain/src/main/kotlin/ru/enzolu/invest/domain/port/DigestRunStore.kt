@@ -17,7 +17,7 @@ fun interface TradingCalendar {
 
 interface DigestSender {
     val destination: String
-    fun send(html: String): SendOutcome
+    fun send(html: String, finalPart: Boolean = true): SendOutcome
 }
 
 interface DigestRunStore {

@@ -9,6 +9,7 @@ import io.kotest.matchers.string.shouldNotContain
 import io.kotest.matchers.string.shouldStartWith
 import java.time.Instant
 import org.junit.jupiter.api.Test
+import ru.enzolu.invest.telegram.api.Markup
 import ru.enzolu.invest.digest.analysis.Freshness
 import ru.enzolu.invest.digest.analysis.IndexQuote
 import ru.enzolu.invest.digest.analysis.MarketSnapshot
@@ -42,23 +43,108 @@ class CommandRouterTest {
     private val router = CommandRouter(portfolio, MarketCommand({ emptyMarket }, MarketRenderer()), check)
 
     @Test
-    fun `help includes check after market`() {
-        router.handle("/help") shouldBe """
-            <b>Команды</b>
-            /portfolio — портфель по данным T-Invest: позиции, структура, доходность, доходы, облигации (сохраняет снимок дня)
-            /market — рынок: индексы, ключевая ставка, курсы ЦБ, кривая ОФЗ (данные на последний сбор)
-            /check &lt;buy|sell|купить|продать&gt; &lt;ТИКЕР&gt; &lt;лоты&gt; [цена] — проверить план без выставления заявки
-            /help — эта справка
-        """.trimIndent()
-        router.handle("/start") shouldBe router.handle("/help")
+    fun `keyboard labels and menu work without optional handlers`() {
+        router.handle("📊 Рынок") shouldBe router.handle("/market")
+        router.handle("/menu") shouldContain "/hide"
+        router.handle("/check") shouldContain "операцию"
+    }
+
+    @Test
+    fun `help lists active commands and start opens the persistent keyboard`() {
+        val help = router.message(1, "/help")!!
+        help.markup shouldBe null
+        help.html shouldContain "/check &lt;buy|sell|купить|продать&gt;"
+        help.html shouldContain "/portfolio"
+        help.html shouldContain "/market"
+        val menu = router.message(2, "/menu")!!
+        router.message(3, "/start") shouldBe menu
+        (menu.markup as Markup.Keyboard).rows shouldBe listOf(listOf("💼 Портфель", "📊 Рынок"), listOf("🧮 Проверка", "⚙️ Меню"))
+        router.message(4, "/hide")!!.markup shouldBe Markup.Remove
+        router.commands.map { it.command } shouldBe listOf("portfolio", "market", "check", "menu", "help", "hide", "cancel")
+        router.callback("a", "n1:income") shouldBe null
+        router.callback("a", "n1:digest") shouldBe null
+        router.callback("a", "/portfolio") shouldBe null
+        liveCalls shouldBe 0
+    }
+
+    @Test
+    fun `related buttons launch only available actions and discard the previous draft`() {
+        val full = CommandRouter(portfolio, MarketCommand({ emptyMarket }, MarketRenderer()), check,
+            DigestCommand("dest") { RunReply.Delivered }, CorporateCommand { it.name })
+        val rows = (full.message(1, "💼 Портфель")!!.markup as Markup.Inline).rows
+        rows.flatten().map { it.data } shouldBe listOf("n1:income", "n1:dividends", "n1:calendar", "n1:digest")
+        val old = (full.message(2, "🧮 Проверка")!!.markup as Markup.Inline).rows.first().first().data
+        full.callback("1", "n1:income")!!.invoke()!!.html shouldBe "INCOME"
+        full.callback("2", old) shouldBe null
+        full.message(3, "/check")
+        full.handle("/cancel") shouldContain "отменена"
+        full.handle("5") shouldContain "/help"
+        full.handle("/check")
+        full.handle("/market")
+        full.handle("5") shouldContain "/help"
+    }
+
+    @Test
+    fun `callback keys are stable but disjoint from message keys`() {
+        val keys = mutableListOf<String>()
+        val full = CommandRouter(portfolio, MarketCommand({ emptyMarket }, MarketRenderer()), check,
+            DigestCommand("dest") { keys += it; RunReply.Delivered })
+        full.message(42, "📰 Сводка") shouldBe null
+        for (id in listOf("42", "42", "43")) full.callback(id, "n1:digest")!!.invoke() shouldBe null
+        keys.size shouldBe 4
+        keys.first() shouldBe "2bc8f87ed68421f1a58459241f85df0c258d1ed171dc769fbc02fc950fc4d863"
+        keys[1] shouldBe keys[2]
+        keys.distinct().size shouldBe 3
+    }
+
+    @Test
+    fun `all enabled combinations expose consistent keyboard commands help and working report links`() {
+        for (digest in listOf(false, true)) for (corporate in listOf(false, true)) {
+            val instance = CommandRouter(portfolio, MarketCommand({ emptyMarket }, MarketRenderer()), check,
+                if (digest) DigestCommand("dest") { RunReply.Delivered } else null,
+                if (corporate) CorporateCommand { it.name } else null)
+            val reports = buildList {
+                addAll(listOf("portfolio", "market"))
+                if (digest) add("digest")
+                if (corporate) addAll(listOf("calendar", "income", "dividends"))
+            }
+            val commands = reports + listOf("check", "menu", "help", "hide", "cancel")
+            instance.commands.map { it.command } shouldBe commands
+            val help = instance.handle("/help")
+            commands.forEach { help shouldContain "/$it" }
+            val rows = (instance.message(1, "/menu")!!.markup as Markup.Keyboard).rows
+            rows.all { it.size in 1..2 } shouldBe true
+            val labels = rows.flatten()
+            labels.size shouldBe reports.size + 2
+            reports.zip(labels).forEach { (name, label) ->
+                val report = instance.message(2, label)
+                report shouldBe instance.message(2, "/$name")
+                val markup = if (name == "digest") Navigation(digest, corporate).digestButtons()
+                    else report!!.markup as Markup.Inline
+                markup.rows.isNotEmpty() shouldBe true
+                markup.rows.flatten().forEach { button ->
+                    val target = button.data.removePrefix("n1:")
+                    (target in commands) shouldBe true
+                    instance.callback("3", button.data)!!.invoke() shouldBe instance.message(3, "/$target")
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `non-private mode keeps only old commands and no shared state`() {
+        router.message(1, "/check", false)!!.html shouldContain "Использование"
+        router.message(2, "/market", false)!!.markup shouldBe null
+        router.message(3, "💼 Портфель", false)!!.html shouldContain "/help"
+        router.message(4, "/help", false)!!.html shouldNotContain "/menu"
+        liveCalls shouldBe 0
     }
 
     @Test
     fun `check command passes arguments including Telegram bot suffix`() {
         router.handle("/check@enzolu_invest_bot buy SBER 1") shouldBe
             "<b>Проверка плана</b>\n⚠️ test rejection"
-        router.handle("/check") shouldBe
-            "Использование: /check &lt;buy|sell|купить|продать&gt; &lt;ТИКЕР&gt; &lt;лоты&gt; [цена]"
+        router.handle("/check") shouldContain "операцию"
     }
 
     @Test
@@ -127,8 +213,8 @@ class CommandRouterTest {
         received shouldBe "2bc8f87ed68421f1a58459241f85df0c258d1ed171dc769fbc02fc950fc4d863"
         withDigest.handle(43, "/digest invalid") shouldBe "Использование: /digest"
         withDigest.handle("/digest") shouldBe "Запустите /digest сообщением в Telegram"
-        withDigest.handle(44, "/help") shouldContain "/digest — получить сводку"
-        router.handle("/help") shouldNotContain "/digest — получить сводку"
+        withDigest.handle(44, "/help") shouldContain "/digest"
+        router.handle("/help") shouldNotContain "/digest"
     }
 
     @Test

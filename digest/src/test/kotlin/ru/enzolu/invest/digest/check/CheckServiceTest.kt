@@ -47,6 +47,27 @@ class CheckServiceTest {
     private val sellBond = CheckRequest(TradeSide.SELL, bond.ticker, 1, BigDecimal("98"))
 
     @Test
+    fun `suggestions use stored positions only and skip ambiguous tickers`() {
+        val instruments = listOf("Z", "DUP", "DUP", "BAD@", "A", "B", "C", "D", "E", "F").mapIndexed { i, ticker ->
+            sberInstrument(now).copy(uid = InstrumentUid("test-$i"), ticker = ticker)
+        }
+        delegate.catalogue = instruments.associateBy { it.uid }
+        var reads = 0
+        val broker = object : BrokerPort by delegate {
+            override fun portfolio(account: Account): PortfolioSnapshot = delegate.portfolio(account).let { snapshot ->
+                reads++
+                snapshot.copy(positions = instruments.map { snapshot.positions.single().copy(instrumentUid = it.uid) })
+            }
+        }
+        val service = service(broker)
+        service.suggestedTickers() shouldBe emptyList()
+        reads shouldBe 0
+        service.check(buy.copy(ticker = "A", price = BigDecimal.ONE))
+        service.suggestedTickers() shouldBe listOf("A", "B", "C", "D", "E", "F")
+        reads shouldBe 1
+    }
+
+    @Test
     fun `missing accrued interest and owner grade avoid candidate research`() {
         val today = LocalDate.parse("2026-11-06")
         val candidate = bond.copy(classCode = "TQCB", sector = null, ticker = "TEST", isin = "RU0000000011")

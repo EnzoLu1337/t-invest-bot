@@ -15,6 +15,12 @@ class DigestCommand(
     fun run(messageId: Long, args: String): String? {
         if (args.isNotBlank()) return USAGE
         val key = sha256Hex("digest-command-v1\n$destination\n$messageId")
+        return deliver(key)
+    }
+
+    fun callback(queryId: String): String? = deliver(sha256Hex("digest-callback-v1\n$destination\n$queryId"))
+
+    private fun deliver(key: String): String? {
         return when (val reply = run(key)) {
             RunReply.Delivered, RunReply.Duplicate, RunReply.Skipped -> null
             RunReply.Busy -> "Сводка уже собирается"

@@ -52,7 +52,7 @@ class TelegramWiringTest @Autowired constructor(private val context: Application
     class FakeSender : DigestSender {
         override val destination = "b".repeat(64)
         val sent = mutableListOf<String>()
-        override fun send(html: String): SendOutcome {
+        override fun send(html: String, finalPart: Boolean): SendOutcome {
             sent += html
             return SendOutcome.Accepted(1)
         }
@@ -99,7 +99,9 @@ class TelegramWiringTest @Autowired constructor(private val context: Application
     @Test
     fun `check service is wired and invalid command does not sync broker`() {
         context.getBean(CheckService::class.java) shouldNotBe null
-        context.getBean(CommandRouter::class.java).handle("/check") shouldBe
+        val router = context.getBean(CommandRouter::class.java)
+        router.message(100L, "/check")!!.markup shouldNotBe null
+        router.handle("/check invalid") shouldBe
             "Использование: /check &lt;buy|sell|купить|продать&gt; &lt;ТИКЕР&gt; &lt;лоты&gt; [цена]"
     }
 }
