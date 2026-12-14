@@ -33,6 +33,10 @@
   gross minus fee for a sale). Use the allowed `outcome.lots`, not requested `trade.lots`, for cash flows.
   `ProForma` checks held whole lots for a sale and skips buy-only gates. `PolicyCheck.issuerGroups` excludes
   ETFs and government bonds; use the same grouping for before/after exposure and never label a fallback as known.
+- `ProForma` checks concentration across the entire account, not just the traded instrument. An unrelated
+  position can block a buy. Notes about the affordable candidate do not establish which constraints bind at
+  the next lot. Use the same price and snapshot when comparing quantities. `FactorTags.of` maps `financial`
+  to both `BANKS` and `RATE_SENSITIVE` unless profile tags are overridden; label these as policy factors.
 - In `ProForma`, the hypothetical sale price determines proceeds. Value the unsold quantity at its proportional
   snapshot value; do not subtract sale proceeds from the position's snapshot value.
 - Do not expose internal exceptions, policy file contents, or source response bodies in bot replies. Escape dynamic text

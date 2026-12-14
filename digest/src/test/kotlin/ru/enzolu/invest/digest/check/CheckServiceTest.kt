@@ -49,6 +49,73 @@ class CheckServiceTest {
     private val sellBond = CheckRequest(TradeSide.SELL, bond.ticker, 1, BigDecimal("98"))
 
     @Test
+    fun `compact report distinguishes next lot from original factor breach and details show margins`() {
+        val limits = policy().limits.copy(
+            positionShare = LimitLevels(Ratio.ofPercent("91"), Ratio.ofPercent("92")),
+            factorShare = mapOf(FactorTag.BANKS to LimitLevels(Ratio.ofPercent("91.4"), Ratio.ofPercent("95"))),
+        )
+        val source = PolicySource { PolicyLoad.Loaded(policy().copy(limits = limits)) }
+        val corrections = mapOf("SBER" to InstrumentOverride("SBER", null, setOf(FactorTag.BANKS), null, null))
+        val done = service(source = source, corrections = corrections).check(buy.copy(lots = 8, price = BigDecimal("300")))
+            .shouldBeInstanceOf<CheckResult.Done>()
+        val renderer = CheckRenderer()
+        val compact = renderer.summary(done)
+        compact shouldContain "Максимум по политике: 3 лота"
+        compact.lines().single { it.startsWith("Почему не") } shouldBe "Почему не 4 лота: доля позиции SBER."
+        compact shouldContain "Фактор «Банки»"
+        compact shouldNotContain "шт.."
+        compact shouldNotContain "Облигации:"
+        val details = renderer.render(done)
+        details shouldContain "92,40 %"
+        details shouldContain "90,90 %"
+        details shouldContain "запас 0,10 п. п."
+        details shouldContain "жёсткий 92,00 %"
+        details shouldContain "91,40 %"
+        details shouldContain "Банки»: SBER"
+        details shouldContain "Фактор «Банки»: 90,00 % → 90,90 %"
+        details shouldContain "Следующий объём: 4 лота"
+        (compact.length < details.length) shouldBe true
+        compact shouldNotContain "жёсткий 100,00 %"
+        details shouldNotContain "uid:"
+    }
+
+    @Test
+    fun `insufficient cash reserve is a minimum not an exceeded maximum`() {
+        val policy = policy().let { it.copy(limits = it.limits.copy(minCashShareAfterPlan = Ratio.ofPercent("9"))) }
+        val done = service(source = PolicySource { PolicyLoad.Loaded(policy) })
+            .check(buy.copy(lots = 5, price = BigDecimal("300"))).shouldBeInstanceOf<CheckResult.Done>()
+        val text = CheckRenderer().summary(done)
+        text shouldContain "Остаток ниже минимума: 8,50 %"
+        text shouldContain "минимум 9,00 %"
+        text shouldNotContain "Превышен жёсткий лимит: остаток денег"
+    }
+
+    @Test
+    fun `cash shortage includes commission on requested lots without booking an expense`() {
+        val policy = policy().let { it.copy(limits = it.limits.copy(commissionRate = Ratio.ofPercent("0.1"))) }
+        val result = service(source = PolicySource { PolicyLoad.Loaded(policy) })
+            .check(buy.copy(lots = 2, price = BigDecimal("11000")))
+        val html = CheckRenderer().render(result).replace(' ', ' ')
+        html shouldContain "Нужно с комиссией: 22 022,00 ₽"
+        html shouldContain "Доступно: 10 000,00 ₽"
+        html shouldContain "Не хватает: 12 022,00 ₽"
+        html shouldNotContain "К списанию"
+        html shouldNotContain "Заявка выставлена"
+    }
+
+    @Test
+    fun `maximum preview replaces request on same snapshot and changed account is rejected`() {
+        val done = service().check(buy.copy(price = BigDecimal("300"))).shouldBeInstanceOf<CheckResult.Done>()
+        val maximum = done.maximum()!!
+        val text = CheckRenderer().summary(maximum).replace(' ', ' ')
+        text shouldContain "Запрошено: 33 лота"
+        text shouldContain "К списанию: 9 900,00 ₽"
+        text shouldContain "В позиции: 300 → 333 шт."
+        text shouldNotContain "меньший объём"
+        service().check(buy.copy(expectedAccount = "another")).shouldBeInstanceOf<CheckResult.Rejected>().reason shouldContain "счёт"
+    }
+
+    @Test
     fun `sell subtracts the fee from proceeds and keeps the unsold position at snapshot price`() {
         val policy = policy().let { it.copy(limits = it.limits.copy(commissionRate = Ratio.ofPercent("0.1"))) }
         val result = service(source = PolicySource { PolicyLoad.Loaded(policy) })
@@ -58,6 +125,8 @@ class CheckServiceTest {
         text shouldContain "К получению: 3 096,90 ₽"
         text shouldContain "Всего: 100 000,00 ₽ → 100 096,90 ₽"
         text shouldContain "В позиции: 300 → 290 шт."
+        text shouldContain "Цена продажи относительно оценки: +100,00 ₽"
+        text shouldContain "Изменение счёта: +96,90 ₽"
     }
 
     @Test
@@ -103,6 +172,8 @@ class CheckServiceTest {
         val html = CheckRenderer().render(service(broker).check(buy.copy(price = BigDecimal("300"))))
         html shouldContain "Группа эмитента: 60,00 % → 60,30 %"
         html shouldContain "Доля позиции: 30,00 % → 30,30 %"
+        html shouldContain "Состав группы: OTHER, SBER"
+        html shouldNotContain "Состав группы: FUND"
     }
 
     @Test
@@ -284,6 +355,9 @@ class CheckServiceTest {
         val done = service(broker).check(sellBond).shouldBeInstanceOf<CheckResult.Done>()
 
         val html = CheckRenderer().render(done)
+        html.replace(' ', ' ') shouldContain "Номинал за бумагу: 1 000,00 ₽"
+        html shouldContain "Чистая стоимость: 980,00 ₽"
+        html shouldContain "НКД: 10,00 ₽"
         html shouldContain "Сумма с НКД: 990,00 ₽"
         html shouldContain "К получению: 990,00 ₽"
         html shouldContain "В позиции: 2 → 1 шт."

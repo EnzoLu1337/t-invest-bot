@@ -32,11 +32,6 @@ object PolicyCheck {
         if (total.signum() <= 0) return emptyList()
         val result = mutableListOf<PolicyDeviation>()
         fun ratio(value: BigDecimal) = Ratio(value.divide(total, Ratio.SCALE, java.math.RoundingMode.HALF_EVEN))
-        fun addLimit(key: LimitKey, tag: FactorTag? = null, subject: String, value: BigDecimal, levels: LimitLevels) {
-            val actual = ratio(value)
-            if (actual > levels.soft) result += LimitBreach(LimitRef(key, tag), subject, actual, levels,
-                if (actual > levels.hard) BreachLevel.HARD else BreachLevel.SOFT)
-        }
 
         AssetClass.entries.forEach { assetClass ->
             val invested = state.holdings.filter { assetClassOf(it.type) == assetClass }.fold(BigDecimal.ZERO) { a, h -> a + h.valueRub } +
@@ -46,24 +41,20 @@ object PolicyCheck {
             if ((actual.value - band.target.value).abs() > band.band.value) result += AllocationBreach(assetClass, actual, band)
         }
 
-        state.holdings.forEach { holding ->
-            addLimit(LimitKey.POSITION_SHARE, subject = holding.uid.value, value = holding.valueRub, levels = policy.limits.positionShare)
-        }
-        issuerGroups(state).forEach { (issuer, holdings) ->
-            addLimit(LimitKey.ISSUER_SHARE, subject = issuer, value = holdings.sumOf { it.valueRub }, levels = policy.limits.issuerShare)
-        }
-        state.holdings.filter { it.type == InstrumentType.SHARE || (it.type == InstrumentType.BOND && !it.profile.governmentBond) }
-            .groupBy { it.profile.sector ?: "unknown" }.forEach { (sector, holdings) ->
-                addLimit(LimitKey.SECTOR_SHARE, subject = sector, value = holdings.sumOf { it.valueRub }, levels = policy.limits.sectorShare)
+        val creditBreaches = mutableListOf<PolicyDeviation>()
+        for (row in measurements(policy.limits, state)) {
+            if (!row.breached) continue
+            val ref = row.limit
+            if (ref != null) {
+                val levels = requireNotNull(row.levels)
+                result += LimitBreach(ref, row.subject, row.actual, levels,
+                    if (row.actual > levels.hard) BreachLevel.HARD else BreachLevel.SOFT)
+            } else when (row.rule) {
+                HardRule.MIN_CASH_AFTER_PLAN -> result += CashBelowMinimum(row.actual, row.threshold)
+                HardRule.FLOATER_SHARE -> creditBreaches += FloaterShareBreach(row.actual, row.threshold)
+                HardRule.CORPORATE_ISSUER_SHARE -> creditBreaches += CorporateIssuerBreach(row.subject, row.actual, row.threshold)
+                else -> error("Unknown portfolio constraint")
             }
-        policy.limits.factorShare.forEach { (tag, levels) ->
-            val value = state.holdings.filter { tag in it.profile.tags }.sumOf { it.valueRub }
-            addLimit(LimitKey.FACTOR_SHARE, tag, tag.key, value, levels)
-        }
-
-        val cashShare = ratio(state.cashRub)
-        if (cashShare < policy.limits.minCashShareAfterPlan) {
-            result += CashBelowMinimum(cashShare, policy.limits.minCashShareAfterPlan)
         }
         currentDrawdown?.takeIf { it.value <= policy.strategic.maxDrawdownAlert.value.negate() }
             ?.let { result += DrawdownAlert(it, policy.strategic.maxDrawdownAlert) }
@@ -80,20 +71,7 @@ object PolicyCheck {
                     holding.uid, rating, policy.limits.credit.corporateMinRating)
             }
         }
-        val bondValue = bonds.sumOf { it.valueRub }
-        if (bondValue.signum() > 0) {
-            val floating = bonds.filter { BondFeature.FLOATING in it.profile.bondFeatures?.value.orEmpty() }.sumOf { it.valueRub }
-            val share = Ratio(floating.divide(bondValue, Ratio.SCALE, java.math.RoundingMode.HALF_EVEN))
-            if (share > policy.limits.credit.maxFloaterShareOfBonds) {
-                result += FloaterShareBreach(share, policy.limits.credit.maxFloaterShareOfBonds)
-            }
-        }
-        corporateBonds.groupBy { it.profile.issuerGroup.value }.forEach { (issuer, holdings) ->
-            val share = ratio(holdings.sumOf { it.valueRub })
-            if (share > policy.limits.credit.maxCorporateIssuerShare) {
-                result += CorporateIssuerBreach(issuer, share, policy.limits.credit.maxCorporateIssuerShare)
-            }
-        }
+        result += creditBreaches
         state.holdings.forEach { holding ->
             val minimum = when (holding.type) {
                 InstrumentType.SHARE, InstrumentType.ETF -> policy.limits.liquidity.sharesMinAvgDailyValueRub
@@ -107,6 +85,41 @@ object PolicyCheck {
             if (!policy.universe.qualifiedInvestor && holding.profile.qualifiedOnly) result += QualifiedOnlyHeld(holding.uid)
         }
         return result
+    }
+
+    /** Include compliant subjects too: a what-if check needs the actual headroom, not only breaches. */
+    internal fun measurements(limits: Limits, state: PortfolioState): List<LimitReading> = buildList {
+        val total = state.totalRub
+        if (total.signum() <= 0) return@buildList
+        fun addLimit(key: LimitKey, tag: FactorTag? = null, subject: String, value: BigDecimal, levels: LimitLevels) {
+            add(LimitReading(subject, fraction(value, total), levels.soft, LimitRef(key, tag), levels))
+        }
+        state.holdings.forEach { holding ->
+            addLimit(LimitKey.POSITION_SHARE, subject = holding.uid.value, value = holding.valueRub, levels = limits.positionShare)
+        }
+        issuerGroups(state).forEach { (issuer, holdings) ->
+            addLimit(LimitKey.ISSUER_SHARE, subject = issuer, value = holdings.sumOf { it.valueRub }, levels = limits.issuerShare)
+        }
+        state.holdings.filter { it.type == InstrumentType.SHARE || (it.type == InstrumentType.BOND && !it.profile.governmentBond) }
+            .groupBy { it.profile.sector ?: "unknown" }.forEach { (sector, holdings) ->
+                addLimit(LimitKey.SECTOR_SHARE, subject = sector, value = holdings.sumOf { it.valueRub }, levels = limits.sectorShare)
+            }
+        limits.factorShare.forEach { (tag, levels) ->
+            val value = state.holdings.filter { tag in it.profile.tags }.sumOf { it.valueRub }
+            addLimit(LimitKey.FACTOR_SHARE, tag, tag.key, value, levels)
+        }
+
+        add(LimitReading("", fraction(state.cashRub, total), limits.minCashShareAfterPlan, rule = HardRule.MIN_CASH_AFTER_PLAN))
+        val bonds = state.holdings.filter { it.type == InstrumentType.BOND }
+        val bondValue = bonds.sumOf { it.valueRub }
+        if (bondValue.signum() > 0) {
+            val floating = bonds.filter { BondFeature.FLOATING in it.profile.bondFeatures?.value.orEmpty() }.sumOf { it.valueRub }
+            add(LimitReading("", fraction(floating, bondValue), limits.credit.maxFloaterShareOfBonds, rule = HardRule.FLOATER_SHARE))
+        }
+        bonds.filterNot { it.profile.governmentBond }.groupBy { it.profile.issuerGroup.value }.forEach { (issuer, holdings) ->
+            add(LimitReading(issuer, fraction(holdings.sumOf { it.valueRub }, total), limits.credit.maxCorporateIssuerShare,
+                rule = HardRule.CORPORATE_ISSUER_SHARE))
+        }
     }
 
     fun issuerGroups(state: PortfolioState): Map<String, List<Holding>> = state.holdings.filterNot {

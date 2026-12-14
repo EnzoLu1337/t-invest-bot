@@ -80,6 +80,9 @@ class CheckService(
         }
         val accountSync = sync.syncAll().largestEligible()
             ?: return CheckResult.Rejected("Нет подходящего брокерского счёта или ИИС")
+        if (request.expectedAccount != null && request.expectedAccount != accountSync.account.brokerAccountId) {
+            return CheckResult.Rejected("Изменился расчётный счёт. Начните заново: /check")
+        }
         if (!accountSync.snapshot.cashObserved) return CheckResult.Rejected("Неизвестен остаток денег на счёте")
         val matches = accountSync.snapshot.positions.mapNotNull { position ->
             accountSync.instruments[position.instrumentUid]?.takeIf { it.ticker.equals(request.ticker, ignoreCase = true) }
@@ -109,7 +112,7 @@ class CheckService(
         val price = (request.price ?: last?.price)?.takeIf { it.signum() > 0 }
             ?: return CheckResult.Rejected("Нет цены инструмента")
         fun noFx(currency: CurrencyCode) = CheckResult.Rejected("Нет курса ЦБ для ${currency.code}")
-        val unitPriceRub = if (instrument.type == InstrumentType.BOND) {
+        val bondCost = if (instrument.type == InstrumentType.BOND) {
             val nominal = requireNotNull(instrument.nominal) // Instrument invariant.
             val accruedRub = if (heldPosition != null) {
                 val accrued = heldPosition.accruedInterest ?: return CheckResult.Rejected("нет НКД")
@@ -124,10 +127,10 @@ class CheckService(
             }
             val cleanRub = toRub((nominal.amount * price).movePointLeft(2), nominal.currency)
                 ?: return noFx(nominal.currency)
-            cleanRub + accruedRub
-        } else {
-            toRub(price, instrument.currency) ?: return noFx(instrument.currency)
-        }
+            BondCost(cleanRub, accruedRub)
+        } else null
+        val unitPriceRub = bondCost?.let { it.cleanRub + it.accruedRub }
+            ?: toRub(price, instrument.currency) ?: return noFx(instrument.currency)
         if (unitPriceRub.signum() <= 0) return CheckResult.Rejected("Некорректная рублёвая цена")
         val override = (overridesLoad.overrides[instrument.ticker.uppercase()]
             ?: instrument.isin?.uppercase()?.let(overridesLoad.overrides::get))?.let {
@@ -149,9 +152,15 @@ class CheckService(
         val policy = policyLoad.policy
         val trade = ProposedTrade(instrument.uid, request.side, request.lots, instrument.lot, unitPriceRub,
             priority = 1, instrumentType = instrument.type)
-        val result = ProForma.run(policy, before, profiles, listOf(trade), tranchePlanOverride = false)
-        return CheckResult.Done(accountSync.account, instrument, price, last?.time, result, policy.status, before,
-            CheckContext(profiles.getValue(instrument.uid), policy.limits))
+        if (request.side == TradeSide.BUY && (before.totalRub.signum() <= 0 ||
+            before.holdings.any { it.pieces.signum() <= 0 || it.valueRub.signum() < 0 })) {
+            return CheckResult.Rejected("Для расчёта покупки нужна положительная стоимость счёта без коротких позиций")
+        }
+        val profile = profiles.getValue(instrument.uid)
+        val inspection = ProForma.inspect(policy, before, profile, trade)
+        val tickers = accountSync.instruments.mapValues { it.value.ticker } + (instrument.uid to instrument.ticker)
+        return CheckResult.Done(accountSync.account, instrument, price, last?.time, inspection.result, policy.status, before,
+            CheckContext(profile, policy.limits, inspection, tickers, bondCost))
     }
 
     private companion object {

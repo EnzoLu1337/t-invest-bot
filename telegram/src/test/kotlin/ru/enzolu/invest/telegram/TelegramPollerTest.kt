@@ -99,6 +99,22 @@ class TelegramPollerTest {
     }
 
     @Test
+    fun `new check preserves previous report text and targets only the new message`() {
+        val poller = TelegramPoller(api, object : TelegramHandler {
+            override val commands = emptyList<BotCommand>()
+            override val checking = true
+            override fun message(messageId: Long?, text: String, interactive: Boolean) =
+                Reply(text, checkStep = true, newCheck = text.startsWith("/check"))
+            override fun callback(queryId: String, data: String): (() -> Reply?)? = null
+        }, owner)
+        api.batches += { listOf(update(1, owner, "/check first"), update(2, owner, "/check second"), update(3, owner, "details")) }
+        poller.pollOnce(null)
+        api.removed shouldBe listOf(101L)
+        api.edits shouldBe listOf(102L to "details")
+        api.sent.map { it.second } shouldBe listOf("/check first", "/check second")
+    }
+
+    @Test
     fun `abandoning a check removes only its own buttons even for silent digest delivery`() {
         val poller = dialogPoller()
         api.batches += { listOf(update(1, owner, "/check"), update(2, owner, "/digest")) }

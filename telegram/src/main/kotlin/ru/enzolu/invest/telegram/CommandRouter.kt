@@ -68,7 +68,10 @@ class CommandRouter(
             Action.HELP -> return Reply(navigation.help(interactive))
             Action.PORTFOLIO -> portfolio.run()
             Action.MARKET -> market.run()
-            Action.CHECK -> if (interactive && args.isBlank()) return dialog.start() else check.run(args)
+            Action.CHECK -> {
+                if (interactive) return if (args.isBlank()) dialog.start() else withCheckButtons(dialog.manual(args))
+                check.run(args)
+            }
             Action.CALENDAR, Action.DIVIDENDS, Action.INCOME -> checkNotNull(corporate).run("/${action.token}", args)
             Action.DIGEST -> {
                 val command = checkNotNull(digest)

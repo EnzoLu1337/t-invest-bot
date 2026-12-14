@@ -54,6 +54,110 @@ class ProFormaTest {
         ProForma.run(policy, start, profiles, trades.toList(), trancheOverride)
 
     @Test
+    fun `full request breaks two limits but only position blocks the next lot`() {
+        val uid = InstrumentUid("share")
+        val p = profile(uid, tags = setOf(FactorTag.BANKS))
+        val pol = policy(factor = LimitLevels(r("0.35"), r("0.60")))
+        val check = ProForma.inspect(pol, state(), p, trade(uid, 5))
+        check.maximum.outcomes.single().lots shouldBe 2
+        check.result.outcomes.single().lots shouldBe 2
+        check.requested.filter { it.breached }.map { it.key } shouldBe listOf(LimitKey.POSITION_SHARE, LimitKey.FACTOR_SHARE)
+        check.next.filter { it.breached }.map { it.key } shouldBe listOf(LimitKey.POSITION_SHARE)
+        check.requested.single { it.key == LimitKey.FACTOR_SHARE }.actual shouldBe r("0.5")
+        check.next.single { it.key == LimitKey.FACTOR_SHARE }.actual shouldBe r("0.3")
+        val small = ProForma.inspect(pol, state(), p, trade(uid, 1))
+        small.result.outcomes.single().lots shouldBe 1
+        small.maximum.outcomes.single().lots shouldBe 2
+        small.maximum.outcomes.single().status shouldBe TradeStatus.ACCEPTED
+    }
+
+    @Test
+    @org.junit.jupiter.api.Timeout(value = 10, threadMode = org.junit.jupiter.api.Timeout.ThreadMode.SEPARATE_THREAD)
+    fun `tiny prices do not require a linear scan or overflow when finding maximum`() {
+        val uid = InstrumentUid("tiny")
+        val pol = policy(tranche = LimitLevels(r("0.1"), r("0.4")))
+        val check = ProForma.inspect(pol, state(), profile(uid), trade(uid, Int.MAX_VALUE, price = "0.000001"))
+        check.maximum.outcomes.single().lots shouldBe 100_000_000
+        check.next.filter { it.breached }.map { it.key } shouldBe listOf(LimitKey.TRANCHE_SHARE_OF_CASH)
+        check.requested.single { it.key == LimitKey.TRANCHE_SHARE_OF_CASH }.actual shouldBe r("2.147483647")
+        val capped = ProForma.inspect(pol, state(), profile(uid), trade(uid, 1, price = "0.000000001"))
+        capped.maximum.outcomes.single().lots shouldBe Int.MAX_VALUE
+        capped.next shouldBe emptyList()
+    }
+
+    @Test
+    fun `single trade maxima respect hard gates and held whole lots`() {
+        val uid = InstrumentUid("held")
+        val p = profile(uid, liquid = null)
+        val start = state("1000", listOf(holding(uid, "25", "2500", p)))
+        val blocked = ProForma.inspect(policy(), start, p, trade(uid, 1))
+        blocked.maximum.outcomes.single().lots shouldBe 0
+        blocked.next shouldBe emptyList()
+        val sale = ProForma.inspect(policy(), start, p, trade(uid, 1, side = TradeSide.SELL, lotSize = 10))
+        sale.maximum.outcomes.single().lots shouldBe 2
+        sale.maximum.after.holdings.single().pieces shouldBeEqualComparingTo BigDecimal("5")
+        sale.requested shouldBe emptyList()
+    }
+
+    @Test
+    fun `maximum matches whole lot plan across cash fee and concentration boundaries`() {
+        val uid = InstrumentUid("new")
+        val parent = InstrumentUid("held")
+        val old = profile(parent, issuer = "group", tags = setOf(FactorTag.BANKS))
+        val p = profile(uid, issuer = "group", tags = setOf(FactorTag.BANKS))
+        val start = state("800", listOf(holding(parent, "2", "200", old)))
+        val open = LimitLevels(r("1"), r("1"))
+        val cap = LimitLevels(r("0.40"), r("0.50"))
+        val policies = listOf(
+            policy(position = open), policy(position = open, commission = "0.01"),
+            policy(position = open, issuer = cap), policy(position = open, sector = cap),
+            policy(position = open, factor = cap), policy(position = open, tranche = cap),
+            policy(position = open, minCash = r("0.60")), policy(position = open, minCash = r("0.60"), commission = "0.01"),
+            policy(position = cap, issuer = cap, factor = cap, sector = cap, commission = "0.01"),
+        )
+        val expected = listOf(8, 7, 2, 2, 2, 3, 2, 1, 1)
+        policies.zip(expected).forEach { (pol, maximum) ->
+            for (lots in listOf(1, 2, 3, 8, 10)) {
+                val request = trade(uid, lots, lotSize = 4, price = "25")
+                val check = ProForma.inspect(pol, start, p, request)
+                check.maximum.outcomes.single().lots shouldBe maximum
+                val plan = run(pol, start, mapOf(uid to p), request)
+                check.result.outcomes.single().lots shouldBe plan.outcomes.single().lots
+                check.result.after shouldBe plan.after
+                check.result.trancheShare shouldBe plan.trancheShare
+            }
+        }
+    }
+
+    @Test
+    fun `corporate floater cap uses bond denominator and fixed bond can dilute a prior breach`() {
+        val uid = InstrumentUid("corp")
+        val prior = InstrumentUid("prior")
+        val plain = profile(prior, bond = true)
+        val floater = profile(uid, bond = true, features = setOf(BondFeature.FLOATING))
+        val base = policy(position = LimitLevels(r("1"), r("1")))
+        val pol = base.copy(limits = base.limits.copy(credit = base.limits.credit.copy(
+            maxFloaterShareOfBonds = r("0.5"), maxCorporateIssuerShare = r("0.4"))))
+        val start = state("800", listOf(Holding(prior, InstrumentType.BOND, BigDecimal("2"), BigDecimal("200"), plain)))
+        val check = ProForma.inspect(pol, start, floater, trade(uid, 6))
+        check.maximum.outcomes.single().lots shouldBe 2
+        check.next.filter { it.breached }.map { it.rule } shouldBe listOf(HardRule.FLOATER_SHARE)
+        val fixed = ProForma.inspect(pol, check.maximum.after, plain, trade(prior, 10))
+        fixed.maximum.outcomes.single().lots shouldBe 2
+        fixed.next.filter { it.breached }.map { it.rule } shouldBe listOf(HardRule.CORPORATE_ISSUER_SHARE)
+    }
+
+    @Test
+    fun `existing unrelated exposure retains its own subject when blocking another buy`() {
+        val uid = InstrumentUid("new")
+        val prior = InstrumentUid("prior")
+        val start = state("700", listOf(holding(prior, "3", "300", profile(prior))))
+        val check = ProForma.inspect(policy(), start, profile(uid), trade(uid, 1))
+        check.maximum.outcomes.single().lots shouldBe 0
+        check.next.single { it.breached }.subject shouldBe prior.value
+    }
+
+    @Test
     fun `buy without override reduces to soft position limit`() {
         val uid = InstrumentUid("sber"); val p = profile(uid)
         val result = run(policy(), state(), mapOf(uid to p), trade(uid, 5)).outcomes.single()

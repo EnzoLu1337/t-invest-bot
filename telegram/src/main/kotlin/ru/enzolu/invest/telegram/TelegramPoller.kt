@@ -112,8 +112,10 @@ class TelegramPoller(
             log.error("Command failed", e)
             Reply(COMMAND_FAILED)
         }
+        if (reply?.newCheck == true || (!handler.checking && reply?.checkStep != true)) {
+            promptId?.let(::removePromptButtons)
+        }
         val previous = promptId
-        if (previous != null && !handler.checking && reply?.checkStep != true) removePromptButtons(previous)
         if (reply == null) return
         try {
             val parts = splitMessage(reply.html)

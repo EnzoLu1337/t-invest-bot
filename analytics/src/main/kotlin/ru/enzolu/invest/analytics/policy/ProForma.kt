@@ -29,6 +29,70 @@ object ProForma {
     private val ZERO = BigDecimal.ZERO
     private val ONE = BigDecimal.ONE
 
+    /** Single trade without overrides. Never send a huge synthetic order through the plan's linear trimming loop. */
+    fun inspect(policy: InvestmentPolicy, state: PortfolioState, profile: InstrumentProfile, trade: ProposedTrade): TradeInspection {
+        require(trade.acceptedOverrides.isEmpty() && profile.uid == trade.uid && trade.lots > 0 && trade.lotSize > 0 && trade.unitPriceRub.signum() > 0)
+        fun evaluate(lots: Int) = run(policy, state, mapOf(trade.uid to profile), listOf(trade.copy(lots = lots)))
+        if (trade.side == TradeSide.SELL) {
+            val result = evaluate(trade.lots)
+            val maximum = heldLots(state, trade)
+            return TradeInspection(result, if (maximum == 0) result else evaluate(maximum))
+        }
+        if (hardRule(policy, trade.uid, profile, trade.side) != null) {
+            val blocked = evaluate(trade.lots)
+            return TradeInspection(blocked, blocked)
+        }
+        require(state.totalRub.signum() > 0 && state.holdings.all { it.valueRub.signum() >= 0 && it.pieces.signum() > 0 })
+        val limits = policy.limits
+        val affordable = affordableLots(state.cashRub, trade.copy(lots = Int.MAX_VALUE), policy)
+        fun readings(lots: Int): List<LimitReading> {
+            val after = if (lots == 0) state else apply(state, trade, lots, profile, policy)
+            val rows = PolicyCheck.measurements(limits, after).filter { row ->
+                when (row.rule) {
+                    HardRule.FLOATER_SHARE -> BondFeature.FLOATING in profile.bondFeatures?.value.orEmpty()
+                    HardRule.CORPORATE_ISSUER_SHARE -> profile.bondFeatures != null && !profile.governmentBond &&
+                        row.subject == profile.issuerGroup.value
+                    else -> true
+                }
+            }
+            if (state.cashRub.signum() <= 0) return rows
+            return rows + LimitReading("", fraction(tradeAmount(trade, lots, policy, true), state.cashRub),
+                limits.trancheShareOfCash.soft, LimitRef(LimitKey.TRANCHE_SHARE_OF_CASH), limits.trancheShareOfCash)
+        }
+        // Long-only positions: buying never reduces an enforced concentration or increases free cash.
+        // The floater cap only applies to purchases of floaters. Thus valid lot counts form a prefix.
+        var low = 0
+        var high = affordable
+        while (low < high) {
+            val mid = low + (high - low) / 2 + 1
+            if (readings(mid).any { it.breached }) high = mid - 1 else low = mid
+        }
+        val max = low
+        val allowed = minOf(max, trade.lots)
+        val maximum = evaluate(max.coerceAtLeast(1))
+        check(maximum.outcomes.single().lots == max)
+        val actual = if (allowed == max) maximum else evaluate(allowed)
+        val requested = readings(trade.lots)
+        val atMax = readings(max)
+        val next = if (max == Int.MAX_VALUE) emptyList() else readings(max + 1)
+        val outcome = actual.outcomes.single()
+        check(outcome.lots == allowed)
+        val notes = if (allowed == trade.lots) emptyList() else buildList {
+            if (affordable == 0) add(HardRuleBlock(HardRule.NOT_ENOUGH_CASH))
+            else for (row in requested.filter { it.breached }) {
+                if (row.limit != null) add(ReducedToLimit(row.limit, BreachLevel.SOFT))
+                else add(HardRuleBlock(requireNotNull(row.rule)))
+            }
+        }.distinct()
+        val result = actual.copy(outcomes = listOf(outcome.copy(trade = trade, notes = notes,
+            status = if (allowed in 1 until trade.lots) TradeStatus.REDUCED else outcome.status)))
+        return TradeInspection(result, maximum, requested, if (allowed == max) atMax else requested, atMax, next,
+            tradeAmount(trade, trade.lots, policy, true), max == affordable && max < Int.MAX_VALUE, before = readings(0))
+    }
+
+    private fun heldLots(state: PortfolioState, trade: ProposedTrade): Int = state.holdings.firstOrNull { it.uid == trade.uid }
+        ?.pieces?.divideToIntegralValue(trade.lotSize.toBigDecimal())?.coerceIn(ZERO, Int.MAX_VALUE.toBigDecimal())?.toInt() ?: 0
+
     fun run(policy: InvestmentPolicy, state: PortfolioState, profiles: Map<InstrumentUid, InstrumentProfile>,
             trades: List<ProposedTrade>, tranchePlanOverride: Boolean = false): ProFormaResult {
         trades.forEach { require(it.lots > 0 && it.lotSize > 0 && it.unitPriceRub.signum() > 0) }
@@ -41,9 +105,7 @@ object ProForma {
             val profile = profiles[trade.uid] ?: current.holdings.firstOrNull { it.uid == trade.uid }?.profile
                 ?: error("Missing profile for ${trade.uid}")
             if (trade.side == TradeSide.SELL) {
-                val held = current.holdings.firstOrNull { it.uid == trade.uid }
-                val heldLots = held?.pieces?.divideToIntegralValue(BigDecimal(trade.lotSize))?.toInt() ?: 0
-                val lots = minOf(trade.lots, heldLots)
+                val lots = minOf(trade.lots, heldLots(current, trade))
                 if (lots == 0) {
                     row.block(HardRule.NOTHING_TO_SELL)
                 } else {
