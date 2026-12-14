@@ -13,7 +13,7 @@
 | `strategic.allocation.bonds` | Целевая доля облигаций и допустимое отклонение. |
 | `strategic.allocation.funds` | Целевая доля фондов и допустимое отклонение. |
 | `strategic.allocation.cash` | Целевая доля денег и допустимое отклонение. Четыре цели должны суммироваться ровно в 1. |
-| `strategic.max_drawdown_alert` | Порог просадки от пика TWR; предупреждение, не принудительная продажа. |
+| `strategic.max_drawdown_alert` | Порог текущей просадки от пика TWR по доступным снимкам. Если часть истории восстановлена, бот отмечает это в предупреждении. Продажу бот не выполняет. |
 | `strategic.rebalancing.method` | `contributions_first`: сначала балансировать новыми пополнениями. |
 | `strategic.rebalancing.trigger` | `band_breach`: сигнал при выходе доли за целевой диапазон. |
 | `limits.position_share.soft`, `limits.position_share.hard` | Мягкий и жёсткий предел доли одной позиции в портфеле. |

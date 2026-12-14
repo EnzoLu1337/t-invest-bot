@@ -44,10 +44,14 @@ import ru.enzolu.invest.digest.corporate.CorporateCoverage
 import ru.enzolu.invest.digest.corporate.CorporateUniverse
 import ru.enzolu.invest.digest.render.CorporateRenderer
 import ru.enzolu.invest.digest.render.DailyDigestRenderer
+import ru.enzolu.invest.digest.render.PortfolioRenderer
+import ru.enzolu.invest.digest.render.PortfolioReport
 import ru.enzolu.invest.digest.run.DigestRunFixture
 import ru.enzolu.invest.digest.run.RunReply
 import ru.enzolu.invest.domain.digest.Commentary
+import ru.enzolu.invest.domain.digest.DecisionSet
 import ru.enzolu.invest.domain.digest.DigestRole
+import ru.enzolu.invest.domain.digest.EvidenceStatement
 import ru.enzolu.invest.domain.digest.NoCommentary
 import ru.enzolu.invest.domain.digest.SendOutcome
 import ru.enzolu.invest.digest.policy.OverridesLoad
@@ -89,6 +93,7 @@ import ru.enzolu.invest.domain.operation.OperationType
 import ru.enzolu.invest.domain.policy.InvestmentPolicy
 import ru.enzolu.invest.domain.policy.PolicyStatus
 import ru.enzolu.invest.domain.port.CorporateEventsRepository
+import ru.enzolu.invest.domain.port.SnapshotFlags
 import ru.enzolu.invest.domain.portfolio.Account
 import ru.enzolu.invest.domain.portfolio.AccountKind
 import ru.enzolu.invest.domain.portfolio.BrokerAccountType
@@ -729,6 +734,92 @@ class StoredFactSheetTest {
         analytical().modelRequest()!!.facts.none { it.metric == FactMetric.CLOSE_CHANGE } shouldBe true
     }
 
+    private fun performanceReports(input: DigestInput): List<String> = listOf(
+        DailyDigestRenderer().render(input, DigestRole.PREVIEW, Commentary.Absent(NoCommentary.DISABLED)).joinToString("\n"),
+        PortfolioReport(PortfolioRenderer())
+            .render(input.analyses.values.toList(), stale = false),
+    )
+
+    @Test
+    fun `recovered period stays in archive while last confirmed interval remains eligible`() {
+        val first = snapshot(1, today.minusDays(6), total = money("1200"), cash = money("40"),
+            positions = listOf(position(value = "1160", price = money("232"))), takenAt = now.minusSeconds(6 * 86400L))
+            .copy(totalValueObserved = false, cashObserved = false, operationsSynced = false)
+        history.flags = SnapshotFlags(first.takenAt.plusSeconds(5), now)
+        history.save(first)
+        history.save(previous.copy(operationsSynced = false))
+        ledger.saveAll(listOf(flow("deposit", first.takenAt.plusSeconds(1), "30"),
+            flow("withdraw", previous.takenAt, "-20").copy(type = OperationType.OTHER, rawType = "OPERATION_TYPE_OUT_MULTI")))
+        marketStore.bars.saveAll(listOf(first.tradingDate, today).map { DailyBar("MCFTR", "RTSI", it, BigDecimal.TEN, QuoteUnit.POINTS, null) })
+        val input = analytical(snapshot(1, total = money("900.36"), positions = listOf(position(value = "850.36", price = money("170.072")))))
+        val facts = input.sheet.facts
+        facts.single { it.metric == FactMetric.TWR_FROM }.value shouldBe FactValue.Day(first.tradingDate)
+        facts.single { it.metric == FactMetric.TWR }.dimension shouldBe "RECOVERED"
+        val result = facts.single { it.metric == FactMetric.LOCAL_PERIOD_PROFIT }
+        (result.value as FactValue.Decimal).amount.compareTo(BigDecimal("-309.64")) shouldBe 0
+        val projected = input.modelRequest()!!.facts
+        projected.none { it.metric.localOnly || it.metric in setOf(FactMetric.TWR, FactMetric.TWR_FROM, FactMetric.MCFTR_RETURN,
+            FactMetric.POLICY_RETURN, FactMetric.MAX_DRAWDOWN, FactMetric.CURRENT_DRAWDOWN) } shouldBe true
+        projected.single { it.metric == FactMetric.COMPARISON_FROM }.value shouldBe FactValue.Day(yesterday)
+        performanceReports(input).forEach { text ->
+            text shouldContain "02.12.2026 → 08.12.2026"
+            text shouldContain "История частично восстановлена"
+            text shouldContain "Есть будни без снимков"
+            text shouldContain "TWR приблизительный: переводы учтены на момент следующего снимка."
+            text shouldContain "Финансовый результат: -309,64 ₽"
+            text shouldContain "Пополнения: 30,00 ₽ · выводы: 20,00 ₽ · чистый поток: +10,00 ₽"
+            text shouldContain "С предыдущего снимка"
+            text shouldContain "без переводов: +0,36 ₽ · доходность +0,04 %"
+            text shouldContain "по восстановленной истории"
+        }
+    }
+
+    @Test
+    fun `confirmed totals do not imply exact TWR when a transfer falls between observations`() {
+        history.save(previous.copy(tradingDate = today.minusDays(4), takenAt = now.minusSeconds(4 * 86400L)))
+        performanceReports(analytical()).forEach { text ->
+            text shouldContain "Есть будни без снимков"
+            text shouldNotContain "TWR приблизительный"
+        }
+        ledger.saveAll(listOf(flow("deposit", now.minusSeconds(86400), "50")))
+        val current = snapshot(1, total = money("1100"), cash = money("100"))
+        performanceReports(analytical(current)).forEach { text ->
+            text shouldContain "Данные подтверждены."
+            text shouldContain "TWR приблизительный: переводы учтены на момент следующего снимка."
+            text shouldContain "Финансовый результат: +150,00 ₽"
+        }
+    }
+
+    @Test
+    fun `an unobserved recovered baseline cannot supply provider changes or contribution`() {
+        history.flags = SnapshotFlags(now, now)
+        history.save(previous.copy(operationsSynced = false, totalValueObserved = false, cashObserved = false))
+        val input = analytical()
+        input.sheet.facts.any { it.metric == FactMetric.TWR } shouldBe true
+        input.modelRequest()!!.facts.none { it.metric in setOf(FactMetric.VALUE_CHANGE, FactMetric.TWR,
+            FactMetric.COMPARISON_FROM, FactMetric.NET_EXTERNAL_FLOW, FactMetric.FLOW_ADJUSTED_CHANGE,
+            FactMetric.PRICE_CONTRIBUTION) || it.metric.localOnly } shouldBe true
+    }
+
+    @Test
+    fun `confirmed results separate raw movement from investment performance and show small losses`() {
+        history.save(previous)
+        ledger.saveAll(listOf(flow("transfer", now, "10")))
+        val input = analytical(snapshot(1, total = money("909.64"), cash = money("60"),
+            positions = listOf(position(value = "849.64", price = money("169.928")))))
+        performanceReports(input).forEach { text ->
+            text shouldContain "Данные подтверждены"
+            text shouldContain "TWR: -0,04 %"
+            text shouldContain "Изменение стоимости: +9,64 ₽"
+            text shouldContain "без переводов: -0,36 ₽ · доходность -0,04 %"
+            text shouldNotContain "восстановлена"
+        }
+        val id = input.modelRequest()!!.facts.single { it.metric == FactMetric.TWR }.id
+        val statement = EvidenceStatement("Доходность [$id]", listOf(id))
+        val comment = Commentary.Valid(DecisionSet(false, listOf(statement), emptyList(), emptyList()))
+        DailyDigestRenderer().render(input, DigestRole.PREVIEW, comment).joinToString("\n") shouldContain "Доходность -0,04 %"
+    }
+
     @Test
     fun `returns use observed suffix and benchmarks require both matching closes`() {
         history.save(previous.copy(tradingDate = today.minusDays(4), takenAt = now.minusSeconds(345600), totalValueObserved = false))
@@ -748,7 +839,7 @@ class StoredFactSheetTest {
         (result[FactMetric.POLICY_RETURN] as FactValue.Decimal).amount.signum() shouldBe -1
         (result[FactMetric.CURRENT_DRAWDOWN] as FactValue.Decimal).amount.signum() shouldBe 0
         val text = DailyDigestRenderer().render(analytical(), DigestRole.PREVIEW, Commentary.Absent(NoCommentary.DISABLED)).joinToString("\n")
-        text shouldContain "MCFTR -10,0 %"
+        text shouldContain "MCFTR -10,00 %"
         text shouldContain "бенчмарк политики"
         text shouldContain "просадка"
     }

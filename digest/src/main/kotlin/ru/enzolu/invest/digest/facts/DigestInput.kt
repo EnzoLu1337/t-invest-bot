@@ -28,6 +28,8 @@ internal fun Fact.isStaleMoexObservation(today: LocalDate, expectedClose: LocalD
         else -> false
     }
 
+internal const val RECOVERED = "RECOVERED"
+
 /** Model projection contains only current eligible portfolio facts and dated market observations. */
 fun DigestInput.modelRequest(): DecisionRequest? {
     val sheet = sheet
@@ -43,7 +45,9 @@ fun DigestInput.modelRequest(): DecisionRequest? {
                 it.instrumentRef == fact.instrumentRef && fact.id in it.factIds
             }
         })
-    val eligible = sheet.facts.filter { !it.metric.localOnly && it.metric != FactMetric.EFFECTIVE_DATE }.filter { fact ->
+    val eligible = sheet.facts.filter {
+        !it.metric.localOnly && it.dimension != RECOVERED && it.metric != FactMetric.EFFECTIVE_DATE
+    }.filter { fact ->
         when (fact.source) {
             FactSource.POLICY -> false
             FactSource.TINVEST -> scoped(fact) && fact.date <= sheet.date

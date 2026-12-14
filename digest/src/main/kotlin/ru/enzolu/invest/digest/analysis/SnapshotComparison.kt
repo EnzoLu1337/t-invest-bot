@@ -17,10 +17,12 @@ import ru.enzolu.invest.domain.market.QuoteUnit
 import ru.enzolu.invest.domain.money.CurrencyCode
 import ru.enzolu.invest.domain.money.Money
 import ru.enzolu.invest.domain.money.Ratio
+import ru.enzolu.invest.domain.money.sum
 import ru.enzolu.invest.domain.operation.Operation
 import ru.enzolu.invest.domain.operation.OperationState
 import ru.enzolu.invest.domain.operation.OperationType
 import ru.enzolu.invest.domain.policy.InvestmentPolicy
+import ru.enzolu.invest.domain.port.SnapshotFlags
 import ru.enzolu.invest.domain.portfolio.PortfolioSnapshot
 import ru.enzolu.invest.domain.time.moscowDate
 
@@ -36,12 +38,21 @@ internal fun PositionView.sessionPair(expected: java.time.LocalDate): ClosePair?
     return ClosePair(start, end)
 }
 
-data class SnapshotLink(val start: PortfolioSnapshot, val end: PortfolioSnapshot, val operations: List<Operation>) {
+data class SnapshotLink(
+    val start: PortfolioSnapshot,
+    val end: PortfolioSnapshot,
+    val operations: List<Operation>,
+    val recovered: Boolean,
+) {
     val transfers = operations.filter(OperationLedger::isExternal)
-    val flow: Money? = if (!end.operationsSynced || transfers.any { it.amount.currency != end.totalValue.currency }) null
-        else transfers.fold(Money(BigDecimal.ZERO, end.totalValue.currency)) { total, op -> total + op.amount }
+    val flow: Money? = if ((!end.operationsSynced && !recovered) || transfers.any { it.amount.currency != end.totalValue.currency }) null
+        else transfers.map { it.amount }.sum(end.totalValue.currency)
+    val change = end.totalValue - start.totalValue
+    val profit = flow?.let { change - it }
+    val rate = profit?.takeIf { start.totalValue.amount.signum() > 0 && !(start.totalValue + it).isNegative() }
+        ?.let { Ratio.of(it, start.totalValue) }
 
-    fun traded(uid: InstrumentUid): Boolean = !end.operationsSynced || operations.any {
+    fun traded(uid: InstrumentUid): Boolean = recovered || !end.operationsSynced || operations.any {
         (it.instrumentUid == null || it.instrumentUid == uid) && it.type in POSITION_CHANGES
     }
 
@@ -59,16 +70,25 @@ data class SnapshotComparison(
     val rates: List<KeyRate>,
     val policyReturn: Ratio?,
 ) {
+    val recovered = links.any { it.recovered }
+    val sparse = links.any { MarketCalendar.nextTradingDay(it.start.tradingDate) < it.end.tradingDate }
+    private val transfers = twr?.let { OperationLedger.summarize(links.flatMap { it.transfers }, links.last().end.totalValue.currency) }
+    val deposits = transfers?.deposits
+    val withdrawals = transfers?.withdrawals
+    val profit = transfers?.let { links.last().end.totalValue - links.first().start.totalValue - it.deposits - it.withdrawals }
+
     companion object {
         fun of(current: PortfolioSnapshot, prior: List<PortfolioSnapshot>, ops: List<Operation>,
-               store: MarketStore, policy: InvestmentPolicy?): SnapshotComparison? {
+               store: MarketStore, policy: InvestmentPolicy?,
+               flags: SnapshotFlags = SnapshotFlags()): SnapshotComparison? {
             if (!current.totalValueObserved || current.takenAt.moscowDate() != current.tradingDate) return null
-            val executed = ops.filter { it.state == OperationState.EXECUTED && it.ts <= current.takenAt }
+            val executed = ops.filter { it.accountId == current.accountId && it.state == OperationState.EXECUTED && it.ts <= current.takenAt }
                 .sortedBy { it.ts }.listIteratorAtEnd()
             val links = ArrayDeque<SnapshotLink>()
             var end = current
             for (start in prior.asReversed()) {
-                if (!start.totalValueObserved || start.totalValue.currency != current.totalValue.currency ||
+                if (start.accountId != current.accountId || start.tradingDate >= end.tradingDate ||
+                    start.totalValue.currency != current.totalValue.currency ||
                     start.takenAt >= end.takenAt || start.takenAt.moscowDate() != start.tradingDate) break
                 val interval = mutableListOf<Operation>()
                 while (executed.hasPrevious()) {
@@ -79,8 +99,12 @@ data class SnapshotComparison(
                     }
                     interval += op
                 }
-                val link = SnapshotLink(start, end, interval)
-                if (link.flow == null || start.totalValue.amount.signum() <= 0) {
+                val needsRecovery = !start.totalValueObserved || !end.totalValueObserved || !end.operationsSynced
+                val recovered = needsRecovery && current.operationsSynced && current.cashObserved &&
+                    flags.reconciles(start, end, interval)
+                if (needsRecovery && !recovered && (!start.totalValueObserved || links.isNotEmpty())) break
+                val link = SnapshotLink(start, end, interval, recovered)
+                if (link.rate == null) {
                     if (links.isEmpty()) links.addFirst(link)
                     break
                 }
@@ -92,13 +116,13 @@ data class SnapshotComparison(
                 val flow = it.flow ?: return@mapNotNull null
                 DayValue(it.end.tradingDate, it.end.totalValue.amount, flow.amount)
             }
-            val twr = Twr.of(days)
+            val twr = if (links.last().rate == null) null else Twr.of(days)
             val from = MarketCalendar.expectedCloseDate(first.takenAt)
             val to = MarketCalendar.expectedCloseDate(current.takenAt)
             fun pair(code: String): ClosePair? {
                 if (twr == null || current.totalValue.currency != CurrencyCode.RUB || from >= to) return null
                 val series = MarketDataSync.INDICES.single { it.secid == code }
-                val bars = store.bars.findRange(code, series.board, from, to).filter { it.unit == QuoteUnit.POINTS }
+                val bars = store.bars.findRange(code, series.board, from, to).filter { it.unit == QuoteUnit.POINTS && it.close.signum() > 0 }
                 return ClosePair(bars.singleOrNull { it.date == from } ?: return null,
                     bars.singleOrNull { it.date == to } ?: return null)
             }

@@ -120,6 +120,13 @@ class PortfolioRendererTest {
     }
 
     @Test
+    fun `missing balances are not reported as explicit zero for a held position`() {
+        val input = sync("0", listOf(sharePosition))
+        val incomplete = input.snapshot.copy(totalValueObserved = false, cashObserved = false, cash = rub("0"))
+        renderer.render(listOf(input.copy(snapshot = incomplete)), stale = false) shouldContain "Всего: нет данных · деньги: нет данных"
+    }
+
+    @Test
     fun `unknown DFA position is labelled and does not show consistency warnings`() {
         val uid = InstrumentUid("dfa-unknown")
         val dfa = sync("100", listOf(Position(uid, BigDecimal.ONE, rub("100"), null, null, null, null)), emptyMap())

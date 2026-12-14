@@ -116,7 +116,6 @@ class DailyDigestRenderer {
 
     private fun renderAnalysis(input: DigestInput, account: DigestAccount, corporate: DigestCorporateRenderer?, lines: MutableList<String>) {
         val analysis = input.analyses.getValue(account.ref)
-        val snapshot = analysis.sync.snapshot
         val facts = input.sheet.facts.filter { it.accountRef == account.ref && !it.metric.localOnly }
         fun fact(metric: FactMetric) = facts.firstOrNull { it.metric == metric }
         fun signed(fact: Fact): String {
@@ -127,36 +126,10 @@ class DailyDigestRenderer {
             val ticker = input.sheet.instruments.firstOrNull { it.ref == fact.instrumentRef }?.code
             return escapeHtml(boundSingleLine(ticker ?: "неизвестный инструмент", LABEL_LIMIT))
         }
-        val previous = fact(FactMetric.COMPARISON_FROM)
-        val delta = fact(FactMetric.VALUE_CHANGE)
-        if (previous == null || delta == null) {
-            lines += "Нет сопоставимого снимка для расчёта изменения."
+        if (fact(FactMetric.COMPARISON_FROM) != null && fact(FactMetric.VALUE_CHANGE) != null) {
+            lines += performanceLines(analysis)
         } else {
-            val since = previous.observedAt?.let { "${REQUEST_TIME.format(it)} МСК" } ?: formatValue(previous)
-            lines += "С $since: ${signed(delta)}"
-            val flow = fact(FactMetric.NET_EXTERNAL_FLOW)
-            val adjusted = fact(FactMetric.FLOW_ADJUSTED_CHANGE)
-            lines += when {
-                flow != null && adjusted != null -> "Вводы и выводы: ${signed(flow)} · без них: ${signed(adjusted)}"
-                !snapshot.operationsSynced -> "Результат без переводов не рассчитан: операции не загружены."
-                else -> "Результат без переводов не рассчитан: разные валюты."
-            }
-            val twr = fact(FactMetric.TWR)
-            if (twr != null) {
-                lines += buildString {
-                    append("TWR с ${formatValue(requireNotNull(fact(FactMetric.TWR_FROM)))}: ${formatValue(twr)}")
-                    fact(FactMetric.MCFTR_RETURN)?.let { append(" · MCFTR ${formatValue(it)}") }
-                    fact(FactMetric.POLICY_RETURN)?.let { append(" · бенчмарк политики ${formatValue(it)} (упрощённый)") }
-                }
-                analysis.comparison?.mcftr?.let { pair ->
-                    if (pair.start.date != analysis.returns.twr?.from || pair.end.date != snapshot.tradingDate) {
-                        lines += "Закрытия индексов: ${RuFormat.date(pair.start.date)} и ${RuFormat.date(pair.end.date)}"
-                    }
-                }
-                val drawdown = requireNotNull(fact(FactMetric.CURRENT_DRAWDOWN))
-                val worst = requireNotNull(fact(FactMetric.MAX_DRAWDOWN))
-                lines += "От пика: просадка ${formatValue(drawdown)}, максимальная ${formatValue(worst)}"
-            } else if (flow != null) lines += "Недостаточно данных для TWR."
+            lines += "Нет сопоставимого снимка. Недостаточно данных для TWR."
         }
         val highlights = facts.highlights()
         fun moves(metric: FactMetric) = facts.filter { it.id in highlights && it.metric == metric }
@@ -318,7 +291,11 @@ class DailyDigestRenderer {
             FactUnit.POINTS -> RuFormat.number(value.amount, 2)
             FactUnit.PERCENT -> RuFormat.percentValue(value.amount)
             FactUnit.PERCENT_POINTS -> RuFormat.pp(Pp(value.amount))
-            FactUnit.RATIO -> RuFormat.percent(Ratio(value.amount))
+            FactUnit.RATIO -> when (fact.metric) {
+                FactMetric.TWR, FactMetric.MCFTR_RETURN, FactMetric.POLICY_RETURN,
+                FactMetric.CURRENT_DRAWDOWN, FactMetric.MAX_DRAWDOWN -> RuFormat.performance(Ratio(value.amount))
+                else -> RuFormat.percent(Ratio(value.amount))
+            }
             FactUnit.YEARS -> RuFormat.number(value.amount, 2)
             FactUnit.DATE -> error("Decimal date facts are forbidden")
         }

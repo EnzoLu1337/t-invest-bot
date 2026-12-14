@@ -21,7 +21,11 @@ interface InstrumentRepository {
     fun findByUids(uids: Collection<InstrumentUid>): List<Instrument>
 }
 
+/** Only snapshots strictly before these instants can predate the respective flags. */
+data class SnapshotFlags(val presence: Instant = Instant.MIN, val operations: Instant = Instant.MIN)
+
 interface PortfolioSnapshotRepository {
+    fun snapshotFlags(): SnapshotFlags = SnapshotFlags()
     /** Inserts or replaces the snapshot for (accountId, tradingDate). */
     fun save(snapshot: PortfolioSnapshot)
     fun findLatest(accountId: Long): PortfolioSnapshot?

@@ -19,6 +19,7 @@ import ru.enzolu.invest.domain.port.BrokerPort
 import ru.enzolu.invest.domain.port.InstrumentRepository
 import ru.enzolu.invest.domain.port.OperationRepository
 import ru.enzolu.invest.domain.port.PortfolioSnapshotRepository
+import ru.enzolu.invest.domain.port.SnapshotFlags
 import ru.enzolu.invest.domain.portfolio.Account
 import ru.enzolu.invest.domain.portfolio.PortfolioSnapshot
 import ru.enzolu.invest.domain.portfolio.Position
@@ -108,6 +109,8 @@ class InMemoryInstruments : InstrumentRepository {
 }
 
 class InMemorySnapshots : PortfolioSnapshotRepository {
+    var flags = SnapshotFlags()
+    override fun snapshotFlags() = flags
     private val rows = mutableMapOf<Pair<Long, LocalDate>, PortfolioSnapshot>()
 
     override fun save(snapshot: PortfolioSnapshot) {

@@ -6,8 +6,6 @@ import ru.enzolu.invest.analytics.portfolio.CommissionCalculator
 import ru.enzolu.invest.analytics.portfolio.CommissionStats
 import ru.enzolu.invest.analytics.profile.ProfileBuilder
 import ru.enzolu.invest.analytics.profile.ProfileOverride
-import ru.enzolu.invest.analytics.returns.KeyRateAccrual
-import ru.enzolu.invest.analytics.returns.PolicyBenchmark
 import ru.enzolu.invest.digest.policy.OverridesLoad
 import ru.enzolu.invest.digest.policy.OverridesSource
 import ru.enzolu.invest.digest.policy.PolicyLoad
@@ -36,8 +34,6 @@ import ru.enzolu.invest.analytics.portfolio.RateSensitivityCalculator
 import ru.enzolu.invest.analytics.portfolio.RealizedPnlCalculator
 import ru.enzolu.invest.analytics.portfolio.RealizedReport
 import ru.enzolu.invest.analytics.portfolio.UpcomingEvents
-import ru.enzolu.invest.analytics.returns.DayValue
-import ru.enzolu.invest.analytics.returns.Twr
 import ru.enzolu.invest.analytics.returns.TwrResult
 import ru.enzolu.invest.analytics.returns.Xirr
 import ru.enzolu.invest.digest.collect.AccountSync
@@ -57,11 +53,10 @@ import ru.enzolu.invest.domain.money.CurrencyCode
 import ru.enzolu.invest.domain.money.Money
 import ru.enzolu.invest.domain.money.Pp
 import ru.enzolu.invest.domain.money.Ratio
-import ru.enzolu.invest.domain.operation.Operation
 import ru.enzolu.invest.domain.port.InstrumentRepository
 import ru.enzolu.invest.domain.port.OperationRepository
 import ru.enzolu.invest.domain.port.PortfolioSnapshotRepository
-import ru.enzolu.invest.domain.portfolio.PortfolioSnapshot
+import ru.enzolu.invest.domain.port.SnapshotFlags
 import ru.enzolu.invest.domain.portfolio.Position
 import ru.enzolu.invest.domain.time.MOSCOW
 
@@ -86,7 +81,7 @@ data class PositionView(
     val recentBars: List<DailyBar> = emptyList(),
 )
 
-/** XIRR since the first operation, TWR since the first stored snapshot, MCFTR over the TWR window. */
+/** XIRR since the first operation, TWR over the latest usable snapshot chain, MCFTR over the TWR window. */
 data class Returns(val xirr: Ratio?, val twr: TwrResult?, val mcftr: Ratio?)
 
 data class PolicyView(
@@ -196,9 +191,14 @@ class PortfolioAnalysis(
         val history = snapshots.findRange(snapshot.accountId, LocalDate.EPOCH, date)
             .filter { it.tradingDate < date }.sortedBy { it.tradingDate }
         val loadedPolicy = (policyLoad as? PolicyLoad.Loaded)?.policy
-        val comparison = if (digest) SnapshotComparison.of(snapshot, history, ops, store, loadedPolicy) else null
-        val accountReturns = if (digest) Returns(null, comparison?.twr, comparison?.mcftr?.change)
-            else returns(snapshot, ops, history)
+        val flags = if (history.any { !it.totalValueObserved || !it.operationsSynced }) snapshots.snapshotFlags()
+            else SnapshotFlags()
+        val comparison = SnapshotComparison.of(snapshot, history, ops, store, loadedPolicy, flags)
+        val xirr = if (digest || !snapshot.totalValueObserved || !snapshot.operationsSynced) null else {
+            val reflected = ops.filter { it.ts <= snapshot.takenAt }
+            Xirr.of(OperationLedger.xirrFlows(reflected, snapshot.totalValue, date))
+        }
+        val accountReturns = Returns(xirr, comparison?.twr, comparison?.mcftr?.change)
         val heldUids = snapshot.positions.map { it.instrumentUid }.toSet()
         val profileInstruments = sync.instruments.filterKeys { it in heldUids }
         val overrides = (overridesLoad as? OverridesLoad.Loaded)?.overrides.orEmpty()
@@ -217,14 +217,6 @@ class PortfolioAnalysis(
             val fxByCurrency = fx
             val (policyState, unvalued) = PortfolioStates.of(sync, profiles) { currency -> fxByCurrency[currency] }
             val currentDrawdown = accountReturns.twr?.currentDrawdown
-            val policyBenchmark = if (digest) comparison?.policyReturn else loadedPolicy?.let { policy ->
-                accountReturns.twr?.let { twr ->
-                    val rgbitr = indexReturn("RGBITR", "SNDX", twr.from, twr.to)
-                    val keyRates = store.keyRates.findRange(twr.from.minusDays(400), twr.to)
-                    val cashReturn = KeyRateAccrual.of(keyRates, twr.from, twr.to)
-                    PolicyBenchmark.of(policy.strategic.allocation, accountReturns.mcftr, rgbitr, cashReturn)
-                }
-            }
             PolicyView(
                 state = if (digest) policyState else null,
                 fx = fx,
@@ -233,7 +225,7 @@ class PortfolioAnalysis(
                 deviations = loadedPolicy?.let { PolicyCheck.check(it, policyState, currentDrawdown) }.orEmpty(),
                 factorExposure = PolicyCheck.factorExposure(policyState),
                 commission = CommissionCalculator.of(ops, traded.associateBy { it.uid }, now),
-                benchmark = policyBenchmark,
+                benchmark = comparison?.policyReturn,
                 unvalued = unvalued,
                 cashValued = snapshot.cash.currency == CurrencyCode.RUB || snapshot.cash.currency in fxByCurrency,
             )
@@ -332,53 +324,10 @@ class PortfolioAnalysis(
         return if (accrued.currency == position.marketValue.currency) position.marketValue + accrued else null
     }
 
-    /**
-     * XIRR since the first operation; TWR over the stored snapshots, the analysed one replacing a stored one of its
-     * date. A flow counts in the first snapshot taken at or after it: a deposit after the evening snapshot is in the
-     * next day's value, not in that evening's. Flows after the analysed snapshot was taken are in neither return.
-     */
-    private fun returns(snapshot: PortfolioSnapshot, ops: List<Operation>, prior: List<PortfolioSnapshot>): Returns {
-        val base = snapshot.totalValue.currency
-        val reflected = ops.filter { it.ts <= snapshot.takenAt }
-        val xirr = Xirr.of(OperationLedger.xirrFlows(reflected, snapshot.totalValue, snapshot.tradingDate))
-        val history = prior.filter { it.totalValue.currency == base } + snapshot
-        val opsBySnapshot = reflected.groupBy { op -> history.indexOfFirst { it.takenAt >= op.ts } }
-        val twr = Twr.of(
-            history.mapIndexed { index, day ->
-                DayValue(day.tradingDate, day.totalValue.amount, externalFlow(opsBySnapshot[index].orEmpty(), base))
-            },
-        )
-        return Returns(xirr, twr, twr?.let { benchmark(it.from, it.to) })
-    }
-
-    /** Deposits plus withdrawals (negative) among [ops] in [currency], as the ledger classifies them. */
-    private fun externalFlow(ops: List<Operation>, currency: CurrencyCode): BigDecimal =
-        OperationLedger.externalFlowsByDate(ops, currency).values.fold(BigDecimal.ZERO, BigDecimal::add)
-
-    /** MCFTR change from the close on or before [from] to the close on or before [to]. */
-    private fun benchmark(from: LocalDate, to: LocalDate): Ratio? {
-        val bars = store.bars.findRange(MCFTR.secid, MCFTR.board, from.minusDays(BENCHMARK_LOOKBACK_DAYS), to)
-            .sortedBy { it.date }
-        val start = bars.lastOrNull { it.date <= from } ?: return null
-        val end = bars.last()
-        if (end.date <= start.date) return null
-        return Ratio(end.close.divide(start.close, BigMath.MC) - BigDecimal.ONE)
-    }
-
     internal companion object {
         const val HISTORY_DAYS = 400L
         const val FX_LOOKBACK_DAYS = 10L
         private const val KEY_RATE_LOOKBACK_DAYS = 30L
-        private const val BENCHMARK_LOOKBACK_DAYS = 10L
         val YIELD_TOLERANCE_PP = BigDecimal("0.5")
-        private val MCFTR = MarketDataSync.INDICES.single { it.secid == "MCFTR" }
-    }
-
-    private fun indexReturn(secid: String, board: String, from: LocalDate, to: LocalDate): Ratio? {
-        val bars = store.bars.findRange(secid, board, from.minusDays(BENCHMARK_LOOKBACK_DAYS), to).sortedBy { it.date }
-        val start = bars.lastOrNull { it.date <= from } ?: return null
-        val end = bars.lastOrNull { it.date <= to } ?: return null
-        if (end.date <= start.date) return null
-        return Ratio(end.close.divide(start.close, BigMath.MC) - BigDecimal.ONE)
     }
 }

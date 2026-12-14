@@ -45,7 +45,8 @@ internal class PolicyDeviationText(private val analysis: AccountAnalysis) {
                 "${if (value.level == BreachLevel.SOFT) "мягкий" else "жёсткий"} лимит"
         }
         is CashBelowMinimum -> "⚠️ Доля денег ${RuFormat.percent(value.actual)} ниже минимума ${RuFormat.percent(value.minimum)}"
-        is DrawdownAlert -> "⚠️ Просадка ${RuFormat.percent(value.current)} достигла порога ${RuFormat.percent(value.threshold)}"
+        is DrawdownAlert -> "⚠️ Просадка ${RuFormat.percentValue(value.current.toPercent())} достигла порога ${RuFormat.percent(value.threshold)}" +
+            if (analysis.comparison?.recovered == true) " (по восстановленной истории)" else ""
         is ForbiddenFeatureHeld -> "⚠️ ${instrumentLabel(value.uid)}: запрещённая характеристика ${value.feature.key}"
         is RatingUnknownHeld -> if (value.uid in analysis.registryRatings) {
             "⚠️ ${instrumentLabel(value.uid)}: для политики рейтинг не подтверждён"

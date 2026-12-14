@@ -124,6 +124,8 @@ class DailyDigestIntegrationTest @Autowired constructor(
         delivered.isNotEmpty() shouldBe true
         delivered.joinToString("\n") shouldContain "100 000,00 ₽"
         delivered.joinToString("\n") shouldContain "Сохранённый факт 300,00 ₽"
+        delivered.joinToString("\n") shouldContain "Финансовый результат: +300,00 ₽"
+        delivered.joinToString("\n") shouldContain "Данные подтверждены."
         delivered.joinToString("\n") shouldContain "Комментарий модели"
         delivered.joinToString("\n") shouldNotContain "по акциям"
         router.handle("/help") shouldNotContain "/calendar"
@@ -142,7 +144,9 @@ class DailyDigestIntegrationTest @Autowired constructor(
                         exists (select 1 from jsonb_array_elements(archive -> 'factSheet' -> 'facts') f
                           where f ->> 'metric' = 'FLOW_ADJUSTED_CHANGE' and jsonb_array_length(f -> 'inputs') = 2) as linked,
                         exists (select 1 from jsonb_array_elements(archive -> 'factSheet' -> 'facts') f
-                          where f ->> 'metric' = 'INPUT_TOTAL') as baseline
+                          where f ->> 'metric' = 'INPUT_TOTAL') as baseline,
+                        exists (select 1 from jsonb_array_elements(archive -> 'factSheet' -> 'facts') f
+                          where f ->> 'metric' = 'LOCAL_PERIOD_PROFIT' and jsonb_array_length(f -> 'inputs') = 4) as period_profit
                     from digest_run where run_date = '$TEST_DATE'
                 """.trimIndent()).use { rows ->
                     rows.next() shouldBe true
@@ -152,6 +156,7 @@ class DailyDigestIntegrationTest @Autowired constructor(
                     rows.getBoolean("corporate") shouldBe false
                     rows.getBoolean("linked") shouldBe true
                     rows.getBoolean("baseline") shouldBe true
+                    rows.getBoolean("period_profit") shouldBe true
                 }
                 statement.executeQuery("select p.status, p.message_id, p.html from digest_message_part p join digest_run r on r.id = p.run_id where r.run_date = '$TEST_DATE'").use { rows ->
                     rows.next() shouldBe true

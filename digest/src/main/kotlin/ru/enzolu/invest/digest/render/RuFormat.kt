@@ -34,6 +34,8 @@ internal object RuFormat {
     /** Signed change with one decimal: "+0,5 %", "-1,3 %"; a change that rounds to zero is "0,0 %". */
     fun change(ratio: Ratio): String = "${signed(ratio.toPercent(), 1)} %"
 
+    fun performance(ratio: Ratio): String = "${signed(ratio.toPercent(), 2)} %"
+
     /** Signed difference of percentages with two decimals: "+1,50 п.п.", "-0,04 п.п.". */
     fun pp(pp: Pp): String = "${signed(pp.value, 2)} п.п."
 

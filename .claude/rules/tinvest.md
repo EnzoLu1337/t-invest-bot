@@ -55,6 +55,10 @@ paths:
   response after the RPC, later than collection start. Request operations through at least `takenAt`. Persist
   `operationsSynced` only after successful replacement; false on old rows and failed refreshes. Digest flow and
   trade checks use the right endpoint's coverage and the interval `(previous.takenAt, current.takenAt]`.
+  Changesets `019` (total/cash presence) and `022` (operations sync) default existing rows to false. A
+  reconciled cash balance is corroboration, not proof of a successful historical fetch. Do not backfill those
+  flags from arithmetic alone. Only one snapshot survives per account and Moscow date; for an earlier intraday
+  digest use its archived `factSheet` and account `takenAt`, not the latest same-day snapshot.
 - `OperationItem.id` may change over time: operations sync replaces a time window, never merges by id alone.
 - Contract 1.51 distinguishes `OPERATION_TYPE_DIVIDEND` (payment) from `OPERATION_TYPE_DIVIDEND_TRANSFER`
   (transfer of dividend income, mapped to `OTHER`). Do not count the latter as a second payout. Neither

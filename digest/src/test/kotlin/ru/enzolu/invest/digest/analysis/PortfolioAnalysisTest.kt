@@ -1,6 +1,7 @@
 package ru.enzolu.invest.digest.analysis
 
 import ru.enzolu.invest.domain.policy.*
+import ru.enzolu.invest.domain.port.SnapshotFlags
 import ru.enzolu.invest.domain.portfolio.BrokerAccountType
 import io.kotest.assertions.withClue
 import io.kotest.matchers.collections.shouldContainAll
@@ -106,7 +107,7 @@ class PortfolioAnalysisTest {
     )
 
     private val snapshot = PortfolioSnapshot(
-        accountId = 1, tradingDate = date("2026-10-30"), takenAt = now,
+        accountId = 1, tradingDate = date("2026-10-30"), takenAt = now, operationsSynced = true,
         totalValue = rub("48307.16"), cash = rub("42650.47"),
         positions = listOf(
             Position(SBER, BigDecimal("10"), rub("2964"), rub("296.4"), rub("280"), null, rub("164")),
@@ -173,8 +174,8 @@ class PortfolioAnalysisTest {
         store.bondSchedules.upsert(corpSchedule)
         store.keyRates.saveAll(listOf(KeyRate(date("2026-10-30"), BigDecimal("14"))))
         store.fxRates.saveAll(listOf(OfficialFx(date("2026-10-30"), CurrencyCode.USD, BigDecimal("80.6761"))))
-        snapshots.save(snapshot.copy(tradingDate = date("2026-10-28"), totalValue = rub("45000")))
-        snapshots.save(snapshot.copy(tradingDate = date("2026-10-29"), totalValue = rub("46000")))
+        snapshots.save(snapshot.copy(tradingDate = date("2026-10-28"), takenAt = now.minusSeconds(2 * 86400L), totalValue = rub("45000")))
+        snapshots.save(snapshot.copy(tradingDate = date("2026-10-29"), takenAt = now.minusSeconds(1 * 86400L), totalValue = rub("46000")))
         snapshots.save(snapshot.copy(totalValue = rub("1"))) // replaced by the analysed snapshot of the same date
         operations.saveAll(
             listOf(
@@ -187,6 +188,125 @@ class PortfolioAnalysisTest {
                 operation("cpn-1", "2026-07-29T09:00:00Z", OperationType.COUPON, "30.42", ofz),
             ),
         )
+    }
+
+    private fun balance(daysAgo: Long, amount: String) = snapshot.copy(
+        tradingDate = snapshot.tradingDate.minusDays(daysAgo), takenAt = now.minusSeconds(daysAgo * 86400),
+        cash = rub(amount), totalValue = rub(amount), positions = emptyList(), operationsSynced = true,
+    )
+
+    private fun both(current: PortfolioSnapshot): List<AccountAnalysis> {
+        val input = sync.copy(snapshot = current, consistency = PortfolioConsistency.check(current, known))
+        return listOf(analysis.analyze(input), analysis.analyzeForDigest(input, policySource.load(), overridesSource.load(), now))
+    }
+
+    @Test
+    fun `both reports start at first positive balance after empty account and use identical closes`() {
+        snapshots.save(balance(3, "0"))
+        snapshots.save(balance(2, "100"))
+        snapshots.save(balance(1, "90"))
+        store.bars.saveAll(listOf(bar("MCFTR", "RTSI", "2026-10-28", "100", QuoteUnit.POINTS),
+            bar("MCFTR", "RTSI", "2026-10-29", "120", QuoteUnit.POINTS)))
+        val reports = both(balance(0, "95"))
+        reports.forEach {
+            it.returns.twr?.from shouldBe date("2026-10-28")
+            it.returns.twr?.totalReturn shouldBe Ratio.ofPercent("-5")
+            it.returns.twr?.maxDrawdown shouldBe Ratio.ofPercent("-10")
+            it.returns.twr?.currentDrawdown shouldBe Ratio.ofPercent("-5")
+            it.returns.mcftr shouldBe null
+        }
+        reports.first().comparison shouldBe reports.last().comparison
+    }
+
+    @Test
+    fun `both reports stop at failed sync and never compute on missing current total`() {
+        snapshots.save(balance(2, "80"))
+        snapshots.save(balance(1, "100").copy(operationsSynced = false))
+        both(balance(0, "110")).forEach { it.returns.twr?.from shouldBe date("2026-10-29") }
+        both(balance(0, "110").copy(operationsSynced = false)).forEach { it.returns.twr shouldBe null }
+        operations.saveAll(listOf(operation("in", "2025-01-10T09:00:00Z", OperationType.INPUT, "100")))
+        both(balance(0, "0").copy(totalValueObserved = false)).forEach {
+            it.returns.twr shouldBe null
+            it.returns.xirr shouldBe null
+        }
+    }
+
+    @Test
+    fun `both reports reconcile pre-flag balances without promoting source flags or counting income as deposits`() {
+        val first = balance(4, "100").copy(totalValueObserved = false, cashObserved = false, operationsSynced = false)
+        val middle = balance(1, "150").copy(operationsSynced = false)
+        snapshots.flags = SnapshotFlags(first.takenAt.plusSeconds(1), middle.takenAt.plusSeconds(1))
+        snapshots.save(first)
+        snapshots.save(middle)
+        operations.saveAll(listOf(
+            operation("at-start", first.takenAt.toString(), OperationType.INPUT, "999"),
+            operation("late", first.takenAt.plusSeconds(20).toString(), OperationType.OTHER, "60").copy(rawType = "OPERATION_TYPE_INP_MULTI"),
+            operation("out", middle.takenAt.toString(), OperationType.OUTPUT, "-20"),
+            operation("coupon", middle.takenAt.toString(), OperationType.COUPON, "10"),
+            operation("cancel", middle.takenAt.toString(), OperationType.INPUT, "9", state = OperationState.CANCELED),
+            operation("tax", now.toString(), OperationType.TAX, "-3"),
+            operation("future", now.plusSeconds(1).toString(), OperationType.INPUT, "999"),
+        ))
+        both(balance(0, "147")).forEach { report ->
+            val result = report.comparison!!
+            result.twr?.from shouldBe first.tradingDate
+            result.twr?.totalReturn shouldBe Ratio.ofPercent("7.8")
+            result.twr?.maxDrawdown shouldBe Ratio.ofPercent("-2")
+            result.links.first().start shouldBe first
+            result.links.first().end shouldBe middle
+            result.links.first().traded(SBER) shouldBe true
+            result.recovered shouldBe true
+            result.sparse shouldBe true
+            result.deposits shouldBe rub("60")
+            result.withdrawals shouldBe rub("-20")
+            result.profit shouldBe rub("7")
+            result.links.last().profit shouldBe rub("-3")
+            result.links.last().rate shouldBe Ratio.ofPercent("-2")
+        }
+        snapshots.flags = snapshots.flags.copy(operations = middle.takenAt)
+        both(balance(0, "147")).forEach { it.returns.twr?.from shouldBe middle.tradingDate }
+    }
+
+    @Test
+    fun `unreconciled or ambiguous legacy intervals never extend the usable suffix`() {
+        val a = balance(2, "100").copy(totalValueObserved = false, cashObserved = false, operationsSynced = false)
+        val b = balance(1, "100").copy(operationsSynced = false)
+        val c = balance(0, "100")
+        val flags = SnapshotFlags(b.takenAt, now)
+        fun start(first: PortfolioSnapshot = a, ops: List<Operation> = emptyList()) =
+            SnapshotComparison.of(c, listOf(first, b), ops, store, null, flags)?.twr?.from
+        start() shouldBe a.tradingDate
+        listOf(a.copy(accountId = 2), a.copy(cash = rub("101")), a.copy(totalValue = rub("99")),
+            a.copy(takenAt = now), a.copy(cash = usd("100")), a.copy(cashObserved = true),
+            a.copy(totalValue = rub("0")), a.copy(operationsSynced = true)).forEach { start(it) shouldBe b.tradingDate }
+        val move = operation("op", b.takenAt.toString(), OperationType.OTHER, "0")
+        listOf(move, move.copy(type = OperationType.BUY), move.copy(type = OperationType.INPUT, amount = usd("1")),
+            move.copy(type = OperationType.DIVIDEND, amount = rub("1"))).forEach { start(ops = listOf(it)) shouldBe b.tradingDate }
+    }
+
+    @Test
+    fun `legacy checks use stored totals and available accrual without inventing a missing amount`() {
+        val bond = snapshot.positions[1].copy(marketValue = rub("90"), currentPrice = rub("90"), accruedInterest = null)
+        val old = balance(1, "100").copy(positions = listOf(bond), cash = rub("10"),
+            totalValueObserved = false, cashObserved = false, operationsSynced = false)
+        val current = balance(0, "102").copy(positions = listOf(bond.copy(accruedInterest = rub("2"))), cash = rub("10"))
+        val flags = SnapshotFlags(now, now)
+        fun chain(first: PortfolioSnapshot) = SnapshotComparison.of(current, listOf(first), emptyList(), store, null, flags)
+        chain(old)?.twr?.totalReturn shouldBe Ratio.ofPercent("2")
+        chain(old.copy(totalValue = rub("102"))) shouldBe null
+        listOf(bond.copy(currentPrice = null), bond.copy(accruedInterest = usd("2")), bond.copy(quantity = BigDecimal.TEN),
+            bond.copy(instrumentUid = SBER)).forEach { chain(old.copy(positions = listOf(it))) shouldBe null }
+    }
+
+    @Test
+    fun `a negative pre-flow value drops only the bad prefix and no base means no return`() {
+        snapshots.save(balance(2, "100"))
+        snapshots.save(balance(1, "50"))
+        operations.saveAll(listOf(operation("in", balance(1, "50").takenAt.toString(), OperationType.INPUT, "60")))
+        both(balance(0, "55")).forEach { it.returns.twr?.totalReturn shouldBe Ratio.ofPercent("10") }
+        snapshots.save(balance(1, "0"))
+        both(balance(0, "0")).forEach { it.returns.twr shouldBe null }
+        both(balance(0, "55")).forEach { it.returns.twr shouldBe null }
     }
 
     private fun BigDecimal.shouldBeNear(expected: String, tolerance: String) {

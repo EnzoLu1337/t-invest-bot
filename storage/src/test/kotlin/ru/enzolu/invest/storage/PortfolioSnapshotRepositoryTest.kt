@@ -6,6 +6,8 @@ import io.kotest.matchers.shouldBe
 import java.math.BigDecimal
 import java.time.Instant
 import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.ZoneOffset
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
@@ -21,6 +23,7 @@ import ru.enzolu.invest.domain.portfolio.Account
 import ru.enzolu.invest.domain.portfolio.AccountKind
 import ru.enzolu.invest.domain.portfolio.PortfolioSnapshot
 import ru.enzolu.invest.domain.portfolio.Position
+import ru.enzolu.invest.storage.snapshot.deploymentStart
 
 @SpringBootTest(classes = [StorageTestApplication::class])
 @Import(PostgresTestcontainer::class)
@@ -31,6 +34,25 @@ class PortfolioSnapshotRepositoryTest @Autowired constructor(
     private val entityManager: EntityManager,
     private val jdbc: JdbcClient,
 ) {
+
+    @Test
+    fun `real migration cutoffs are near test database creation and independent of read timezone`() {
+        val flags = repository.snapshotFlags()
+        val now = Instant.now()
+        listOf(flags.presence, flags.operations).forEach { (it in now.minusSeconds(86400)..now) shouldBe true }
+        jdbc.sql("set local time zone 'Pacific/Auckland'").update()
+        repository.snapshotFlags() shouldBe flags
+    }
+
+    @Test
+    fun `deployment suffix resolves across rollover but rejects missing or unrelated evidence`() {
+        val instant = Instant.ofEpochMilli(1800000000001L)
+        val wallTime = LocalDateTime.ofInstant(instant.minusSeconds(14400), ZoneOffset.UTC)
+        deploymentStart(wallTime, "0000000001") shouldBe instant
+        deploymentStart(wallTime, null) shouldBe null
+        deploymentStart(wallTime, "1") shouldBe null
+        deploymentStart(wallTime, "1234567890") shouldBe null
+    }
 
     private fun rub(amount: String) = Money.of(amount, CurrencyCode.RUB)
 

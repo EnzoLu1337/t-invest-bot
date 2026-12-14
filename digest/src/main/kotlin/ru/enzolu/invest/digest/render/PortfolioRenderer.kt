@@ -42,7 +42,8 @@ class PortfolioRenderer {
         val total = snapshot.totalValue
         val lines = mutableListOf(
             "<b>${escapeHtml(sync.account.name)}</b> · ${TIME.format(snapshot.takenAt)} МСК",
-            "Всего: ${RuFormat.money(total)} · деньги: ${RuFormat.money(snapshot.cash)}",
+            "Всего: ${snapshot.observedTotalValue?.let(RuFormat::money) ?: "нет данных"} · " +
+                "деньги: ${snapshot.observedCash?.let(RuFormat::money) ?: "нет данных"}",
         )
         val (inBase, foreign) = snapshot.positions.partition { it.marketValue.currency == total.currency }
         // A position whose accrued interest is in another currency is ordered by its market value alone.

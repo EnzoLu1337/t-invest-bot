@@ -20,6 +20,9 @@ paths:
 - jsonb columns: `String` property with `@JdbcTypeCode(SqlTypes.JSON)`; (de)serialize with kotlinx DTOs in `storage/json`.
 - Snapshot and operation upserts use native `insert ... on conflict ... do update` queries with `@Modifying(clearAutomatically = true, flushAutomatically = true)`; account and instrument use JPA read-then-`save` and assume a single writer — convert them to native upserts before adding a concurrent writer.
 - `spring.jpa.hibernate.ddl-auto=validate`; Hibernate never creates or alters tables.
+- PostgreSQL Liquibase `databasechangelog.dateexecuted` has no zone. Liquibase 5.0.4 `Scope.generateDeploymentId()`
+  uses the last 10 digits of epoch milliseconds at scope creation, not migration completion. Use only a unique
+  match near the execution timestamp as a conservative lower bound for legacy snapshot flags, never the ID alone.
 - Hibernate needs a JSON FormatMapper for `SqlTypes.JSON` even for `String` attributes: `storage` has `runtimeOnly("tools.jackson.core:jackson-databind")` (Jackson 3, Boot 4 default). Do not add Jackson 2 (`com.fasterxml`).
 - Spring AI 2.0.3 `spring-ai-model` uses Jackson 3. The separate `spring-ai-openai` artifact pulls OpenAI Java
   SDK 4.101.0, which requires Jackson 2 core and databind. Use Spring AI core with a separate OpenAI-compatible

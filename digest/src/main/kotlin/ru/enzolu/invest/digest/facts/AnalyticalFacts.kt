@@ -102,13 +102,16 @@ internal class AnalyticalFacts(
     private fun performance(comparison: SnapshotComparison, total: Fact) {
         val latest = comparison.links.last()
         val previous = latest.start
-        raw(COMPARISON_FROM, Day(previous.tradingDate), FactSource.TINVEST, previous.tradingDate, at = previous.takenAt)
+        val intervalQuality = RECOVERED.takeIf { latest.recovered }
+        val periodQuality = RECOVERED.takeIf { comparison.recovered }
+        raw(COMPARISON_FROM, Day(previous.tradingDate), FactSource.TINVEST, previous.tradingDate,
+            at = previous.takenAt, dimension = intervalQuality)
         val totals = comparison.links.map { link ->
             val start = link.start
-            raw(INPUT_TOTAL, start.totalValue.decimal(), FactSource.TINVEST, start.tradingDate, at = start.takenAt)
+            raw(INPUT_TOTAL, start.totalValue.decimal(), FactSource.TINVEST, start.tradingDate, at = start.takenAt,
+                dimension = RECOVERED.takeUnless { start.totalValueObserved })
         } + total
-        val change = snapshot.totalValue - previous.totalValue
-        val delta = calc(VALUE_CHANGE, change.decimal(), "end - start", totals.takeLast(2))
+        val delta = calc(VALUE_CHANGE, latest.change.decimal(), "end - start", totals.takeLast(2), dimension = intervalQuality)
         val inputs = mutableListOf(totals.first())
         comparison.links.forEachIndexed { index, link ->
             val transfers = link.transfers.map { op ->
@@ -118,19 +121,29 @@ internal class AnalyticalFacts(
             inputs += totals[index + 1]
             if (link === latest && link.flow != null) {
                 val net = calc(NET_EXTERNAL_FLOW, link.flow.decimal(), "OperationLedger.net(start, end, transfers)",
-                    totals.takeLast(2) + transfers)
-                calc(FLOW_ADJUSTED_CHANGE, (change - link.flow).decimal(), "change - net", listOf(delta, net))
+                    totals.takeLast(2) + transfers, dimension = intervalQuality)
+                val profit = calc(FLOW_ADJUSTED_CHANGE, requireNotNull(link.profit).decimal(), "change - net",
+                    listOf(delta, net), dimension = intervalQuality)
+                link.rate?.let { calc(LOCAL_INTERVAL_RETURN, it.decimal(), "profit / start",
+                    listOf(profit, totals[totals.lastIndex - 1]), dimension = intervalQuality) }
             }
         }
         positions.filterNot { latest.traded(it.position.instrumentUid) }.forEach { contribution(it, previous) }
         val twr = comparison.twr ?: return
-        raw(TWR_FROM, Day(twr.from), FactSource.TINVEST, twr.from, at = comparison.links.first().start.takenAt)
-        calc(TWR, twr.totalReturn.decimal(), "Twr.of.totalReturn", inputs)
-        calc(CURRENT_DRAWDOWN, twr.currentDrawdown.decimal(), "Twr.of.currentDrawdown", inputs)
-        calc(MAX_DRAWDOWN, twr.maxDrawdown.decimal(), "Twr.of.maxDrawdown", inputs)
+        raw(TWR_FROM, Day(twr.from), FactSource.TINVEST, twr.from, at = comparison.links.first().start.takenAt,
+            dimension = periodQuality)
+        calc(TWR, twr.totalReturn.decimal(), "Twr.of.totalReturn", inputs, dimension = periodQuality)
+        calc(CURRENT_DRAWDOWN, twr.currentDrawdown.decimal(), "Twr.of.currentDrawdown", inputs, dimension = periodQuality)
+        calc(MAX_DRAWDOWN, twr.maxDrawdown.decimal(), "Twr.of.maxDrawdown", inputs, dimension = periodQuality)
+        val deposits = calc(LOCAL_DEPOSITS, requireNotNull(comparison.deposits).decimal(), "OperationLedger.deposits",
+            inputs, dimension = periodQuality)
+        val withdrawals = calc(LOCAL_WITHDRAWALS, requireNotNull(comparison.withdrawals).decimal(), "OperationLedger.withdrawals",
+            inputs, dimension = periodQuality)
+        calc(LOCAL_PERIOD_PROFIT, requireNotNull(comparison.profit).decimal(), "end - start - deposits - withdrawals",
+            listOf(totals.first(), total, deposits, withdrawals), dimension = periodQuality)
         val stock = comparison.mcftr ?: return
         val equity = calc(MCFTR_RETURN, stock.change.decimal(), "end / start - 1", closes(stock),
-            dimension = "${stock.start.date}/${stock.end.date}")
+            dimension = periodQuality ?: "${stock.start.date}/${stock.end.date}")
         val benchmark = comparison.policyReturn ?: return
         val allocation = (analysis.policy?.load as? PolicyLoad.Loaded)?.policy?.strategic?.allocation ?: return
         val targets = allocation.entries.sortedBy { it.key.name }.map { (asset, band) ->
@@ -138,7 +151,7 @@ internal class AnalyticalFacts(
         }
         val rates = comparison.rates.map { raw(INPUT_RATE, Decimal(it.percent, FactUnit.PERCENT), FactSource.CBR, it.date) }
         calc(POLICY_RETURN, benchmark.decimal(), "PolicyBenchmark.of(MCFTR, RGBITR, KeyRateAccrual)",
-            listOf(equity, totals.first(), total) + closes(requireNotNull(comparison.rgbitr)) + rates + targets)
+            listOf(equity, totals.first(), total) + closes(requireNotNull(comparison.rgbitr)) + rates + targets, dimension = periodQuality)
     }
 
     fun price(value: Money, ref: String, day: PortfolioSnapshot) = raw(INPUT_PRICE, value.decimal(), FactSource.TINVEST,

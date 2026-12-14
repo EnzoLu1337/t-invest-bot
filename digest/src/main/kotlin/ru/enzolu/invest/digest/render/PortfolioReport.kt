@@ -29,7 +29,9 @@ class PortfolioReport(private val portfolio: PortfolioRenderer) {
     }
 
     private fun account(analysis: AccountAnalysis): String {
-        portfolio.compactLine(analysis.sync)?.let { return it }
+        portfolio.compactLine(analysis.sync)?.let { label ->
+            return if (analysis.returns.twr == null) label else (listOf(label) + performanceLines(analysis)).joinToString("\n")
+        }
         val views = analysis.positions.associateBy { it.position.instrumentUid }
         val lines = portfolio.accountLines(analysis.sync) { position -> views[position.instrumentUid]?.let(::details) ?: "" }
         analysis.allocation?.let { allocation ->
@@ -95,24 +97,10 @@ class PortfolioReport(private val portfolio: PortfolioRenderer) {
         return (shown + others).joinToString(" · ")
     }
 
-    private fun returns(analysis: AccountAnalysis): List<String> {
-        val policyBenchmark = analysis.policy?.benchmark?.let {
-            " · бенчмарк политики ${RuFormat.change(it).replaceFirst('-', '−')} (упрощённый)"
-        }.orEmpty()
-        val returns = analysis.returns
-        val twr = returns.twr
-        return listOf(
-            "<b>Доходность</b>",
-            "XIRR с первой операции: " + (returns.xirr?.let { "${RuFormat.percent(it)} годовых" } ?: NO_DATA),
-            if (twr == null) {
-                "TWR: $NO_DATA (нужно два снимка или больше)"
-            } else {
-                "TWR с ${RuFormat.date(twr.from)}: ${RuFormat.change(twr.totalReturn)} · MCFTR " +
-                    (returns.mcftr?.let { RuFormat.change(it) } ?: NO_DATA) + policyBenchmark +
-                    " · просадка от пика: макс. ${RuFormat.percent(twr.maxDrawdown)}, сейчас ${RuFormat.percent(twr.currentDrawdown)}"
-            },
-        )
-    }
+    private fun returns(analysis: AccountAnalysis): List<String> = listOf(
+        "<b>Доходность</b>",
+        "XIRR с первой операции: " + (analysis.returns.xirr?.let { "${RuFormat.percent(it)} годовых" } ?: NO_DATA),
+    ) + performanceLines(analysis)
 
     private fun income(analysis: AccountAnalysis): List<String> {
         val lines = mutableListOf(

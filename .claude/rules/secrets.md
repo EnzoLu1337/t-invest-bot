@@ -13,7 +13,8 @@
 - The bot answers only `TELEGRAM_CHAT_ID`; other chats are logged by id, never by message text.
 - OmniRoute settings are optional and default off; never log their key, URL, model, request, response, or exception details.
   Enabling the adapter transfers compact portfolio facts to the configured provider. Keep its activation independent from automatic scheduling.
-  In `digest-watch-v2`, keep `INPUT_*` facts, operation details and calculation links local to the archive.
+  In `digest-watch-v2`, keep `INPUT_*`, `LOCAL_*`, `RECOVERED` results, operation details and calculation links
+  local to the archive. A confirmed latest interval remains independent of a recovered TWR window.
   Only send the scoped analytical results. Rank close moves and clean price contributions separately per account
   (up to three of each). Never trim an oversized encoded request to fit the 16 KiB limit; skip commentary.
   The configured route passed schema decoding and evidence validation with one synthetic `digest-watch-v2`
