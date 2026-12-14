@@ -26,7 +26,8 @@ Facts verified against the live services on 2026-11-01. Re-verify before relying
   on weekends. In the digest, accept yields dated today or as far back as the previous weekday (no holiday
   calendar). Keep older yields dated and marked stale in HTML, but exclude them and their evidence dates from
   the model request. Index closes still require `MarketCalendar.expectedCloseDate` for the model.
-- `/iss/securities/{SECID}/dividends.json` is not served; dividends come from T-API (plan 4).
+- `/iss/securities/{SECID}/dividends.json?iss.meta=off` returned HTTP 200 with only `description` and
+  `boards` for SBER, SBERP, X5 and PHOR (2026-12-13). A missing expected block is not a successful empty result.
 - `YIELDCLOSE` is an effective annual yield; `DURATION` is Macaulay duration in days. The bot shows modified
   duration (`D`), so it is shorter than MOEX `DURATION`/365 (RU000A10FMY2 on 2026-11-09: 781 days = 2.14 years
   Macaulay, D 1.85).
@@ -42,6 +43,21 @@ Facts verified against the live services on 2026-11-01. Re-verify before relying
   a description or feature override has unknown features (`FEATURES_UNKNOWN` blocks BUY).
 - `MarketDataSync.syncInstrument(instrument)` refreshes one candidate's market bars and bond references using the same
   locking, age, and warning behavior as collection of held instruments.
+
+## Corporate events and news (checked 2026-12-13)
+
+- `https://www.x5.ru/ru/investors/dividends/` serves an HTML table with separate record date, ex-date,
+  T+1 last buy date, total and per-share dividends. Do not infer ex-date from record date or treat a board
+  recommendation as shareholder approval. X5 robots.txt disallows `/wp-content/uploads/`.
+- `https://www.phosagro.ru/investors/dividends/` serves `z-table-row` entries with separate amounts per GDR
+  and per share. Its first row was H1 2025; missing recent rows do not rule out later events. The site's
+  robots.txt disallows query strings and PDFs, among other paths.
+- `https://www.cbr.ru/development/RSS/` lists public RSS XML: `/rss/RssNews` (site updates), `/rss/RssPress`
+  (press releases) and `/rss/eventrss` (events and commentary). Items sampled had `guid`, `link` and `pubDate`.
+  Distinguish publication time from event date. Cite the original page; see `https://www.cbr.ru/about/`
+  for attribution, non-commercial use and specific notification requirements for structured link collections.
+- `https://www.e-disclosure.ru/` and its robots.txt returned HTTP 403. Never bypass restrictions or treat a
+  failed fetch as evidence that no event occurred. Public access alone does not establish reuse rights.
 
 ## Bank of Russia rating repository
 

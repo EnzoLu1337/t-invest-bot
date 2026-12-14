@@ -149,8 +149,31 @@ class CommandRouterTest {
     }
 
     @Test
+    fun `corporate pages route only when enabled and reject arguments before reading`() {
+        var pagesRead = 0
+        val router = CommandRouter(
+            portfolio, MarketCommand({ emptyMarket }, MarketRenderer()), check,
+            corporate = CorporateCommand { pagesRead++; it.name },
+        )
+
+        router.handle("/calendar@investbot") shouldBe "CALENDAR"
+        router.handle("/income") shouldBe "INCOME"
+        router.handle("/dividends") shouldBe "DIVIDENDS"
+        router.handle("/income 2024") shouldBe "Команда /income не принимает аргументы."
+        router.handle("/income@investbot\t2024") shouldBe "Команда /income не принимает аргументы."
+        router.handle("/check\tbuy") shouldBe "Неизвестная команда. Список команд: /help"
+        router.handle("/help").contains("/calendar") shouldBe true
+        router.handle("/help") shouldContain "/income"
+        router.handle("/help") shouldContain "/dividends"
+        pagesRead shouldBe 3
+    }
+
+    @Test
     fun `unknown command and free text get fixed replies`() {
         router.handle("/digest") shouldBe "Неизвестная команда. Список команд: /help"
+        for (command in listOf("/calendar", "/dividends", "/income")) {
+            router.handle(command) shouldBe "Неизвестная команда. Список команд: /help"
+        }
         router.handle("Как дела у Сбера?") shouldBe
             "Вопросы свободным текстом пока не поддерживаются. Список команд: /help"
     }

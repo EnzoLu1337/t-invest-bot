@@ -6,6 +6,7 @@ import ru.enzolu.invest.digest.check.CheckRenderer
 import ru.enzolu.invest.digest.check.CheckService
 import java.net.http.HttpClient
 import java.time.Duration
+import org.springframework.beans.factory.ObjectProvider
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBooleanProperty
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
@@ -18,6 +19,7 @@ import ru.enzolu.invest.digest.render.MarketRenderer
 import ru.enzolu.invest.digest.render.PortfolioRenderer
 import ru.enzolu.invest.digest.render.PortfolioReport
 import ru.enzolu.invest.telegram.CommandRouter
+import ru.enzolu.invest.telegram.CorporateCommand
 import ru.enzolu.invest.telegram.MarketCommand
 import ru.enzolu.invest.telegram.PortfolioCommand
 import ru.enzolu.invest.telegram.TelegramPoller
@@ -41,7 +43,7 @@ class TelegramConfig {
     fun commandRouter(sync: PortfolioSync, analysis: PortfolioAnalysis, report: PortfolioReport,
         renderer: PortfolioRenderer, overview: MarketOverview, marketRenderer: MarketRenderer,
         checkService: CheckService, checkRenderer: CheckRenderer,
-        digest: org.springframework.beans.factory.ObjectProvider<DigestCommand>,
+        digest: ObjectProvider<DigestCommand>, corporate: ObjectProvider<CorporateCommand>,
     ) = CommandRouter(
         PortfolioCommand(
             live = sync::syncAll,
@@ -53,6 +55,7 @@ class TelegramConfig {
         MarketCommand(overview::snapshot, marketRenderer),
         CheckCommand(checkService::check, checkRenderer),
         digest.getIfAvailable(),
+        corporate.getIfAvailable(),
     )
 
     @Bean(initMethod = "start", destroyMethod = "close")

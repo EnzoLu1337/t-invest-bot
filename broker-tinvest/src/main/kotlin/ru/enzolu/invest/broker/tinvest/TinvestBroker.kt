@@ -96,7 +96,7 @@ class TinvestBroker(
         val updated = clock.instant()
         return when (type) {
             InstrumentType.SHARE -> callOrNull("ShareBy") { instruments.deadline().shareBy(request) }?.instrument
-                ?.let { base.toDomain(type, it.sector, null, emptySet(), updated, qualifiedOnly = it.forQualInvestorFlag) }
+                ?.let { base.toDomainShare(it, updated) }
             InstrumentType.ETF -> callOrNull("EtfBy") { instruments.deadline().etfBy(request) }?.instrument
                 ?.let { base.toDomain(type, it.sector, null, emptySet(), updated,
                     qualifiedOnly = it.forQualInvestorFlag, fundFocus = it.focusType) }

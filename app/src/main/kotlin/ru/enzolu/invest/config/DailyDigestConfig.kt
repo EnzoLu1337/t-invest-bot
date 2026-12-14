@@ -15,6 +15,7 @@ import ru.enzolu.invest.broker.tinvest.TinvestTradingCalendar
 import ru.enzolu.invest.digest.analysis.MarketOverview
 import ru.enzolu.invest.digest.analysis.PortfolioAnalysis
 import ru.enzolu.invest.digest.collect.PortfolioSync
+import ru.enzolu.invest.digest.corporate.CorporateCalendar
 import ru.enzolu.invest.digest.facts.StoredFactSheet
 import ru.enzolu.invest.digest.render.DailyDigestRenderer
 import ru.enzolu.invest.digest.run.DigestRunner
@@ -81,8 +82,9 @@ class DailyDigestConfig {
         decisions: ObjectProvider<DecisionPort>,
         renderer: DailyDigestRenderer,
         sender: DigestSender,
+        corporateCalendar: CorporateCalendar?,
     ): DigestRunner {
-        val facts = StoredFactSheet(sync, analysis, overview, policy, overrides)
+        val facts = StoredFactSheet(sync, analysis, overview, policy, overrides, corporateCalendar)
         return DigestRunner(
             clock = clock,
             store = store,

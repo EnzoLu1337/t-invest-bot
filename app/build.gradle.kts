@@ -16,10 +16,15 @@ dependencies {
     testImplementation("org.springframework.boot:spring-boot-testcontainers")
 }
 
-// Never inherit opt-in live issue lookups from a developer shell in Spring tests.
+// Never inherit opt-in live lookups from a developer shell in Spring tests.
 tasks.test {
     environment("RATINGS_ENABLED", "false")
     environment("INVEST_RATINGS_ENABLED", "false")
+    environment("CORPORATE_EVENTS_ENABLED", "false")
+    environment("INVEST_CORPORATE_EVENTS_ENABLED", "false")
+    environment("INVEST_CORPORATEEVENTS_ENABLED", "false")
+    // Spring application JSON takes precedence over ordinary environment variables.
+    environment.remove("SPRING_APPLICATION_JSON")
 }
 
 tasks.bootJar {

@@ -16,6 +16,8 @@ value class InstrumentUid(val value: String) {
 
 enum class InstrumentType { SHARE, BOND, ETF, CURRENCY }
 
+enum class ShareType { COMMON, PREFERRED, ADR, GDR, MLP, NY_REG_SHRS, CLOSED_END_FUND, REIT }
+
 enum class BondFlag { FLOATING, AMORTIZING, PERPETUAL, SUBORDINATED }
 
 data class Instrument(
@@ -37,6 +39,8 @@ data class Instrument(
     val updatedAt: Instant,
     val qualifiedOnly: Boolean = false,
     val fundFocus: String? = null,
+    /** Explicit class from the instrument catalogue; null when unknown or not a share. */
+    val shareType: ShareType? = null,
 ) {
     init {
         require(lot > 0) { "Lot must be positive: $lot" }

@@ -3,12 +3,13 @@ package ru.enzolu.invest
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
 import java.math.BigDecimal
 import java.nio.file.Path
 import java.time.Clock
 import java.time.Instant
 import java.time.LocalDate
-import java.time.ZoneId
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicInteger
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
@@ -36,7 +37,6 @@ import ru.enzolu.invest.domain.money.CurrencyCode
 import ru.enzolu.invest.domain.money.Money
 import ru.enzolu.invest.domain.port.AccountRepository
 import ru.enzolu.invest.domain.port.BrokerAccount
-import ru.enzolu.invest.domain.port.BrokerException
 import ru.enzolu.invest.domain.port.BrokerPort
 import ru.enzolu.invest.domain.port.CbrPort
 import ru.enzolu.invest.domain.port.MoexPort
@@ -55,12 +55,20 @@ import ru.enzolu.invest.domain.portfolio.Position
 import ru.enzolu.invest.domain.time.MOSCOW
 import ru.enzolu.invest.storage.PostgresTestcontainer
 import ru.enzolu.invest.telegram.CommandRouter
+import ru.enzolu.invest.telegram.api.TelegramApi
+import ru.enzolu.invest.telegram.api.Update
 
 @SpringBootTest(properties = [
     "invest.tinvest.token=test-token",
+    "invest.tinvest.target=127.0.0.1:9",
+    "invest.market.moex-base-url=http://127.0.0.1:9",
+    "invest.market.cbr-base-url=http://127.0.0.1:9",
+    "invest.telegram.enabled=true",
     "invest.telegram.bot-token=123456:test-token",
     "invest.telegram.chat-id=1001",
     "invest.telegram.base-url=http://127.0.0.1:9",
+    "invest.corporate-events.enabled=false",
+    "invest.corporate-events.cron=-",
     "invest.market.sync-on-startup=false",
     "invest.schedule.collection-cron=-",
     "invest.digest.automatic-enabled=false",
@@ -84,6 +92,7 @@ class DailyDigestIntegrationTest @Autowired constructor(
     class FakePorts {
         @Bean @Primary fun fakeClock(): Clock = Clock.fixed(Instant.parse("2026-12-08T16:15:00Z"), MOSCOW)
         @Bean @Primary fun fakeSender(): FakeSender = FakeSender()
+        @Bean @Primary fun idleTelegramApi() = IdleTelegramApi()
         @Bean @Primary fun fakeCalendar(): TradingCalendar = TradingCalendar {
             MarketSession.Trading(Instant.parse("2026-12-08T16:00:00Z"))
         }
@@ -111,16 +120,20 @@ class DailyDigestIntegrationTest @Autowired constructor(
         delivered.joinToString("\n") shouldContain "100 000,00 ₽"
         delivered.joinToString("\n") shouldContain "Сохранённый факт 300,00 ₽"
         delivered.joinToString("\n") shouldContain "Комментарий модели"
+        delivered.joinToString("\n") shouldNotContain "по акциям"
+        router.handle("/help") shouldNotContain "/calendar"
+        router.handle("/calendar") shouldBe "Неизвестная команда. Список команд: /help"
         router.handle(120L, "/digest") shouldBe null
         sender.sent shouldContainExactly delivered
-        broker.portfolioCalls.get() shouldBe 0
+        broker.calls.get() shouldBe 0
         noCallMoex.calls shouldBe 0
         noCallCbr.calls shouldBe 0
 
         dataSource.connection.use { connection ->
             connection.createStatement().use { statement ->
                 statement.executeQuery("""
-                    select status, archive ->> 'promptVersion' as prompt,
+                    select status, archive ->> 'promptVersion' as prompt, archive ->> 'schemaVersion' as version,
+                        jsonb_exists(archive -> 'factSheet', 'corporate') as corporate,
                         exists (select 1 from jsonb_array_elements(archive -> 'factSheet' -> 'facts') f
                           where f ->> 'metric' = 'FLOW_ADJUSTED_CHANGE' and jsonb_array_length(f -> 'inputs') = 2) as linked,
                         exists (select 1 from jsonb_array_elements(archive -> 'factSheet' -> 'facts') f
@@ -130,6 +143,8 @@ class DailyDigestIntegrationTest @Autowired constructor(
                     rows.next() shouldBe true
                     rows.getString("status") shouldBe "SENT"
                     rows.getString("prompt") shouldBe "digest-watch-v2"
+                    rows.getString("version") shouldBe "1"
+                    rows.getBoolean("corporate") shouldBe false
                     rows.getBoolean("linked") shouldBe true
                     rows.getBoolean("baseline") shouldBe true
                 }
@@ -219,15 +234,23 @@ class DailyDigestIntegrationTest @Autowired constructor(
     }
 
     class NoCallBroker : BrokerPort {
-        val portfolioCalls = AtomicInteger()
-        override fun accounts(): List<BrokerAccount> = throw BrokerException("test must not call broker")
-        override fun portfolio(account: Account): PortfolioSnapshot {
-            portfolioCalls.incrementAndGet()
-            throw BrokerException("test must not call broker")
+        val calls = AtomicInteger()
+        private fun unexpected(): Nothing { calls.incrementAndGet(); throw AssertionError("test must not call broker") }
+        override fun accounts(): List<BrokerAccount> = unexpected()
+        override fun portfolio(account: Account): PortfolioSnapshot = unexpected()
+        override fun operations(account: Account, from: Instant, to: Instant) = unexpected()
+        override fun instrument(uid: InstrumentUid): Instrument? = unexpected()
+        override fun findInstrument(ticker: String): Instrument? = unexpected()
+        override fun lastPrice(uid: InstrumentUid) = unexpected()
+    }
+
+    class IdleTelegramApi : TelegramApi {
+        override fun getUpdates(offset: Long?, timeoutSeconds: Int): List<Update> {
+            // No updates or network I/O; the poller's close interrupts the long poll.
+            CountDownLatch(1).await()
+            return emptyList()
         }
-        override fun operations(account: Account, from: Instant, to: Instant) = throw BrokerException("test must not call broker")
-        override fun instrument(uid: InstrumentUid): Instrument? = throw BrokerException("test must not call broker")
-        override fun findInstrument(ticker: String): Instrument? = throw BrokerException("test must not call broker")
-        override fun lastPrice(uid: InstrumentUid) = throw BrokerException("test must not call broker")
+
+        override fun sendMessage(chatId: Long, html: String): Unit = throw AssertionError("unexpected Telegram reply")
     }
 }

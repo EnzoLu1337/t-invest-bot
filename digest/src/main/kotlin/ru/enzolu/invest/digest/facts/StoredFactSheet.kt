@@ -2,6 +2,7 @@ package ru.enzolu.invest.digest.facts
 
 import java.time.Instant
 import java.time.LocalDate
+import org.slf4j.LoggerFactory
 import ru.enzolu.invest.analytics.consistency.TotalMismatch
 import ru.enzolu.invest.analytics.consistency.UnresolvedInstrument
 import ru.enzolu.invest.analytics.policy.AllocationBreach
@@ -23,6 +24,7 @@ import ru.enzolu.invest.digest.collect.AccountSync
 import ru.enzolu.invest.digest.collect.MarketDataSync
 import ru.enzolu.invest.digest.collect.PortfolioSync
 import ru.enzolu.invest.digest.collect.StoredAccount
+import ru.enzolu.invest.digest.corporate.CorporateCalendar
 import ru.enzolu.invest.digest.policy.OverridesLoad
 import ru.enzolu.invest.digest.policy.OverridesSource
 import ru.enzolu.invest.digest.policy.PolicyLoad
@@ -55,6 +57,7 @@ class StoredFactSheet internal constructor(
     private val market: (Instant) -> MarketSnapshot,
     private val policy: PolicySource,
     private val overrides: OverridesSource,
+    private val corporateCalendar: CorporateCalendar? = null,
 ) {
     constructor(
         sync: PortfolioSync,
@@ -62,7 +65,8 @@ class StoredFactSheet internal constructor(
         overview: MarketOverview,
         policy: PolicySource,
         overrides: OverridesSource,
-    ) : this(sync::storedAccounts, analysis::analyzeForDigest, overview::snapshot, policy, overrides)
+        corporateCalendar: CorporateCalendar? = null,
+    ) : this(sync::storedAccounts, analysis::analyzeForDigest, overview::snapshot, policy, overrides, corporateCalendar)
 
     fun build(now: Instant): DigestInput {
         val today = now.moscowDate()
@@ -213,7 +217,7 @@ class StoredFactSheet internal constructor(
         val commentaryAllowed = policyLoad is PolicyLoad.Loaded && overridesLoad !is OverridesLoad.Invalid &&
             currentResolvedHolding && portfolioRows.all { it.issues.isEmpty() }
 
-        return DigestInput(
+        val input = DigestInput(
             sheet = FactSheet(
                 date = today,
                 capturedAt = now,
@@ -230,6 +234,14 @@ class StoredFactSheet internal constructor(
                 accountRow.row.analysis?.let { accountRow.ref to it }
             }.toMap(),
         )
+        val calendar = corporateCalendar ?: return input
+        val corporate = try {
+            CorporateFacts(instrumentRefs).build(calendar.read(storedAccounts, now), input)
+        } catch (e: RuntimeException) {
+            log.warn("Digest share calendar read failed: {}", e.javaClass.simpleName)
+            CorporateFacts.unavailable(input)
+        }
+        return input.copy(sheet = input.sheet.copy(corporate = corporate))
     }
 
     private fun accountIssues(row: AccountRow, today: LocalDate, policyValue: InvestmentPolicy?): Set<InputIssue> {
@@ -412,6 +424,7 @@ class StoredFactSheet internal constructor(
     }
 
     private companion object {
+        val log = LoggerFactory.getLogger(StoredFactSheet::class.java)
         val CANDIDATE_ORDER = compareBy<Candidate>(
             { it.accountRef?.removePrefix("A")?.toIntOrNull() ?: 0 },
             { it.instrumentRef?.removePrefix("I")?.toIntOrNull() ?: 0 },

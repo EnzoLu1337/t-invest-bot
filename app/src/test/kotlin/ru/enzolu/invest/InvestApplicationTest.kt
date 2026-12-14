@@ -15,9 +15,14 @@ import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.context.annotation.Import
 import org.springframework.context.ApplicationContext
 import ru.enzolu.invest.storage.PostgresTestcontainer
+import ru.enzolu.invest.digest.collect.CorporateEventsSync
+import ru.enzolu.invest.digest.corporate.CorporateCalendar
 import ru.enzolu.invest.digest.run.DigestRunner
+import ru.enzolu.invest.domain.port.CorporateEventsSource
+import ru.enzolu.invest.schedule.CorporateEventsJob
 import ru.enzolu.invest.schedule.DailyDigestJob
 import ru.enzolu.invest.telegram.CommandRouter
+import ru.enzolu.invest.telegram.CorporateCommand
 import ru.enzolu.invest.telegram.TelegramPoller
 import ru.enzolu.invest.domain.port.DecisionPort
 
@@ -54,6 +59,15 @@ class InvestApplicationTest(
     fun `ratings browser and schedule are absent unless opted in`() {
         context.getBeanProvider(ru.enzolu.invest.domain.port.IssueRatingSource::class.java).ifAvailable shouldBe null
         context.getBeanProvider(ru.enzolu.invest.schedule.IssueRatingJob::class.java).ifAvailable shouldBe null
+    }
+
+    @Test
+    fun `corporate event runtime beans are absent unless opted in`() {
+        context.getBeanProvider(CorporateEventsSource::class.java).ifAvailable shouldBe null
+        context.getBeanProvider(CorporateEventsSync::class.java).ifAvailable shouldBe null
+        context.getBeanProvider(CorporateCalendar::class.java).ifAvailable shouldBe null
+        context.getBeanProvider(CorporateEventsJob::class.java).ifAvailable shouldBe null
+        context.getBeanProvider(CorporateCommand::class.java).ifAvailable shouldBe null
     }
 
     @Test

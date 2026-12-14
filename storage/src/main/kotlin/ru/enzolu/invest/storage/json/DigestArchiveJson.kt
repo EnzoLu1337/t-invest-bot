@@ -22,7 +22,7 @@ internal object DigestArchiveJson {
     fun encode(archive: DigestArchive): String = Json.encodeToString(
         JsonObject(
             mapOf(
-                "schemaVersion" to JsonPrimitive(1),
+                "schemaVersion" to JsonPrimitive(if (archive.facts.corporate == null) 1 else 2),
                 "factSheet" to factSheet(archive),
                 "promptVersion" to archive.promptVersion.jsonOrNull(),
                 "commentary" to commentary(archive.commentary),
@@ -64,6 +64,7 @@ internal object DigestArchiveJson {
             }))
             put("policyStatus", sheet.policyStatus?.name.jsonOrNull())
             put("commentaryAllowed", sheet.commentaryAllowed)
+            sheet.corporate?.let { put("corporate", CorporateEvidenceJson.encode(it)) }
         }
     }
 

@@ -13,6 +13,7 @@ import org.xml.sax.InputSource
 import java.io.StringReader
 import ru.enzolu.invest.digest.facts.DigestInput
 import ru.enzolu.invest.domain.digest.Commentary
+import ru.enzolu.invest.domain.digest.CorporateEvidence
 import ru.enzolu.invest.domain.digest.DecisionSet
 import ru.enzolu.invest.domain.digest.DigestAccount
 import ru.enzolu.invest.domain.digest.DigestRole
@@ -116,6 +117,87 @@ class DailyDigestRendererTest {
         parts.forEach { part ->
             factory.newDocumentBuilder().parse(InputSource(StringReader("<root>$part</root>")))
         }
+    }
+
+    @Test
+    fun `conditional comparison follows ranked raw close and escapes its label`() {
+        val previous = date.minusDays(1)
+        val move = Fact("F5", FactMetric.CLOSE_CHANGE, FactValue.Decimal(BigDecimal("-0.11"), FactUnit.RATIO),
+            FactSource.CALC, date, accountRef = "A1", instrumentRef = "I1", formula = "end / start - 1", inputs = listOf("F3", "F4"))
+        val local = CorporateEvidence("A1", "I1", "TEST <&>\n" + "Л".repeat(5000), "ADJUSTED_CLOSE", date, 1L, now,
+            mapOf("perShare" to "10.000000000", "currency" to "RUB", "adjustedRatio" to "-0.01"),
+            "(P1 + D - P0) / P0", listOf("F5", "F3", "F4"))
+        val base = input(
+            facts = listOf(decimalFact("F3", FactMetric.INPUT_CLOSE, "100", date = previous, instrumentRef = "I1"),
+                decimalFact("F4", FactMetric.INPUT_CLOSE, "89", instrumentRef = "I1"), move,
+                Fact("F6", FactMetric.CLOSE_FROM, FactValue.Day(previous), FactSource.MOEX_ISS, previous, accountRef = "A1")),
+            analyses = mapOf("A1" to analysis(date, now, CorporateIssuerBreach("issuer", Ratio.ZERO, Ratio.ZERO)).copy(policy = null)),
+        )
+
+        val parts = renderer.render(base.copy(sheet = base.sheet.copy(corporate = listOf(local))),
+            DigestRole.PREVIEW, Commentary.Absent(NoCommentary.DISABLED))
+        val lines = parts.flatMap { it.lines() }
+        val afterMove = lines[lines.indexOfFirst { it.startsWith("Закрытия MOEX") } + 1]
+        afterMove shouldContain "TEST &lt;&amp;&gt;"
+        afterMove shouldContain "После последнего дня покупки: дивиденд 10,00 ₽ на акцию по данным Т-Банка. " +
+            "С учётом дивиденда: −1,00 % до налогов, если было право на выплату."
+        lines.single { it.startsWith("Закрытия MOEX") } shouldContain "RU000A1 -11,0 %"
+        parts.all { it.length <= 4096 } shouldBe true
+        assertBalancedXml(parts)
+    }
+
+    @Test
+    fun `an oversized adjusted comparison cannot block digest rendering`() {
+        val previous = date.minusDays(1)
+        val move = Fact("F5", FactMetric.CLOSE_CHANGE, FactValue.Decimal(BigDecimal("-0.99"), FactUnit.RATIO),
+            FactSource.CALC, date, accountRef = "A1", instrumentRef = "I1", formula = "end / start - 1", inputs = listOf("F3", "F4"))
+        val local = CorporateEvidence("A1", "I1", "TEST", "ADJUSTED_CLOSE", date, 1L, now,
+            mapOf("perShare" to "10.000000000", "currency" to "RUB", "adjustedRatio" to "1".repeat(4096)),
+            "(P1 + D - P0) / P0", listOf("F5", "F3", "F4"))
+        val base = input(
+            facts = listOf(decimalFact("F3", FactMetric.INPUT_CLOSE, "100", date = previous, instrumentRef = "I1"),
+                decimalFact("F4", FactMetric.INPUT_CLOSE, "1", instrumentRef = "I1"), move,
+                Fact("F6", FactMetric.CLOSE_FROM, FactValue.Day(previous), FactSource.MOEX_ISS, previous, accountRef = "A1")),
+            analyses = mapOf("A1" to analysis(date, now, CorporateIssuerBreach("issuer", Ratio.ZERO, Ratio.ZERO)).copy(policy = null)),
+        )
+
+        val parts = renderer.render(base.copy(sheet = base.sheet.copy(corporate = listOf(local))),
+            DigestRole.OFFICIAL, Commentary.Absent(NoCommentary.DISABLED))
+
+        parts.all { it.length <= 4096 } shouldBe true
+        parts.joinToString("\n") shouldContain "RU000A1 -99,0 %"
+        assertBalancedXml(parts)
+    }
+
+    @Test
+    fun `reports already displayed do not consume another account slot or count as overflow`() {
+        val base = input()
+        val first = base.sheet.accounts.single()
+        val accounts = listOf(first, first.copy(ref = "A2", factIds = emptyList(), holdings = emptyList()),
+            first.copy(ref = "A3", factIds = emptyList(), holdings = emptyList()))
+        fun report(day: Int) = CorporateEvidence("A1", "I1", "REPORT-$day", "REPORT", date.plusDays(day.toLong()), 1L, now,
+            mapOf("reportPeriod" to "PERIOD_TYPE_QUARTER:2026:4"))
+        fun record(day: Int) = CorporateEvidence("A2", "I1", "RECORD-$day", "RECORD", date.plusDays(day.toLong()), 2L, now)
+        val hidden = report(10)
+        val evidence = ((1..5).map(::report) + hidden) +
+            (listOf(report(1).copy(accountRef = "A2")) + (2..5).map(::record) +
+                listOf(report(5).copy(accountRef = "A2"), hidden.copy(accountRef = "A2"), record(12))) +
+            hidden.copy(accountRef = "A3")
+        val sheet = base.sheet.copy(accounts = accounts, corporate = evidence)
+
+        val parts = renderer.render(base.copy(sheet = sheet), DigestRole.OFFICIAL, Commentary.Absent(NoCommentary.DISABLED))
+        val text = parts.joinToString("\n")
+        val lines = text.lines()
+
+        lines.count { "REPORT-1 ·" in it } shouldBe 1
+        lines.count { "REPORT-5 ·" in it } shouldBe 1
+        val second = text.substringAfter("(A2)</b>").substringBefore("(A3)</b>")
+        second.lineSequence().count { it.startsWith("• ") } shouldBe 5
+        second shouldContain "REPORT-10"
+        second shouldContain "Ещё 1: /calendar"
+        second shouldNotContain "RECORD-12"
+        lines.count { "REPORT-10 ·" in it } shouldBe 1
+        text.substringAfter("(A3)</b>") shouldNotContain "REPORT-10"
     }
 
     @Test

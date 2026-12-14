@@ -6,8 +6,13 @@ class CommandRouter(
     private val market: MarketCommand,
     private val check: CheckCommand,
     private val digest: DigestCommand? = null,
+    private val corporate: CorporateCommand? = null,
 ) {
-    private val help = if (digest == null) HELP else "$HELP\n/digest — получить сводку"
+    private val help = buildString {
+        append(HELP)
+        if (digest != null) append("\n/digest — получить сводку")
+        if (corporate != null) append("\n/calendar: календарь событий\n/dividends: дивиденды\n/income: зачисления с начала года")
+    }
 
     fun handle(text: String): String = checkNotNull(route(null, text))
 
@@ -16,6 +21,11 @@ class CommandRouter(
     private fun route(messageId: Long?, text: String): String? {
         val trimmed = text.trim()
         if (!trimmed.startsWith("/")) return FREE_TEXT
+        if (corporate != null) {
+            val end = trimmed.indexOfFirst(Char::isWhitespace).takeIf { it >= 0 } ?: trimmed.length
+            val command = trimmed.substring(0, end).substringBefore('@').lowercase()
+            if (command in CORPORATE_TOKENS) return corporate.run(command, trimmed.substring(end).trim())
+        }
         val token = trimmed.substringBefore(' ')
         val command = token.substringBefore('@').lowercase()
         val args = trimmed.substringAfter(' ', "").trim()
@@ -30,6 +40,7 @@ class CommandRouter(
     }
 
     private companion object {
+        val CORPORATE_TOKENS = setOf("/calendar", "/dividends", "/income")
         val HELP = """
                 <b>Команды</b>
                 /portfolio — портфель по данным T-Invest: позиции, структура, доходность, доходы, облигации (сохраняет снимок дня)

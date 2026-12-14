@@ -1,5 +1,6 @@
 package ru.enzolu.invest.digest.facts
 
+import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
@@ -12,7 +13,10 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import ru.enzolu.invest.analytics.consistency.PortfolioConsistency
+import ru.enzolu.invest.analytics.corporate.RevisionKind
 import ru.enzolu.invest.analytics.instrument.InstrumentStats
 import ru.enzolu.invest.analytics.portfolio.CashFlowSummary
 import ru.enzolu.invest.analytics.portfolio.RateSensitivity
@@ -34,10 +38,18 @@ import ru.enzolu.invest.digest.collect.InMemorySnapshots
 import ru.enzolu.invest.digest.collect.MarketDataSync
 import ru.enzolu.invest.digest.collect.StoredAccount
 import ru.enzolu.invest.digest.collect.inMemoryMarketStore
+import ru.enzolu.invest.digest.corporate.CalendarPage
+import ru.enzolu.invest.digest.corporate.CorporateCalendar
+import ru.enzolu.invest.digest.corporate.CorporateCoverage
+import ru.enzolu.invest.digest.corporate.CorporateUniverse
+import ru.enzolu.invest.digest.render.CorporateRenderer
 import ru.enzolu.invest.digest.render.DailyDigestRenderer
+import ru.enzolu.invest.digest.run.DigestRunFixture
+import ru.enzolu.invest.digest.run.RunReply
 import ru.enzolu.invest.domain.digest.Commentary
 import ru.enzolu.invest.domain.digest.DigestRole
 import ru.enzolu.invest.domain.digest.NoCommentary
+import ru.enzolu.invest.domain.digest.SendOutcome
 import ru.enzolu.invest.digest.policy.OverridesLoad
 import ru.enzolu.invest.digest.policy.OverridesSource
 import ru.enzolu.invest.digest.policy.PolicyLoad
@@ -52,13 +64,22 @@ import ru.enzolu.invest.domain.digest.MarketGap
 import ru.enzolu.invest.domain.instrument.Instrument
 import ru.enzolu.invest.domain.instrument.InstrumentType
 import ru.enzolu.invest.domain.instrument.InstrumentUid
+import ru.enzolu.invest.domain.instrument.ShareType
 import ru.enzolu.invest.domain.market.Amortization
 import ru.enzolu.invest.domain.market.BondSchedule
 import ru.enzolu.invest.domain.market.Coupon
+import ru.enzolu.invest.domain.market.CorporateCheck
+import ru.enzolu.invest.domain.market.CorporateFailure
+import ru.enzolu.invest.domain.market.CorporateKey
+import ru.enzolu.invest.domain.market.CorporateKind
+import ru.enzolu.invest.domain.market.CorporateRow
 import ru.enzolu.invest.domain.market.DailyBar
+import ru.enzolu.invest.domain.market.DividendRow
+import ru.enzolu.invest.domain.market.EventWindow
 import ru.enzolu.invest.domain.market.KeyRate
 import ru.enzolu.invest.domain.market.OfficialFx
 import ru.enzolu.invest.domain.market.QuoteUnit
+import ru.enzolu.invest.domain.market.ReportRow
 import ru.enzolu.invest.domain.money.CurrencyCode
 import ru.enzolu.invest.domain.money.Money
 import ru.enzolu.invest.domain.money.Ratio
@@ -67,6 +88,7 @@ import ru.enzolu.invest.domain.operation.OperationState
 import ru.enzolu.invest.domain.operation.OperationType
 import ru.enzolu.invest.domain.policy.InvestmentPolicy
 import ru.enzolu.invest.domain.policy.PolicyStatus
+import ru.enzolu.invest.domain.port.CorporateEventsRepository
 import ru.enzolu.invest.domain.portfolio.Account
 import ru.enzolu.invest.domain.portfolio.AccountKind
 import ru.enzolu.invest.domain.portfolio.BrokerAccountType
@@ -97,6 +119,9 @@ class StoredFactSheetTest {
         uid, "FIGI-$uid", ticker, "TQBR", null, InstrumentType.SHARE, "Name $uid", null, 1, rub, null,
         emptySet(), null, now,
     )
+
+    private fun corporateShare(uid: InstrumentUid, ticker: String) =
+        instrument(uid, ticker).copy(shareType = ShareType.COMMON)
 
     private fun position(
         uid: InstrumentUid = share,
@@ -172,6 +197,7 @@ class StoredFactSheetTest {
         counts: LoadCounts = LoadCounts(),
         analysisOptions: Map<Long, Pair<Boolean, List<InstrumentUid>>> = emptyMap(),
         realAnalysis: PortfolioAnalysis? = null,
+        corporateCalendar: CorporateCalendar? = null,
     ) = StoredFactSheet(
         stored = { storedAccounts },
         analyze = { sync, loaded, overrides, at ->
@@ -181,6 +207,7 @@ class StoredFactSheetTest {
         market = { market },
         policy = PolicySource { counts.policy++; policyLoad },
         overrides = OverridesSource { counts.overrides++; overridesLoad },
+        corporateCalendar = corporateCalendar,
     )
 
     private fun stored(account: Account, snapshot: PortfolioSnapshot?, instruments: Map<InstrumentUid, Instrument>? = null) =
@@ -195,10 +222,58 @@ class StoredFactSheetTest {
     private val previous = snapshot(1, yesterday, total = money("900"), cash = money("50"),
         positions = listOf(position(value = "850", price = money("170"))), takenAt = now.minusSeconds(86400))
 
-    private fun analytical(current: PortfolioSnapshot = snapshot(1), instruments: Map<InstrumentUid, Instrument>? = null): DigestInput {
+    private fun analyticalSource(accounts: List<StoredAccount>, corporate: CorporateCalendar? = null): StoredFactSheet {
         val analysis = PortfolioAnalysis(marketStore, ledger, history, InMemoryInstruments(), Clock.fixed(now, ZoneOffset.UTC),
             PolicySource { PolicyLoad.Loaded(loadedPolicy) }, OverridesSource { OverridesLoad.Loaded(emptyMap()) })
-        return source(listOf(stored(account(1), current, instruments)), realAnalysis = analysis).build(now)
+        return source(accounts, realAnalysis = analysis, corporateCalendar = corporate)
+    }
+
+    private fun analytical(current: PortfolioSnapshot = snapshot(1), instruments: Map<InstrumentUid, Instrument>? = null): DigestInput =
+        analyticalSource(listOf(stored(account(1), current, instruments))).build(now)
+
+    private val checks = CorporateChecks()
+
+    private fun corporateCalendar(instruments: Collection<Instrument>): CorporateCalendar {
+        val catalogue = InMemoryInstruments().apply { instruments.forEach(::upsert) }
+        return CorporateCalendar(CorporateUniverse(history, ledger, catalogue), checks, marketStore.bondSchedules)
+    }
+
+    private fun check(
+        uid: InstrumentUid,
+        kind: CorporateKind,
+        id: Long,
+        vararg rows: CorporateRow,
+        at: Instant = now.minusSeconds(60),
+        failure: CorporateFailure? = null,
+    ) = checks.append(CorporateCheck(CorporateKey(uid, kind), EventWindow.of(today, kind), at, at,
+        rows.toList().takeIf { failure == null }, failure, id))
+
+    private fun LocalDate.utc() = atStartOfDay(ZoneOffset.UTC).toInstant()
+
+    private fun dividend(record: LocalDate = today, lastBuy: LocalDate = yesterday, payment: LocalDate? = null) =
+        DividendRow(record.utc(), money("10"), lastBuy.utc(), payment?.utc(), type = "Regular Cash")
+
+    private fun report(day: LocalDate, number: Int = 4) = ReportRow(day.utc(), 2026, number, "PERIOD_TYPE_QUARTER")
+
+    private fun render(input: DigestInput) = DailyDigestRenderer().render(input, DigestRole.PREVIEW,
+        Commentary.Absent(NoCommentary.DISABLED)).joinToString("\n")
+
+    private class CorporateChecks : CorporateEventsRepository {
+        private val checks = mutableListOf<CorporateCheck>()
+        val readAt = mutableListOf<Instant>()
+        var fail = false
+
+        override fun append(check: CorporateCheck) { checks += check }
+        override fun pending(asOf: Instant): Map<InstrumentUid, LocalDate> {
+            readAt += asOf
+            check(!fail) { "internal repository detail" }
+            return emptyMap()
+        }
+        override fun history(keys: Set<CorporateKey>, asOf: Instant): Map<CorporateKey, List<CorporateCheck>> {
+            readAt += asOf
+            check(!fail) { "internal repository detail" }
+            return checks.filter { it.key in keys && it.completedAt <= asOf }.groupBy { it.key }
+        }
     }
 
     private fun flow(id: String, at: Instant, value: String) = Operation(
@@ -245,6 +320,405 @@ class StoredFactSheetTest {
         request.facts.single { it.metric == FactMetric.CLOSE_FROM }.value shouldBe FactValue.Day(yesterday)
         request.facts.single { it.metric == FactMetric.CLOSE_TO }.value shouldBe FactValue.Day(today)
     }
+
+    @Test
+    fun `dividend scenario links raw close observations without changing model facts or TWR`() {
+        val equity = corporateShare(share, "TEST")
+        val accounts = listOf(stored(account(1), snapshot(1), mapOf(share to equity)))
+        history.save(previous)
+        closes("TEST", "89")
+        // The payment label crosses midnight in Moscow. It must not reappear from reference terms.
+        check(share, CorporateKind.DIVIDEND, 17, dividend().copy(payment = today.plusDays(10).utc().plusSeconds(23 * 3600)))
+        check(share, CorporateKind.REPORT, 18)
+
+        val disabled = analyticalSource(accounts).build(now)
+        checks.readAt shouldBe emptyList()
+        disabled.sheet.corporate shouldBe null
+        render(disabled) shouldNotContain "После последнего дня покупки:"
+        val input = analyticalSource(accounts, corporateCalendar(listOf(equity))).build(now)
+        val without = input.copy(sheet = input.sheet.copy(corporate = null))
+
+        input.modelRequest() shouldBe without.modelRequest()
+        input.modelRequest() shouldBe disabled.modelRequest()
+        input.sheet.facts shouldBe without.sheet.facts
+        input.sheet.facts shouldBe disabled.sheet.facts
+        input.sheet.instruments shouldBe without.sheet.instruments
+        input.sheet.instruments shouldBe disabled.sheet.instruments
+        input.sheet.facts.any { it.metric == FactMetric.TWR } shouldBe true
+        checks.readAt.toSet() shouldBe setOf(now)
+
+        val move = input.sheet.facts.single { it.metric == FactMetric.CLOSE_CHANGE }
+        (move.value as FactValue.Decimal).amount.compareTo(BigDecimal("-0.11")) shouldBe 0
+        val local = requireNotNull(input.sheet.corporate)
+        val evidence = local.single { it.role == "ADJUSTED_CLOSE" }
+        evidence.accountRef shouldBe "A1"
+        evidence.subject shouldBe "I1"
+        evidence.date shouldBe today
+        evidence.checkId shouldBe 17L
+        evidence.checkedAt shouldBe now.minusSeconds(60)
+        evidence.formula shouldBe "(P1 + D - P0) / P0"
+        evidence.inputs shouldBe listOf(move.id) + move.inputs
+        evidence.values["lastBuy"] shouldBe yesterday.toString()
+        evidence.values["record"] shouldBe today.toString()
+        evidence.values["payment"] shouldBe null
+        local.none { it.role == "PAYMENT" } shouldBe true
+        evidence.values["perShare"] shouldBe "10.000000000"
+        evidence.values["currency"] shouldBe "RUB"
+        evidence.values["p0"] shouldBe "100"
+        evidence.values["p1"] shouldBe "89"
+        evidence.values["adjustedRatio"] shouldBe "-0.010000000000"
+        shouldThrow<UnsupportedOperationException> {
+            (evidence.values as MutableMap)["perShare"] = "900"
+        }
+        shouldThrow<UnsupportedOperationException> {
+            (input.sheet.corporate as MutableList).clear()
+        }
+    }
+
+    @Test
+    fun `share comparisons follow each account rank and a shared report renders once`() {
+        val equities = (1..4).map { corporateShare(InstrumentUid("share-$it"), "TEST$it") }
+        equities.forEachIndexed { index, equity ->
+            closes(equity.ticker, (99 - index).toString())
+            check(equity.uid, CorporateKind.DIVIDEND, index + 1L, dividend())
+            val reports = if (index == 0) arrayOf(report(today.plusDays(1))) else emptyArray()
+            check(equity.uid, CorporateKind.REPORT, index + 5L, *reports)
+        }
+        val positions = equities.map { position(it.uid, "1", "200") }
+        val accounts = listOf(
+            stored(account(3), snapshot(3, total = money("250"), positions = positions.take(1)), equities.associateBy { it.uid }),
+            stored(account(2, BrokerAccountType.DFA), null),
+            stored(account(1), snapshot(1, total = money("850"), positions = positions), equities.associateBy { it.uid }),
+        )
+
+        val input = analyticalSource(accounts, corporateCalendar(equities)).build(now)
+        val evidence = input.sheet.corporate!!.filter { it.role == "ADJUSTED_CLOSE" }
+        evidence.groupBy { it.accountRef }.mapValues { (_, rows) -> rows.map { it.subject }.toSet() } shouldBe
+            mapOf("A1" to setOf("I2", "I3", "I4"), "A3" to setOf("I1"))
+        render(input).lineSequence().count { "публикация отчёта" in it } shouldBe 1
+    }
+
+    @Test
+    fun `digest keeps coupon rows and shows only the five nearest share rows through day fourteen`() {
+        val equity = corporateShare(share, "TEST")
+        val bond = instrument(otherShare, "BOND").copy(type = InstrumentType.BOND, classCode = "TQCB", nominal = money("200"))
+        val catalogue = listOf(equity, bond).associateBy { it.uid }
+        val accounts = listOf(stored(account(1), snapshot(1, total = money("1250"), positions = listOf(
+            position(), position(otherShare, "1", "200", accrued = money("0")),
+        )), catalogue))
+        marketStore.bondSchedules.upsert(BondSchedule("BOND", rub,
+            listOf(Coupon(today.plusDays(14), null, null, BigDecimal("3"), null)),
+            emptyList(), emptyList(), now))
+        check(share, CorporateKind.DIVIDEND, 30)
+        check(share, CorporateKind.REPORT, 31,
+            report(today), report(today.plusDays(1)), report(today.plusDays(2)), report(today.plusDays(3)),
+            report(today.plusDays(4)), report(today.plusDays(14), 1), report(today.plusDays(14), 2), report(today.plusDays(15)))
+
+        val input = analyticalSource(accounts, corporateCalendar(catalogue.values)).build(now)
+        val text = render(input)
+        val reports = text.lineSequence().filter { "публикация отчёта" in it }.toList()
+        reports.size shouldBe 5
+        reports.first() shouldContain "09.12.2026"
+        reports.last() shouldContain "22.12.2026"
+        reports.last() shouldContain "1-й квартал 2026"
+        text shouldContain "Ещё 1: /calendar"
+        text shouldContain "22.12.2026 купон BOND 3,00 ₽"
+        input.sheet.facts.filter { it.metric == FactMetric.EVENT_DATE || it.metric == FactMetric.EVENT_AMOUNT }
+            .map { it.dimension } shouldBe listOf("COUPON", "COUPON")
+    }
+
+    @Test
+    fun `equal payments on one date preserve distinct record dates and sold subjects`() {
+        val equity = corporateShare(share, "TEST")
+        val accounts = listOf(
+            stored(account(1), snapshot(1), mapOf(share to equity)),
+            stored(account(2), snapshot(2, total = money("50"), positions = emptyList())),
+        )
+        history.save(previous.copy(accountId = 2))
+        val payment = today.plusDays(10)
+        check(share, CorporateKind.DIVIDEND, 40, dividend(payment = payment), dividend(today.plusDays(1), payment = payment))
+        check(share, CorporateKind.REPORT, 41)
+
+        val input = analyticalSource(accounts, corporateCalendar(listOf(equity))).build(now)
+        val payments = input.sheet.corporate!!.filter { it.role == "PAYMENT" }
+        payments.map { it.date }.toSet() shouldBe setOf(payment)
+        val byAccount = payments.groupBy { it.accountRef }
+        for (rows in byAccount.values) {
+            rows.map { it.values["record"] } shouldBe listOf("2026-12-08", "2026-12-09")
+            rows.all { it.checkId == 40L && it.values["perShare"] == "10.000000000" } shouldBe true
+        }
+        val sold = byAccount.getValue("A2")
+        sold.map { it.subject }.distinct().single()!!.startsWith("H") shouldBe true
+        sold.map { it.values["basis"] }.toSet() shouldBe setOf("HISTORICAL")
+        sold.map { it.values["quantity"] }.toSet() shouldBe setOf("5")
+        sold.map { it.values["snapshotAt"] }.toSet() shouldBe setOf("2026-12-07T16:15:00Z")
+        sold.map { it.values["estimatedAmount"] }.toSet() shouldBe setOf("50.000000000")
+        sold.map { it.formula }.toSet() shouldBe setOf("Q * D")
+        input.sheet.accounts.single { it.ref == "A2" }.holdings shouldBe emptyList()
+        val text = render(input)
+        text shouldContain "Сумма по счёту неизвестна: нет подтверждённого снимка за последний день покупки."
+        text shouldContain "По графику Т-Банка. Дата зачисления на счёт может отличаться."
+        text shouldContain "Оценка по счёту: 50,00 ₽ до налогов, по снимку за последний день покупки (07.12.2026 19:15 МСК)."
+    }
+
+    @Test
+    fun `future last buy with a stale snapshot does not imply a missing historical snapshot`() {
+        val equity = corporateShare(share, "TEST")
+        val accounts = listOf(stored(account(1), previous, mapOf(share to equity)))
+        check(share, CorporateKind.DIVIDEND, 42, dividend(today.plusDays(2), today.plusDays(1), today.plusDays(10)))
+        check(share, CorporateKind.REPORT, 43)
+
+        val text = render(analyticalSource(accounts, corporateCalendar(listOf(equity))).build(now))
+
+        text shouldContain "Сумма по счёту неизвестна: нет актуального снимка счёта."
+        text shouldNotContain "нет подтверждённого снимка за последний день покупки"
+    }
+
+    @Test
+    fun `stale observations and failed checks leave dated evidence in one account note`() {
+        val equity = corporateShare(share, "TEST")
+        val other = corporateShare(otherShare, "OTHER")
+        val accounts = listOf(
+            stored(account(1), snapshot(1), mapOf(share to equity)),
+            stored(account(2), snapshot(2, positions = listOf(position(otherShare))), mapOf(otherShare to other)),
+        )
+        closes("TEST", "89")
+        val stale = now.minusSeconds(2 * 86400)
+        check(share, CorporateKind.DIVIDEND, 50, dividend(), at = stale)
+        check(share, CorporateKind.REPORT, 51, failure = CorporateFailure.UNAVAILABLE)
+        check(otherShare, CorporateKind.DIVIDEND, 52)
+        check(otherShare, CorporateKind.REPORT, 53)
+
+        val input = analyticalSource(accounts, corporateCalendar(listOf(equity, other))).build(now)
+        val evidence = input.sheet.corporate!!
+        evidence.none { it.role == "ADJUSTED_CLOSE" } shouldBe true
+        val expired = evidence.single { it.values["checkStatus"] == "STALE" }
+        expired.accountRef shouldBe "A1"
+        expired.checkId shouldBe 50L
+        expired.date shouldBe stale.moscowDate()
+        expired.checkedAt shouldBe stale
+        evidence.single { it.values["checkStatus"] == "FAILED" }.checkId shouldBe 51L
+        val text = render(input)
+        val note = text.lineSequence().single { it.startsWith("Календарь по акциям неполный:") }
+        note shouldContain "данные устарели (06.12.2026 19:15 МСК)"
+        note shouldContain "проверка не удалась (08.12.2026 19:14 МСК)"
+        text.substringAfter("(A2)</b>") shouldContain "В проверенных расписаниях нет записей о ближайших событиях по акциям."
+        text.substringBefore("(A2)</b>") shouldNotContain "В проверенных расписаниях нет записей"
+        text shouldNotContain "Проверено: ближайших событий по акциям нет."
+        text shouldNotContain "После последнего дня покупки:"
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = [false, true])
+    fun `rolled out cancellation is display evidence not a required check date`(hasCredit: Boolean) {
+        val equity = corporateShare(share, "TEST")
+        val accounts = listOf(stored(account(1), snapshot(1, total = money("50"), positions = emptyList())))
+        val key = CorporateKey(share, CorporateKind.DIVIDEND)
+        val record = today.minusDays(91)
+        val lastBuy = record.minusDays(1)
+        history.save(previous.copy(tradingDate = lastBuy, takenAt = lastBuy.utc()))
+        val original = dividend(record, lastBuy, today.minusDays(45))
+        val cancelled = DividendRow(original.at, null, type = "Cancelled")
+        val credited = dividend(today.minusDays(60), today.minusDays(61), today.minusDays(40))
+        val current = if (hasCredit) listOf(credited) else emptyList()
+        if (hasCredit) {
+            ledger.saveAll(listOf(Operation("credit", 1, null, today.minusDays(38).utc(), OperationType.DIVIDEND,
+                "", OperationState.EXECUTED, share, null, null, money("50"))))
+        }
+        val priorAt = now.minusSeconds(2 * 86400L)
+        val detectedAt = now.minusSeconds(86400L)
+        checks.append(CorporateCheck(key, EventWindow.of(priorAt.moscowDate(), key.kind), priorAt, priorAt,
+            listOf(original) + current, id = 70))
+        checks.append(CorporateCheck(key, EventWindow.of(detectedAt.moscowDate(), key.kind), detectedAt, detectedAt,
+            listOf(cancelled) + current, id = 71))
+        check(share, CorporateKind.DIVIDEND, 72, *current.toTypedArray())
+        val calendar = corporateCalendar(listOf(equity))
+
+        val view = calendar.read(accounts, now)
+        val input = analyticalSource(accounts, calendar).build(now)
+        val command = CorporateRenderer().render(CalendarPage.DIVIDENDS, view)
+        val sold = view.accounts.single()
+
+        sold.revisions.map { it.revision.kind to it.revision.detected } shouldBe listOf(RevisionKind.CANCELLED to detectedAt)
+        sold.dividends.map { it.row } shouldBe listOf(cancelled) + current
+        command shouldContain "подтверждена отмена в расписании"
+        render(input) shouldNotContain "Календарь по акциям неполный:"
+        command shouldNotContain "проверен не весь период"
+        sold.coverage shouldBe if (hasCredit) mapOf(key to CorporateCoverage.FRESH) else emptyMap()
+        val checkEvidence = input.sheet.corporate.orEmpty().filter { it.role == "DIVIDEND_CHECK" }
+        checkEvidence.map { it.checkId to it.values["checkStatus"] } shouldBe
+            if (hasCredit) listOf(72L to "FRESH") else emptyList()
+    }
+
+    @Test
+    fun `initial dividend conflict produces one dated note only for the account in scope`() {
+        val equity = corporateShare(share, "TEST")
+        val accounts = listOf(
+            stored(account(1), snapshot(1), mapOf(share to equity)),
+            stored(account(2), snapshot(2, total = money("50"), positions = emptyList())),
+        )
+        history.save(previous.copy(accountId = 2))
+        val day = today.plusDays(2)
+        val row = dividend(day, today.plusDays(1), today.plusDays(4))
+        check(share, CorporateKind.DIVIDEND, 54, row, row.copy(amount = money("11")))
+        check(share, CorporateKind.REPORT, 55)
+
+        val input = analyticalSource(accounts, corporateCalendar(listOf(equity))).build(now)
+        val local = input.sheet.corporate!!
+
+        val conflicts = local.filter { it.values["warningCode"] == "CONFLICT" }
+        conflicts.map { it.accountRef to it.date } shouldBe listOf("A1" to day)
+        conflicts.single().checkId shouldBe 54L
+        conflicts.single().checkedAt shouldBe now.minusSeconds(60)
+        local.none { it.role in setOf("LAST_BUY", "RECORD", "PAYMENT", "ADJUSTED_CLOSE") } shouldBe true
+        val note = render(input).lineSequence().single { it.startsWith("Календарь по акциям неполный:") }
+        note shouldContain "противоречивые или неоднозначные данные (08.12.2026 19:14 МСК)"
+    }
+
+    @Test
+    fun `an empty batch after a disputed date shift does not certify an empty calendar`() {
+        val equity = corporateShare(share, "TEST")
+        val accounts = listOf(stored(account(1), snapshot(1), mapOf(share to equity)))
+        val initial = dividend(today.plusDays(2), today.plusDays(1), today.plusDays(5))
+        val shiftAt = now.minusSeconds(120)
+        check(share, CorporateKind.DIVIDEND, 56, initial, at = now.minusSeconds(180))
+        check(share, CorporateKind.DIVIDEND, 57, initial.copy(at = today.plusDays(3).utc()), at = shiftAt)
+        check(share, CorporateKind.DIVIDEND, 58)
+        check(share, CorporateKind.REPORT, 59)
+
+        val input = analyticalSource(accounts, corporateCalendar(listOf(equity))).build(now)
+        val text = render(input)
+
+        text shouldNotContain "В проверенных расписаниях нет записей о ближайших событиях по акциям."
+        text.lineSequence().count { it.startsWith("Календарь по акциям неполный:") } shouldBe 1
+        val conflicts = input.sheet.corporate!!.filter { it.values["warningCode"] == "CONFLICT" }
+        conflicts.map { it.date } shouldBe listOf(today.plusDays(2), today.plusDays(3))
+        conflicts.map { it.values["detectedAt"] }.toSet() shouldBe setOf(shiftAt.toString())
+        conflicts.map { it.checkId }.toSet() shouldBe setOf(58L)
+    }
+
+    @Test
+    fun `older unresolved date shift survives empty checks after it leaves revision display`() {
+        val equity = corporateShare(share, "TEST")
+        val accounts = listOf(
+            stored(account(1), snapshot(1), mapOf(share to equity)),
+            stored(account(2), snapshot(2, total = money("50"), positions = emptyList())),
+        )
+        history.save(previous.copy(accountId = 2))
+        val firstDay = today.plusDays(2)
+        val nextDay = today.plusDays(3)
+        val initial = dividend(firstDay, today.plusDays(1), today.plusDays(5))
+        val key = CorporateKey(share, CorporateKind.DIVIDEND)
+        val shiftAt = now.minusSeconds(16 * 86400L)
+        fun observe(id: Long, at: Instant, rows: List<DividendRow>) = checks.append(
+            CorporateCheck(key, EventWindow.of(at.moscowDate(), key.kind), at, at, rows, id = id),
+        )
+        observe(65, shiftAt.minusSeconds(86400), listOf(initial))
+        observe(66, shiftAt, listOf(initial.copy(at = nextDay.utc())))
+        observe(67, now.minusSeconds(15 * 86400L), emptyList())
+        observe(68, now.minusSeconds(60), emptyList())
+        check(share, CorporateKind.REPORT, 69)
+        val calendar = corporateCalendar(listOf(equity))
+
+        val view = calendar.read(accounts, now)
+        val input = analyticalSource(accounts, calendar).build(now)
+        val conflicts = input.sheet.corporate!!.filter { it.values["warningCode"] == "CONFLICT" }
+
+        view.accounts.all { it.revisions.isEmpty() && it.timeline.isEmpty() } shouldBe true
+        conflicts.map { it.accountRef to it.date } shouldBe listOf("A1" to firstDay, "A1" to nextDay)
+        conflicts.map { it.values["detectedAt"] }.toSet() shouldBe setOf(shiftAt.toString())
+        conflicts.map { it.checkId }.toSet() shouldBe setOf(68L)
+        val text = render(input)
+        val holder = text.substringAfter("(A1)</b>").substringBefore("(A2)</b>")
+        val sold = text.substringAfter("(A2)</b>").substringBefore("<b>Политика")
+        holder shouldNotContain "В проверенных расписаниях нет записей о ближайших событиях по акциям."
+        holder.lineSequence().count { it.startsWith("Календарь по акциям неполный:") } shouldBe 1
+        sold shouldNotContain "противоречивые или неоднозначные данные"
+    }
+
+    @Test
+    fun `payment date crossing Moscow midnight preserves source timestamps without a cash row`() {
+        val equity = corporateShare(share, "TEST")
+        val accounts = listOf(stored(account(1), snapshot(1), mapOf(share to equity)))
+        val record = today.plusDays(2)
+        val crossing = Instant.parse("2026-12-16T22:00:00Z")
+        val row = dividend(record, today.plusDays(1)).copy(payment = crossing)
+        val detectedAt = now.minusSeconds(120)
+        check(share, CorporateKind.DIVIDEND, 62, row, at = detectedAt)
+        check(share, CorporateKind.REPORT, 63)
+        val source = analyticalSource(accounts, corporateCalendar(listOf(equity)))
+
+        val input = source.build(now)
+        val local = input.sheet.corporate!!
+        val diagnostics = local.filter { it.values["warningCode"] == "DATE_MISMATCH" }
+        diagnostics.map { it.accountRef to it.date } shouldBe listOf("A1" to record)
+        val diagnostic = diagnostics.single()
+        diagnostic.checkId shouldBe 62L
+        diagnostic.values["dateField"] shouldBe "PAYMENT"
+        diagnostic.values["detectedAt"] shouldBe detectedAt.toString()
+        diagnostic.values["sourceAt"] shouldBe crossing.toString()
+        diagnostic.values["utcDate"] shouldBe "2026-12-16"
+        diagnostic.values["moscowDate"] shouldBe "2026-12-17"
+        local.none { it.role == "PAYMENT" } shouldBe true
+        render(input).lineSequence().count { it.startsWith("Календарь по акциям неполный:") } shouldBe 1
+
+        check(share, CorporateKind.DIVIDEND, 64, row.copy(payment = today.plusDays(8).utc()))
+        val resolved = source.build(now)
+        resolved.sheet.corporate!!.none { it.values["warningCode"] == "DATE_MISMATCH" } shouldBe true
+        render(resolved) shouldNotContain "Календарь по акциям неполный:"
+    }
+
+    @Test
+    fun `corporate read failure preserves market and portfolio projection`() {
+        val equity = corporateShare(share, "TEST")
+        val accounts = listOf(stored(account(1), snapshot(1), mapOf(share to equity)))
+        closes("TEST", "89")
+        checks.fail = true
+        val input = analyticalSource(accounts, corporateCalendar(listOf(equity))).build(now)
+        val base = analyticalSource(accounts).build(now)
+
+        input.modelRequest() shouldBe base.modelRequest()
+        input.sheet.copy(corporate = null) shouldBe base.sheet
+        input.sheet.corporate!!.single().values["warningCode"] shouldBe "READ_FAILED"
+        val text = render(input)
+        text.lineSequence().count { it.startsWith("Календарь по акциям неполный:") } shouldBe 1
+        text shouldContain "TEST -11,0 %"
+        text shouldNotContain "internal repository detail"
+    }
+
+    @Test
+    fun `recovery sends persisted corporate HTML without rebuilding or reading the calendar`() {
+        val equity = corporateShare(share, "TEST")
+        val accounts = listOf(stored(account(1), snapshot(1), mapOf(share to equity)))
+        closes("TEST", "89")
+        check(share, CorporateKind.DIVIDEND, 60, dividend())
+        check(share, CorporateKind.REPORT, 61)
+        val build = analyticalSource(accounts, corporateCalendar(listOf(equity)))
+        val fixture = DigestRunFixture().apply {
+            this.build = build::build
+            renderWith = null
+            sender = { html -> sent += html; SendOutcome.RetryAfter(20) }
+        }
+
+        fixture.runner().manual("1".repeat(64)) shouldBe RunReply.Waiting
+        val first = fixture.store.parts.single().html
+        first shouldContain "С учётом дивиденда: −1,00 %"
+        fixture.store.archives.single().facts.corporate!!.any { it.checkId == 60L } shouldBe true
+        val reads = checks.readAt.toList()
+        checks.fail = true
+        fixture.now = fixture.now.plusSeconds(25)
+        fixture.sender = { html -> fixture.sent += html; SendOutcome.Accepted(7) }
+        fixture.runner().recover()
+
+        fixture.sent shouldBe listOf(first, first)
+        fixture.store.parts.single().html shouldBe first
+        checks.readAt shouldBe reads
+    }
+
+    private fun closes(ticker: String, close: String) = marketStore.bars.saveAll(listOf(
+        DailyBar(ticker, "TQBR", yesterday, BigDecimal("100"), QuoteUnit.CURRENCY, null),
+        DailyBar(ticker, "TQBR", today, BigDecimal(close), QuoteUnit.CURRENCY, null),
+    ))
 
     @Test
     fun `a missing intermediate session cannot be described as a daily move`() {

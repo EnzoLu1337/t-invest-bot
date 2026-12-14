@@ -110,6 +110,7 @@ data class FactSheet(
     val marketGaps: List<MarketGap>,
     val policyStatus: PolicyStatus?,
     val commentaryAllowed: Boolean,
+    val corporate: List<CorporateEvidence>? = null,
 ) {
     init {
         require(accounts.map { it.ref }.distinct().size == accounts.size) { "Duplicate account ref" }

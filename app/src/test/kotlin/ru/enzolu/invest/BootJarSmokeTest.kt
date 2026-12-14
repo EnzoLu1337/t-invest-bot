@@ -20,6 +20,11 @@ import ru.enzolu.invest.storage.PostgresTestcontainer
 /** Opt-in subprocess smoke: RUN_BOOT_JAR_SMOKE=true after :app:bootJar. */
 class BootJarSmokeTest {
     @Test
+    fun `Gradle test worker strips inherited Spring application JSON`() {
+        System.getenv().containsKey("SPRING_APPLICATION_JSON") shouldBe false
+    }
+
+    @Test
     fun `child configuration does not inherit production environment overrides`() {
         val process = ProcessBuilder()
         process.environment().apply {
@@ -33,6 +38,9 @@ class BootJarSmokeTest {
                 "JDK_JAVA_OPTIONS" to "-Dserver.address=0.0.0.0",
                 "INVEST_TELEGRAM_ENABLED" to "true",
                 "TELEGRAM_BOT_TOKEN" to "not-used",
+                "CORPORATE_EVENTS_ENABLED" to "true",
+                "INVEST_CORPORATE_EVENTS_ENABLED" to "true",
+                "INVEST_CORPORATEEVENTS_ENABLED" to "true",
                 "DB_URL" to "jdbc:postgresql://127.0.0.1:1/production",
             ))
         }
@@ -45,6 +53,7 @@ class BootJarSmokeTest {
             "DB_PASSWORD" to "smoke-password",
             "TINVEST_TOKEN" to "test-token",
             "TELEGRAM_ENABLED" to "false",
+            "CORPORATE_EVENTS_ENABLED" to "false",
             "DIGEST_AUTOMATIC_ENABLED" to "false",
             "DIGEST_OMNIROUTE_ENABLED" to "false",
         )
@@ -58,6 +67,7 @@ class BootJarSmokeTest {
             put("DB_PASSWORD", password)
             put("TINVEST_TOKEN", "test-token")
             put("TELEGRAM_ENABLED", "false")
+            put("CORPORATE_EVENTS_ENABLED", "false")
             put("DIGEST_AUTOMATIC_ENABLED", "false")
             put("DIGEST_OMNIROUTE_ENABLED", "false")
         }

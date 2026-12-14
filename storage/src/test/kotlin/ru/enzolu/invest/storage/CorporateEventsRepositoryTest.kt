@@ -1,0 +1,299 @@
+package ru.enzolu.invest.storage
+
+import io.kotest.assertions.throwables.shouldThrow
+import io.kotest.matchers.shouldBe
+import java.time.Instant
+import java.time.LocalDate
+import java.util.concurrent.Callable
+import java.util.concurrent.CyclicBarrier
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit.SECONDS
+import liquibase.Contexts
+import liquibase.LabelExpression
+import liquibase.Liquibase
+import liquibase.database.DatabaseFactory
+import liquibase.database.jvm.JdbcConnection
+import liquibase.resource.ClassLoaderResourceAccessor
+import org.junit.jupiter.api.Test
+import org.springframework.beans.factory.annotation.Autowired
+import org.springframework.boot.test.context.SpringBootTest
+import org.springframework.context.annotation.Import
+import org.springframework.dao.DataIntegrityViolationException
+import org.springframework.dao.InvalidDataAccessApiUsageException
+import org.springframework.jdbc.core.simple.JdbcClient
+import org.springframework.jdbc.datasource.SingleConnectionDataSource
+import org.springframework.transaction.PlatformTransactionManager
+import org.springframework.transaction.annotation.Propagation
+import org.springframework.transaction.annotation.Transactional
+import org.springframework.transaction.support.TransactionTemplate
+import org.testcontainers.postgresql.PostgreSQLContainer
+import ru.enzolu.invest.domain.instrument.InstrumentUid
+import ru.enzolu.invest.domain.market.CorporateCheck
+import ru.enzolu.invest.domain.market.CorporateFailure
+import ru.enzolu.invest.domain.market.CorporateKey
+import ru.enzolu.invest.domain.market.CorporateKind
+import ru.enzolu.invest.domain.market.DividendRow
+import ru.enzolu.invest.domain.market.EventWindow
+import ru.enzolu.invest.domain.market.ReportRow
+import ru.enzolu.invest.domain.money.CurrencyCode
+import ru.enzolu.invest.domain.money.Money
+import ru.enzolu.invest.domain.port.CorporateEventsRepository
+import ru.enzolu.invest.domain.time.moscowDate
+
+@SpringBootTest(classes = [StorageTestApplication::class])
+@Import(PostgresTestcontainer::class)
+@Transactional
+class CorporateEventsRepositoryTest @Autowired constructor(
+    private val repo: CorporateEventsRepository,
+    private val jdbc: JdbcClient,
+    private val transactions: PlatformTransactionManager,
+    private val postgres: PostgreSQLContainer,
+) {
+    private val t = Instant.parse("2026-08-10T12:00:00Z")
+    private val key = CorporateKey(InstrumentUid("a"), CorporateKind.DIVIDEND)
+    private val window = EventWindow.of(t.moscowDate(), key.kind)
+
+    @Test
+    fun `completed checks stay visible in history and failure does not retract a pending dividend`() {
+        val row = DividendRow(t, Money.of("11.09", CurrencyCode.RUB), payment = t.plusSeconds(86400))
+        val first = CorporateCheck(key, window, t, t, listOf(row))
+        repo.append(first)
+        repo.append(first.copy(attemptedAt = t.plusSeconds(1), completedAt = t.plusSeconds(1)))
+        repo.append(first.copy(attemptedAt = t.plusSeconds(2), completedAt = t.plusSeconds(2), rows = null, failure = CorporateFailure.INVALID))
+        val firstHistory = repo.history(setOf(key), t)
+        firstHistory.keys shouldBe setOf(key)
+        firstHistory.getValue(key).single().rows shouldBe listOf(row)
+        repo.history(setOf(key), t.plusSeconds(2)).getValue(key).map { it.rows } shouldBe listOf(listOf(row), listOf(row), null)
+        repo.pending(t.plusSeconds(2))[key.uid] shouldBe row.day
+        val batches = batchIds(key)
+        batches.size shouldBe 2
+        batches.distinct().size shouldBe 1
+    }
+
+    @Test
+    fun `normalized batches deduplicate rows but keep every revision and distinguish no rows from failure`() {
+        val firstRow = DividendRow(t, Money.of("11.090000000", CurrencyCode.RUB))
+        val otherRow = DividendRow(t.plusSeconds(86400), amount = null)
+        val first = CorporateCheck(key, window, t, t, listOf(otherRow, firstRow, firstRow))
+        repo.append(first)
+        val repeated = first.copy(attemptedAt = t.plusSeconds(1), completedAt = t.plusSeconds(1), rows = listOf(firstRow, otherRow))
+        repo.append(repeated)
+        val changed = firstRow.copy(amount = Money.of("11.12", CurrencyCode.RUB))
+        repo.append(repeated.copy(attemptedAt = t.plusSeconds(2), completedAt = t.plusSeconds(2), rows = listOf(changed, otherRow)))
+        repo.append(repeated.copy(attemptedAt = t.plusSeconds(3), completedAt = t.plusSeconds(3)))
+        repo.append(repeated.copy(attemptedAt = t.plusSeconds(4), completedAt = t.plusSeconds(4), rows = emptyList()))
+        repo.append(repeated.copy(attemptedAt = t.plusSeconds(5), completedAt = t.plusSeconds(5), rows = null, failure = CorporateFailure.QUOTA))
+
+        repo.history(setOf(key), t).getValue(key).single().rows shouldBe listOf(firstRow, otherRow)
+        val history = repo.history(setOf(key), t.plusSeconds(5)).getValue(key)
+        history.map { it.rows } shouldBe listOf(listOf(firstRow, otherRow), listOf(firstRow, otherRow),
+            listOf(changed, otherRow), listOf(firstRow, otherRow), emptyList(), null)
+        history.map { it.failure } shouldBe listOf(null, null, null, null, null, CorporateFailure.QUOTA)
+        val batches = batchIds(key)
+        batches.size shouldBe 5
+        batches[0] shouldBe batches[1]
+        batches.distinct().size shouldBe 4
+        jdbc.sql("""
+            select rows_json -> 0 -> 'amount' -> 'amount' = '"11.09"'::jsonb
+               and rows_json -> 0 -> 'amount' ->> 'currency' = 'RUB'
+               and rows_json -> 0 -> 'payment' = 'null'::jsonb
+            from corporate_batch where id = :id
+        """.trimIndent()).param("id", batches.first()).query(Boolean::class.java).single() shouldBe true
+    }
+
+    @Test
+    fun `as of uses completion time and sequence breaks ties without rounding source dates`() {
+        val completion = t.plusSeconds(1)
+        val source = Instant.parse("2026-08-10T21:59:59.999999999Z")
+        val row = DividendRow(source, Money.of("0.000000001", CurrencyCode.RUB),
+            lastBuy = source.minusSeconds(86400), payment = source.plusSeconds(86400),
+            declared = source.minusSeconds(172800), type = "Regular Cash", close = Money.of("29.020000001", CurrencyCode.USD),
+            createdAt = source.minusNanos(3))
+        val first = CorporateCheck(key, window, t.plusNanos(1999), completion.plusNanos(999), listOf(row))
+        val laterRow = row.copy(createdAt = source.plusNanos(1))
+        repo.append(first)
+        repo.append(first.copy(attemptedAt = t.plusNanos(999), rows = listOf(laterRow)))
+
+        repo.history(setOf(key), completion.minusNanos(1)) shouldBe emptyMap()
+        val history = repo.history(setOf(key), completion).getValue(key)
+        history.map { it.attemptedAt } shouldBe listOf(t.plusNanos(1000), t)
+        history.map { it.completedAt } shouldBe listOf(completion, completion)
+        history.map { it.rows } shouldBe listOf(listOf(row), listOf(laterRow))
+        history.all { it.key == key && it.window == window && it.id > 0 } shouldBe true
+        (history[0].id < history[1].id) shouldBe true
+        batchIds(key).distinct().size shouldBe 2
+    }
+
+    @Test
+    fun `history returns only the exact requested UID and kind pairs including typed reports`() {
+        val reportKey = key.copy(kind = CorporateKind.REPORT)
+        val secondKey = key.copy(uid = InstrumentUid("b"))
+        val reportWindow = EventWindow.of(t.moscowDate(), reportKey.kind)
+        val publication = t.plusNanos(123)
+        val report = ReportRow(publication, 2026, 2, "QUARTER", createdAt = publication.minusNanos(111))
+        val alternate = report.copy(at = publication.plusSeconds(86400), createdAt = null)
+        repo.append(CorporateCheck(reportKey, reportWindow, t, t, listOf(alternate, report)))
+        repo.append(CorporateCheck(secondKey, window, t, t, emptyList()))
+        repo.append(CorporateCheck(key, window, t, t, emptyList()))
+        repo.append(CorporateCheck(secondKey.copy(kind = CorporateKind.REPORT), reportWindow, t, t, emptyList()))
+
+        val history = repo.history(setOf(reportKey, secondKey), t)
+        history.keys shouldBe setOf(reportKey, secondKey)
+        history.getValue(reportKey).single().rows shouldBe listOf(report, alternate)
+        history.getValue(secondKey).single().rows shouldBe emptyList()
+        repo.history(emptySet(), t) shouldBe emptyMap()
+    }
+
+    @Test
+    fun `pending uses inclusive Moscow cutoffs and only the newest visible successful dividend batch`() {
+        val cutoff = Instant.parse("2026-08-10T21:01:00Z") // August 11 in Moscow.
+        val olderWindow = EventWindow(LocalDate.parse("2025-08-01"), window.through)
+        val payment = Instant.parse("2026-07-12T00:00:00Z") // Exactly 30 calendar days earlier.
+        val firstPending = DividendRow(Instant.parse("2025-08-11T00:00:00Z"), null, payment = payment)
+        val observations = listOf(
+            firstPending.copy(at = firstPending.at.minusSeconds(86400)),
+            firstPending.copy(at = firstPending.at.plusSeconds(86400), payment = payment.minusSeconds(1)),
+            firstPending.copy(at = firstPending.at.plusSeconds(172800), type = "Cancelled"),
+            firstPending.copy(at = firstPending.at.plusSeconds(259200), payment = null),
+            firstPending.copy(at = firstPending.at.plusSeconds(345600)),
+            firstPending,
+        )
+        val first = CorporateCheck(key, olderWindow, cutoff.minusSeconds(3), cutoff.minusSeconds(3), observations)
+        repo.append(first)
+        repo.append(first.copy(key = key.copy(uid = InstrumentUid("not-pending")), rows = observations.subList(0, 4)))
+        repo.append(first.copy(attemptedAt = cutoff.minusSeconds(2), completedAt = cutoff.minusSeconds(2),
+            rows = null, failure = CorporateFailure.UNAVAILABLE))
+        repo.append(first.copy(attemptedAt = cutoff.minusSeconds(1), completedAt = cutoff.plusSeconds(1), rows = emptyList()))
+
+        repo.pending(cutoff) shouldBe mapOf(key.uid to LocalDate.parse("2025-08-11"))
+        repo.pending(cutoff.plusSeconds(1)) shouldBe emptyMap()
+    }
+
+    @Test
+    fun `replay checks normalized timestamps and canonical rows without allocating another batch`() {
+        val row = DividendRow(t, null)
+        val check = CorporateCheck(key, window, t.plusNanos(10), t.plusNanos(20), listOf(row))
+        repo.append(check)
+        repo.append(check.copy(attemptedAt = t.plusNanos(100), rows = listOf(row, row), completedAt = t.plusNanos(900), id = 123))
+        repo.history(setOf(key), t).getValue(key).size shouldBe 1
+        batchIds(key).size shouldBe 1
+    }
+
+    @Test
+    fun `different payload or check metadata cannot replay the same attempted timestamp`() {
+        val row = DividendRow(t, null)
+        val check = CorporateCheck(key, window, t, t, listOf(row))
+        val before = batchCount()
+        repo.append(check)
+        for (conflict in listOf(
+            check.copy(rows = emptyList()),
+            check.copy(window = window.copy(through = window.through.plusDays(1))),
+            check.copy(completedAt = t.plusSeconds(1)),
+            check.copy(rows = null, failure = CorporateFailure.INVALID),
+        )) {
+            val rejected = shouldThrow<InvalidDataAccessApiUsageException> { repo.append(conflict) }
+            (rejected.cause is IllegalArgumentException) shouldBe true
+        }
+        batchCount() shouldBe before + 1
+    }
+
+    @Test
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    fun `concurrent duplicate appends on separate committed connections share one check and batch`() {
+        val concurrentKey = key.copy(uid = InstrumentUid("synthetic-concurrent"))
+        val check = CorporateCheck(concurrentKey, window, t, t, emptyList())
+        val barrier = CyclicBarrier(2)
+        val before = batchCount()
+        try {
+            Executors.newFixedThreadPool(2).use { executor ->
+                val results = List(2) {
+                    executor.submit(Callable {
+                        TransactionTemplate(transactions).execute {
+                            val pid = jdbc.sql("select pg_backend_pid()").query(Int::class.java).single()
+                            barrier.await(10, SECONDS)
+                            repo.append(check)
+                            pid
+                        }
+                    })
+                }
+                results.map { it.get(20, SECONDS) }.distinct().size shouldBe 2
+            }
+            repo.history(setOf(concurrentKey), t).getValue(concurrentKey).size shouldBe 1
+            batchCount() shouldBe before + 1
+        } finally {
+            TransactionTemplate(transactions).executeWithoutResult {
+                val batches = batchIds(concurrentKey)
+                jdbc.sql("delete from corporate_check where uid = :uid").param("uid", concurrentKey.uid.value).update()
+                if (batches.isNotEmpty()) jdbc.sql("delete from corporate_batch where id in (:ids)").param("ids", batches).update()
+            }
+        }
+    }
+
+    @Test
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    fun `a rejected check insert rolls back its newly inserted batch`() {
+        val rejectedKey = key.copy(uid = InstrumentUid("synthetic-rejected"))
+        val before = batchCount()
+        jdbc.sql("alter table corporate_check add constraint synthetic_reject check (uid <> 'synthetic-rejected')").update()
+        try {
+            shouldThrow<DataIntegrityViolationException> {
+                repo.append(CorporateCheck(rejectedKey, window, t, t, listOf(DividendRow(t, null))))
+            }
+            repo.history(setOf(rejectedKey), t) shouldBe emptyMap()
+            batchCount() shouldBe before
+        } finally {
+            jdbc.sql("alter table corporate_check drop constraint synthetic_reject").update()
+        }
+    }
+
+    @Test
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
+    fun `Liquibase rolls back and reapplies only the corporate tables and share subtype column`() {
+        val schema = "corporate_migration_test"
+        postgres.createConnection("").use { connection ->
+            connection.createStatement().use { it.executeUpdate("create schema $schema") }
+        }
+        try {
+            postgres.createConnection("").use { connection ->
+                connection.schema = schema
+                val schemaJdbc = JdbcClient.create(SingleConnectionDataSource(connection, true))
+                val database = DatabaseFactory.getInstance().findCorrectDatabaseImplementation(JdbcConnection(connection))
+                database.defaultSchemaName = schema
+                database.liquibaseSchemaName = schema
+                Liquibase("db/changelog/db.changelog-master.yaml", ClassLoaderResourceAccessor(), database).use { liquibase ->
+                    liquibase.update(Contexts(), LabelExpression())
+                    migrationState(schemaJdbc, schema) shouldBe listOf(true, true, true, true)
+                    liquibase.rollback(3, Contexts(), LabelExpression())
+                    migrationState(schemaJdbc, schema) shouldBe listOf(false, false, false, true)
+                    schemaJdbc.sql("""
+                        insert into instrument (uid, figi, ticker, class_code, type, name, lot, currency, updated_at)
+                        values ('migration-legacy', 'legacy-figi', 'LEGACY', 'TQBR', 'SHARE', 'Legacy', 1, 'RUB', now())
+                    """.trimIndent()).update() shouldBe 1
+                    liquibase.update(Contexts(), LabelExpression())
+                    migrationState(schemaJdbc, schema) shouldBe listOf(true, true, true, true)
+                    schemaJdbc.sql("select share_type is null from instrument where uid = 'migration-legacy'")
+                        .query(Boolean::class.java).single() shouldBe true
+                }
+            }
+        } finally {
+            postgres.createConnection("").use { connection ->
+                connection.createStatement().use { it.executeUpdate("drop schema $schema cascade") }
+            }
+        }
+    }
+
+    private fun migrationState(jdbc: JdbcClient, schema: String): List<Boolean> = jdbc.sql("""
+        select to_regclass(:batch) is not null, to_regclass(:check) is not null,
+            exists (select 1 from information_schema.columns
+                where table_schema = :schema and table_name = 'instrument' and column_name = 'share_type'),
+            exists (select 1 from information_schema.columns
+                where table_schema = :schema and table_name = 'portfolio_snapshot' and column_name = 'operations_synced')
+    """.trimIndent()).param("batch", "$schema.corporate_batch").param("check", "$schema.corporate_check").param("schema", schema)
+        .query { rs, _ -> listOf(rs.getBoolean(1), rs.getBoolean(2), rs.getBoolean(3), rs.getBoolean(4)) }.single()
+
+    private fun batchIds(key: CorporateKey): List<Long> = jdbc.sql("""
+        select batch_id from corporate_check where uid = :uid and kind = :kind and batch_id is not null order by id
+    """.trimIndent()).param("uid", key.uid.value).param("kind", key.kind.name).query { rs, _ -> rs.getLong(1) }.list()
+
+    private fun batchCount(): Long = jdbc.sql("select count(*) from corporate_batch").query(Long::class.java).single()
+}

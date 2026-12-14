@@ -13,6 +13,7 @@ import org.junit.jupiter.api.Test
 import ru.enzolu.invest.domain.instrument.BondFlag
 import ru.enzolu.invest.domain.instrument.InstrumentType
 import ru.enzolu.invest.domain.instrument.InstrumentUid
+import ru.enzolu.invest.domain.instrument.ShareType
 import ru.enzolu.invest.domain.money.CurrencyCode
 import ru.enzolu.invest.domain.money.Money
 import ru.enzolu.invest.domain.port.BrokerAccount
@@ -32,6 +33,7 @@ import ru.tinkoff.piapi.contract.v1.OperationType
 import ru.tinkoff.piapi.contract.v1.PortfolioRequest
 import ru.tinkoff.piapi.contract.v1.PortfolioResponse
 import ru.tinkoff.piapi.contract.v1.Share
+import ru.tinkoff.piapi.contract.v1.ShareType as ProtoShareType
 
 class TinvestBrokerTest {
     private val now = Instant.parse("2026-10-29T16:05:00Z")
@@ -134,6 +136,29 @@ class TinvestBrokerTest {
         instrument.sector shouldBe "financial"
         instrument.updatedAt shouldBe now
     }
+    @Test fun `ShareBy preserves explicit subtypes without inferring absent or unrecognized values`() {
+        val expected = mapOf(
+            "common" to (ProtoShareType.SHARE_TYPE_COMMON.number to ShareType.COMMON),
+            "preferred" to (ProtoShareType.SHARE_TYPE_PREFERRED.number to ShareType.PREFERRED),
+            "adr" to (ProtoShareType.SHARE_TYPE_ADR.number to ShareType.ADR),
+            "gdr" to (ProtoShareType.SHARE_TYPE_GDR.number to ShareType.GDR),
+            "mlp" to (ProtoShareType.SHARE_TYPE_MLP.number to ShareType.MLP),
+            "ny-registered" to (ProtoShareType.SHARE_TYPE_NY_REG_SHRS.number to ShareType.NY_REG_SHRS),
+            "closed-end" to (ProtoShareType.SHARE_TYPE_CLOSED_END_FUND.number to ShareType.CLOSED_END_FUND),
+            "reit" to (ProtoShareType.SHARE_TYPE_REIT.number to ShareType.REIT),
+            "unspecified" to (ProtoShareType.SHARE_TYPE_UNSPECIFIED.number to null),
+            "future" to (9876 to null),
+            "absent" to (null to null),
+        )
+        instruments.instruments = expected.keys.associateWith { baseInstrument(it, ProtoInstrumentType.INSTRUMENT_TYPE_SHARE) }
+        instruments.shares = expected.mapValues { (_, subtype) ->
+            Share.newBuilder().apply { subtype.first?.let(::setShareTypeValue) }.build()
+        }
+
+        expected.keys.associateWith { requireNotNull(broker.instrument(InstrumentUid(it))).shareType } shouldBe
+            expected.mapValues { (_, subtype) -> subtype.second }
+    }
+
     @Test fun `a bond instrument gets nominal and flags from BondBy`() {
         instruments.instruments = mapOf(
             "bond-uid" to baseInstrument("bond-uid", ProtoInstrumentType.INSTRUMENT_TYPE_BOND),

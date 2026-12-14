@@ -11,11 +11,47 @@ paths:
 - TLS trusts JDK anchors plus the bundled Russian Trusted Root CA (`tinvest/russian-trusted-root-ca.pem`,
   sha256 `D2:6D:2D:02:31:B7:C3:9F:92:CC:73:85:12:BA:54:10:35:19:E4:40:5D:68:B5:BD:70:3E:97:88:CA:8E:CF:31`).
 - `BrokerPort` is read-only: no order, sandbox-pay-in or any write RPC in stage 1.
+- `InstrumentsService` contract 1.51 (inspected 2026-12-13, not a live access check): `GetDividends` accepts
+  UID, FIGI or `ticker_classCode` and filters by UTC `record_date`, not `payment_date`. Include past record
+  dates when looking for pending payments. Keep declaration, last buy, record and payment dates distinct.
+  `Dividend` has no event ID or explicit ex-date. `dividend_type` is open-ended (including `Cancelled` and
+  `Return of Capital`). `dividend_net` is per security, not proof of an owner's after-tax receipt. Use executed
+  operations for credited cash; never infer it from the issuer payment date.
+- Contract 1.51 `ShareBy` returns `Share.share_type` (verified in the cached contract and in-process mapping).
+  Retain explicit subtypes, including ADR and GDR; omitted/unspecified and unrecognized values map to null.
+  The corporate calendar accepts only `SHARE_TYPE_COMMON` and `SHARE_TYPE_PREFERRED` on TQBR in RUB.
+  Never infer the subtype from the board or ticker. Existing rows acquire it through normal catalogue renewal.
+- `GetAssetReportsResponse.GetAssetReportsEvent` carries publication date and reporting period, not results.
+  `NewsRequest` has only cursor and limit. Match `NewsItem.instrument_id` locally by instrument UID. There is
+  a source string but no dedicated article URL field; a news item alone does not verify a primary publication.
+- T-Bank documents API data as free (`https://developer.tbank.ru/invest/intro/intro`) but restricts access
+  to investment clients without retransmission rights (`https://developer.tbank.ru/invest/intro/faq`,
+  checked 2026-12-13). Do not forward broker news content to other providers. The published InstrumentsService
+  budget is shared across methods (see `/invest/intro/intro/limits`); do not assume a separate quota per UID.
+- Live read-only check (2026-12-13): `GetDividends` and `GetAssetReports` accepted `ticker_TQBR` for X5,
+  PHOR and SBER. All four sampled dividends had empty `dividend_type`. `payment_date` can be in the future;
+  `declared_date` can follow `last_buy_date`. Neither establishes approval. PHOR had last buy 2026-12-10
+  and record date Sunday 2026-12-13. Never equate record date with ex-date. Check protobuf timestamp presence.
+  SBER had two distinct future dates for Q4 2026, X5 and PHOR had none. Do not deduplicate on period alone,
+  infer the accounting standard, or interpret a missing future row as no upcoming report.
+- Live UID check (2026-12-14): `ShareBy` by ticker and `TQBR` resolved X5, PHOR and SBER to distinct
+  `SHARE_TYPE_COMMON` RUB instruments. The packaged `TinvestCorporateEvents` accepted their UIDs with
+  production windows and UTC guard days. Both SBER Q4 2026 report rows echoed the exact UID and arrived
+  in reverse date order. X5 and PHOR returned valid empty report lists; their dividend rows retained blank
+  types and the same record dates and per-share amounts as the ticker-based check. No ticker fallback needed.
+- Live read-only `News` check (2026-12-13, weekend): `limit=500` returned 366 distinct IDs spanning less
+  than 24 hours, `has_next=false`, not strictly ordered by `ts`. Only two items had instrument UIDs; 260
+  had content and none had a summary. Do not rely on complete tagging, timestamp ordering, or a historical
+  backfill. This sample does not establish a fixed retention period or trading-day coverage.
 - A stored snapshot alone does not prove that operations were fetched. `TinvestBroker.portfolio` timestamps the
   response after the RPC, later than collection start. Request operations through at least `takenAt`. Persist
   `operationsSynced` only after successful replacement; false on old rows and failed refreshes. Digest flow and
   trade checks use the right endpoint's coverage and the interval `(previous.takenAt, current.takenAt]`.
 - `OperationItem.id` may change over time: operations sync replaces a time window, never merges by id alone.
+- Contract 1.51 distinguishes `OPERATION_TYPE_DIVIDEND` (payment) from `OPERATION_TYPE_DIVIDEND_TRANSFER`
+  (transfer of dividend income, mapped to `OTHER`). Do not count the latter as a second payout. Neither
+  `Dividend` nor `OperationItem` provides a shared corporate event ID. A payment match is inferred, not a
+  broker-confirmed link to a specific record date.
 - Positions with `instrument_type == "currency"` are cash, not holdings.
 - `TinvestBroker` uses a 30 s deadline and retries UNAVAILABLE, DEADLINE_EXCEEDED and RESOURCE_EXHAUSTED with
   backoff. `TinvestTradingCalendar` makes one separate `TradingSchedules` RPC with a 5 s deadline.

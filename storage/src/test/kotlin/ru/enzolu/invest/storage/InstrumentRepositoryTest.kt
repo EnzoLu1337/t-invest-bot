@@ -13,6 +13,7 @@ import ru.enzolu.invest.domain.instrument.BondFlag
 import ru.enzolu.invest.domain.instrument.Instrument
 import ru.enzolu.invest.domain.instrument.InstrumentType
 import ru.enzolu.invest.domain.instrument.InstrumentUid
+import ru.enzolu.invest.domain.instrument.ShareType
 import ru.enzolu.invest.domain.money.CurrencyCode
 import ru.enzolu.invest.domain.money.Money
 import ru.enzolu.invest.domain.port.InstrumentRepository
@@ -49,6 +50,28 @@ class InstrumentRepositoryTest @Autowired constructor(
 
         repository.findByUid(share.uid) shouldBe share
         repository.findByUid(floater.uid) shouldBe floater
+    }
+
+    @Test
+    fun `round trips nullable share subtype and updates it on normal catalogue upsert`() {
+        repository.upsert(share)
+        val preferred = share.copy(uid = InstrumentUid("preferred"), shareType = ShareType.PREFERRED)
+        val receipt = share.copy(uid = InstrumentUid("receipt"), shareType = ShareType.GDR)
+        repository.upsert(preferred)
+        repository.upsert(receipt)
+        entityManager.flush()
+        entityManager.clear()
+
+        repository.findByUid(share.uid) shouldBe share
+        repository.findByUid(preferred.uid) shouldBe preferred
+        repository.findByUid(receipt.uid) shouldBe receipt
+
+        val refreshed = share.copy(shareType = ShareType.COMMON)
+        repository.upsert(refreshed)
+        entityManager.flush()
+        entityManager.clear()
+
+        repository.findByUid(refreshed.uid) shouldBe refreshed
     }
 
     @Test

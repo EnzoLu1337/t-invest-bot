@@ -14,6 +14,7 @@ import ru.enzolu.invest.domain.instrument.BondFlag
 import ru.enzolu.invest.domain.instrument.Instrument
 import ru.enzolu.invest.domain.instrument.InstrumentType
 import ru.enzolu.invest.domain.instrument.InstrumentUid
+import ru.enzolu.invest.domain.instrument.ShareType
 import ru.enzolu.invest.domain.money.CurrencyCode
 import ru.enzolu.invest.domain.money.Money
 import ru.enzolu.invest.storage.json.storageJson
@@ -41,6 +42,7 @@ class InstrumentEntity(
     @Column(name = "updated_at", nullable = false) var updatedAt: Instant,
     @Column(name = "qualified_only", nullable = false) var qualifiedOnly: Boolean,
     @Column(name = "fund_focus") var fundFocus: String?,
+    @Column(name = "share_type") var shareType: String?,
 ) {
     fun toDomain() = Instrument(
         uid = InstrumentUid(uid),
@@ -59,6 +61,7 @@ class InstrumentEntity(
         updatedAt = updatedAt,
         qualifiedOnly = qualifiedOnly,
         fundFocus = fundFocus,
+        shareType = shareType?.let(ShareType::valueOf),
     )
 
     companion object {
@@ -82,6 +85,7 @@ class InstrumentEntity(
             updatedAt = instrument.updatedAt,
             qualifiedOnly = instrument.qualifiedOnly,
             fundFocus = instrument.fundFocus,
+            shareType = instrument.shareType?.name,
         )
     }
 }

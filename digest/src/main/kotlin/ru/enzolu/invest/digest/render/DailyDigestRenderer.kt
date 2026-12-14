@@ -36,7 +36,8 @@ class DailyDigestRenderer {
             lines += "Показаны сохранённые снимки с исходными датами."
         }
         if (sheet.accounts.isEmpty()) lines += "Данные портфеля недоступны."
-        sheet.accounts.forEach { account -> renderAccount(input, account, lines) }
+        val corporate = sheet.corporate?.let { DigestCorporateRenderer(sheet.date, it) }
+        sheet.accounts.forEach { account -> renderAccount(input, account, corporate, lines) }
         renderPolicy(input, lines)
         val alerts = input.analyses.values.flatMap { it.registryRatings.values }.mapNotNull { check ->
             val rows = check.rows
@@ -55,7 +56,7 @@ class DailyDigestRenderer {
         return packDigestLines(lines)
     }
 
-    private fun renderAccount(input: DigestInput, account: DigestAccount, lines: MutableList<String>) {
+    private fun renderAccount(input: DigestInput, account: DigestAccount, corporate: DigestCorporateRenderer?, lines: MutableList<String>) {
         val heading = "<b>${accountLabel(account)}</b>"
         val snapshotDate = account.snapshotDate
         val snapshot = input.analyses[account.ref]?.sync?.snapshot
@@ -73,6 +74,7 @@ class DailyDigestRenderer {
         val total = accountFacts.firstOrNull { it.metric == FactMetric.TOTAL }
         if (snapshotDate == null) {
             lines += "$heading · ${issueText(account.issues).ifEmpty { "Снимок портфеля недоступен." }}"
+            corporate?.upcoming(account.ref, lines)
             return
         } else {
             val label = if (snapshotDate == input.sheet.date) "Снимок" else "Последний сохранённый снимок"
@@ -81,9 +83,10 @@ class DailyDigestRenderer {
                 val cash = accountFacts.firstOrNull { it.metric == FactMetric.CASH }
                 val share = accountFacts.find { it.metric == FactMetric.CASH_SHARE }?.let { " (${formatValue(it)})" }.orEmpty()
                 lines += "Всего: ${total?.let(::formatValue) ?: "нет данных"} · деньги: ${cash?.let(::formatValue) ?: "нет данных"}$share"
-                if (snapshotDate == input.sheet.date && snapshot != null) renderAnalysis(input, account, lines)
+                if (snapshotDate == input.sheet.date && snapshot != null) renderAnalysis(input, account, corporate, lines)
             }
         }
+        corporate?.upcoming(account.ref, lines)
 
         val base = (total?.value as? FactValue.Decimal)?.currency ?: snapshot?.totalValue?.currency
         account.holdings.filter { holding ->
@@ -111,7 +114,7 @@ class DailyDigestRenderer {
             .sortedBy(Enum<*>::name).forEach { lines += issueLabel(it) }
     }
 
-    private fun renderAnalysis(input: DigestInput, account: DigestAccount, lines: MutableList<String>) {
+    private fun renderAnalysis(input: DigestInput, account: DigestAccount, corporate: DigestCorporateRenderer?, lines: MutableList<String>) {
         val analysis = input.analyses.getValue(account.ref)
         val snapshot = analysis.sync.snapshot
         val facts = input.sheet.facts.filter { it.accountRef == account.ref && !it.metric.localOnly }
@@ -168,6 +171,7 @@ class DailyDigestRenderer {
             val start = requireNotNull(fact(FactMetric.CLOSE_FROM))
             lines += "Закрытия MOEX ${formatValue(start)} → ${RuFormat.date(changes.first().date)}: " +
                 changes.joinToString(" · ") { "${code(it)} ${RuFormat.change(Ratio((it.value as FactValue.Decimal).amount))}" }
+            corporate?.afterMoves(account.ref, changes.map(Fact::id), lines)
         }
         val expected = MarketCalendar.expectedCloseDate(input.sheet.capturedAt)
         val gaps = analysis.positions.filter { it.position.quantity.signum() != 0 && it.series != null && it.sessionPair(expected) == null }

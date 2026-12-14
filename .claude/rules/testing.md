@@ -22,7 +22,17 @@ paths:
   schedule: the only guard against a test context calling live services at 19:05 MSK); tests that run collection
   replace `BrokerPort`, `MoexPort`, `CbrPort` with `@Primary` fakes. Nothing in tests calls T-Invest, Telegram,
   MOEX or CBR.
-- Digest app integration tests use PostgreSQL with committed synthetic repository writes and `@Primary` fake `DigestSender`, `DecisionPort`, `TradingCalendar`, `Clock`, and source ports; legacy poller targets loopback only. Disable startup sync, collection cron, and digest auto-run explicitly.
+- Digest app integration tests use PostgreSQL with committed synthetic repository writes and primary test doubles for
+  delivery, Telegram, trading calendar, clock and source ports. Point overridden adapters at loopback as a backstop.
+  Keep the provider disabled or feed its real encoder into a loopback-only fake transport. Disable startup sync,
+  collection cron and digest auto-run explicitly.
+- Gradle app tests remove inherited `SPRING_APPLICATION_JSON` (it outranks environment flag overrides) and force
+  `CORPORATE_EVENTS_ENABLED`, `INVEST_CORPORATE_EVENTS_ENABLED` and `INVEST_CORPORATEEVENTS_ENABLED` off. Tests that
+  opt in must set `invest.corporate-events.cron=-`, use a primary fake `CorporateEventsSource` and control the
+  `corporateEventsWorker` queue: finish readiness before committing fixtures, then trigger and drain refresh explicitly.
+  A disabled cron does not disable readiness. For a seeded `RENDERED` digest, suppress background digest recovery
+  and call the wired runner explicitly; disabled digest automation alone still permits recovery. Assert that stored
+  reads, duplicate requests and recovery do not trigger corporate refresh.
 - App tests force the ratings browser off in the Gradle test environment. An enabled Spring integration test must
   use a primary fake `IssueRatingSource` and `invest.ratings.cron=-`; the readiness event still runs. Test the
   separate browser adapter with `npm --prefix ratings-browser test` after `npm --prefix ratings-browser ci --ignore-scripts`.

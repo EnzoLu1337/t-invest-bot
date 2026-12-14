@@ -43,3 +43,9 @@ databaseChangeLog:
       file: db/changelog/changes/021-profile-research-budget.sql
   - include:
       file: db/changelog/changes/022-snapshot-operations-synced.sql
+  - include:
+      file: db/changelog/changes/023-corporate-batch.sql
+  - include:
+      file: db/changelog/changes/024-corporate-check.sql
+  - include:
+      file: db/changelog/changes/025-instrument-share-type.sql

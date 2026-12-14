@@ -73,7 +73,10 @@ class TelegramPollerTest {
 
     @Test
     fun `another chat cannot invoke handler even with repeated message id`() {
-        api.batches += { listOf(update(1, 666, "/digest"), update(1, owner, "/help")) }
+        api.batches += {
+            listOf(update(1, 666, "/digest"), update(1, 666, "/calendar"), update(1, 666, "/dividends"),
+                update(1, 666, "/income"), update(1, owner, "/help"))
+        }
 
         poller().pollOnce(null) shouldBe 2L
 
