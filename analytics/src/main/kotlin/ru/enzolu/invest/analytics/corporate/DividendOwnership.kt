@@ -2,6 +2,8 @@ package ru.enzolu.invest.analytics.corporate
 
 import java.math.BigDecimal
 import java.time.Instant
+import ru.enzolu.invest.analytics.consistency.PortfolioConsistency
+import ru.enzolu.invest.domain.port.SnapshotFlags
 import ru.enzolu.invest.analytics.portfolio.InstrumentAction
 import ru.enzolu.invest.analytics.portfolio.InstrumentActions
 import ru.enzolu.invest.analytics.portfolio.canMoveShare
@@ -14,14 +16,29 @@ import ru.enzolu.invest.domain.time.MOSCOW
 import ru.enzolu.invest.domain.time.moscowDate
 
 /** Never infer an earlier balance by reversing today's position. */
-internal fun Ownership.reconstruct(terms: CashTerms, asOf: Instant, actions: InstrumentActions): Estimate {
+internal fun Ownership.reconstruct(
+    terms: CashTerms, asOf: Instant, actions: InstrumentActions, legacyFlags: SnapshotFlags? = null,
+): Estimate {
     val missing = Estimate(EstimateBasis.MISSING_SNAPSHOT)
     val invalid = Estimate(EstimateBasis.INCOMPLETE)
     val cutoff = terms.lastBuy.plusDays(1).atStartOfDay(MOSCOW).toInstant()
     val history = prior.filter { it.accountId == latest.accountId && it.takenAt < latest.takenAt }.sortedBy { it.takenAt }
     val earlier = history.filter { it.tradingDate < terms.lastBuy }
-    val anchor = earlier.lastOrNull { it.usable(this, asOf) }
-    if (anchor == null && earlier.isNotEmpty()) return invalid
+    val anchor = if (legacyFlags == null) earlier.lastOrNull { it.usable(this, asOf) } else null
+    if (legacyFlags != null) {
+        // Replay from the first trade, never from a legacy balance. Require independent corroboration.
+        val priorHolding = history.lastOrNull { it.tradingDate <= terms.lastBuy } ?: return invalid
+        if (priorHolding.operationsSynced || priorHolding.positions.singleOrNull { it.instrumentUid == uid }
+                ?.quantity?.signum() != 1 || history.distinctBy { it.tradingDate }.size != history.size) return invalid
+        for (snapshot in history) {
+            if (snapshot.takenAt.moscowDate() != snapshot.tradingDate ||
+                !snapshot.operationsSynced && snapshot.takenAt >= legacyFlags.operations ||
+                (!snapshot.totalValueObserved || !snapshot.cashObserved) && snapshot.takenAt >= legacyFlags.presence
+            ) return invalid
+            val report = PortfolioConsistency.check(snapshot, known)
+            if (!report.ok || !report.totalChecked) return invalid
+        }
+    } else if (anchor == null && earlier.isNotEmpty()) return invalid
     if (anchor == null && !fullLedger) return missing
     if (latest.takenAt < cutoff || !latest.usable(this, asOf)) return invalid
 
@@ -49,7 +66,7 @@ internal fun Ownership.reconstruct(terms: CashTerms, asOf: Instant, actions: Ins
     }
     var pieces = if (anchor == null) BigDecimal.ZERO else observed(anchor) ?: return invalid
     var atCutoff: BigDecimal? = null
-    val checkpoints = history.filter { it.takenAt > start && it.usable(this, asOf) } + latest
+    val checkpoints = history.filter { it.takenAt > start && (legacyFlags != null || it.usable(this, asOf)) } + latest
     var next = 0
     // A snapshot includes movements at its instant. The next Moscow midnight is exclusive for last buy.
     fun before(at: Instant): Boolean {

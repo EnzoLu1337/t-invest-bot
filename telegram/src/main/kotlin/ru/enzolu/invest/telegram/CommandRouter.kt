@@ -46,6 +46,7 @@ class CommandRouter(
         if (queryId.isBlank() || data.toByteArray().size !in 1..64) return null
         val target = navigation.target(data)
         if (target != null) return { dispatch(target, queryId = queryId) }
+        corporate?.incomeCallback(data)?.let { return it }
         val step = dialog.resolve(data) ?: return null
         return { withCheckButtons(step()) }
     }
@@ -65,14 +66,24 @@ class CommandRouter(
         val html = when (action) {
             Action.MENU -> return Reply("<b>Главное меню</b>\nВыберите действие. Справка: /help · Скрыть клавиатуру: /hide", navigation.keyboard)
             Action.HIDE -> return Reply("Клавиатура скрыта. Вернуть: /menu", Markup.Remove)
-            Action.HELP -> return Reply(navigation.help(interactive))
+            Action.HELP -> return Reply(navigation.help(interactive) + if (corporate?.income != null)
+                "\n/income ДД.ММ.ГГГГ ДД.ММ.ГГГГ: обе даты включительно, по Москве. Без дат: с начала года." else "")
             Action.PORTFOLIO -> portfolio.run()
             Action.MARKET -> market.run()
             Action.CHECK -> {
                 if (interactive) return if (args.isBlank()) dialog.start() else withCheckButtons(dialog.manual(args))
                 check.run(args)
             }
-            Action.CALENDAR, Action.DIVIDENDS, Action.INCOME -> checkNotNull(corporate).run("/${action.token}", args)
+            Action.INCOME -> {
+                val command = checkNotNull(corporate)
+                if (command.income != null) {
+                    val reply = command.runIncome(args)
+                    return if (interactive) reply else reply?.copy(markup = null)
+                }
+                command.run("/${action.token}", args)
+            }
+            Action.CALENDAR, Action.DIVIDENDS, Action.DIVIDEND_DETAILS, Action.DIVIDEND_HISTORY ->
+                checkNotNull(corporate).run("/${action.token}", args)
             Action.DIGEST -> {
                 val command = checkNotNull(digest)
                 val status = when {

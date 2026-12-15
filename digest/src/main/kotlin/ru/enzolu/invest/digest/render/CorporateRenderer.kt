@@ -2,8 +2,11 @@ package ru.enzolu.invest.digest.render
 
 import java.time.Instant
 import java.time.LocalDate
+import java.time.YearMonth
 import java.time.ZoneOffset.UTC
 import java.time.format.DateTimeFormatter
+import java.time.format.TextStyle
+import java.util.Locale
 import ru.enzolu.invest.analytics.corporate.DividendIncome
 import ru.enzolu.invest.analytics.corporate.Estimate
 import ru.enzolu.invest.analytics.corporate.EstimateBasis
@@ -26,6 +29,7 @@ import ru.enzolu.invest.domain.instrument.InstrumentUid
 import ru.enzolu.invest.domain.market.CorporateKind
 import ru.enzolu.invest.domain.market.DividendRow
 import ru.enzolu.invest.domain.money.Money
+import ru.enzolu.invest.domain.operation.Operation
 import ru.enzolu.invest.domain.operation.OperationType
 import ru.enzolu.invest.domain.time.MOSCOW
 import ru.enzolu.invest.domain.time.moscowDate
@@ -36,6 +40,8 @@ class CorporateRenderer {
         val title = when (page) {
             CalendarPage.CALENDAR -> "Календарь"
             CalendarPage.DIVIDENDS -> "Дивиденды"
+            CalendarPage.DIVIDEND_DETAILS -> "Подробности выплат"
+            CalendarPage.DIVIDEND_HISTORY -> "История дивидендов"
             CalendarPage.INCOME -> "Доходы"
         }
         add("<b>$title</b> · ${time(view.asOf)}")
@@ -43,7 +49,7 @@ class CorporateRenderer {
             add("Нет активных счетов в охвате календаря.")
         } else when (page) {
             CalendarPage.CALENDAR -> calendar(view)
-            CalendarPage.DIVIDENDS -> dividends(view)
+            CalendarPage.DIVIDENDS, CalendarPage.DIVIDEND_DETAILS, CalendarPage.DIVIDEND_HISTORY -> dividends(view, page)
             CalendarPage.INCOME -> income(view)
         }
     }.joinToString("\n")
@@ -78,19 +84,153 @@ class CorporateRenderer {
         }
     }
 
-    private fun MutableList<String>.dividends(view: CalendarView) {
-        add("По графику Т-Банка. Дата зачисления на счёт может отличаться.")
+    private fun MutableList<String>.dividends(view: CalendarView, page: CalendarPage) {
+        val today = view.asOf.moscowDate()
         for (calendar in view.accounts) {
             add("")
             add(accountHeading(calendar))
+            calendar.account.current?.snapshot?.let { add("Снимок: ${time(it.takenAt)}") }
             addAll(calendar.warnings.map(::safeText))
-            addAll(calendar.checkLines(kind = CorporateKind.DIVIDEND, showFresh = true))
+            val booked = calendar.booked.filter { it.type == OperationType.DIVIDEND }.sortedByDescending { it.ts }
+            if (page == CalendarPage.DIVIDEND_HISTORY) {
+                bookedTotals(calendar, booked, today)
+                creditLines(calendar, booked)
+                continue
+            }
+            val (dated, reference) = calendar.dividends.partition { it.scheduledDay() != null }
+            val (upcoming, past) = dated.sortedBy { it.scheduledDay() }.partition { it.scheduledDay()!! >= today }
+            val pending = upcoming.filter { it.match != Match.LIKELY && it.credit == null && !it.hasEarlyCredit }
+            val fresh = calendar.account.snapshotCoverage(view.asOf) == CalendarSnapshotCoverage.FRESH
+            val details = page == CalendarPage.DIVIDEND_DETAILS
+            if (details) {
+                if (dated.any { it.row.type.isBlank() }) add("* Тип выплаты не указан; условия предварительные.")
+                if (upcoming.isNotEmpty()) {
+                    add("<b>Ближайшие выплаты по графику</b>")
+                    val estimates = pending.mapNotNull { it.accountEstimate() }
+                    if (fresh && estimates.isNotEmpty()) {
+                        add("Итого по оценённым: ${totals(estimates)} до налогов · оценено ${estimates.size} из ${pending.size}.")
+                    }
+                    for (detail in upcoming) addAll(dividendLines(detail))
+                }
+                if (past.isNotEmpty()) add("<b>Прошедшие даты выплат по графику</b>")
+                for (detail in past.asReversed()) addAll(dividendLines(detail))
+                if (reference.isNotEmpty()) add("<b>Справочно и без точной даты</b>")
+                for (detail in reference) addAll(dividendLines(detail))
+                if (calendar.revisions.isNotEmpty()) add("<b>Изменения за последние 14 дней</b>")
+                for (revision in calendar.revisions) addAll(revisionLines(revision))
+            } else {
+                val from = today.minusDays(89)
+                val snapshot = calendar.account.current?.snapshot
+                val recent = if (from.year < today.year && snapshot != null) {
+                    DividendIncome.bookedSince(snapshot, calendar.account.operations, view.asOf, from)
+                        .filter { it.type == OperationType.DIVIDEND }.sortedByDescending { it.ts }
+                } else booked.filter { it.ts.moscowDate() >= from }
+                bookedTotals(calendar, booked, today)
+                if (booked.isNotEmpty() || recent.isNotEmpty()) {
+                    val amounts = DividendIncome.totals(recent).values.map { signedMoney(it.dividends) }
+                    add("За 90 дней: " + if (amounts.isEmpty()) "нет операций" else amounts.joinToString(" · "))
+                }
+                monthlyPayments(calendar, pending, fresh)
+                if (recent.isNotEmpty()) {
+                    add("<b>Последние операции</b>")
+                    creditLines(calendar, recent.take(3))
+                }
+                if (reference.isNotEmpty()) add("Справочные записи вне графика: ${reference.size}.")
+                if (calendar.revisions.isNotEmpty()) add("Изменений за 14 дней: ${calendar.revisions.size}. См. подробности выплат.")
+            }
             if (calendar.dividends.isEmpty() && !calendar.scheduleUnavailable) {
                 add("Для этого счёта нет записей о дивидендах из проверенных расписаний.")
             }
-            for (detail in calendar.dividends) addAll(dividendLines(detail))
-            if (calendar.revisions.isNotEmpty()) add("<b>Изменения за последние 14 дней</b>")
-            for (revision in calendar.revisions) addAll(revisionLines(revision))
+            dividendChecks(calendar, details)
+        }
+    }
+
+    private fun MutableList<String>.dividendChecks(calendar: AccountCalendar, details: Boolean) {
+        val checks = calendar.coverage.filterKeys { it.kind == CorporateKind.DIVIDEND }
+        val checked = checks.filterValues {
+            it == CorporateCoverage.FRESH || it == CorporateCoverage.EMPTY || it == CorporateCoverage.AMBIGUOUS
+        }
+        val times = checked.keys.mapNotNull { calendar.histories[it]?.latest?.completedAt }.map(::time).distinct()
+        if (checked.isNotEmpty()) {
+            val stamp = if (times.size == 1) " · ${times.single()}" else ""
+            add("Проверено расписаний: ${checked.size} из ${checks.size}$stamp.")
+        }
+        val empty = checked.filterValues { it == CorporateCoverage.EMPTY }.keys
+        if (details && empty.isNotEmpty()) {
+            val labels = empty.map { safeText(calendar.account.known[it.uid]?.ticker ?: "Инструмент не определён") }
+            for (group in labels.chunked(3)) add("${group.joinToString(", ")} · дивиденды: в проверенном расписании за этот период нет записей.")
+        }
+        addAll(calendar.checkLines(kind = CorporateKind.DIVIDEND, showFresh = false, showEmpty = false))
+    }
+
+    private fun totals(amounts: List<Money>) = amounts.groupBy { it.currency }.values
+        .joinToString(" · ") { money(it.reduce(Money::plus)) }
+
+    private fun DividendDetail.accountEstimate() = estimate.amount?.takeIf {
+        match == Match.NO_LINK && credit == null && estimate.basis in setOf(
+            EstimateBasis.RETAIN, EstimateBasis.HISTORICAL, EstimateBasis.RECONSTRUCTED,
+        )
+    }
+
+    private fun MutableList<String>.monthlyPayments(calendar: AccountCalendar, pending: List<DividendDetail>, fresh: Boolean) {
+        if (pending.isEmpty()) return
+        add("<b>По графику Т-Банка · оценки до налогов</b>")
+        val months = pending.groupBy { YearMonth.from(it.scheduledDay()!!) }
+        for ((month, rows) in months) {
+            val name = month.month.getDisplayName(TextStyle.FULL_STANDALONE, Locale.forLanguageTag("ru"))
+            add("<b>${name.replaceFirstChar { it.uppercase() }} ${month.year}</b>")
+            for ((category, items) in rows.groupBy { it.category(fresh) }) {
+                val amounts = items.mapNotNull { it.displayAmount(fresh) }
+                if (amounts.isNotEmpty()) add("$category: ${totals(amounts)}")
+                for (item in items) {
+                    val ticker = calendar.account.known[item.uid]?.ticker ?: item.label
+                    val date = RuFormat.date(item.scheduledDay()!!).take(5)
+                    val amount = item.displayAmount(fresh)?.let(::money) ?: "сумма неизвестна"
+                    add("• $date · ${safeText(ticker)} · $amount")
+                }
+            }
+        }
+        if (fresh && pending.any { it.legacyScenario != null && it.match == Match.NO_LINK }) {
+            add("Справочно: история сделок может быть неполной. Эти суммы не входят в прогноз.")
+        }
+        if (pending.any { it.row.type.isBlank() }) add("Тип выплаты не указан для части записей; условия предварительные.")
+    }
+
+    private fun DividendDetail.displayAmount(fresh: Boolean): Money? {
+        if (!fresh || match != Match.NO_LINK || credit != null) return null
+        return legacyScenario?.let { row.amount?.times(it.pieces) } ?: accountEstimate()
+    }
+
+    private fun DividendDetail.category(fresh: Boolean) = when {
+        displayAmount(fresh) == null -> null
+        legacyScenario != null -> "Справочно по операциям"
+        estimate.basis == EstimateBasis.RETAIN -> "При сохранении позиции"
+        else -> "По истории владения"
+    }
+
+    private fun DividendDetail.scheduledDay(): LocalDate? {
+        val active = history.active.filterIsInstance<DividendRow>().singleOrNull { it.day == row.day } ?: return null
+        if (row.type == "Cancelled" || row.day in history.ambiguous || active.payment != row.payment) return null
+        return row.payment?.providerDate()?.takeIf { it >= row.day }
+    }
+
+    private fun MutableList<String>.bookedTotals(calendar: AccountCalendar, rows: List<Operation>, today: LocalDate) {
+        if (calendar.account.current == null) return
+        if (rows.isEmpty()) {
+            add("С начала года дивидендов в сохранённых операциях нет.")
+            return
+        }
+        add("<b>Дивиденды по операциям с ${RuFormat.date(today.withDayOfYear(1))}</b>")
+        for ((currency, totals) in DividendIncome.totals(rows).toList().sortedBy { it.first.code }) {
+            add("${currency.code}: ${signedMoney(totals.dividends)} · операций: ${rows.count { it.amount.currency == currency }}")
+        }
+        add("Без вычета отдельных налоговых операций.")
+    }
+
+    private fun MutableList<String>.creditLines(calendar: AccountCalendar, rows: List<Operation>) {
+        for (op in rows) {
+            val label = op.instrumentUid?.let { calendar.account.known[it]?.ticker } ?: "Инструмент не определён"
+            add("• ${RuFormat.date(op.ts.moscowDate())} · ${safeText(label)} · ${signedMoney(op.amount)}")
         }
     }
 
@@ -193,16 +333,23 @@ class CorporateRenderer {
             cancelled -> "Справочно: в последней полученной строке указана отмена.$checked"
             !history.fresh(row.day) -> "Справочно: нет свежей проверки этой даты.$checked"
             !active -> "Справочно: строки больше нет в текущем расписании."
-            row.type.isBlank() -> "Тип выплаты не указан; условия предварительные."
+            row.type.isBlank() -> if (detail.scheduledDay() == null) "Тип выплаты не указан; условия предварительные." else null
             row.type == "Return of Capital" -> "Тип выплаты: возврат капитала."
             row.type == "Daily Accrual" -> "Тип выплаты: ежедневное начисление."
             row.type != "Regular Cash" -> "Тип выплаты не распознан."
             else -> null
         }
-        add("• <b>${safeText(detail.label)}</b> · ${row.amount.perShare()}")
-        add(termsLine(row))
+        val day = detail.scheduledDay()
+        val prefix = day?.let { "${RuFormat.date(it)} · " }.orEmpty()
+        val mark = if (row.type.isBlank() && day != null) " *" else ""
+        add("• $prefix<b>${safeText(detail.label)}</b> · ${row.amount.perShare()}$mark")
+        add(if (day == null) termsLine(row) else "Последний день покупки: ${dateField(row.lastBuy) { it <= row.day }} · реестр: ${dateField(row.at)}")
         if (state != null) add(state)
         if (cancelled) return@buildList
+        if (detail.hasEarlyCredit) {
+            add("Зачисление по этой бумаге уже есть. Связь с реестром не подтверждена; в ожидания не включаем.")
+            return@buildList
+        }
         val estimate = detail.estimate
         val pieces = estimate.pieces
         val cutoff = estimate.cutoff
@@ -221,8 +368,14 @@ class CorporateRenderer {
         }
         when (detail.match) {
             Match.LIKELY -> if (detail.credit == null) add("Вероятное зачисление найдено в сохранённых операциях.")
-            Match.UNRESOLVED -> add("Связь с зачислением не установлена; сумму по счёту не прибавляем.")
-            Match.NO_LINK -> add("В сохранённых операциях связь с выплатой не найдена.")
+            Match.UNRESOLVED -> if (detail.credit == null) add("Связь с зачислением не установлена.")
+            Match.NO_LINK -> Unit
+        }
+        val legacy = detail.legacyScenario
+        if (legacy != null && perShare != null) {
+            add("Справочно по операциям на ${RuFormat.date(legacy.cutoff)}: ${RuFormat.quantity(legacy.pieces)} × " +
+                "${money(perShare)} = ${money(perShare * legacy.pieces)} до налогов. Синхронизация старых снимков не подтверждена; вне итога.")
+            return@buildList
         }
         if (estimate.basis == EstimateBasis.LEDGER_ONLY || estimate.basis == EstimateBasis.RECONSTRUCTED) return@buildList
         val amount = estimate.amount?.takeIf {
@@ -245,7 +398,7 @@ class CorporateRenderer {
                 estimate.basis != EstimateBasis.RETAIN && estimate.basis != EstimateBasis.HISTORICAL -> basis
                 else -> "нет однозначной связи с сохранёнными операциями"
             }
-            add("Сумма по счёту неизвестна: $reason.")
+            add("Не удалось рассчитать выплату по этому реестру: $reason.")
         }
     }
 
@@ -265,8 +418,9 @@ class CorporateRenderer {
         }
     }
 
-    private fun AccountCalendar.checkLines(kind: CorporateKind? = null, showFresh: Boolean): List<String> = coverage
-        .filter { (key, state) -> (kind == null || key.kind == kind) && (showFresh || state != CorporateCoverage.FRESH) }
+    private fun AccountCalendar.checkLines(kind: CorporateKind? = null, showFresh: Boolean, showEmpty: Boolean = true): List<String> = coverage
+        .filter { (key, state) -> (kind == null || key.kind == kind) && (showFresh || state != CorporateCoverage.FRESH) &&
+            (showEmpty || state != CorporateCoverage.EMPTY) }
         .map { (key, state) ->
             val history = histories[key]
             val source = if (key.kind == CorporateKind.DIVIDEND) "дивиденды" else "отчёты"
@@ -305,25 +459,6 @@ class CorporateRenderer {
     private fun money(value: Money) = if (value.amount.precision() <= 100) RuFormat.money(value) else "сумма вне диапазона формата"
     private fun signedMoney(value: Money) =
         if (value.amount.precision() <= 100) RuFormat.signedMoney(value) else "сумма вне диапазона формата"
-
-    private fun safeText(value: String): String {
-        val limit = 160
-        var end = minOf(value.length, limit)
-        if (end < value.length && value[end - 1].isHighSurrogate()) end--
-        val bounded = buildString {
-            for (i in 0 until end) {
-                val c = value[i]
-                when {
-                    c.isWhitespace() || c.isISOControl() || c.category == CharCategory.FORMAT -> append(' ')
-                    c.isHighSurrogate() && (i + 1 == end || !value[i + 1].isLowSurrogate()) -> append('�')
-                    c.isLowSurrogate() && (i == 0 || !value[i - 1].isHighSurrogate()) -> append('�')
-                    else -> append(c)
-                }
-            }
-            if (end < value.length) append('…')
-        }.trim()
-        return escapeHtml(bounded)
-    }
 
     private companion object {
         val TIME: DateTimeFormatter = DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm").withZone(MOSCOW)

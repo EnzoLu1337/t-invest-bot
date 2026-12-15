@@ -639,7 +639,7 @@ class StoredFactSheetTest {
 
         val view = calendar.read(accounts, now)
         val input = analyticalSource(accounts, calendar).build(now)
-        val command = CorporateRenderer().render(CalendarPage.DIVIDENDS, view)
+        val command = CorporateRenderer().render(CalendarPage.DIVIDEND_DETAILS, view)
         val sold = view.accounts.single()
 
         sold.revisions.map { it.revision.kind to it.revision.detected } shouldBe listOf(RevisionKind.CANCELLED to detectedAt)

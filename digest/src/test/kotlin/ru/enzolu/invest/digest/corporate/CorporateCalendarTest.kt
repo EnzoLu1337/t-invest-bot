@@ -622,7 +622,7 @@ class CorporateCalendarTest {
         universe.select(stored, asOf, checks).windows shouldBe before
         val renderer = ru.enzolu.invest.digest.render.CorporateRenderer()
         renderer.render(CalendarPage.CALENDAR, view).contains("по операциям") shouldBe true
-        val text = renderer.render(CalendarPage.DIVIDENDS, view)
+        val text = renderer.render(CalendarPage.DIVIDEND_DETAILS, view)
         text.contains("2 × 10,00") shouldBe true
         text.contains("Остаток сверен по снимкам") shouldBe true
         credit(1, a, past(1))
@@ -630,7 +630,7 @@ class CorporateCalendarTest {
         paid.accounts.first().dividends.single().match shouldBe Match.LIKELY
         paid.accounts.first().timeline.single().amount shouldBe null
         paid.accounts.first().booked.single().amount shouldBe rub("20")
-        renderer.render(CalendarPage.DIVIDENDS, paid).contains("Вероятное зачисление: 20,00") shouldBe true
+        renderer.render(CalendarPage.DIVIDEND_DETAILS, paid).contains("Вероятное зачисление: 20,00") shouldBe true
     }
 
     @Test
@@ -651,10 +651,138 @@ class CorporateCalendarTest {
         account.dividends.single().match shouldBe Match.UNRESOLVED
         account.booked shouldBe calendar.readIncome(stored, asOf).accounts.single().booked
         val renderer = ru.enzolu.invest.digest.render.CorporateRenderer()
-        val text = renderer.render(CalendarPage.DIVIDENDS, view)
+        val text = renderer.render(CalendarPage.DIVIDEND_DETAILS, view)
         text.contains("Начальный остаток не подтверждён") shouldBe true
         text.contains("Возможное совпадение: 20,00") shouldBe true
         renderer.render(CalendarPage.CALENDAR, view).contains("Начальный остаток") shouldBe false
+    }
+
+    @Test
+    fun `early booked cash removes only the affected legacy scenario from upcoming payments without linking it`() {
+        share(a)
+        share(b)
+        trade(past(500), OperationType.BUY)
+        snapshots.flags = ru.enzolu.invest.domain.port.SnapshotFlags(past(6), past(4))
+        snapshot(1, past(8), a)
+        snapshots.save(snapshots.findLatest(1)!!.copy(operationsSynced = false))
+        snapshot(1, asOf, a)
+        check(div(a), terms(d.minusDays(4), d.minusDays(7), d.plusDays(10)))
+        credit(1, b, past(1))
+        credit(2, a, past(2))
+        credit(1, a, past(5))
+        val renderer = ru.enzolu.invest.digest.render.CorporateRenderer()
+        fun read() = calendar.readDividends(listOf(first), asOf)
+        renderer.render(CalendarPage.DIVIDENDS, read()).contains("Справочно по операциям: 20,00 ₽") shouldBe true
+
+        credit(1, a, asOf)
+        val view = read()
+        val detail = view.accounts.single().dividends.single()
+        detail.credit shouldBe null
+        detail.match shouldBe Match.UNRESOLVED
+        detail.legacyScenario?.pieces shouldBe BigDecimal("2")
+        val reply = renderer.render(CalendarPage.DIVIDENDS, view)
+        reply.contains("Справочно по операциям: 20,00 ₽") shouldBe false
+        reply.contains("23.12 · SBER") shouldBe false
+        reply.contains("13.12.2026 · SBER · +20,00 ₽") shouldBe true
+        val details = renderer.render(CalendarPage.DIVIDEND_DETAILS, view)
+        details.contains("Зачисление по этой бумаге уже есть") shouldBe true
+        details.contains("Вероятное зачисление") shouldBe false
+        details.contains("Возможное совпадение") shouldBe false
+        view.accounts.single().booked shouldBe calendar.readIncome(listOf(first), asOf).accounts.single().booked
+    }
+
+    @Test
+    fun `an early credit never proves a link or suppresses an unrelated payment`() {
+        share(a)
+        snapshot(1, past(7), a)
+        snapshot(1, asOf, a)
+        check(div(a), terms(d.minusDays(4), d.minusDays(7), d.plusDays(10)))
+        val cash = Operation("cash", 1, null, past(1), OperationType.DIVIDEND, "OPERATION_TYPE_DIVIDEND",
+            OperationState.EXECUTED, a, null, null, rub("20"))
+        val ignored = listOf(cash.copy(amount = rub("-20")), cash.copy(state = OperationState.CANCELED),
+            cash.copy(type = OperationType.COUPON), cash.copy(instrumentUid = null), cash.copy(ts = asOf.plusSeconds(1)),
+            cash.copy(rawType = "OPERATION_TYPE_DIVIDEND_TRANSFER"),
+            cash.copy(amount = ru.enzolu.invest.domain.money.Money.of("20", CurrencyCode.USD)))
+        operations.saveAll(ignored.mapIndexed { i, op -> op.copy(brokerOpId = "other-$i") })
+        fun read() = calendar.read(listOf(first), asOf).accounts.single().dividends.single()
+        read().estimate.amount shouldBe rub("20")
+        operations.saveAll(listOf(cash))
+        val detail = read()
+        detail.match shouldBe Match.UNRESOLVED
+        detail.credit shouldBe null
+        detail.estimate.amount shouldBe null
+    }
+
+    @Test
+    fun `pre-window cash does not downgrade a separate strict match inside the payment window`() {
+        share(a)
+        snapshot(1, past(15), a)
+        snapshot(1, asOf, a)
+        check(div(a), terms(d.minusDays(14), d.minusDays(15), d.plusDays(2)))
+        credit(1, a, past(10))
+        credit(1, a, past(1))
+        val detail = calendar.readDividends(listOf(first), asOf).accounts.single().dividends.single()
+        detail.match shouldBe Match.LIKELY
+        detail.credit?.day shouldBe d.minusDays(1)
+        detail.estimate.amount shouldBe null
+    }
+
+    @Test
+    fun `cash on record day before the matching window suppresses a verified estimate but not a later record`() {
+        share(a)
+        snapshot(1, past(7), a)
+        snapshot(1, asOf, a)
+        val early = terms(d.minusDays(4), d.minusDays(7), d.plusDays(10))
+        val later = terms(d.plusDays(3), d.plusDays(2), d.plusDays(14))
+        check(div(a), early, later)
+        fun payments() = calendar.read(listOf(first), asOf).accounts.single().timeline.filter { it.role == DateRole.PAYMENT }
+        payments().map { it.amount } shouldBe listOf(rub("20"), rub("20"))
+        credit(1, a, past(4))
+        payments().map { it.amount } shouldBe listOf(null, rub("20"))
+        payments().first().estimate?.amount shouldBe null
+    }
+
+    @Test
+    fun `pre-flag observations corroborate only a separate dividend scenario for missing and intraday dates`() {
+        share(a)
+        trade(past(500), OperationType.BUY)
+        val legacy = past(8).minusSeconds(4 * 3600)
+        snapshots.flags = ru.enzolu.invest.domain.port.SnapshotFlags(past(6), past(4))
+        snapshot(1, legacy, a)
+        val old = snapshots.findLatest(1)!!.copy(operationsSynced = false, cashObserved = false, totalValueObserved = false)
+        snapshots.save(old)
+        snapshot(1, asOf, a)
+        check(div(a), terms(d.minusDays(6), d.minusDays(8), d.plusDays(2)),
+            terms(d.minusDays(5), d.minusDays(7), d.plusDays(3)))
+        val ordinary = calendar.read(listOf(first), asOf).accounts.single()
+        ordinary.dividends.all { it.legacyScenario == null } shouldBe true
+        val view = calendar.readDividends(listOf(first), asOf)
+        val result = view.accounts.single()
+        result.timeline shouldBe ordinary.timeline
+        result.dividends.map { it.estimate.basis } shouldBe listOf(EstimateBasis.INCOMPLETE, EstimateBasis.INCOMPLETE)
+        result.timeline.map { it.amount } shouldBe listOf(null, null)
+        val renderer = ru.enzolu.invest.digest.render.CorporateRenderer()
+        val reply = renderer.render(CalendarPage.DIVIDEND_DETAILS, view)
+        reply.lines().count { "Справочно по операциям" in it && "2 × 10,00 ₽ = 20,00 ₽" in it } shouldBe 2
+        reply.contains("Итого по оценённым") shouldBe false
+        renderer.render(CalendarPage.CALENDAR, view).contains("20,00 ₽") shouldBe false
+        credit(1, a, past(1))
+        calendar.readDividends(listOf(first), asOf).accounts.single().dividends.all { it.match != Match.LIKELY } shouldBe true
+
+        fun noScenario() {
+            calendar.readDividends(listOf(first), asOf).accounts.single().dividends.all { it.legacyScenario == null } shouldBe true
+        }
+        snapshots.flags = ru.enzolu.invest.domain.port.SnapshotFlags()
+        noScenario()
+        snapshots.flags = ru.enzolu.invest.domain.port.SnapshotFlags(past(6), past(4))
+        snapshots.save(old.copy(totalValue = rub("1000")))
+        noScenario()
+        snapshots.save(old.copy(positions = emptyList(), totalValue = rub("0")))
+        noScenario()
+        snapshots.save(old)
+        trade(past(8), OperationType.SELL)
+        trade(past(7), OperationType.BUY)
+        noScenario()
     }
 
     @Test

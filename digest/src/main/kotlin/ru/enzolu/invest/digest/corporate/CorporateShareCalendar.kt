@@ -177,12 +177,14 @@ private fun CalendarAccountSelection.dividendCalendar(
     val timeline = mutableListOf<TimelineRow>()
     val details = visible.map { row ->
         val terms = active(row)
+        val link = terms?.let(matches::get)
+        val hasEarlyCredit = terms != null && ledger != null && link?.credit == null && DividendIncome.hasEarlyCredit(terms, ledger)
         val match = when {
             history.confirmsCancellation(row) -> Match.NO_LINK
-            terms == null -> Match.UNRESOLVED
+            terms == null || hasEarlyCredit -> Match.UNRESOLVED
             terms.paymentDay()?.let { maxOf(terms.day, it.minusDays(7)) > asOf.moscowDate() } == true -> Match.NO_LINK
             !snapshotFresh -> Match.UNRESOLVED
-            else -> matches[terms]?.match ?: Match.UNRESOLVED
+            else -> link?.match ?: Match.UNRESOLVED
         }
         val estimate = terms?.let(estimates::get) ?: Estimate(
             if (ledger == null && terms?.paymentDay() != null) EstimateBasis.MISSING_SNAPSHOT else EstimateBasis.TERMS,
@@ -194,7 +196,7 @@ private fun CalendarAccountSelection.dividendCalendar(
         }
         if (terms != null) timeline += timeline(uid, label, terms, shown, upcoming)
         val detail = if (estimate.basis == EstimateBasis.LEDGER_ONLY) estimate.copy(amount = null) else shown
-        DividendDetail(uid, label, row, detail, match, history, terms?.let { matches[it]?.credit })
+        DividendDetail(uid, label, row, detail, match, history, link?.credit, hasEarlyCredit = hasEarlyCredit)
     }
     return DividendCalendar(details, timeline, requiredRows.mapTo(mutableSetOf(), DividendRow::day))
 }

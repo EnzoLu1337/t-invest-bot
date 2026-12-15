@@ -7,7 +7,12 @@ import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
 import io.kotest.matchers.string.shouldStartWith
+import java.time.Clock
+import java.time.Duration
 import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.ZoneOffset
 import org.junit.jupiter.api.Test
 import ru.enzolu.invest.telegram.api.Markup
 import ru.enzolu.invest.digest.analysis.Freshness
@@ -15,6 +20,9 @@ import ru.enzolu.invest.digest.analysis.IndexQuote
 import ru.enzolu.invest.digest.analysis.MarketSnapshot
 import ru.enzolu.invest.digest.collect.AccountSync
 import ru.enzolu.invest.digest.collect.MarketDataSync
+import ru.enzolu.invest.digest.render.IncomeDetailButton
+import ru.enzolu.invest.digest.render.IncomePage
+import ru.enzolu.invest.digest.render.IncomeText
 import ru.enzolu.invest.digest.render.MarketRenderer
 import ru.enzolu.invest.digest.render.PortfolioRenderer
 import ru.enzolu.invest.digest.render.PortfolioReport
@@ -85,6 +93,29 @@ class CommandRouterTest {
     }
 
     @Test
+    fun `dividend buttons open separate reports only when enabled and resolve without reading`() {
+        val reads = mutableListOf<String>()
+        val full = CommandRouter(portfolio, MarketCommand({ emptyMarket }, MarketRenderer()), check,
+            corporate = CorporateCommand { reads += it.name; it.name })
+        val buttons = (full.message(1, "/dividends")!!.markup as Markup.Inline).rows
+        buttons.map { row -> row.map { it.text } } shouldBe listOf(
+            listOf("📋 Подробности выплат", "📜 История"), listOf("📅 Календарь", "💰 Доходы"),
+        )
+        for ((button, page) in buttons.first().zip(listOf("DIVIDEND_DETAILS", "DIVIDEND_HISTORY"))) {
+            router.callback("disabled", button.data) shouldBe null
+            full.callback("extra", button.data + ":123") shouldBe null
+            val before = reads.size
+            val action = full.callback("next", button.data)!!
+            reads.size shouldBe before
+            val reply = action()!!
+            reply.html shouldBe page
+            val back = (reply.markup as Markup.Inline).rows.flatten().single { it.data == "n1:dividends" }
+            full.callback("back", back.data)!!.invoke()!!.html shouldBe "DIVIDENDS"
+        }
+        liveCalls shouldBe 0
+    }
+
+    @Test
     fun `callback keys are stable but disjoint from message keys`() {
         val keys = mutableListOf<String>()
         val full = CommandRouter(portfolio, MarketCommand({ emptyMarket }, MarketRenderer()), check,
@@ -124,8 +155,15 @@ class CommandRouterTest {
                 markup.rows.isNotEmpty() shouldBe true
                 markup.rows.flatten().forEach { button ->
                     val target = button.data.removePrefix("n1:")
-                    (target in commands) shouldBe true
-                    instance.callback("3", button.data)!!.invoke() shouldBe instance.message(3, "/$target")
+                    val reply = instance.callback("3", button.data)!!.invoke()
+                    if (target in listOf("dividend_details", "dividend_history")) {
+                        name shouldBe "dividends"
+                        reply!!.html shouldBe target.uppercase()
+                        instance.handle("/$target") shouldContain "Неизвестная команда"
+                    } else {
+                        (target in commands) shouldBe true
+                        reply shouldBe instance.message(3, "/$target")
+                    }
                 }
             }
         }
@@ -252,6 +290,162 @@ class CommandRouterTest {
         router.handle("/help") shouldContain "/income"
         router.handle("/help") shouldContain "/dividends"
         pagesRead shouldBe 3
+    }
+
+    @Test
+    fun `income command renders default report and navigates its snapshot without rereading`() {
+        val periods = mutableListOf<Pair<LocalDate?, LocalDate>>()
+        val provider: (LocalDate?, LocalDate) -> IncomePages = { from, to ->
+            periods += from to to
+            object : IncomePages {
+                override fun render(page: IncomePage, index: Int) = IncomeText("$page:$index", if (page == IncomePage.DETAILS) 2 else 1,
+                    if (page == IncomePage.LOSERS) listOf(IncomeDetailButton("TEST", 1)) else emptyList())
+            }
+        }
+        val full = CommandRouter(
+            portfolio, MarketCommand({ emptyMarket }, MarketRenderer()), check,
+            corporate = CorporateCommand(income = provider, clock = Clock.fixed(
+                Instant.parse("2026-01-15T10:00:00Z"), ZoneOffset.UTC,
+            )) { it.name },
+        )
+
+        val reply = full.message(1, "/income")!!
+        reply.html shouldBe "SUMMARY:0"
+        periods shouldBe listOf(LocalDate.parse("2026-01-01") to LocalDate.parse("2026-01-15"))
+        val buttons = (reply.markup as Markup.Inline).rows.flatten()
+        buttons.map { it.text }.contains("По дням") shouldBe true
+        buttons.map { it.text }.contains("Детализация") shouldBe true
+        buttons.map { it.text }.contains("Прибыльные") shouldBe true
+        buttons.map { it.text }.contains("Убыточные") shouldBe true
+        buttons.map { it.text }.contains("Период") shouldBe true
+        buttons.map { it.text }.contains("За 90 дней") shouldBe false
+
+        val periodMenu = full.callback("period-menu", buttons.single { it.text == "Период" }.data)!!.invoke()!!
+        val periodsMenuButtons = (periodMenu.markup as Markup.Inline).rows.flatten()
+        periodsMenuButtons.map { it.text }.contains("За 90 дней") shouldBe true
+        periodsMenuButtons.map { it.text }.contains("С начала года") shouldBe true
+        periodsMenuButtons.map { it.text }.contains("Свои даты") shouldBe true
+        full.callback("custom-usage", periodsMenuButtons.single { it.text == "Свои даты" }.data)!!.invoke()!!.html shouldBe
+            "Использование: /income ДД.ММ.ГГГГ ДД.ММ.ГГГГ"
+
+        val daily = buttons.single { it.text == "По дням" }
+        val next = full.callback("daily", daily.data)!!
+        periods.size shouldBe 1
+        next()!!.html shouldBe "DAYS:0"
+        periods.size shouldBe 1
+
+        val losers = full.callback("loss", buttons.single { it.text == "Убыточные" }.data)!!.invoke()!!
+        val security = (losers.markup as Markup.Inline).rows.flatten().single { it.text == "TEST" }
+        security.data shouldNotContain "TEST"
+        full.callback("stock", security.data)!!.invoke()!!.html shouldContain "DETAILS:1"
+        full.handle("/help") shouldContain "/income ДД.ММ.ГГГГ ДД.ММ.ГГГГ"
+        val details = full.callback("details", buttons.single { it.text == "Детализация" }.data)!!.invoke()!!
+        details.html shouldBe "Страница 1 из 2\nDETAILS:0"
+        val detailsButtons = (details.markup as Markup.Inline).rows.flatten()
+        detailsButtons.map { it.text }.contains("Итоги") shouldBe true
+        val forward = detailsButtons.single { it.text == "Далее →" }
+        full.callback("next-page", forward.data)!!.invoke()!!.html shouldBe "Страница 2 из 2\nDETAILS:1"
+        periods.size shouldBe 1
+        liveCalls shouldBe 0
+    }
+
+    @Test
+    fun `income period callbacks and strict custom date range remain local and separate from check`() {
+        val periods = mutableListOf<Pair<LocalDate?, LocalDate>>()
+        val fixedClock = Clock.fixed(Instant.parse("2026-12-15T10:00:00Z"), ZoneOffset.UTC)
+        val full = CommandRouter(
+            portfolio, MarketCommand({ emptyMarket }, MarketRenderer()), check,
+            corporate = CorporateCommand(
+                income = { from, to -> periods += from to to; IncomePages { page, _ -> IncomeText("$page ${from ?: "all"} $to") } },
+                clock = fixedClock,
+            ) { it.name },
+        )
+
+        fun choose(label: String) {
+            val summary = full.message(1, "/income")!!
+            val summaryButtons = (summary.markup as Markup.Inline).rows.flatten()
+            val periodMenu = full.callback("open-periods", summaryButtons.single { it.text == "Период" }.data)!!.invoke()!!
+            val periodButtons = (periodMenu.markup as Markup.Inline).rows.flatten()
+            val action = full.callback("period", periodButtons.single { it.text == label }.data)!!
+            periods.clear()
+            action()!!.html shouldContain "SUMMARY"
+        }
+
+        choose("За 2025 год")
+        periods shouldBe listOf(LocalDate.parse("2025-01-01") to LocalDate.parse("2025-12-31"))
+        choose("Этот месяц")
+        periods shouldBe listOf(LocalDate.parse("2026-12-01") to LocalDate.parse("2026-12-15"))
+        choose("Прошлый месяц")
+        periods shouldBe listOf(LocalDate.parse("2026-11-01") to LocalDate.parse("2026-11-30"))
+        choose("За 30 дней")
+        periods shouldBe listOf(LocalDate.parse("2026-11-16") to LocalDate.parse("2026-12-15"))
+        choose("За 90 дней")
+        periods shouldBe listOf(LocalDate.parse("2026-09-17") to LocalDate.parse("2026-12-15"))
+        choose("Вся история")
+        periods shouldBe listOf(null to LocalDate.parse("2026-12-15"))
+
+        full.handle("/income 01.02.2020 29.02.2020") shouldContain "SUMMARY 2020-02-01 2020-02-29"
+        full.handle("/income 01.01.1969 31.12.1969") shouldBe "Использование: /income ДД.ММ.ГГГГ ДД.ММ.ГГГГ"
+        full.handle("/income 01.01.2027 31.01.2027") shouldBe "Использование: /income ДД.ММ.ГГГГ ДД.ММ.ГГГГ"
+        full.handle("/income 31.02.2026 01.03.2026") shouldBe "Использование: /income ДД.ММ.ГГГГ ДД.ММ.ГГГГ"
+        full.handle("/income 01.01.2026 31.12.2025") shouldBe "Использование: /income ДД.ММ.ГГГГ ДД.ММ.ГГГГ"
+        full.handle("/income 01.01.2026 31.12.2026\textra") shouldBe "Использование: /income ДД.ММ.ГГГГ ДД.ММ.ГГГГ"
+
+        val reportButtons = (full.message(2, "/income")!!.markup as Markup.Inline).rows.flatten()
+        val dailyCallback = reportButtons.single { it.text == "По дням" }.data
+        (dailyCallback.toByteArray().size in 1..64) shouldBe true
+        dailyCallback.startsWith("i1:") shouldBe true
+
+        full.callback("report-view", dailyCallback)!!.invoke()!!.html shouldContain "DAYS"
+        val checkPrompt = full.message(3, "/check")!!
+        checkPrompt.html shouldContain "операцию"
+        val checkAction = (checkPrompt.markup as Markup.Inline).rows.flatten().first().data
+        full.callback("report-view-again", dailyCallback)!!.invoke()!!.html shouldContain "DAYS"
+        full.callback("active-check", checkAction)!!.invoke()!!.html shouldContain "Введите тикер, например SBER."
+        val incomeShortcut = full.message(4, "💰 Доходы")!!
+        incomeShortcut.html shouldContain "SUMMARY"
+        (incomeShortcut.markup as Markup.Inline).rows.flatten().any { it.text == "По бумагам" } shouldBe true
+        full.callback("old-check", checkAction) shouldBe null
+        val privateMode = full.message(5, "/income 01.01.2020 31.12.2020", interactive = false)!!
+        privateMode.html shouldContain "SUMMARY"
+        privateMode.markup shouldBe null
+    }
+
+    @Test
+    fun `income callbacks cannot reuse expired or evicted report data`() {
+        val clock = object : Clock() {
+            var time = Instant.parse("2026-03-31T21:05:00Z")
+            override fun instant() = time
+            override fun getZone(): ZoneId = ZoneOffset.UTC
+            override fun withZone(zone: ZoneId) = Clock.fixed(time, zone)
+        }
+        val full = CommandRouter(portfolio, MarketCommand({ emptyMarket }, MarketRenderer()), check,
+            corporate = CorporateCommand({ _, date -> IncomePages { _, _ -> IncomeText(date.toString()) } }, clock) { it.name })
+        fun token(): String {
+            val reply = full.message(1, "/income")!!
+            reply.html shouldBe "2026-04-01"
+            return (reply.markup as Markup.Inline).rows.first().first().data
+        }
+        val first = token()
+        repeat(19) { token() }
+        val newest = token()
+        full.callback("evicted", first) shouldBe null
+        val deferred = full.callback("valid", newest)!!
+        clock.time = clock.time.plus(Duration.ofMinutes(30))
+        deferred() shouldBe null
+        full.callback("expired", newest) shouldBe null
+    }
+
+    @Test
+    fun `income without provider retains old corporate behavior and rejects unsupported syntax`() {
+        val full = CommandRouter(
+            portfolio, MarketCommand({ emptyMarket }, MarketRenderer()), check,
+            corporate = CorporateCommand { it.name },
+        )
+
+        full.handle("/income") shouldBe "INCOME"
+        full.handle("/income 2026") shouldBe "Команда /income не принимает аргументы."
+        full.handle("/income 01.01.2026") shouldBe "Команда /income не принимает аргументы."
     }
 
     @Test

@@ -149,6 +149,33 @@ class EventHistoryTest {
     }
 
     @Test
+    fun `a changed reference close updates evidence without announcing changed dividend terms`() {
+        val original = row.copy(close = Money.of("100", CurrencyCode.RUB))
+        val refreshed = row.copy(close = Money.of("101", CurrencyCode.RUB), createdAt = t)
+        val before = check(0, original)
+        val after = check(1, refreshed)
+        val history = EventHistory.of(listOf(before, after), after.completedAt)
+
+        history.changes shouldBe emptyList<Revision>()
+        history.active shouldBe listOf(refreshed)
+        history.reference shouldBe listOf(refreshed)
+    }
+
+    @Test
+    fun `competing reference closes in one check remain ambiguous for price comparisons`() {
+        val firstClose = row.copy(close = Money.of("100", CurrencyCode.RUB))
+        val secondClose = row.copy(close = Money.of("101", CurrencyCode.RUB))
+        val before = check(0, firstClose)
+        val conflict = check(1, firstClose, secondClose)
+        val history = EventHistory.of(listOf(before, conflict), conflict.completedAt)
+
+        history.active shouldBe emptyList<CorporateRow>()
+        history.reference.toSet() shouldBe setOf(firstClose, secondClose)
+        history.ambiguous shouldBe setOf(row.day)
+        history.changes.single().kind shouldBe RevisionKind.CONFLICT
+    }
+
+    @Test
     fun `competing same day amounts retain all rows and emit conflict once`() {
         val other = row.copy(amount = Money.of("12", CurrencyCode.RUB))
         val conflict = check(1, other, row)

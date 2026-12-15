@@ -186,7 +186,12 @@ class CorporateCalendarIntegrationTest @Autowired constructor(
         for (excluded in listOf("ЦФА в календаре", "Песочница", "Закрытый счёт", "private-account-")) {
             calendar shouldNotContain excluded
         }
-        val dividends = router.handle("/dividends")
+        val summary = router.handle("/dividends")
+        summary shouldContain "Декабрь 2026"
+        summary shouldContain "RUB: +12,00 ₽"
+        summary shouldNotContain "Последний день покупки"
+        summary shouldNotContain "77,00 ₽"
+        val dividends = router.callback("details", "n1:dividend_details")!!.invoke()!!.html
         dividends shouldContain "Проданная &amp; акция"
         dividends shouldContain "Оценка по счёту: 15,00 ₽"
         dividends shouldContain "по снимку за последний день покупки"
@@ -194,10 +199,21 @@ class CorporateCalendarIntegrationTest @Autowired constructor(
         dividends shouldContain "Остаток сверен по снимкам"
         dividends shouldNotContain "77,00 ₽"
         val readsBeforeIncome = corporateRepository.readCounts
+        val history = router.callback("history", "n1:dividend_history")!!.invoke()!!.html
+        history shouldContain "01.12.2026 · SOLD · +12,00 ₽"
+        history shouldNotContain "7,00 ₽"
+        corporateRepository.readCounts shouldBe readsBeforeIncome
         val income = router.handle("/income")
         income shouldContain "Денежный счёт"
         income shouldContain "RUB: дивиденды +12,00 ₽ · купоны +7,00 ₽"
         income shouldNotContain "оценка по счёту"
+        income shouldContain "Выплаты после расходов: +19,00 ₽"
+        income shouldContain "Итог: нет полной оценки"
+        val oneDay = router.handle("/income 08.12.2026 08.12.2026")
+        oneDay shouldContain "Выплаты после расходов: +7,00 ₽"
+        oneDay shouldNotContain "+12,00 ₽"
+        oneDay shouldNotContain "ЦФА"
+        oneDay shouldNotContain "private-account-"
         corporateRepository.readCounts shouldBe readsBeforeIncome
 
         router.handle(120L, "/digest") shouldBe null

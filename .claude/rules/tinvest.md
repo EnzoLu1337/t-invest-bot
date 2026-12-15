@@ -82,9 +82,8 @@ paths:
   broker-confirmed link to a specific record date. `CorporateUniverse.loadLedger` starts at the earliest
   of the year start, window start and first retained snapshot, not necessarily account opening. Do not
   treat that slice as a zero-based trade history. `BrokerAccount.openedAt` is not stored on `Account`.
-- Historical dividend estimates and quantity replay require `PortfolioConsistency.check` to return both
-  `ok` and `totalChecked` for their snapshot evidence. `ok` alone also accepts mixed-currency snapshots
-  whose totals could not be checked. Never take an absent position in such a snapshot as proof of zero units.
+- A stored dividend refresh can change `close` and `createdAt` without changing payout terms (verified on
+  2026-12-15). Preserve the source fields for price comparison and history.
 - Positions with `instrument_type == "currency"` are cash, not holdings.
 - `TinvestBroker` uses a 30 s deadline and retries UNAVAILABLE, DEADLINE_EXCEEDED and RESOURCE_EXHAUSTED with
   backoff. `TinvestTradingCalendar` makes one separate `TradingSchedules` RPC with a 5 s deadline.
@@ -98,7 +97,10 @@ paths:
 - Tests use the in-process gRPC server (`grpc-inprocess`) with fake services; never call the real API in tests.
 - Portfolio bond `current_price` is money per bond (RUB), not percent of nominal (checked on real data 2026-10-31).
 - `OperationItem.payment` is signed (buys, fees, taxes, outputs negative). Canceled buys carry a positive payment:
-  anything that sums operations uses `EXECUTED` only.
+  anything that sums operations uses `EXECUTED` only. `OPERATION_TYPE_TAX_CORRECTION` can be positive;
+  distinguish gross withholding from net tax. A separate `OPERATION_TYPE_DIVIDEND_TAX` can share the
+  dividend's account, instrument and Moscow day without a parent operation ID (observed 2026-12-15).
+  This supports a signed subtotal, not a confirmed one-to-one link. Do not subtract an estimated tax again.
 - `OPERATION_TYPE_INP_MULTI` / `OUT_MULTI` are cash moved into / out of the account from another account (contract
   javadoc: «Пополнение / Вывод денежных средств со счета»); real history has an executed positive RUB `INP_MULTI`
   (checked 2026-11-04). The broker mapping keeps them as `OTHER` (stored operations are not re-synced);

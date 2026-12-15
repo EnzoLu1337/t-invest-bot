@@ -138,6 +138,8 @@ class CorporateUniverse(
     /** Ledger and holdings without any dependency on corporate check storage. */
     fun load(stored: List<StoredAccount>, asOf: Instant): List<CalendarAccount> = load(accountRefs(stored), asOf, null)
 
+    internal fun snapshotFlags() = snapshots.snapshotFlags()
+
     /** Read only on a report cache miss. This history must not feed collection or expand its UID set. */
     internal fun replayHistory(account: CalendarAccount, actions: InstrumentActions): CalendarAccount {
         val latest = requireNotNull(account.current).snapshot

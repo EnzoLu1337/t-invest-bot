@@ -13,6 +13,12 @@ Reference checked 2026-12-14 at https://core.telegram.org/bots/api (documentatio
 - `sendMessage.reply_markup` accepts one markup object. `ReplyKeyboardMarkup.is_persistent` requests persistent display; `ReplyKeyboardRemove.remove_keyboard=true` removes the keyboard until sent again. An inline keyboard cannot also install or remove a reply keyboard in the same message.
 - `CallbackQuery.from` identifies the clicker. The optional `message` identifies the source message, not a new user request. `message.date=0` marks an inaccessible message. Inline-only queries lack a verifiable source chat. Do not infer the chat from `chat_instance` or change global `callback_query_mode` to work around missing messages.
 - `callback_data` is 1 to 64 bytes, not characters. Telegram warns the source message may have no button matching the received data. Validate against allowed actions and current state. Answer authorized queries with `answerCallbackQuery` using the query ID, even when no notification text is needed.
+- `n1:dividend_details` and `n1:dividend_history` are corporate-only inline actions, not commands or persistent
+  shortcuts. They read stored data; history must not read schedules. Only the main dividend action may refresh.
+- `/income` period and report navigation is owner-only. Callback data carries opaque bounded in-memory tokens, never
+  financial values. Resolve without reading; acknowledge the callback before rendering. View/page buttons reuse the
+  same report snapshot until expiry. Like other commands, `/income` clears the previous `/check` draft. Callbacks
+  within an existing income report must not edit or clear a newer check prompt. Keep custom date input as `/income DD.MM.YYYY DD.MM.YYYY`, not a free-text dialog state.
 - Both manual and guided `/check` results can be interactive in the owner's private chat. A new check starts
   a new message. Keep details, pagination and maximum previews on the original snapshot without I/O. Editing
   quantity or price triggers a fresh check bound to the same account and instrument; keep all data out of callbacks.

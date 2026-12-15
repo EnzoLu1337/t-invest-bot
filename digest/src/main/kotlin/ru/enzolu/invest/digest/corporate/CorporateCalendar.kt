@@ -5,6 +5,10 @@ import java.time.LocalDate
 import org.slf4j.LoggerFactory
 import ru.enzolu.invest.analytics.corporate.CreditEvidence
 import ru.enzolu.invest.analytics.corporate.DividendIncome
+import ru.enzolu.invest.analytics.corporate.DividendMath
+import ru.enzolu.invest.analytics.corporate.EstimateBasis
+import ru.enzolu.invest.analytics.corporate.LegacyScenario
+import ru.enzolu.invest.analytics.corporate.Ownership
 import ru.enzolu.invest.analytics.corporate.Estimate
 import ru.enzolu.invest.analytics.corporate.EventHistory
 import ru.enzolu.invest.analytics.corporate.Match
@@ -28,7 +32,7 @@ import ru.enzolu.invest.domain.port.CorporateEventsRepository
 import ru.enzolu.invest.domain.portfolio.Position
 import ru.enzolu.invest.domain.time.moscowDate
 
-enum class CalendarPage { CALENDAR, DIVIDENDS, INCOME }
+enum class CalendarPage { CALENDAR, DIVIDENDS, DIVIDEND_DETAILS, DIVIDEND_HISTORY, INCOME }
 enum class DateRole { LAST_BUY, RECORD, PAYMENT, REPORT, COUPON, AMORTIZATION, MATURITY, OFFER }
 
 data class ReportPeriod(val year: Int, val number: Int, val type: String)
@@ -38,7 +42,8 @@ data class TimelineRow(val date: LocalDate, val role: DateRole, val uid: Instrum
     val estimate: Estimate? = null, val reportPeriod: ReportPeriod? = null, val dividendRecordDate: LocalDate? = null)
 
 data class DividendDetail(val uid: InstrumentUid, val label: String, val row: DividendRow,
-    val estimate: Estimate, val match: Match, val history: EventHistory, val credit: CreditEvidence? = null)
+    val estimate: Estimate, val match: Match, val history: EventHistory, val credit: CreditEvidence? = null,
+    val legacyScenario: LegacyScenario? = null, val hasEarlyCredit: Boolean = false)
 
 data class AccountCalendar(val account: CalendarAccount, val timeline: List<TimelineRow>,
     val dividends: List<DividendDetail>, val booked: List<Operation>, val warnings: List<String>,
@@ -60,7 +65,14 @@ class CorporateCalendar(
     private val bondSchedules: BondScheduleRepository,
     private val instrumentActions: InstrumentActionsSource = InstrumentActionsSource { InstrumentActions(emptyList()) },
 ) {
-    fun read(stored: List<StoredAccount>, asOf: Instant, actions: InstrumentActions? = instrumentActions.load()): CalendarView {
+    fun read(stored: List<StoredAccount>, asOf: Instant, actions: InstrumentActions? = instrumentActions.load()): CalendarView =
+        build(stored, asOf, actions, dividendDetails = false)
+
+    fun readDividends(stored: List<StoredAccount>, asOf: Instant): CalendarView =
+        build(stored, asOf, instrumentActions.load(), dividendDetails = true)
+
+    private fun build(stored: List<StoredAccount>, asOf: Instant, actions: InstrumentActions?, dividendDetails: Boolean): CalendarView {
+        val flags = lazy { scheduleRead("Snapshot flags") { universe.snapshotFlags() } }
         val selection = scheduleRead("Corporate calendar") { universe.select(stored, asOf, repository) }
         val accounts = selection?.accounts?.map { it.account } ?: universe.load(stored, asOf)
         val today = asOf.moscowDate()
@@ -78,7 +90,16 @@ class CorporateCalendar(
                 val replay = lazy {
                     actions?.let { scheduleRead("Dividend holdings") { universe.replayHistory(account, it) } }
                 }
-                selection.accounts[index].shareCalendar(shareHistories, asOf, actions, replay)
+                val rows = selection.accounts[index].shareCalendar(shareHistories, asOf, actions, replay)
+                if (!dividendDetails || account.snapshotCoverage(asOf) != CalendarSnapshotCoverage.FRESH) rows
+                else rows.copy(dividends = rows.dividends.map { detail ->
+                    if (detail.estimate.basis != EstimateBasis.INCOMPLETE) return@map detail
+                    val full = replay.value ?: return@map detail
+                    val latest = full.current?.snapshot ?: return@map detail
+                    val boundaries = flags.value ?: return@map detail
+                    val ledger = Ownership(detail.uid, latest, full.history, full.known, full.operations, actions, fullLedger = true)
+                    detail.copy(legacyScenario = DividendMath.legacyScenario(detail.row, ledger, asOf, boundaries))
+                })
             } else {
                 ShareCalendar(unavailable = true)
             }

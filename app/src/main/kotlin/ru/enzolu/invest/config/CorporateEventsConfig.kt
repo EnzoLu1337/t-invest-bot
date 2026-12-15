@@ -10,7 +10,11 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import ru.enzolu.invest.broker.tinvest.TinvestCorporateEvents
+import ru.enzolu.invest.digest.analysis.IncomeAnalysis
 import ru.enzolu.invest.digest.analysis.InstrumentActionsSource
+import ru.enzolu.invest.digest.render.IncomeReport
+import ru.enzolu.invest.domain.port.MarketBarRepository
+import ru.enzolu.invest.telegram.IncomePages
 import ru.enzolu.invest.digest.collect.CorporateEventsSync
 import ru.enzolu.invest.digest.collect.PortfolioSync
 import ru.enzolu.invest.digest.corporate.CalendarPage
@@ -56,13 +60,28 @@ class CorporateEventsConfig {
 
     @Bean
     @ConditionalOnBooleanProperty(name = ["invest.telegram.enabled"], matchIfMissing = true)
-    fun corporateCommand(calendar: CorporateCalendar, sync: PortfolioSync, clock: Clock): CorporateCommand {
+    fun corporateCommand(calendar: CorporateCalendar, sync: PortfolioSync, clock: Clock,
+        snapshots: PortfolioSnapshotRepository, operations: OperationRepository, instruments: InstrumentRepository,
+        bars: MarketBarRepository, actions: InstrumentActionsSource,
+    ): CorporateCommand {
         val renderer = CorporateRenderer()
-        return CorporateCommand { page ->
+        val analysis = IncomeAnalysis(snapshots, operations, instruments, bars, actions)
+        return CorporateCommand(income = { from, through ->
+            val view = analysis.read(sync.storedAccounts(), clock.instant(), from, through)
+            IncomePages(IncomeReport(view)::render)
+        }, clock = clock) { page ->
+            val refreshed = if (page == CalendarPage.DIVIDENDS) sync.dividendAccounts() else null
+            val stored = refreshed?.stored ?: sync.storedAccounts()
             val asOf = clock.instant()
-            val stored = sync.storedAccounts()
-            val view = if (page == CalendarPage.INCOME) calendar.readIncome(stored, asOf) else calendar.read(stored, asOf)
-            renderer.render(page, view)
+            val view = when (page) {
+                CalendarPage.INCOME, CalendarPage.DIVIDEND_HISTORY -> calendar.readIncome(stored, asOf)
+                CalendarPage.DIVIDENDS, CalendarPage.DIVIDEND_DETAILS -> calendar.readDividends(stored, asOf)
+                CalendarPage.CALENDAR -> calendar.read(stored, asOf)
+            }
+            val warning = if (refreshed?.refreshFailed == true) {
+                "Не удалось обновить портфель. Показываю сохранённые данные.\n"
+            } else ""
+            warning + renderer.render(page, view)
         }
     }
 }

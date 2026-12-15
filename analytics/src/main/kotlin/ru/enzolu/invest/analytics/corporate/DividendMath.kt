@@ -21,6 +21,7 @@ import ru.enzolu.invest.domain.money.CurrencyCode
 import ru.enzolu.invest.domain.money.Money
 import ru.enzolu.invest.domain.money.Ratio
 import ru.enzolu.invest.domain.operation.Operation
+import ru.enzolu.invest.domain.port.SnapshotFlags
 import ru.enzolu.invest.domain.portfolio.PortfolioSnapshot
 import ru.enzolu.invest.domain.time.MOSCOW
 import ru.enzolu.invest.domain.time.moscowDate
@@ -34,7 +35,21 @@ data class Estimate(val basis: EstimateBasis, val amount: Money? = null, val pie
     val observedAt: Instant? = null, val cutoff: LocalDate? = null, val anchorAt: Instant? = null,
     val reconciledAt: Instant? = null)
 
+data class LegacyScenario(val pieces: BigDecimal, val cutoff: LocalDate)
+
 object DividendMath {
+    /** Display only. Never feed an unverified legacy balance to payment matching or expected cash. */
+    fun legacyScenario(row: DividendRow, ledger: Ownership, asOf: Instant, flags: SnapshotFlags): LegacyScenario? {
+        val terms = row.cashTerms() ?: return null
+        val actions = ledger.actions ?: return null
+        if (!ledger.fullLedger || terms.lastBuy >= asOf.moscowDate() || row.paymentDay() == null ||
+            ledger.known[ledger.uid]?.supportsShareCalendar() != true ||
+            actions.ordered.any { (it.from == ledger.uid || it.to == ledger.uid) &&
+                it.effectiveAt.moscowDate() in terms.lastBuy..row.day }) return null
+        val replay = ledger.reconstruct(terms, asOf, actions, flags)
+        return replay.pieces?.let { LegacyScenario(it, terms.lastBuy) }
+    }
+
     /** [row] must be a fresh, non-conflicting observation from the history for [Ownership.uid]. */
     fun estimate(row: DividendRow, ledger: Ownership, asOf: Instant): Estimate {
         val terms = row.cashTerms() ?: return Estimate(EstimateBasis.TERMS)

@@ -124,7 +124,7 @@ class CorporateRendererTest {
                 empty to CorporateCoverage.EMPTY, unchecked to CorporateCoverage.UNCHECKED),
         )
 
-        val reply = renderer.render(CalendarPage.DIVIDENDS, view(first))
+        val reply = renderer.render(CalendarPage.DIVIDEND_DETAILS, view(first))
 
         reply shouldContain "проверка не удалась"
         reply shouldContain "данные устарели"
@@ -176,7 +176,7 @@ class CorporateRendererTest {
             histories = mapOf(key to evidence), coverage = mapOf(key to CorporateCoverage.FAILED),
         )
 
-        val reply = renderer.render(CalendarPage.DIVIDENDS, view(first))
+        val reply = renderer.render(CalendarPage.DIVIDEND_DETAILS, view(first))
 
         reply shouldContain "Справочно: нет свежей проверки этой даты. Последняя успешная проверка: 13.12.2026 19:09 МСК."
         reply shouldContain "проверка не удалась · проверка 13.12.2026 19:10 МСК · последняя успешная проверка 13.12.2026 19:09 МСК"
@@ -193,7 +193,7 @@ class CorporateRendererTest {
             DividendDetail(a, "A", row, Estimate(EstimateBasis.TERMS), Match.NO_LINK, evidence),
         ))
 
-        val reply = renderer.render(CalendarPage.DIVIDENDS, view(first))
+        val reply = renderer.render(CalendarPage.DIVIDEND_DETAILS, view(first))
 
         reply shouldContain "не согласуется с датой реестра"
         reply shouldContain "Справочно: в последней полученной строке указана отмена"
@@ -216,7 +216,7 @@ class CorporateRendererTest {
             DividendRevision(b, "B", Revision(previous.day, asOf, RevisionKind.CANCELLED, previous, cancelled)),
         ))
 
-        val reply = renderer.render(CalendarPage.DIVIDENDS, view(first))
+        val reply = renderer.render(CalendarPage.DIVIDEND_DETAILS, view(first))
 
         reply shouldContain "дата неоднозначна"
         reply shouldContain "Связь с зачислением не установлена"
@@ -224,6 +224,168 @@ class CorporateRendererTest {
         reply shouldContain "отмена не подтверждена"
         reply shouldContain "отмен"
         reply shouldNotContain "900,00 ₽"
+    }
+
+    @Test
+    fun `dividends report independent signed cash by currency even without schedule or UID`() {
+        val first = account(1).copy(booked = listOf(
+            operation(1, "paid", snapshotAt, a, rub("12")),
+            operation(1, "refund", snapshotAt, a, rub("-2")),
+            operation(1, "foreign", snapshotAt, null, Money.of("4", CurrencyCode.USD)),
+            operation(1, "bond", snapshotAt, a, rub("70"), OperationType.COUPON),
+        ), scheduleUnavailable = true)
+        val reply = renderer.render(CalendarPage.DIVIDENDS, view(first))
+        reply shouldContain "Дивиденды по операциям с 01.01.2026"
+        reply shouldContain "RUB: +10,00 ₽"
+        reply shouldContain "USD: +4,00 $"
+        reply shouldContain "13.12.2026"
+        reply shouldContain "Инструмент не определён"
+        reply shouldContain "-2,00 ₽"
+        reply shouldNotContain "70,00 ₽"
+        reply shouldNotContain a.value
+    }
+
+    @Test
+    fun `monthly summary separates reference conditional and historical estimates and excludes matched cash`() {
+        val key = CorporateKey(a, CorporateKind.DIVIDEND)
+        val legacy = terms(d.minusDays(2))
+        val historical = terms(d.minusDays(1))
+        val retain = terms(d.plusDays(3))
+        val next = terms(d.plusDays(18))
+        val linked = terms(d)
+        val unknown = terms(d.plusDays(2))
+        val evidence = history(key, asOf, listOf(legacy, historical, retain, next, linked, unknown))
+        fun item(row: DividendRow, basis: EstimateBasis, amount: String? = null) =
+            DividendDetail(a, "Long label", row, Estimate(basis, amount?.let(::rub)), Match.NO_LINK, evidence)
+        val first = account(1).copy(dividends = listOf(
+            item(next, EstimateBasis.RETAIN, "70"), item(retain, EstimateBasis.RETAIN, "30"),
+            item(legacy, EstimateBasis.INCOMPLETE).copy(legacyScenario =
+                ru.enzolu.invest.analytics.corporate.LegacyScenario(2.toBigDecimal(), d.minusDays(3))),
+            item(historical, EstimateBasis.HISTORICAL, "40"),
+            item(linked, EstimateBasis.HISTORICAL, "90").copy(match = Match.LIKELY),
+            item(unknown, EstimateBasis.TERMS),
+        ))
+        val reply = renderer.render(CalendarPage.DIVIDENDS, view(first))
+        val december = reply.substringAfter("Декабрь 2026").substringBefore("Январь 2027")
+        december shouldContain "Справочно по операциям: 20,00 ₽"
+        december shouldContain "При сохранении позиции: 30,00 ₽"
+        december shouldContain "По истории владения: 40,00 ₽"
+        december shouldContain "сумма неизвестна"
+        december shouldContain "14.12 · SBER"
+        december shouldNotContain "90,00 ₽"
+        december shouldNotContain "70,00 ₽"
+        reply.substringAfter("Январь 2027") shouldContain "При сохранении позиции: 70,00 ₽"
+        reply shouldNotContain "Последний день покупки"
+        reply shouldNotContain "Оценка по счёту"
+        reply shouldContain "до налогов"
+        reply shouldContain "предварительные"
+        val stale = renderer.render(CalendarPage.DIVIDENDS, view(first.copy(account = account(1, takenAt =
+            snapshotAt.minusSeconds(86400)).account)))
+        stale shouldNotContain "20,00 ₽"
+        stale shouldNotContain "30,00 ₽"
+        stale shouldNotContain "40,00 ₽"
+    }
+
+    @Test
+    fun `summary limits recent lines but includes all signed operations in the correct period`() {
+        val first = account(1).copy(booked = (1..5).map { offset ->
+            operation(1, "credit-$offset", snapshotAt.minusSeconds(offset * 86400L), a, rub("10"))
+        } + operation(1, "adjustment", snapshotAt.minusSeconds(89 * 86400L), a, rub("-3")) +
+            operation(1, "old", snapshotAt.minusSeconds(90 * 86400L), a, rub("40")))
+        val reply = renderer.render(CalendarPage.DIVIDENDS, view(first))
+        reply shouldContain "RUB: +87,00 ₽"
+        reply shouldContain "За 90 дней: +47,00 ₽"
+        reply.lines().count { it.startsWith("•") } shouldBe 3
+        reply shouldNotContain "+40,00 ₽"
+    }
+
+    @Test
+    fun `January preview includes December without changing year history or admitting post snapshot credits`() {
+        val at = Instant.parse("2027-01-03T08:00:00Z")
+        val jan = operation(1, "jan", at, a, rub("15"))
+        val dec = operation(1, "dec", at.minusSeconds(5 * 86400L), a, rub("35"))
+        val first = account(1, takenAt = at)
+        val ledger = listOf(dec, jan, jan.copy(ts = at.plusSeconds(5)), dec.copy(accountId = 2),
+            dec.copy(rawType = "OPERATION_TYPE_DIVIDEND_TRANSFER"))
+        val saved = first.copy(booked = listOf(jan), account = first.account.copy(operations = ledger))
+        val view = CalendarView(at.plusSeconds(30), listOf(saved))
+        val reply = renderer.render(CalendarPage.DIVIDENDS, view)
+        reply shouldContain "RUB: +15,00 ₽"
+        reply shouldContain "За 90 дней: +50,00 ₽"
+        reply shouldContain "29.12.2026 · SBER · +35,00 ₽"
+        renderer.render(CalendarPage.DIVIDEND_HISTORY, view) shouldNotContain "35,00 ₽"
+        val onlyDecember = saved.copy(booked = emptyList(), account = saved.account.copy(operations = listOf(dec)))
+        val january = renderer.render(CalendarPage.DIVIDENDS, CalendarView(at, listOf(onlyDecember)))
+        january shouldContain "С начала года дивидендов в сохранённых операциях нет."
+        january shouldContain "За 90 дней: +35,00 ₽"
+    }
+
+    @Test
+    fun `past unverified record distinguishes unknown entitlement from a booked credit`() {
+        val key = CorporateKey(a, CorporateKind.DIVIDEND)
+        val row = terms(d.minusDays(6))
+        val first = account(1).copy(booked = listOf(operation(1, "cash", snapshotAt, a, rub("30"))),
+            dividends = listOf(DividendDetail(a, "Share", row, Estimate(EstimateBasis.INCOMPLETE), Match.UNRESOLVED,
+                history(key, asOf, listOf(row)))))
+        val reply = renderer.render(CalendarPage.DIVIDEND_DETAILS, view(first))
+        reply shouldContain "Не удалось рассчитать выплату по этому реестру"
+        reply shouldNotContain "Сумма по счёту неизвестна"
+        renderer.render(CalendarPage.DIVIDEND_HISTORY, view(first)) shouldContain "SBER · +30,00 ₽"
+    }
+
+    @Test
+    fun `dividend history lists the whole year including credits outside the recent preview`() {
+        val first = account(1).copy(booked = (1..6).map { offset ->
+            operation(1, "credit-$offset", snapshotAt.minusSeconds(offset * 86400L), a, rub("10"))
+        } + operation(1, "old", snapshotAt.minusSeconds(95 * 86400L), a, rub("40")))
+        val reply = renderer.render(CalendarPage.DIVIDEND_HISTORY, view(first))
+        reply shouldContain "RUB: +100,00 ₽"
+        reply shouldContain "07.12.2026"
+        reply.lines().count { it.startsWith("•") } shouldBe 7
+        reply shouldContain "+40,00 ₽"
+    }
+
+    @Test
+    fun `dividend summary counts ambiguous full checks and still reports the conflict`() {
+        val key = CorporateKey(a, CorporateKind.DIVIDEND)
+        val other = CorporateKey(b, CorporateKind.DIVIDEND)
+        val row = terms(d)
+        val first = account(1).copy(
+            coverage = mapOf(key to CorporateCoverage.AMBIGUOUS, other to CorporateCoverage.EMPTY),
+            histories = mapOf(key to history(key, asOf, listOf(row, row.copy(payment = d.plusDays(5).utc()))),
+                other to history(other, asOf, emptyList())),
+        )
+        val reply = renderer.render(CalendarPage.DIVIDENDS, view(first))
+        reply shouldContain "Проверено расписаний: 2 из 2"
+        reply shouldContain "противоречивые или неоднозначные данные"
+    }
+
+    @Test
+    fun `upcoming totals exclude past payments linked credits and unknown amounts and group fresh checks`() {
+        val future = terms(d.plusDays(2))
+        val past = terms(d.minusDays(8))
+        val unknown = terms(d.plusDays(1))
+        val linked = terms(d.minusDays(1))
+        val key = CorporateKey(a, CorporateKind.DIVIDEND)
+        val other = CorporateKey(b, CorporateKind.DIVIDEND)
+        val observed = history(key, asOf, listOf(future, past, unknown, linked))
+        fun item(row: DividendRow, label: String, amt: Money?, match: Match = Match.NO_LINK) =
+            DividendDetail(a, label, row, Estimate(EstimateBasis.RETAIN, amt, observedAt = snapshotAt), match, observed)
+        val first = account(1).copy(dividends = listOf(item(past, "Old", rub("90")), item(future, "Later", rub("30")),
+            item(unknown, "Soon", null), item(linked, "Credited", rub("50"), Match.LIKELY)),
+            coverage = mapOf(key to CorporateCoverage.FRESH, other to CorporateCoverage.FRESH),
+            histories = mapOf(key to observed, other to history(other, asOf, listOf(future))))
+        val reply = renderer.render(CalendarPage.DIVIDEND_DETAILS, view(first))
+        reply shouldContain "Ближайшие выплаты по графику"
+        reply shouldContain "Итого по оценённым: 30,00 ₽ до налогов"
+        reply shouldContain "оценено 1 из 2"
+        reply shouldContain "Прошедшие даты выплат"
+        (reply.indexOf("Soon") in 1 until reply.indexOf("Later")) shouldBe true
+        (reply.indexOf("Later") in 1 until reply.indexOf("Old")) shouldBe true
+        reply.lineSequence().count { "Тип выплаты не указан" in it } shouldBe 1
+        reply.lineSequence().count { "дивиденды: проверено" in it } shouldBe 0
+        reply shouldContain "13.12.2026 19:10 МСК"
+        reply shouldNotContain "связь с выплатой не найдена"
     }
 
     @Test

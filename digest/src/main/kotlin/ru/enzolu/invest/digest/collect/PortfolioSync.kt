@@ -21,6 +21,7 @@ import ru.enzolu.invest.domain.port.PortfolioSnapshotRepository
 import ru.enzolu.invest.domain.portfolio.Account
 import ru.enzolu.invest.domain.portfolio.AccountKind
 import ru.enzolu.invest.domain.portfolio.PortfolioSnapshot
+import ru.enzolu.invest.domain.time.moscowDate
 
 /** Result of syncing (or reading back) one account. */
 data class AccountSync(
@@ -55,6 +56,45 @@ class PortfolioSync(
         val remote = broker.accounts()
         deactivateMissing(remote)
         remote.map { syncAccount(it, now) }
+    }
+
+    data class DividendAccounts(val stored: List<StoredAccount>, val refreshFailed: Boolean)
+
+    private var retryDividendsAt = Instant.MIN
+
+    /** Only the owner command may request this refresh. Recheck under the same lock as scheduled sync. */
+    fun dividendAccounts(): DividendAccounts = lock.withLock {
+        val stored = storedAccounts()
+        val now = clock.instant()
+        val eligible = stored.filter { it.dividendEligible() }
+        if (eligible.isNotEmpty() && eligible.all { it.readyForDividends(now) }) return DividendAccounts(stored, false)
+        if (now < retryDividendsAt) return DividendAccounts(stored, true)
+        try {
+            syncAll()
+            val refreshed = storedAccounts()
+            val finished = clock.instant()
+            val incomplete = refreshed.any { it.dividendEligible() && !it.readyForDividends(finished) }
+            retryDividendsAt = if (incomplete) finished.plusSeconds(60) else Instant.MIN
+            DividendAccounts(refreshed, incomplete)
+        } catch (e: Exception) {
+            if (e is InterruptedException) throw e
+            log.warn("Dividend portfolio refresh failed: {}", e.javaClass.simpleName)
+            retryDividendsAt = clock.instant().plusSeconds(60)
+            // A partial sync can already have replaced a snapshot with an unsynced one.
+            DividendAccounts(storedAccounts(), true)
+        }
+    }
+
+    private fun StoredAccount.dividendEligible() =
+        account.kind == AccountKind.REAL && account.brokerType != BrokerAccountType.DFA
+
+    private fun StoredAccount.readyForDividends(now: Instant): Boolean {
+        val current = sync ?: return false
+        val snapshot = current.snapshot
+        val today = now.moscowDate()
+        return current.consistency.ok && snapshot.tradingDate == today && snapshot.takenAt.moscowDate() == today &&
+            snapshot.takenAt <= now && Duration.between(snapshot.takenAt, now) < DIVIDEND_SNAPSHOT_TTL &&
+            snapshot.operationsSynced && snapshot.cashObserved && snapshot.totalValueObserved
     }
 
     /** Latest stored snapshot of every active account, without calling the broker. */
@@ -121,6 +161,7 @@ class PortfolioSync(
 
     companion object {
         private val log = LoggerFactory.getLogger(PortfolioSync::class.java)
+        private val DIVIDEND_SNAPSHOT_TTL = Duration.ofMinutes(15)
         /** Re-read window: PROGRESS operations settle later and T-API operation ids may change. */
         val OPERATIONS_OVERLAP: Duration = Duration.ofDays(7)
         /** Bond nominals change on amortization; catalogue entries are refreshed weekly. */

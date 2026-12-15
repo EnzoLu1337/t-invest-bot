@@ -87,11 +87,25 @@ object DividendIncome {
         }
     }
 
+    /** A pre-window booking can block a forecast, never establish a link or prove ownership. */
+    fun hasEarlyCredit(row: DividendRow, ledger: Ownership): Boolean {
+        val window = row.creditWindow()
+        if (window.last == null || window.first <= row.day || row.day > ledger.latest.tradingDate) return false
+        return ledger.operations.any { op ->
+            op.accountId == ledger.latest.accountId && op.instrumentUid == ledger.uid && op.ts <= ledger.latest.takenAt &&
+                op.type == OperationType.DIVIDEND && op.isBookedIncome() && op.amount.amount.signum() > 0 &&
+                op.amount.currency == row.amount?.currency && op.ts.moscowDate() in row.day..<window.first
+        }
+    }
+
     /** YTD ledger for one account; retain signs and unresolved instruments even when coverage is partial. */
-    fun booked(snapshot: PortfolioSnapshot, operations: List<Operation>, asOf: Instant): List<Operation> {
-        val yearStart = asOf.moscowDate().withDayOfYear(1).atStartOfDay(MOSCOW).toInstant()
+    fun booked(snapshot: PortfolioSnapshot, operations: List<Operation>, asOf: Instant): List<Operation> =
+        bookedSince(snapshot, operations, asOf, asOf.moscowDate().withDayOfYear(1))
+
+    fun bookedSince(snapshot: PortfolioSnapshot, operations: List<Operation>, asOf: Instant, from: LocalDate): List<Operation> {
+        val start = from.atStartOfDay(MOSCOW).toInstant()
         val cutoff = minOf(snapshot.takenAt, asOf)
-        return operations.filter { it.accountId == snapshot.accountId && it.ts in yearStart..cutoff && it.isBookedIncome() }
+        return operations.filter { it.accountId == snapshot.accountId && it.ts in start..cutoff && it.isBookedIncome() }
     }
 
     /** Currency subtotals for the result of [booked] for one account. */

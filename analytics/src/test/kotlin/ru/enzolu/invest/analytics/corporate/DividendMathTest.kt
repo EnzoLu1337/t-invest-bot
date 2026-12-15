@@ -311,6 +311,28 @@ class DividendMathTest {
     }
 
     @Test
+    fun `legacy scenario requires an independent purchase and agreement with every old holding`() {
+        val at = Instant.parse("2026-12-11T16:00:00Z")
+        val old = historical.copy(tradingDate = at.moscowDate(), takenAt = at, operationsSynced = false,
+            cashObserved = false, totalValueObserved = false)
+        val flags = ru.enzolu.invest.domain.port.SnapshotFlags(historical.takenAt, historical.takenAt)
+        val buy = movement("2026-12-09T12:00:00Z", OperationType.BUY)
+        val sale = movement("2026-12-15T10:00:00Z", OperationType.SELL)
+        val ledger = ownership(prior = listOf(old), operations = listOf(buy, sale)).copy(fullLedger = true)
+        fun scenario(input: Ownership) = DividendMath.legacyScenario(ownershipRow, input, afterSync, flags)
+        scenario(ledger)?.pieces shouldBe BigDecimal("5")
+        DividendMath.estimate(ownershipRow, ledger, afterSync) shouldBe Estimate(EstimateBasis.INCOMPLETE)
+        scenario(ledger.copy(fullLedger = false)) shouldBe null
+        scenario(ledger.copy(operations = listOf(sale))) shouldBe null
+        scenario(ledger.copy(operations = listOf(buy, sale, sale.copy(ts = historical.takenAt, instrumentUid = null)))) shouldBe null
+        scenario(ledger.copy(prior = listOf(old.copy(cash = Money.of("1", CurrencyCode.USD))))) shouldBe null
+        scenario(ledger.copy(prior = listOf(old, historical.copy(operationsSynced = false)))) shouldBe null
+        scenario(ledger.copy(prior = listOf(old.copy(positions = emptyList(), totalValue = old.cash)))) shouldBe null
+        scenario(ledger.copy(latest = latest.copy(operationsSynced = false))) shouldBe null
+        scenario(ledger.copy(actions = null)) shouldBe null
+    }
+
+    @Test
     fun `unchecked earlier total cannot establish zero holdings for replay`() {
         val at = Instant.parse("2026-12-11T16:00:00Z")
         val anchor = latest.copy(tradingDate = at.moscowDate(), takenAt = at)

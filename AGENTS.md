@@ -1,0 +1,9 @@
+# Invest Bot: instructions for coding agents
+
+Read `HANDOFF.md` for the current work, then `CLAUDE.md` for architecture, module boundaries, build and deployment commands. Both are plain Markdown. No particular agent runtime, plugin or private memory is required.
+
+- Communicate with the owner in Russian. Bot output, `README.md` and `docs/policy.md` are Russian. Keep technical work, code comments, AI-facing documentation and commit messages in English.
+- Before changing code, read `.claude/rules/secrets.md`, `.claude/rules/testing.md` and the relevant files in `.claude/rules/`. The `paths` front matter indicates scope. For reporting use `.claude/rules/domain-types.md`, `.claude/rules/tinvest.md`, `.claude/rules/market-data.md` and `.claude/rules/telegram.md`. For persistence or configuration also see `.claude/rules/kotlin-spring.md` and `.claude/rules/liquibase.md`. For investment policy and what-if checks see `.claude/rules/policy.md`. Keep durable rules there, not in multiple copies.
+- Start with `git status --short --branch`. Preserve existing changes and untracked sources. The owner prefers continuous execution of agreed local work with short progress updates. Ask before expanding scope, committing, merging, pushing, deleting work or deploying outside the local environment. The owner handles server deployment.
+- Stage 1 is read-only at the broker. Never create, overwrite or print `.env`. Never expose tokens, raw logs, account identifiers or personal portfolio data. Do not send financial data to external services for diagnostics. No subagent access to the owner's database. Use synthetic data and disposable databases for tests, not the running stack.
+- Write a failing test before changing behavior. Check current sources and tests against the handoff; dated observations are not permanent guarantees. No IDE integration is needed: use local file search and the Gradle wrapper if semantic tools are unavailable.

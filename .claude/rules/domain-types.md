@@ -35,6 +35,34 @@ paths:
   Use executed transfers in `(start.takenAt, end.takenAt]`; skip neither a bad interval nor a zero base.
   Pre-flag reconciliation corroborates stored totals with available components only. It cannot establish a
   missing bond accrual, ownership, a complete operation history or a basis for price attribution.
+- For dividends, changes to `close` and `createdAt` alone are not payout revisions. Treat conflicting closes
+  within one check as ambiguous. `CorporateCoverage.AMBIGUOUS` counts as a completed full-window check,
+  not as reliable terms; keep the diagnostic visible.
+- Historical dividend estimates and quantity replay require `PortfolioConsistency.check` to return both
+  `ok` and `totalChecked` for their snapshot evidence. `ok` alone also accepts mixed-currency snapshots
+  whose totals could not be checked. Never take an absent position in such a snapshot as proof of zero units.
+  `/dividends` alone can show a separate legacy scenario from forward replay of all locally stored trades
+  corroborated by old holdings. A missing flag is legacy only before its own `snapshotFlags()` boundary.
+  Never promote flags, infer an opening balance from those snapshots or send scenarios to matching,
+  expected cash, income totals or the digest. A reference-only monthly subtotal must stay separate from
+  estimates based on historical holdings and conditional retention. The 90-day dividend preview spans today
+  and 89 preceding Moscow dates, including prior-year credits. `AccountCalendar.booked` itself is YTD only.
+- A dividend credit can precede the scheduled payment by more than seven days (observed 2026-12-15).
+  Keep the strict matching window. A positive executed dividend for the same account, UID and currency from
+  the Moscow record day until the window opens can suppress a duplicate forecast, never prove entitlement
+  or a link. Preserve independent in-window matches, the schedule date and actual booked income.
+- Of the calendar commands, only owner `/dividends` can refresh the portfolio. Under the `PortfolioSync` lock,
+  reuse complete same-Moscow-day snapshots for less than 15 minutes. Require `consistency.ok` as in
+  `CalendarAccount.snapshotCoverage` before reuse and after refresh: instrument resolution can fail without
+  throwing from `syncAll`. Back off for a minute on partial results or errors. Account discovery and new
+  credits wait for the next sync. Keep schedule reads and other calendar consumers independent of that refresh.
+- `/income` uses executed signed payments through the snapshot. The period trading result is closing dirty
+  value minus opening dirty value plus signed trade and principal cash. Subtract the period FIFO delta to
+  isolate the change in unrealized profit. Do not count principal as income or subtract fees twice.
+  Attribute broker fees by unique same-account parent trade, UID and currency. Keep unassigned costs on the
+  account. Compare Moscow dates inclusively; prefer checked boundary marks only without later same-day activity.
+  Never mix unsupported venues, stale units or incomplete bond accruals into a complete return. Unavailable
+  opening quotes need not suppress verified realized trades or cash. Reconstructed marks stay out of TWR and LLM.
 - Rounding for display happens only in rendering code.
 - Compare policy credit ratings as `CreditRating`, not as strings: higher credit quality compares greater.
   `CreditRating.parse` normalizes supported Russian national-scale agency affixes and returns `null` for unknown grades.

@@ -28,6 +28,99 @@ class PortfolioSyncTest {
     private val sync = PortfolioSync(broker, accounts, instruments, snapshots, operations, Clock.fixed(now, ZoneOffset.UTC))
 
     @Test
+    fun `dividends refresh a previous Moscow day once and reuse the stored result`() {
+        val account = accounts.upsert(Account(null, "2000123456", AccountKind.REAL, "Broker", true))
+        val yesterday = now.minusSeconds(86400)
+        snapshots.save(broker.portfolio(account).copy(takenAt = yesterday,
+            tradingDate = java.time.LocalDate.parse("2026-10-28"), operationsSynced = true))
+
+        val result = sync.dividendAccounts()
+        result.refreshFailed shouldBe false
+        result.stored.single().sync?.snapshot?.takenAt shouldBe now
+        sync.dividendAccounts().stored.single().sync?.snapshot?.operationsSynced shouldBe true
+        broker.operationRequests.size shouldBe 1
+    }
+
+    @Test
+    fun `dividends reuse recent snapshots but refresh operations and account inventory after fifteen minutes`() {
+        val existing = accounts.upsert(Account(null, "2000123456", AccountKind.REAL, "Broker", true))
+        accounts.upsert(Account(null, "returning", AccountKind.REAL, "Second", false))
+        broker.accounts += BrokerAccount("returning", "Second", null)
+        instruments.upsert(sberInstrument(now))
+        val previous = now.minusSeconds(900)
+        snapshots.save(broker.portfolio(existing).copy(takenAt = previous, operationsSynced = true))
+        val beforeExpiry = PortfolioSync(broker, accounts, instruments, snapshots, operations,
+            Clock.fixed(now.minusSeconds(1), ZoneOffset.UTC))
+        beforeExpiry.dividendAccounts().stored.single().sync?.snapshot?.takenAt shouldBe previous
+
+        val result = sync.dividendAccounts()
+        result.stored.map { it.account.brokerAccountId }.toSet() shouldBe setOf("2000123456", "returning")
+        result.stored.map { it.sync?.snapshot?.takenAt } shouldBe listOf(now, now)
+        operations.findSince(existing.id!!, Instant.EPOCH).single().brokerOpId shouldBe "op-1"
+    }
+
+    @Test
+    fun `dividends repair a recent fully flagged snapshot with a mismatched total`() {
+        val account = accounts.upsert(Account(null, "2000123456", AccountKind.REAL, "Broker", true))
+        instruments.upsert(sberInstrument(now))
+        snapshots.save(broker.portfolio(account).copy(totalValue = rub("500"), operationsSynced = true))
+
+        val result = sync.dividendAccounts()
+        result.refreshFailed shouldBe false
+        result.stored.single().sync?.snapshot?.totalValue shouldBe rub("100000")
+        result.stored.single().sync?.consistency?.ok shouldBe true
+    }
+
+    @Test
+    fun `dividends retry unresolved holdings and back off if the catalogue stays unavailable`() {
+        val account = accounts.upsert(Account(null, "2000123456", AccountKind.REAL, "Broker", true))
+        snapshots.save(broker.portfolio(account).copy(takenAt = now.minusSeconds(30), operationsSynced = true))
+        broker.failInstruments = true
+
+        repeat(2) {
+            val result = sync.dividendAccounts()
+            result.stored.single().sync?.snapshot?.takenAt shouldBe now
+            result.stored.single().sync?.consistency?.ok shouldBe false
+            result.refreshFailed shouldBe true
+        }
+        broker.operationRequests.size shouldBe 1
+    }
+
+    @Test
+    fun `failed dividend refresh reuses saved data and backs off without retrying on each tap`() {
+        val account = accounts.upsert(Account(null, "2000123456", AccountKind.REAL, "Broker", true))
+        val yesterday = now.minusSeconds(86400)
+        snapshots.save(broker.portfolio(account).copy(takenAt = yesterday,
+            tradingDate = java.time.LocalDate.parse("2026-10-28"), operationsSynced = true))
+        var calls = 0
+        val offline = object : BrokerPort by broker {
+            override fun accounts(): List<BrokerAccount> {
+                calls++
+                throw BrokerException("private error")
+            }
+        }
+        val reader = PortfolioSync(offline, accounts, instruments, snapshots, operations, Clock.fixed(now, ZoneOffset.UTC))
+        repeat(2) {
+            val result = reader.dividendAccounts()
+            result.refreshFailed shouldBe true
+            result.stored.single().sync?.snapshot?.takenAt shouldBe yesterday
+        }
+        calls shouldBe 1
+    }
+
+    @Test
+    fun `dividends retry missing operation coverage without mistaking partial data for fresh`() {
+        broker.failOperations = true
+        val partial = sync.dividendAccounts()
+        partial.refreshFailed shouldBe true
+        partial.stored.single().sync?.snapshot?.operationsSynced shouldBe false
+        broker.failOperations = false
+        sync.syncAll()
+        sync.dividendAccounts().refreshFailed shouldBe false
+        broker.operationRequests.size shouldBe 2
+    }
+
+    @Test
     fun `operation range reaches the snapshot even after slow account discovery`() {
         val earlier = Clock.fixed(now.minusSeconds(30), ZoneOffset.UTC)
         val boundary = object : BrokerPort by broker {

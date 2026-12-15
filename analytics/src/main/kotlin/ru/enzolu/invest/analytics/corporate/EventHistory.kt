@@ -193,7 +193,12 @@ private data class Difference(val key: EventKey, val before: Observation?, val a
             else -> RevisionKind.CHANGED
         }
         val previousRow = before?.single ?: lastObserved?.single.takeIf { kind == RevisionKind.CANCELLED }
-        return Revision(key.day, at, kind, previousRow, after?.single)
+        val currentRow = after?.single
+        if (kind == RevisionKind.CHANGED && before?.conflicting == false &&
+            previousRow is DividendRow && currentRow is DividendRow &&
+            previousRow.copy(close = null, createdAt = null) == currentRow.copy(close = null, createdAt = null)
+        ) return null
+        return Revision(key.day, at, kind, previousRow, currentRow)
     }
 }
 
