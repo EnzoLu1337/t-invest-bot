@@ -7,7 +7,8 @@ import java.time.LocalTime
 import java.time.ZoneOffset.UTC
 import ru.enzolu.invest.analytics.consistency.PortfolioConsistency
 import ru.enzolu.invest.analytics.math.BigMath
-import ru.enzolu.invest.analytics.portfolio.OperationLedger
+import ru.enzolu.invest.analytics.portfolio.InstrumentActions
+import ru.enzolu.invest.analytics.portfolio.canMoveShare
 import ru.enzolu.invest.domain.instrument.Instrument
 import ru.enzolu.invest.domain.instrument.InstrumentUid
 import ru.enzolu.invest.domain.market.CorporateKey
@@ -20,18 +21,18 @@ import ru.enzolu.invest.domain.money.CurrencyCode
 import ru.enzolu.invest.domain.money.Money
 import ru.enzolu.invest.domain.money.Ratio
 import ru.enzolu.invest.domain.operation.Operation
-import ru.enzolu.invest.domain.operation.OperationState
-import ru.enzolu.invest.domain.operation.OperationType
 import ru.enzolu.invest.domain.portfolio.PortfolioSnapshot
 import ru.enzolu.invest.domain.time.MOSCOW
 import ru.enzolu.invest.domain.time.moscowDate
 
 /** One account and UID; [operations] includes unresolved movements in that account. */
 data class Ownership(val uid: InstrumentUid, val latest: PortfolioSnapshot, val prior: List<PortfolioSnapshot>,
-    val known: Map<InstrumentUid, Instrument>, val operations: List<Operation>)
-enum class EstimateBasis { RETAIN, HISTORICAL, MISSING_SNAPSHOT, MOVEMENT, INCOMPLETE, TERMS }
+    val known: Map<InstrumentUid, Instrument>, val operations: List<Operation>,
+    val actions: InstrumentActions? = InstrumentActions(emptyList()), val fullLedger: Boolean = false)
+enum class EstimateBasis { RETAIN, HISTORICAL, RECONSTRUCTED, LEDGER_ONLY, MISSING_SNAPSHOT, MOVEMENT, INCOMPLETE, TERMS }
 data class Estimate(val basis: EstimateBasis, val amount: Money? = null, val pieces: BigDecimal? = null,
-    val observedAt: Instant? = null)
+    val observedAt: Instant? = null, val cutoff: LocalDate? = null, val anchorAt: Instant? = null,
+    val reconciledAt: Instant? = null)
 
 object DividendMath {
     /** [row] must be a fresh, non-conflicting observation from the history for [Ownership.uid]. */
@@ -42,23 +43,26 @@ object DividendMath {
         }
         val latest = ledger.latest
         val today = asOf.moscowDate()
+        val actions = ledger.actions ?: return Estimate(EstimateBasis.INCOMPLETE)
+        if (actions.ordered.any { (it.from == ledger.uid || it.to == ledger.uid) &&
+                it.effectiveAt.moscowDate() in terms.lastBuy..row.day }) return Estimate(EstimateBasis.MOVEMENT)
         if (today <= terms.lastBuy) {
             if (latest.tradingDate != today) return Estimate(EstimateBasis.MISSING_SNAPSHOT)
-            if (!latest.reliableAt(ledger, asOf)) return Estimate(EstimateBasis.INCOMPLETE)
+            if (!latest.reliableAt(ledger, asOf, requireCheckedTotal = false)) return Estimate(EstimateBasis.INCOMPLETE)
             return estimateHolding(latest, ledger.uid, terms.amount, EstimateBasis.RETAIN)
         }
 
-        val historical = ledger.prior.singleOrNull {
-            it.accountId == latest.accountId && it.tradingDate == terms.lastBuy
-        } ?: return Estimate(EstimateBasis.MISSING_SNAPSHOT)
+        val observations = ledger.prior.filter { it.accountId == latest.accountId && it.tradingDate == terms.lastBuy }
+        if (observations.isEmpty()) return ledger.reconstruct(terms, asOf, actions)
+        val historical = observations.singleOrNull() ?: return Estimate(EstimateBasis.INCOMPLETE)
         if (latest.tradingDate <= terms.lastBuy || !latest.operationsSynced || !historical.operationsSynced ||
             !latest.reliableAt(ledger, asOf) || !historical.reliableAt(ledger, asOf) ||
             historical.takenAt.atZone(MOSCOW).toLocalTime() < LocalTime.of(19, 0)
         ) return Estimate(EstimateBasis.INCOMPLETE)
 
         if (ledger.operations.any {
-                it.accountId == latest.accountId && it.state == OperationState.EXECUTED &&
-                    it.ts <= latest.takenAt && it.ts.moscowDate() == terms.lastBuy && it.canMove(ledger.uid)
+                it.accountId == latest.accountId && it.ts <= latest.takenAt &&
+                    it.ts.moscowDate() == terms.lastBuy && it.canMoveShare(ledger.uid)
             }) return Estimate(EstimateBasis.MOVEMENT)
 
         return estimateHolding(historical, ledger.uid, terms.amount, EstimateBasis.HISTORICAL)
@@ -109,16 +113,9 @@ object DividendMath {
     }
 }
 
-private fun PortfolioSnapshot.reliableAt(ledger: Ownership, asOf: Instant): Boolean =
+internal fun PortfolioSnapshot.reliableAt(ledger: Ownership, asOf: Instant, requireCheckedTotal: Boolean = true): Boolean =
     takenAt <= asOf && takenAt.moscowDate() == tradingDate && totalValueObserved && cashObserved &&
-        PortfolioConsistency.check(this, ledger.known).ok
-
-private fun Operation.canMove(uid: InstrumentUid): Boolean =
-    (instrumentUid == null || instrumentUid == uid) && when (type) {
-        OperationType.BUY, OperationType.SELL, OperationType.AMORTIZATION, OperationType.REPAYMENT -> true
-        OperationType.OTHER -> !OperationLedger.isExternal(this) && rawType != DIVIDEND_TRANSFER
-        else -> false
-    }
+        PortfolioConsistency.check(this, ledger.known).let { it.ok && (!requireCheckedTotal || it.totalChecked) }
 
 internal data class CashTerms(val lastBuy: LocalDate, val amount: Money)
 

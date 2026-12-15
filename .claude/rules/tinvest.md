@@ -79,7 +79,12 @@ paths:
 - Contract 1.51 distinguishes `OPERATION_TYPE_DIVIDEND` (payment) from `OPERATION_TYPE_DIVIDEND_TRANSFER`
   (transfer of dividend income, mapped to `OTHER`). Do not count the latter as a second payout. Neither
   `Dividend` nor `OperationItem` provides a shared corporate event ID. A payment match is inferred, not a
-  broker-confirmed link to a specific record date.
+  broker-confirmed link to a specific record date. `CorporateUniverse.loadLedger` starts at the earliest
+  of the year start, window start and first retained snapshot, not necessarily account opening. Do not
+  treat that slice as a zero-based trade history. `BrokerAccount.openedAt` is not stored on `Account`.
+- Historical dividend estimates and quantity replay require `PortfolioConsistency.check` to return both
+  `ok` and `totalChecked` for their snapshot evidence. `ok` alone also accepts mixed-currency snapshots
+  whose totals could not be checked. Never take an absent position in such a snapshot as proof of zero units.
 - Positions with `instrument_type == "currency"` are cash, not holdings.
 - `TinvestBroker` uses a 30 s deadline and retries UNAVAILABLE, DEADLINE_EXCEEDED and RESOURCE_EXHAUSTED with
   backoff. `TinvestTradingCalendar` makes one separate `TradingSchedules` RPC with a 5 s deadline.

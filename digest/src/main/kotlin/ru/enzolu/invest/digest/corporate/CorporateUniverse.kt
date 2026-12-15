@@ -5,7 +5,8 @@ import java.time.LocalDate
 import java.time.ZoneOffset.UTC
 import ru.enzolu.invest.analytics.consistency.PortfolioConsistency
 import ru.enzolu.invest.analytics.corporate.EventHistory
-import ru.enzolu.invest.analytics.portfolio.OperationLedger
+import ru.enzolu.invest.analytics.portfolio.InstrumentActions
+import ru.enzolu.invest.analytics.portfolio.canMoveShare
 import ru.enzolu.invest.digest.collect.AccountSync
 import ru.enzolu.invest.digest.collect.StoredAccount
 import ru.enzolu.invest.domain.instrument.Instrument
@@ -136,6 +137,18 @@ class CorporateUniverse(
 ) {
     /** Ledger and holdings without any dependency on corporate check storage. */
     fun load(stored: List<StoredAccount>, asOf: Instant): List<CalendarAccount> = load(accountRefs(stored), asOf, null)
+
+    /** Read only on a report cache miss. This history must not feed collection or expand its UID set. */
+    internal fun replayHistory(account: CalendarAccount, actions: InstrumentActions): CalendarAccount {
+        val latest = requireNotNull(account.current).snapshot
+        val earlier = snapshots.findRange(latest.accountId, LocalDate.EPOCH, latest.tradingDate.minusDays(1))
+            .filter { it.accountId == latest.accountId && it.takenAt < latest.takenAt && it.tradingDate < latest.tradingDate }
+        val movements = operations.findSince(latest.accountId, Instant.EPOCH)
+            .filter { it.accountId == latest.accountId && it.ts <= latest.takenAt }
+        val missing = (earlier.flatMap { it.positions }.map { it.instrumentUid }.toSet() + actions.uids) - account.known.keys
+        val extra = if (missing.isEmpty()) emptyMap() else instruments.findByUids(missing).associateBy { it.uid }
+        return account.copy(history = earlier + latest, operations = movements, known = account.known + extra)
+    }
 
     /** Shared selection for refresh and calendar reads. A read error is not an empty result. */
     fun select(stored: List<StoredAccount>, asOf: Instant, repository: CorporateEventsRepository): CorporateSelection {
@@ -282,7 +295,7 @@ private fun CalendarAccount.wasRelevant(uid: InstrumentUid, row: DividendRow, to
         ) {
             if (prior.tradingDate == lastBuy) return true
             if (history.any { it.operationsSynced && it.takenAt.moscowDate() > lastBuy } && operations.none {
-                    it.ts >= prior.takenAt && it.ts.moscowDate() <= lastBuy && it.canMove(uid)
+                    it.ts >= prior.takenAt && it.ts.moscowDate() <= lastBuy && it.canMoveShare(uid)
                 }) return true
         }
     }
@@ -294,13 +307,6 @@ private fun CalendarAccount.wasRelevant(uid: InstrumentUid, row: DividendRow, to
             it.rawType != DIVIDEND_TRANSFER && it.amount.amount.signum() > 0 && it.ts.moscowDate() in creditDates
     }
 }
-
-private fun Operation.canMove(uid: InstrumentUid): Boolean =
-    state == OperationState.EXECUTED && (instrumentUid == uid || instrumentUid == null) && when (type) {
-        OperationType.BUY, OperationType.SELL, OperationType.AMORTIZATION, OperationType.REPAYMENT -> true
-        OperationType.OTHER -> !OperationLedger.isExternal(this) && rawType != DIVIDEND_TRANSFER
-        else -> false
-    }
 
 private fun DividendRow.isPending(today: LocalDate): Boolean = type != "Cancelled" &&
     day in today.minusDays(HISTORY_DAYS)..today.plusDays(RECENT_DAYS) &&

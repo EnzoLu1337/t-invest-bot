@@ -84,6 +84,13 @@ internal class DigestCorporateRenderer(private val today: LocalDate, evidence: L
                     "Оценка по счёту: $amount до налогов, по снимку за последний день покупки (${TIME.format(observed)} МСК)."
                 } else "Сумма по счёту неизвестна."
             }
+            EstimateBasis.RECONSTRUCTED.name -> {
+                val day = row.values[CorporateField.LAST_BUY]?.let(LocalDate::parse)
+                if (day != null && amount != null && row.values[CorporateField.ANCHOR_AT] != null &&
+                    row.values[CorporateField.RECONCILED_AT] != null) {
+                    "Оценка по счёту: $amount до налогов, по операциям на ${RuFormat.date(day)}. Остаток сверен по снимкам."
+                } else "Сумма по счёту неизвестна."
+            }
             EstimateBasis.MISSING_SNAPSHOT.name -> {
                 val lastBuy = row.values[CorporateField.LAST_BUY]?.let(LocalDate::parse)
                 if (lastBuy != null && lastBuy < today) {

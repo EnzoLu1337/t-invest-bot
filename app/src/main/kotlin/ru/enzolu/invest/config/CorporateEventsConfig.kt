@@ -10,6 +10,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import ru.enzolu.invest.broker.tinvest.TinvestCorporateEvents
+import ru.enzolu.invest.digest.analysis.InstrumentActionsSource
 import ru.enzolu.invest.digest.collect.CorporateEventsSync
 import ru.enzolu.invest.digest.collect.PortfolioSync
 import ru.enzolu.invest.digest.corporate.CalendarPage
@@ -37,7 +38,8 @@ class CorporateEventsConfig {
 
     @Bean
     fun corporateCalendar(universe: CorporateUniverse, repository: CorporateEventsRepository,
-        bondSchedules: BondScheduleRepository) = CorporateCalendar(universe, repository, bondSchedules)
+        bondSchedules: BondScheduleRepository, instrumentActions: InstrumentActionsSource) =
+        CorporateCalendar(universe, repository, bondSchedules, instrumentActions)
 
     @Bean
     fun corporateEventsSync(portfolio: PortfolioSync, universe: CorporateUniverse, source: CorporateEventsSource,

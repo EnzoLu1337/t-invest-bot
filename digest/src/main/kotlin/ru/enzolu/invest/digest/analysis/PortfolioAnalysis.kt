@@ -130,7 +130,7 @@ class PortfolioAnalysis(
     private val policySource: PolicySource,
     private val overridesSource: OverridesSource,
     private val ratingHistory: IssueRatingRepository? = null,
-    private val instrumentActions: InstrumentActionsSource = InstrumentActionsSource { InstrumentActions(emptyList()) },
+    internal val instrumentActions: InstrumentActionsSource = InstrumentActionsSource { InstrumentActions(emptyList()) },
 ) {
 
     internal fun candidateRating(instrument: Instrument, now: Instant): RatingCheck? {
@@ -140,8 +140,10 @@ class PortfolioAnalysis(
 
     fun analyze(sync: AccountSync): AccountAnalysis = analyze(sync, policySource.load(), overridesSource.load())
 
-    internal fun analyzeForDigest(sync: AccountSync, policy: PolicyLoad, overrides: OverridesLoad, now: Instant) =
-        analyze(sync, policy, overrides, now, digest = true)
+    internal fun analyzeForDigest(
+        sync: AccountSync, policy: PolicyLoad, overrides: OverridesLoad, now: Instant,
+        actions: InstrumentActions? = instrumentActions.load(),
+    ) = analyze(sync, policy, overrides, now, digest = true, actions = actions)
 
     internal fun analyze(
         sync: AccountSync,
@@ -149,6 +151,7 @@ class PortfolioAnalysis(
         overridesLoad: OverridesLoad,
         now: Instant = clock.instant(),
         digest: Boolean = false,
+        actions: InstrumentActions? = instrumentActions.load(),
     ): AccountAnalysis {
         val snapshot = sync.snapshot
         val date = snapshot.tradingDate
@@ -168,7 +171,6 @@ class PortfolioAnalysis(
             !digest || (it.fetchedAt <= now && it.fetchedAt > now.minus(MarketDataSync.REFERENCE_MAX_AGE))
         }.associateBy { it.secid }
 
-        val actions = instrumentActions.load()
         val views = snapshot.positions.map { position ->
             val instrument = sync.instruments[position.instrumentUid]
             val positionSeries = series[position.instrumentUid]

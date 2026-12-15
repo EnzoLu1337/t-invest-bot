@@ -22,6 +22,15 @@ class DividendIncomeTest {
     private val credit = creditAt("2026-12-16T15:00:00Z")
 
     @Test
+    fun `unanchored quantities cannot promote a coincident credit to a likely match`() {
+        val ledger = ownership(listOf(credit))
+        val hypothesis = estimate.copy(basis = EstimateBasis.LEDGER_ONLY)
+        DividendIncome.reconcile(listOf(row), mapOf(row to hypothesis), ledger)[row] shouldBe Match.UNRESOLVED
+        val anchored = estimate.copy(basis = EstimateBasis.RECONSTRUCTED)
+        DividendIncome.reconcile(listOf(row), mapOf(row to anchored), ledger)[row] shouldBe Match.LIKELY
+    }
+
+    @Test
     fun `one exact credit supports an inferred link`() {
         val ledger = ownership(listOf(credit))
         DividendIncome.reconcile(listOf(row), mapOf(row to estimate), ledger)[row] shouldBe Match.LIKELY

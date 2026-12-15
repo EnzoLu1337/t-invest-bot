@@ -19,6 +19,8 @@ import ru.enzolu.invest.analytics.policy.RatingUnknownHeld
 import ru.enzolu.invest.digest.analysis.AccountAnalysis
 import ru.enzolu.invest.digest.analysis.MarketOverview
 import ru.enzolu.invest.digest.analysis.MarketSnapshot
+import ru.enzolu.invest.analytics.portfolio.InstrumentActions
+import ru.enzolu.invest.digest.analysis.InstrumentActionsSource
 import ru.enzolu.invest.digest.analysis.PortfolioAnalysis
 import ru.enzolu.invest.digest.collect.AccountSync
 import ru.enzolu.invest.digest.collect.MarketDataSync
@@ -53,7 +55,8 @@ import ru.enzolu.invest.domain.time.moscowDate
 /** Assembles one stable, dated projection from already persisted portfolio and market observations. */
 class StoredFactSheet internal constructor(
     private val stored: () -> List<StoredAccount>,
-    private val analyze: (AccountSync, PolicyLoad, OverridesLoad, Instant) -> AccountAnalysis,
+    private val analyze: (AccountSync, PolicyLoad, OverridesLoad, Instant, InstrumentActions?) -> AccountAnalysis,
+    private val instrumentActions: InstrumentActionsSource,
     private val market: (Instant) -> MarketSnapshot,
     private val policy: PolicySource,
     private val overrides: OverridesSource,
@@ -66,7 +69,7 @@ class StoredFactSheet internal constructor(
         policy: PolicySource,
         overrides: OverridesSource,
         corporateCalendar: CorporateCalendar? = null,
-    ) : this(sync::storedAccounts, analysis::analyzeForDigest, overview::snapshot, policy, overrides, corporateCalendar)
+    ) : this(sync::storedAccounts, analysis::analyzeForDigest, analysis.instrumentActions, overview::snapshot, policy, overrides, corporateCalendar)
 
     fun build(now: Instant): DigestInput {
         val today = now.moscowDate()
@@ -74,6 +77,7 @@ class StoredFactSheet internal constructor(
             .filter { it.account.active && it.account.kind == AccountKind.REAL }
             .sortedBy { requireNotNull(it.account.id) { "Active stored account has no persisted id" } }
             .toList()
+        val actions = instrumentActions.load()
         val policyLoad = policy.load()
         val overridesLoad = overrides.load()
         val policyValue = (policyLoad as? PolicyLoad.Loaded)?.policy
@@ -83,7 +87,7 @@ class StoredFactSheet internal constructor(
             val snapshot = storedAccount.sync?.snapshot
             val future = snapshot != null && (snapshot.tradingDate > today || snapshot.takenAt > now)
             val usableSync = storedAccount.sync?.takeUnless { future }
-            val analysis = usableSync?.let { analyze(it, policyLoad, overridesLoad, now).forDigest() }
+            val analysis = usableSync?.let { analyze(it, policyLoad, overridesLoad, now, actions).forDigest() }
             AccountRow(storedAccount, usableSync, future, analysis)
         }
 
@@ -236,7 +240,7 @@ class StoredFactSheet internal constructor(
         )
         val calendar = corporateCalendar ?: return input
         val corporate = try {
-            CorporateFacts(instrumentRefs).build(calendar.read(storedAccounts, now), input)
+            CorporateFacts(instrumentRefs).build(calendar.read(storedAccounts, now, actions), input)
         } catch (e: RuntimeException) {
             log.warn("Digest share calendar read failed: {}", e.javaClass.simpleName)
             CorporateFacts.unavailable(input)

@@ -599,6 +599,92 @@ class CorporateCalendarTest {
         checks.reads shouldBe 1
     }
 
+    @Test
+    fun `anchored replay keeps a sold holding visible without broadening refresh or inventing income`() {
+        share(a)
+        snapshot(1, past(15))
+        trade(past(12), OperationType.BUY)
+        trade(past(3), OperationType.SELL)
+        snapshot(1, asOf)
+        snapshot(2, asOf)
+        val pastEvent = terms(d.minusDays(6), d.minusDays(7), d.plusDays(2))
+        check(div(a), pastEvent, terms(d.plusDays(4), d.plusDays(3), d.plusDays(5)))
+        val stored = listOf(first, second)
+        val universe = CorporateUniverse(snapshots, operations, instruments)
+        val before = universe.select(stored, asOf, checks).windows
+        val view = calendar.read(stored, asOf)
+        val sold = view.accounts.first()
+        sold.dividends.map { it.row } shouldBe listOf(pastEvent)
+        sold.timeline.single().amount shouldBe rub("20")
+        sold.timeline.single().estimate?.basis shouldBe EstimateBasis.RECONSTRUCTED
+        sold.booked.isEmpty() shouldBe true
+        view.accounts.last().dividends.isEmpty() shouldBe true
+        universe.select(stored, asOf, checks).windows shouldBe before
+        val renderer = ru.enzolu.invest.digest.render.CorporateRenderer()
+        renderer.render(CalendarPage.CALENDAR, view).contains("по операциям") shouldBe true
+        val text = renderer.render(CalendarPage.DIVIDENDS, view)
+        text.contains("2 × 10,00") shouldBe true
+        text.contains("Остаток сверен по снимкам") shouldBe true
+        credit(1, a, past(1))
+        val paid = calendar.read(stored, asOf)
+        paid.accounts.first().dividends.single().match shouldBe Match.LIKELY
+        paid.accounts.first().timeline.single().amount shouldBe null
+        paid.accounts.first().booked.single().amount shouldBe rub("20")
+        renderer.render(CalendarPage.DIVIDENDS, paid).contains("Вероятное зачисление: 20,00") shouldBe true
+    }
+
+    @Test
+    fun `pre-window purchase is only a hypothesis even with exact cash and never enters the timeline`() {
+        share(a)
+        trade(past(500), OperationType.BUY)
+        snapshot(1, asOf, a)
+        val row = terms(d.minusDays(6), d.minusDays(7), d.plusDays(1))
+        check(div(a), row)
+        val stored = listOf(first)
+        val initial = calendar.read(stored, asOf).accounts.single()
+        initial.dividends.single().estimate.basis shouldBe EstimateBasis.LEDGER_ONLY
+        initial.timeline.single().amount shouldBe null
+        initial.timeline.single().estimate?.pieces shouldBe null
+        credit(1, a, past(1))
+        val view = calendar.read(stored, asOf)
+        val account = view.accounts.single()
+        account.dividends.single().match shouldBe Match.UNRESOLVED
+        account.booked shouldBe calendar.readIncome(stored, asOf).accounts.single().booked
+        val renderer = ru.enzolu.invest.digest.render.CorporateRenderer()
+        val text = renderer.render(CalendarPage.DIVIDENDS, view)
+        text.contains("Начальный остаток не подтверждён") shouldBe true
+        text.contains("Возможное совпадение: 20,00") shouldBe true
+        renderer.render(CalendarPage.CALENDAR, view).contains("Начальный остаток") shouldBe false
+    }
+
+    @Test
+    fun `earlier operations are loaded once for stored estimates and never by the collector or income`() {
+        share(a)
+        share(b)
+        trade(past(500), OperationType.BUY)
+        snapshot(1, asOf, listOf(a, b))
+        for (uid in listOf(a, b)) check(div(uid), terms(d.minusDays(6), d.minusDays(7), d.plusDays(2)))
+        var reads = 0
+        val tracked = object : ru.enzolu.invest.domain.port.OperationRepository by operations {
+            override fun findSince(accountId: Long, from: Instant): List<Operation> {
+                if (from == Instant.EPOCH) reads++
+                return operations.findSince(accountId, from)
+            }
+        }
+        val universe = CorporateUniverse(snapshots, tracked, instruments)
+        val reports = CorporateCalendar(universe, checks, bonds)
+        universe.select(listOf(first), asOf, checks)
+        reports.readIncome(listOf(first), asOf)
+        reads shouldBe 0
+        reports.read(listOf(first), asOf)
+        reads shouldBe 1
+    }
+
+    private fun trade(at: Instant, side: OperationType) = operations.saveAll(listOf(Operation(
+        "$at", 1, null, at, side, side.name, OperationState.EXECUTED, a, BigDecimal("2"), null,
+        rub(if (side == OperationType.BUY) "-2" else "2"),
+    )))
+
     private fun stored(id: Long) = StoredAccount(Account(id, "broker-$id", AccountKind.REAL, "Счёт $id", true), null)
     private fun div(uid: InstrumentUid) = CorporateKey(uid, CorporateKind.DIVIDEND)
     private fun report(uid: InstrumentUid) = CorporateKey(uid, CorporateKind.REPORT)

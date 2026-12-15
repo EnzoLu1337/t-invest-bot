@@ -190,6 +190,8 @@ class CorporateCalendarIntegrationTest @Autowired constructor(
         dividends shouldContain "Проданная &amp; акция"
         dividends shouldContain "Оценка по счёту: 15,00 ₽"
         dividends shouldContain "по снимку за последний день покупки"
+        dividends shouldContain "По операциям на 04.12.2026"
+        dividends shouldContain "Остаток сверен по снимкам"
         dividends shouldNotContain "77,00 ₽"
         val readsBeforeIncome = corporateRepository.readCounts
         val income = router.handle("/income")
@@ -211,7 +213,7 @@ class CorporateCalendarIntegrationTest @Autowired constructor(
         val enabledBody = transport.bodies.single()
         val text = enabledBody.decodeToString()
         text shouldContain "CLOSE_CHANGE"
-        for (local in listOf("corporate", "ADJUSTED_CLOSE", "perShare", "SOLD", "INPUT_TOTAL")) {
+        for (local in listOf("corporate", "ADJUSTED_CLOSE", "perShare", "SOLD", "INPUT_TOTAL", "RECONSTRUCTED", "anchorAt", "reconciledAt")) {
             text shouldNotContain local
         }
         val archive = verifyArchive(delivered)
@@ -363,15 +365,27 @@ class CorporateCalendarIntegrationTest @Autowired constructor(
                         and e ->> 'date' = '2026-12-11' and e ->> 'checkedAt' is not null
                         and e #>> '{values,basis}' = 'HISTORICAL'
                 ) as sold_payment,
+                exists (
+                    select 1 from jsonb_array_elements(archive #> '{factSheet,corporate}') e
+                    where e ->> 'role' = 'PAYMENT' and e ->> 'accountRef' = 'A1'
+                        and e #>> '{values,basis}' = 'RECONSTRUCTED'
+                        and e #>> '{values,lastBuy}' = '2026-12-04'
+                        and e #>> '{values,anchorAt}' = :anchor
+                        and e #>> '{values,reconciledAt}' = :latest
+                        and e #>> '{values,snapshotAt}' is null
+                        and (e #>> '{values,estimatedAmount}')::numeric = 30
+                ) as replayed_payment,
                 archive::text as body
             from digest_run where run_date = :day and status = 'SENT' and role = 'PREVIEW'
             order by id limit 1
-        """.trimIndent()).param("day", TODAY).param("sold", SOLD.value).query { rs, _ ->
+        """.trimIndent()).param("day", TODAY).param("sold", SOLD.value)
+            .param("anchor", NOW.minusSeconds(5 * 86400L).toString()).param("latest", NOW.toString()).query { rs, _ ->
             rs.getString("version") shouldBe "2"
             rs.getString("prompt") shouldBe "digest-watch-v2"
             rs.getString("captured") shouldBe NOW.toString()
             rs.getBoolean("linked_move") shouldBe true
             rs.getBoolean("sold_payment") shouldBe true
+            rs.getBoolean("replayed_payment") shouldBe true
             rs.getString("body")
         }.single()
         jdbc.sql("""
@@ -397,6 +411,7 @@ class CorporateCalendarIntegrationTest @Autowired constructor(
         val soldBefore = position(sold, "3", "100")
         val heldNow = position(held, "10", "89")
         val bondPosition = position(bond, "1", "1000")
+        snapshot(main, NOW.minusSeconds(5 * 86400L), "900", heldBefore, soldBefore, bondPosition)
         snapshot(main, NOW.minusSeconds(86400), "900", heldBefore, soldBefore, bondPosition)
         snapshot(main, NOW, "1250", heldNow, bondPosition)
         val dfa = account("dfa", "ЦФА в календаре", type = BrokerAccountType.DFA)
@@ -427,7 +442,7 @@ class CorporateCalendarIntegrationTest @Autowired constructor(
             Coupon(TODAY.plusDays(15), null, null, BigDecimal("13"), null),
         ), emptyList(), emptyList(), NOW))
         // Pre-store the fresh dividend checks. Only the missing report is due under a fixed clock.
-        seedDividends(HELD, dividend(0, -1, 2, "10"))
+        seedDividends(HELD, dividend(-3, -4, 4, "3"), dividend(0, -1, 2, "10"))
         seedDividends(SOLD, dividend(0, -1, 3, "5"), dividend(9, 8, 10, "77"))
     }
 

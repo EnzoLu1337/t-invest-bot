@@ -2,9 +2,7 @@ package ru.enzolu.invest.analytics.portfolio
 
 import java.math.BigDecimal
 import java.time.Instant
-import ru.enzolu.invest.analytics.corporate.DIVIDEND_TRANSFER
 import ru.enzolu.invest.domain.money.sum
-import ru.enzolu.invest.domain.operation.OperationState
 import ru.enzolu.invest.domain.operation.OperationType
 import ru.enzolu.invest.domain.instrument.InstrumentType
 import ru.enzolu.invest.domain.instrument.InstrumentUid
@@ -63,8 +61,7 @@ object InstrumentHistory {
         val unavailable = RealizedReport(Money.zero(currency), emptyList(), emptyList(), unavailable = true)
         if (!snapshot.operationsSynced || actions == null) return unavailable
         val movements = operations.filter {
-            it.accountId == snapshot.accountId && it.ts <= snapshot.takenAt && it.state == OperationState.EXECUTED &&
-                (it.isTrade() || it.type == OperationType.OTHER && !OperationLedger.isExternal(it) && it.rawType !in cashOnly)
+            it.accountId == snapshot.accountId && it.ts <= snapshot.takenAt && it.isInstrumentMovement()
         }
         val missing = movements.count { it.instrumentUid == null && it.instrumentKind !in outsideScope }
         val events = actions.ordered.takeWhile { it.effectiveAt <= snapshot.takenAt }
@@ -87,7 +84,9 @@ object InstrumentHistory {
             if (types.singleOrNull() in outsideScope) continue
             val book = FifoBook()
             val invalid = types.singleOrNull() !in eligible || positions.size > 1 || positions.any { it.instrumentUid != uid } ||
-                ops.any { it.amount.currency != currency } || !book.replay(uid, chain, ops) ||
+                ops.any { it.amount.currency != currency } || !replayMovements(uid, chain, ops, book::convert) { op ->
+                    op.amount.amount.signum() == (if (op.type == OperationType.BUY) -1 else 1) && book.trade(op)
+                } ||
                 !book.matches(positions.singleOrNull()?.quantity ?: BigDecimal.ZERO)
             if (invalid) {
                 unmatched += uid
@@ -101,37 +100,6 @@ object InstrumentHistory {
     }
 
     private val eligible = setOf("INSTRUMENT_TYPE_SHARE", "INSTRUMENT_TYPE_ETF")
-    private val outsideScope = setOf(
-        "INSTRUMENT_TYPE_BOND", "INSTRUMENT_TYPE_CURRENCY", "INSTRUMENT_TYPE_FUTURES", "INSTRUMENT_TYPE_OPTION",
-    )
-    private val cashOnly = setOf(
-        DIVIDEND_TRANSFER, "OPERATION_TYPE_SERVICE_FEE", "OPERATION_TYPE_MARGIN_FEE", "OPERATION_TYPE_ACCRUING_VARMARGIN",
-        "OPERATION_TYPE_WRITING_OFF_VARMARGIN",
-    )
-
-    private fun FifoBook.replay(uid: InstrumentUid, chain: List<InstrumentAction>, ops: List<Operation>): Boolean {
-        for (sameUid in ops.groupBy { it.instrumentUid }.values) {
-            if (sameUid.mapNotNull { it.positionUid }.distinct().size > 1 ||
-                sameUid.mapNotNull { it.assetUid }.distinct().size > 1 ||
-                sameUid.mapNotNull { it.figi }.distinct().size > 1) return false
-        }
-        var active = chain.firstOrNull()?.from ?: uid
-        var next = 0
-        var previous: Instant? = null
-        for (op in ops) {
-            if (!op.isTrade() || op.ts == previous) return false
-            previous = op.ts
-            while (next < chain.size && chain[next].effectiveAt < op.ts) {
-                val event = chain[next++]
-                if (!convert(event)) return false
-                active = event.to
-            }
-            if (chain.getOrNull(next)?.effectiveAt == op.ts || op.instrumentUid != active) return false
-            if (op.amount.amount.signum() != (if (op.type == OperationType.BUY) -1 else 1) || !trade(op)) return false
-        }
-        while (next < chain.size) if (!convert(chain[next++])) return false
-        return true
-    }
 
     /** Matching evidence only flags an investigation. It never authorizes moving a lot. */
     private fun candidates(

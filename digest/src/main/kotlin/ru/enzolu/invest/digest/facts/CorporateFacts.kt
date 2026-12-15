@@ -139,6 +139,8 @@ internal class CorporateFacts(private val instrumentRefs: Map<InstrumentUid, Str
                     put(CorporateField.BASIS, estimate.basis.name)
                     estimate.pieces?.let { put(CorporateField.QUANTITY, it.toPlainString()) }
                     estimate.observedAt?.let { put(CorporateField.SNAPSHOT_AT, it.toString()) }
+                    estimate.anchorAt?.let { put(CorporateField.ANCHOR_AT, it.toString()) }
+                    estimate.reconciledAt?.let { put(CorporateField.RECONCILED_AT, it.toString()) }
                     estimate.amount?.let { put(CorporateField.ESTIMATED_AMOUNT, it.amount.toPlainString()) }
                 }
             }, formula = "Q * D".takeIf { row.estimate?.amount != null })
@@ -186,6 +188,8 @@ internal object CorporateField {
     const val CURRENCY = "currency"
     const val QUANTITY = "quantity"
     const val SNAPSHOT_AT = "snapshotAt"
+    const val ANCHOR_AT = "anchorAt"
+    const val RECONCILED_AT = "reconciledAt"
     const val BASIS = "basis"
     const val P0 = "p0"
     const val P1 = "p1"

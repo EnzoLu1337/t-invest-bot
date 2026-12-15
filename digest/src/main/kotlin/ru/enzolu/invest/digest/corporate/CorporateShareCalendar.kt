@@ -11,6 +11,7 @@ import ru.enzolu.invest.analytics.corporate.Match
 import ru.enzolu.invest.analytics.corporate.Ownership
 import ru.enzolu.invest.analytics.corporate.Revision
 import ru.enzolu.invest.analytics.corporate.RevisionKind
+import ru.enzolu.invest.analytics.portfolio.InstrumentActions
 import ru.enzolu.invest.domain.instrument.InstrumentUid
 import ru.enzolu.invest.domain.market.CorporateKey
 import ru.enzolu.invest.domain.market.CorporateKind
@@ -34,7 +35,9 @@ internal data class ShareCalendar(
     val diagnostics: Map<CorporateKey, List<CalendarDiagnostic>> = emptyMap(),
 )
 
-internal fun CalendarAccountSelection.shareCalendar(shared: CorporateHistories, asOf: Instant): ShareCalendar {
+internal fun CalendarAccountSelection.shareCalendar(
+    shared: CorporateHistories, asOf: Instant, actions: InstrumentActions?, replay: Lazy<CalendarAccount?>,
+): ShareCalendar {
     val today = asOf.moscowDate()
     val upcoming = today..today.plusDays(30)
     val histories = mutableMapOf<CorporateKey, EventHistory>()
@@ -60,7 +63,7 @@ internal fun CalendarAccountSelection.shareCalendar(shared: CorporateHistories, 
             }
             CorporateKind.DIVIDEND -> {
                 val recent = dividendRevisions(key.uid, history, today)
-                val rows = dividendCalendar(key.uid, label, history, recent, asOf, upcoming)
+                val rows = dividendCalendar(key.uid, label, history, recent, asOf, upcoming, actions, replay)
                 if (collected == null && recent.isEmpty() && rows.details.isEmpty()) continue
                 revisions += recent.map { DividendRevision(key.uid, label, it) }
                 dividends += rows.details
@@ -119,6 +122,8 @@ private fun CalendarAccountSelection.dividendCalendar(
     revisions: List<Revision>,
     asOf: Instant,
     upcoming: ClosedRange<LocalDate>,
+    actions: InstrumentActions?,
+    replay: Lazy<CalendarAccount?>,
 ): DividendCalendar {
     val raw = history.reference.filterIsInstance<DividendRow>()
     val activeByDay = history.active.filterIsInstance<DividendRow>().associateBy { it.day }
@@ -126,34 +131,44 @@ private fun CalendarAccountSelection.dividendCalendar(
     fun priorCancellationTerms(row: DividendRow) = history.changes.asReversed().firstNotNullOfOrNull { revision ->
         (revision.previous as? DividendRow).takeIf { revision.kind == RevisionKind.CANCELLED && revision.isDisplayEvidence(row) }
     }
+    val ledger = account.current?.snapshot?.let { Ownership(uid, it, account.history, account.known, account.operations, actions) }
+    val snapshotFresh = account.snapshotCoverage(asOf) == CalendarSnapshotCoverage.FRESH
+    val window = dividendWindow(uid)
+    val estimates = mutableMapOf<DividendRow, Estimate>()
+    fun estimate(row: DividendRow): Estimate? {
+        if (ledger == null || row.paymentDay() == null || !history.fresh(row.day)) return null
+        return estimates.getOrPut(row) {
+            val day = row.lastBuy?.providerDate()
+            val missing = day != null && day < asOf.moscowDate() && account.history.none { it.tradingDate == day }
+            if (!missing) return@getOrPut DividendMath.estimate(row, ledger, asOf)
+            val full = replay.value ?: return@getOrPut Estimate(EstimateBasis.INCOMPLETE)
+            DividendMath.estimate(row, ledger.copy(prior = full.history, operations = full.operations,
+                known = full.known, fullLedger = true), asOf)
+        }
+    }
+    // A verified past holding may keep an already checked sold instrument visible, never a future one.
+    fun inScope(row: DividendRow): Boolean = includesStoredDividend(uid, row) ||
+        (row.day in window && row.lastBuy?.providerDate()?.let { it < asOf.moscowDate() } == true &&
+            activeByDay[row.day] == row && estimate(row)?.basis == EstimateBasis.RECONSTRUCTED)
     val requiredRows = raw.filterTo(mutableSetOf()) { row ->
-        includesStoredDividend(uid, activeByDay[row.day] ?: row) ||
+        inScope(activeByDay[row.day] ?: row) ||
             (row.type == CANCELLED && priorCancellationTerms(row)?.let { includesStoredDividend(uid, it) } == true)
     }
     val visible = raw.filter { row -> row in requiredRows || revisions.any { it.isDisplayEvidence(row) } }
-    val ledger = account.current?.snapshot?.let { Ownership(uid, it, account.history, account.known, account.operations) }
-    val snapshotFresh = account.snapshotCoverage(asOf) == CalendarSnapshotCoverage.FRESH
     fun active(row: DividendRow): DividendRow? = activeByDay[row.day]?.takeIf {
-        includesStoredDividend(uid, it) && seenByDay[row.day].orEmpty().any { seen ->
-            seen.sameTerms(row)
-        }
+        inScope(it) && seenByDay[row.day].orEmpty().any { seen -> seen.sameTerms(row) }
     }
-
-    val estimates = if (ledger == null) emptyMap() else visible.mapNotNull { row ->
-        val terms = active(row) ?: return@mapNotNull null
-        terms.takeIf { it.paymentDay() != null }?.let { it to DividendMath.estimate(it, ledger, asOf) }
-    }.toMap()
+    visible.forEach { row -> active(row)?.let(::estimate) }
     // Uncertain alternatives, including an undated candidate and disputed key dates, must still block links.
     // Only a scoped, active, masked row supplies an estimate. Disappeared terms are not a current candidate,
     // except for unresolved alternatives or when an older check is all the source could provide.
-    val window = dividendWindow(uid)
     val competitors = raw.asSequence().filter { row ->
         (row.day in window || (row.at.providerDate() == null && row.at.moscowDate() in window)) &&
             (row.day in history.ambiguous || row.day in seenByDay || history.latest?.window?.contains(row.day) != true)
     }.map { row -> activeByDay[row.day] ?: row }.distinct().toList()
     val unconfirmed = competitors.filterTo(mutableSetOf()) { it.type == CANCELLED && !history.confirmsCancellation(it) }
     val matches = if (ledger == null || !snapshotFresh) emptyMap() else {
-        DividendIncome.reconcile(competitors, estimates, ledger, unconfirmed) { creditDay ->
+        DividendIncome.links(competitors, estimates, ledger, unconfirmed) { creditDay ->
             // A record after the credit cannot compete. But any unchecked record in the account window up to
             // that day could describe the credit, even when the selected row itself is fresh.
             history.fresh(window.from) && history.fresh(minOf(window.through, creditDay))
@@ -167,14 +182,19 @@ private fun CalendarAccountSelection.dividendCalendar(
             terms == null -> Match.UNRESOLVED
             terms.paymentDay()?.let { maxOf(terms.day, it.minusDays(7)) > asOf.moscowDate() } == true -> Match.NO_LINK
             !snapshotFresh -> Match.UNRESOLVED
-            else -> matches[terms] ?: Match.UNRESOLVED
+            else -> matches[terms]?.match ?: Match.UNRESOLVED
         }
         val estimate = terms?.let(estimates::get) ?: Estimate(
             if (ledger == null && terms?.paymentDay() != null) EstimateBasis.MISSING_SNAPSHOT else EstimateBasis.TERMS,
         )
-        val shown = if (match == Match.NO_LINK) estimate else estimate.copy(amount = null)
+        val shown = when {
+            estimate.basis == EstimateBasis.LEDGER_ONLY -> Estimate(EstimateBasis.MISSING_SNAPSHOT)
+            match != Match.NO_LINK || estimate.basis == EstimateBasis.RECONSTRUCTED && !snapshotFresh -> estimate.copy(amount = null)
+            else -> estimate
+        }
         if (terms != null) timeline += timeline(uid, label, terms, shown, upcoming)
-        DividendDetail(uid, label, row, shown, match, history)
+        val detail = if (estimate.basis == EstimateBasis.LEDGER_ONLY) estimate.copy(amount = null) else shown
+        DividendDetail(uid, label, row, detail, match, history, terms?.let { matches[it]?.credit })
     }
     return DividendCalendar(details, timeline, requiredRows.mapTo(mutableSetOf(), DividendRow::day))
 }

@@ -289,6 +289,148 @@ class DividendMathTest {
         return EventHistory.of(listOf(check), asOf)
     }
 
+    @Test
+    fun `missing last buy snapshot uses earlier holdings and later sale without reversing current balance`() {
+        val anchor = historical.copy(tradingDate = LocalDate.parse("2026-12-11"), takenAt = Instant.parse("2026-12-11T16:00:00Z"))
+        val sale = movement("2026-12-14T21:00:00Z", OperationType.SELL)
+        val fee = sale.copy(ts = historical.takenAt, instrumentUid = null, type = OperationType.OTHER,
+            rawType = "OPERATION_TYPE_SERVICE_FEE", quantity = null)
+        val ledger = ownership(prior = listOf(anchor), operations = listOf(sale, fee))
+        val result = DividendMath.estimate(ownershipRow, ledger, afterSync)
+        result.amount shouldBe Money.of("50", CurrencyCode.RUB)
+        result.pieces shouldBe BigDecimal("5")
+        result.observedAt shouldBe null
+        result.basis.name shouldBe "RECONSTRUCTED"
+        for (at in listOf("2026-12-13T21:00:00Z", "2026-12-14T20:59:59.999999999Z")) {
+            DividendMath.estimate(ownershipRow, ledger.copy(operations = listOf(sale.copy(ts = Instant.parse(at)))), afterSync)
+                .basis shouldBe EstimateBasis.MOVEMENT
+        }
+        DividendMath.estimate(ownershipRow, ledger.copy(operations = emptyList()), afterSync).amount shouldBe null
+        DividendMath.estimate(ownershipRow, ledger.copy(prior = listOf(anchor, historical.copy(operationsSynced = false))), afterSync)
+            .amount shouldBe null
+    }
+
+    @Test
+    fun `unchecked earlier total cannot establish zero holdings for replay`() {
+        val at = Instant.parse("2026-12-11T16:00:00Z")
+        val anchor = latest.copy(tradingDate = at.moscowDate(), takenAt = at)
+        val buy = movement("2026-12-12T10:00:00Z", OperationType.BUY)
+        val current = latest.copy(positions = historical.positions, cash = historical.cash)
+        val ledger = ownership(current, listOf(anchor), listOf(buy)).copy(fullLedger = true)
+        val (unchecked, known) = withUncheckedTotal(anchor)
+
+        DividendMath.estimate(ownershipRow, ledger, afterSync).basis shouldBe EstimateBasis.RECONSTRUCTED
+        DividendMath.estimate(ownershipRow, ledger.copy(prior = listOf(unchecked), known = known), afterSync) shouldBe
+            Estimate(EstimateBasis.INCOMPLETE)
+    }
+
+    @Test
+    fun `unchecked later snapshot does not hide an earlier verified anchor`() {
+        val at = Instant.parse("2026-12-10T16:00:00Z")
+        val anchor = historical.copy(tradingDate = at.moscowDate(), takenAt = at)
+        val uncheckedAt = Instant.parse("2026-12-11T16:00:00Z")
+        val (unchecked, known) = withUncheckedTotal(latest.copy(tradingDate = uncheckedAt.moscowDate(), takenAt = uncheckedAt))
+        val sale = movement("2026-12-15T10:00:00Z", OperationType.SELL)
+        val ledger = ownership(prior = listOf(anchor, unchecked), operations = listOf(sale)).copy(known = known)
+
+        val result = DividendMath.estimate(ownershipRow, ledger, afterSync)
+        result.basis shouldBe EstimateBasis.RECONSTRUCTED
+        result.anchorAt shouldBe at
+        result.amount shouldBe Money.of("50", CurrencyCode.RUB)
+    }
+
+    @Test
+    fun `unchecked ending total cannot confirm a reconstructed balance`() {
+        val at = Instant.parse("2026-12-11T16:00:00Z")
+        val anchor = historical.copy(tradingDate = at.moscowDate(), takenAt = at)
+        val sale = movement("2026-12-15T10:00:00Z", OperationType.SELL)
+        val (unchecked, known) = withUncheckedTotal(latest)
+        val ledger = ownership(unchecked, listOf(anchor), listOf(sale)).copy(known = known)
+
+        DividendMath.estimate(ownershipRow, ledger, afterSync) shouldBe Estimate(EstimateBasis.INCOMPLETE)
+    }
+
+    @Test
+    fun `unchecked intermediate total cannot contradict a verified replay`() {
+        val at = Instant.parse("2026-12-11T16:00:00Z")
+        val anchor = historical.copy(tradingDate = at.moscowDate(), takenAt = at)
+        val checkpointAt = Instant.parse("2026-12-15T08:00:00Z")
+        val (unchecked, known) = withUncheckedTotal(latest.copy(takenAt = checkpointAt))
+        val sale = movement("2026-12-15T10:00:00Z", OperationType.SELL)
+        val ledger = ownership(prior = listOf(anchor, unchecked), operations = listOf(sale)).copy(known = known)
+
+        val result = DividendMath.estimate(ownershipRow, ledger, afterSync)
+        result.basis shouldBe EstimateBasis.RECONSTRUCTED
+        result.amount shouldBe Money.of("50", CurrencyCode.RUB)
+    }
+
+    @Test
+    fun `historical estimate requires checked totals at both endpoints`() {
+        val (uncheckedHistorical, known) = withUncheckedTotal(historical)
+        val (uncheckedLatest, _) = withUncheckedTotal(latest)
+
+        DividendMath.estimate(ownershipRow, ownership(prior = listOf(uncheckedHistorical)).copy(known = known), afterSync) shouldBe
+            Estimate(EstimateBasis.INCOMPLETE)
+        DividendMath.estimate(ownershipRow, ownership(latest = uncheckedLatest).copy(known = known), afterSync) shouldBe
+            Estimate(EstimateBasis.INCOMPLETE)
+    }
+
+    @Test
+    fun `same day servicing charges do not block an observed holding`() {
+        val fee = movement("2026-12-14T10:00:00Z", OperationType.OTHER).copy(
+            rawType = "OPERATION_TYPE_MARGIN_FEE", instrumentUid = null, quantity = null)
+        DividendMath.estimate(ownershipRow, ownership(operations = listOf(fee)), afterSync).basis shouldBe EstimateBasis.HISTORICAL
+    }
+
+    @Test
+    fun `only full retained ledger permits an unanchored hypothesis and never a later repurchase`() {
+        val buy = movement("2026-12-10T10:00:00Z", OperationType.BUY)
+        val sale = movement("2026-12-15T10:00:00Z", OperationType.SELL)
+        val bounded = ownership(prior = emptyList(), operations = listOf(buy, sale))
+        DividendMath.estimate(ownershipRow, bounded, afterSync).amount shouldBe null
+        val full = bounded.copy(fullLedger = true)
+        val result = DividendMath.estimate(ownershipRow, full, afterSync)
+        result.basis.name shouldBe "LEDGER_ONLY"
+        result.amount shouldBe Money.of("50", CurrencyCode.RUB)
+        result.anchorAt shouldBe null
+        result.reconciledAt shouldBe latest.takenAt
+        val invalid = listOf(
+            listOf(sale), listOf(buy), listOf(buy, sale, sale.copy(ts = sale.ts.plusSeconds(1))),
+            listOf(buy, sale, buy.copy(instrumentUid = null)), listOf(buy.copy(quantity = BigDecimal("0.5")), sale),
+            listOf(buy.copy(instrumentKind = "INSTRUMENT_TYPE_ETF"), sale),
+            listOf(buy.copy(positionUid = "a"), sale.copy(positionUid = "b")),
+            listOf(buy, sale.copy(ts = buy.ts)), listOf(buy.copy(type = OperationType.OTHER), sale),
+            listOf(buy.copy(state = OperationState.CANCELED), sale), listOf(buy.copy(accountId = 2), sale),
+        )
+        for (ops in invalid) DividendMath.estimate(ownershipRow, full.copy(operations = ops), afterSync).amount shouldBe null
+    }
+
+    @Test
+    fun `quantity at cutoff uses verified active UID and units then checks every subsequent balance`() {
+        val former = InstrumentUid("former")
+        val anchor = latest.copy(tradingDate = LocalDate.parse("2026-12-08"), takenAt = Instant.parse("2026-12-08T16:00:00Z"))
+        val buy = movement("2026-12-09T10:00:00Z", OperationType.BUY).copy(instrumentUid = former, quantity = BigDecimal.ONE)
+        val sale = movement("2026-12-22T10:00:00Z", OperationType.SELL).copy(quantity = BigDecimal.TEN)
+        val through = Instant.parse("2026-12-22T16:00:00Z")
+        val current = latest.copy(tradingDate = through.moscowDate(), takenAt = through)
+        val replace = ru.enzolu.invest.analytics.portfolio.InstrumentAction(former, share.uid, Instant.parse("2026-12-10T10:00:00Z"), 1, 1, "issuer")
+        val split = replace.copy(from = share.uid, effectiveAt = Instant.parse("2026-12-11T09:00:00Z"), newUnits = 5)
+        val later = split.copy(effectiveAt = Instant.parse("2026-12-21T09:00:00Z"), newUnits = 2)
+        val events = ru.enzolu.invest.analytics.portfolio.InstrumentActions(listOf(replace, split, later))
+        val ledger = ownership(current, listOf(anchor), listOf(sale, buy)).copy(actions = events)
+        val result = DividendMath.estimate(ownershipRow, ledger, through)
+        result.pieces shouldBe BigDecimal("5")
+        result.anchorAt shouldBe anchor.takenAt
+        result.reconciledAt shouldBe through
+        DividendMath.estimate(ownershipRow, ledger.copy(prior = listOf(anchor, latest)), through).amount shouldBe null
+        DividendMath.estimate(ownershipRow, ledger.copy(actions = null), through).amount shouldBe null
+        DividendMath.estimate(ownershipRow, ledger.copy(actions = ru.enzolu.invest.analytics.portfolio.InstrumentActions(emptyList())), through).amount shouldBe null
+        for (at in listOf("2026-12-14T06:00:00Z", "2026-12-16T06:00:00Z", "2026-12-20T20:59:59Z")) {
+            val ambiguous = ru.enzolu.invest.analytics.portfolio.InstrumentActions(listOf(later.copy(effectiveAt = Instant.parse(at))))
+            DividendMath.estimate(ownershipRow, ownership().copy(actions = ambiguous), afterSync).amount shouldBe null
+        }
+    }
+
     private val ownershipRow = DividendRow(Instant.parse("2026-12-20T00:00:00Z"), Money.of("10", CurrencyCode.RUB),
         lastBuy = Instant.parse("2026-12-14T00:00:00Z"), payment = Instant.parse("2026-12-21T00:00:00Z"))
     private val afterSync = Instant.parse("2026-12-15T16:09:00Z")
@@ -304,6 +446,13 @@ class DividendMathTest {
     private fun ownership(latest: PortfolioSnapshot = this.latest, prior: List<PortfolioSnapshot> = listOf(historical),
                           operations: List<Operation> = emptyList()) =
         Ownership(share.uid, latest, prior, mapOf(share.uid to share), operations)
+
+    private fun withUncheckedTotal(snapshot: PortfolioSnapshot): Pair<PortfolioSnapshot, Map<InstrumentUid, Instrument>> {
+        val foreign = share.copy(uid = InstrumentUid("share-usd"), currency = CurrencyCode.USD)
+        val holding = historical.positions.single().copy(instrumentUid = foreign.uid, marketValue = Money.of("20", CurrencyCode.USD))
+        return snapshot.copy(positions = snapshot.positions + holding, cash = Money.of("100", CurrencyCode.RUB),
+            totalValue = Money.of("50", CurrencyCode.RUB)) to mapOf(share.uid to share, foreign.uid to foreign)
+    }
 
     private fun movement(at: String, type: OperationType) = Operation(
         brokerOpId = "$at-$type", accountId = 1, parentBrokerOpId = null, ts = Instant.parse(at), type = type,

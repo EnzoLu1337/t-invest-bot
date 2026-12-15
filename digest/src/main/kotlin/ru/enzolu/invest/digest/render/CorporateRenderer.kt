@@ -159,6 +159,7 @@ class CorporateRenderer {
         val amount = estimate?.amount ?: return " · без оценки по счёту"
         val basis = when (estimate.basis) {
             EstimateBasis.RETAIN -> ", если сохранить позицию"
+            EstimateBasis.RECONSTRUCTED -> " по операциям на ${RuFormat.date(requireNotNull(estimate.cutoff))}"
             EstimateBasis.HISTORICAL -> {
                 val observed = estimate.observedAt ?: return " · без оценки по счёту"
                 " по снимку за последний день покупки: ${time(observed)}"
@@ -202,18 +203,36 @@ class CorporateRenderer {
         add(termsLine(row))
         if (state != null) add(state)
         if (cancelled) return@buildList
+        val estimate = detail.estimate
+        val pieces = estimate.pieces
+        val cutoff = estimate.cutoff
+        val perShare = row.amount
+        if (pieces != null && cutoff != null && perShare != null) {
+            val calculation = "${RuFormat.quantity(pieces)} × ${money(perShare)} = ${money(perShare * pieces)}"
+            if (estimate.basis == EstimateBasis.LEDGER_ONLY) {
+                add("По доступным операциям на ${RuFormat.date(cutoff)}: $calculation до налогов. Начальный остаток не подтверждён.")
+            } else if (estimate.basis == EstimateBasis.RECONSTRUCTED) {
+                add("По операциям на ${RuFormat.date(cutoff)}: $calculation до налогов. Остаток сверен по снимкам.")
+            }
+        }
+        detail.credit?.let { credit ->
+            val label = if (detail.match == Match.LIKELY) "Вероятное зачисление" else "Возможное совпадение"
+            add("$label: ${money(credit.amount)}, ${RuFormat.date(credit.day)}.")
+        }
         when (detail.match) {
-            Match.LIKELY -> add("Вероятное зачисление найдено в сохранённых операциях.")
+            Match.LIKELY -> if (detail.credit == null) add("Вероятное зачисление найдено в сохранённых операциях.")
             Match.UNRESOLVED -> add("Связь с зачислением не установлена; сумму по счёту не прибавляем.")
             Match.NO_LINK -> add("В сохранённых операциях связь с выплатой не найдена.")
         }
-        val estimate = detail.estimate
+        if (estimate.basis == EstimateBasis.LEDGER_ONLY || estimate.basis == EstimateBasis.RECONSTRUCTED) return@buildList
         val amount = estimate.amount?.takeIf {
             detail.match == Match.NO_LINK && row.payment?.providerDate()?.let { day -> day >= row.day } == true
         }
         val basis = when (estimate.basis) {
             EstimateBasis.RETAIN -> "если сохранить позицию"
             EstimateBasis.HISTORICAL -> "по снимку за последний день покупки"
+            EstimateBasis.RECONSTRUCTED -> "по операциям между снимками"
+            EstimateBasis.LEDGER_ONLY -> "начальный остаток не подтверждён"
             EstimateBasis.MISSING_SNAPSHOT -> "нет сохранённого снимка за нужную дату"
             EstimateBasis.MOVEMENT -> "в последний день покупки были операции, которые могли изменить позицию"
             EstimateBasis.INCOMPLETE -> "снимок или история операций неполны"

@@ -205,9 +205,12 @@ class StoredFactSheetTest {
         corporateCalendar: CorporateCalendar? = null,
     ) = StoredFactSheet(
         stored = { storedAccounts },
-        analyze = { sync, loaded, overrides, at ->
+        instrumentActions = realAnalysis?.instrumentActions ?: ru.enzolu.invest.digest.analysis.InstrumentActionsSource {
+            ru.enzolu.invest.analytics.portfolio.InstrumentActions(emptyList())
+        },
+        analyze = { sync, loaded, overrides, at, actions ->
             val (cashValued, unvalued) = analysisOptions[sync.account.id] ?: (true to emptyList())
-            realAnalysis?.analyzeForDigest(sync, loaded, overrides, at) ?: analyzed(sync, loaded, overrides, cashValued, unvalued)
+            realAnalysis?.analyzeForDigest(sync, loaded, overrides, at, actions) ?: analyzed(sync, loaded, overrides, cashValued, unvalued)
         },
         market = { market },
         policy = PolicySource { counts.policy++; policyLoad },
@@ -515,6 +518,50 @@ class StoredFactSheetTest {
         text shouldContain "Сумма по счёту неизвестна: нет подтверждённого снимка за последний день покупки."
         text shouldContain "По графику Т-Банка. Дата зачисления на счёт может отличаться."
         text shouldContain "Оценка по счёту: 50,00 ₽ до налогов, по снимку за последний день покупки (07.12.2026 19:15 МСК)."
+    }
+
+    @Test
+    fun `one immutable action set covers both accounts and corporate estimates in the same digest`() {
+        val equity = corporateShare(share, "TEST")
+        val accounts = listOf(1L, 2L).map { id ->
+            history.save(previous.copy(accountId = id))
+            stored(account(id), snapshot(id), mapOf(share to equity))
+        }
+        check(share, CorporateKind.DIVIDEND, 17, dividend(payment = today.plusDays(2)))
+        check(share, CorporateKind.REPORT, 18)
+        val split = ru.enzolu.invest.analytics.portfolio.InstrumentAction(share, share, today.utc(), 2, 1, "issuer")
+        var loads = 0
+        val analysis = PortfolioAnalysis(marketStore, ledger, history, InMemoryInstruments(), Clock.fixed(now, ZoneOffset.UTC),
+            PolicySource { PolicyLoad.Loaded(loadedPolicy) }, OverridesSource { OverridesLoad.Loaded(emptyMap()) },
+            instrumentActions = {
+                loads++
+                ru.enzolu.invest.analytics.portfolio.InstrumentActions(listOf(split))
+            })
+        val input = source(accounts, realAnalysis = analysis, corporateCalendar = corporateCalendar(listOf(equity))).build(now)
+        loads shouldBe 1
+        val payments = input.sheet.corporate!!.filter { it.role == "PAYMENT" }
+        payments.size shouldBe 2
+        payments.all { it.values["estimatedAmount"] == null && it.values["basis"] == "MOVEMENT" } shouldBe true
+    }
+
+    @Test
+    fun `reconstructed payment archives real endpoints locally without inventing a cutoff observation`() {
+        val equity = corporateShare(share, "TEST")
+        val accounts = listOf(stored(account(1), snapshot(1), mapOf(share to equity)))
+        val anchor = previous.copy(tradingDate = today.minusDays(3), takenAt = now.minusSeconds(259200))
+        history.save(anchor)
+        check(share, CorporateKind.DIVIDEND, 17, dividend(payment = today.plusDays(2)))
+        check(share, CorporateKind.REPORT, 18)
+        val input = analyticalSource(accounts, corporateCalendar(listOf(equity))).build(now)
+        val values = input.sheet.corporate!!.single { it.role == "PAYMENT" }.values
+        values["basis"] shouldBe "RECONSTRUCTED"
+        values["quantity"] shouldBe "5"
+        values["anchorAt"] shouldBe anchor.takenAt.toString()
+        values["reconciledAt"] shouldBe now.toString()
+        values["snapshotAt"] shouldBe null
+        values["lastBuy"] shouldBe yesterday.toString()
+        render(input) shouldContain "по операциям"
+        input.modelRequest() shouldBe analyticalSource(accounts).build(now).modelRequest()
     }
 
     @Test

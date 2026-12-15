@@ -3,12 +3,15 @@ package ru.enzolu.invest.digest.corporate
 import java.time.Instant
 import java.time.LocalDate
 import org.slf4j.LoggerFactory
+import ru.enzolu.invest.analytics.corporate.CreditEvidence
 import ru.enzolu.invest.analytics.corporate.DividendIncome
 import ru.enzolu.invest.analytics.corporate.Estimate
 import ru.enzolu.invest.analytics.corporate.EventHistory
 import ru.enzolu.invest.analytics.corporate.Match
 import ru.enzolu.invest.analytics.corporate.Revision
+import ru.enzolu.invest.analytics.portfolio.InstrumentActions
 import ru.enzolu.invest.analytics.portfolio.UpcomingEvents
+import ru.enzolu.invest.digest.analysis.InstrumentActionsSource
 import ru.enzolu.invest.digest.collect.MarketDataSync
 import ru.enzolu.invest.digest.collect.StoredAccount
 import ru.enzolu.invest.domain.instrument.Instrument
@@ -35,7 +38,7 @@ data class TimelineRow(val date: LocalDate, val role: DateRole, val uid: Instrum
     val estimate: Estimate? = null, val reportPeriod: ReportPeriod? = null, val dividendRecordDate: LocalDate? = null)
 
 data class DividendDetail(val uid: InstrumentUid, val label: String, val row: DividendRow,
-    val estimate: Estimate, val match: Match, val history: EventHistory)
+    val estimate: Estimate, val match: Match, val history: EventHistory, val credit: CreditEvidence? = null)
 
 data class AccountCalendar(val account: CalendarAccount, val timeline: List<TimelineRow>,
     val dividends: List<DividendDetail>, val booked: List<Operation>, val warnings: List<String>,
@@ -55,8 +58,9 @@ class CorporateCalendar(
     private val universe: CorporateUniverse,
     private val repository: CorporateEventsRepository,
     private val bondSchedules: BondScheduleRepository,
+    private val instrumentActions: InstrumentActionsSource = InstrumentActionsSource { InstrumentActions(emptyList()) },
 ) {
-    fun read(stored: List<StoredAccount>, asOf: Instant): CalendarView {
+    fun read(stored: List<StoredAccount>, asOf: Instant, actions: InstrumentActions? = instrumentActions.load()): CalendarView {
         val selection = scheduleRead("Corporate calendar") { universe.select(stored, asOf, repository) }
         val accounts = selection?.accounts?.map { it.account } ?: universe.load(stored, asOf)
         val today = asOf.moscowDate()
@@ -71,7 +75,10 @@ class CorporateCalendar(
         return CalendarView(asOf, accounts.mapIndexed { index, account ->
             val income = account.income(asOf)
             val share = if (shareHistories != null) {
-                selection.accounts[index].shareCalendar(shareHistories, asOf)
+                val replay = lazy {
+                    actions?.let { scheduleRead("Dividend holdings") { universe.replayHistory(account, it) } }
+                }
+                selection.accounts[index].shareCalendar(shareHistories, asOf, actions, replay)
             } else {
                 ShareCalendar(unavailable = true)
             }

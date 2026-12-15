@@ -6,6 +6,7 @@ import ru.enzolu.invest.analytics.portfolio.CashFlowSummary
 import ru.enzolu.invest.analytics.portfolio.OperationLedger
 import ru.enzolu.invest.domain.market.DividendRow
 import ru.enzolu.invest.domain.money.CurrencyCode
+import ru.enzolu.invest.domain.money.Money
 import ru.enzolu.invest.domain.operation.Operation
 import ru.enzolu.invest.domain.operation.OperationState
 import ru.enzolu.invest.domain.operation.OperationType
@@ -16,6 +17,9 @@ import ru.enzolu.invest.domain.time.moscowDate
 internal const val DIVIDEND_TRANSFER = "OPERATION_TYPE_DIVIDEND_TRANSFER"
 
 enum class Match { LIKELY, UNRESOLVED, NO_LINK }
+
+data class CreditEvidence(val day: LocalDate, val amount: Money)
+data class DividendLink(val match: Match, val credit: CreditEvidence? = null)
 
 object DividendIncome {
     /**
@@ -30,7 +34,15 @@ object DividendIncome {
         ledger: Ownership,
         unconfirmedCancellations: Set<DividendRow> = emptySet(),
         canLink: (creditDay: LocalDate) -> Boolean = { true },
-    ): Map<DividendRow, Match> {
+    ): Map<DividendRow, Match> = links(rows, estimates, ledger, unconfirmedCancellations, canLink).mapValues { it.value.match }
+
+    fun links(
+        rows: List<DividendRow>,
+        estimates: Map<DividendRow, Estimate>,
+        ledger: Ownership,
+        unconfirmedCancellations: Set<DividendRow> = emptySet(),
+        canLink: (creditDay: LocalDate) -> Boolean = { true },
+    ): Map<DividendRow, DividendLink> {
         val snapshot = ledger.latest
         val windows = rows.filter { it.type != "Cancelled" || it in unconfirmedCancellations }.associateWith { it.creditWindow() }
         val currencies = windows.keys.associateWith { it.amount?.currency ?: estimates[it]?.amount?.currency }
@@ -62,12 +74,15 @@ object DividendIncome {
             val candidate = candidates.singleOrNull()
             val estimate = estimates[row]
             when {
-                window == null -> Match.NO_LINK
-                row in unconfirmedCancellations || !synced || window.last == null -> Match.UNRESOLVED
-                candidates.isEmpty() -> if (row in currencyMismatches) Match.UNRESOLVED else Match.NO_LINK
+                window == null -> DividendLink(Match.NO_LINK)
+                row in unconfirmedCancellations || !synced || window.last == null -> DividendLink(Match.UNRESOLVED)
+                candidates.isEmpty() -> DividendLink(if (row in currencyMismatches) Match.UNRESOLVED else Match.NO_LINK)
                 candidate?.unique == true && candidate.credit.instrumentUid == ledger.uid &&
-                    candidate.credit.amount == estimate?.amount && canLink(candidate.credit.ts.moscowDate()) -> Match.LIKELY
-                else -> Match.UNRESOLVED
+                    candidate.credit.amount == estimate?.amount && canLink(candidate.credit.ts.moscowDate()) -> {
+                    val status = if (estimate.basis == EstimateBasis.LEDGER_ONLY) Match.UNRESOLVED else Match.LIKELY
+                    DividendLink(status, CreditEvidence(candidate.credit.ts.moscowDate(), candidate.credit.amount))
+                }
+                else -> DividendLink(Match.UNRESOLVED)
             }
         }
     }
