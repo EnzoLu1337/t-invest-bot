@@ -38,6 +38,23 @@ class EvidenceCollectorTest {
     }
 
     @Test
+    fun `extracts publication instant from time metadata`() {
+        val page = FetchedPage(
+            "https://example.test/release",
+            """
+                <h1>Публикация SBER</h1>
+                <time datetime="2026-12-16T09:30:00Z">16.12.2026</time>
+                <p>SBER показал результат 12,5%.</p>
+            """.trimIndent(),
+            now,
+        )
+
+        val record = EvidenceCollector.collect(listOf(page), now).single()
+
+        record.publishedAt shouldBe Instant.parse("2026-12-16T09:30:00Z")
+    }
+
+    @Test
     fun `deduplicates same publication and keeps conflicting publishers contested`() {
         val first = FetchedPage("https://cbr.ru/currency_base/daily/", "<h1>Курс USD 83,36 RUB</h1>", now)
         val duplicate = first.copy(text = "<h1>Курс USD 83,36 RUB</h1>")

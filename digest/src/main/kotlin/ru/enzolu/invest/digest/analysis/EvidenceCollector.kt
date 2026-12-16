@@ -29,6 +29,7 @@ internal object EvidenceCollector {
     private val tag = Regex("<[^>]*>")
     private val whitespace = Regex("\\s+")
     private val title = Regex("(?is)<(?:h1|title)[^>]*>(.*?)</(?:h1|title)>")
+    private val publishedTime = Regex("(?is)<time\\b[^>]*\\bdatetime\\s*=\\s*[\\\"']([^\\\"']+)[\\\"'][^>]*>")
     private val isoDate = Regex("\\b(20\\d{2}-\\d{2}-\\d{2})\\b")
     private val ruDate = Regex("\\b(\\d{1,2}\\.\\d{1,2}\\.20\\d{2})\\b")
     private val isinPattern = Regex("\\b[A-Z]{2}[A-Z0-9]{9}[0-9]\\b")
@@ -45,6 +46,7 @@ internal object EvidenceCollector {
                     ?: title.find(page.text))?.groupValues?.get(1)?.let(::plainText)?.takeIf(String::isNotBlank)
                     ?: plain.take(120),
                 eventDate = extractDate(plain),
+                publishedAt = publishedTime.find(page.text)?.groupValues?.get(1)?.let { runCatching { Instant.parse(it) }.getOrNull() },
             )
         }.distinctBy { (page, document) -> page.url to document.plain }
 
@@ -90,7 +92,7 @@ internal object EvidenceCollector {
                 valueText = fact.rawValue,
                 unit = fact.unit,
                 eventDate = document.eventDate,
-                publishedAt = null,
+                publishedAt = document.publishedAt,
                 topic = fact.metric,
                 statement = quote,
             ))
@@ -110,7 +112,9 @@ internal object EvidenceCollector {
     private fun sentenceStart(text: String, index: Int) = (text.substring(0, index).lastIndexOfAny(charArrayOf('.', '!', '?')).let { if (it < 0) 0 else it + 1 }).coerceAtLeast(0)
     private fun sentenceEnd(text: String, index: Int) = text.indexOfAny(charArrayOf('.', '!', '?'), index).let { if (it < 0) text.length else it + 1 }
 
-    private data class ParsedDocument(val plain: String, val title: String, val eventDate: LocalDate?) {
+    private data class ParsedDocument(
+        val plain: String, val title: String, val eventDate: LocalDate?, val publishedAt: Instant?,
+    ) {
         val isin: String? get() = isinPattern.find(plain)?.value
         val ticker: String? get() = tickerPattern.findAll(plain).map { it.value }.firstOrNull { it !in setOf("USD", "EUR", "CNY", "RUB", "HTML") }
     }
