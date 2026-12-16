@@ -55,6 +55,22 @@ class EvidenceCollectorTest {
     }
 
     @Test
+    fun `extracts publication instant from article metadata when time tag is absent`() {
+        val page = FetchedPage(
+            "https://example.test/release",
+            """
+                <meta property="article:published_time" content="2026-12-16T08:15:00Z">
+                <h1>Публикация SBER</h1>
+                <p>SBER показал результат 12,5%.</p>
+            """.trimIndent(),
+            now,
+        )
+
+        EvidenceCollector.collect(listOf(page), now).single().publishedAt shouldBe
+            Instant.parse("2026-12-16T08:15:00Z")
+    }
+
+    @Test
     fun `deduplicates same publication and keeps conflicting publishers contested`() {
         val first = FetchedPage("https://cbr.ru/currency_base/daily/", "<h1>Курс USD 83,36 RUB</h1>", now)
         val duplicate = first.copy(text = "<h1>Курс USD 83,36 RUB</h1>")
