@@ -227,6 +227,17 @@ class ResearchCommandTest {
     }
 
     @Test
+    fun `natural position questions accept common russian wording and surrounding whitespace`() {
+        val command = ResearchCommand({ listOf(account(share)) }, source = object : NewsSource {
+            override fun headlines() = error("unused")
+            override fun article(expected: Headline) = error("unused")
+        })
+
+        command.question("  Какая моя позиция по SBER?  ") shouldContain "<b>SBER · TQBR</b>"
+        command.question("Покажи мою позицию SBER") shouldContain "<b>SBER · TQBR</b>"
+    }
+
+    @Test
     fun `news ranks exact tokens and escapes titles with fixed article links`() {
         val command = ResearchCommand({ listOf(account(share)) }) {
             NewsPage(listOf(Headline(1, "SBERP", now), Headline(2, "<SBER> &", now),
