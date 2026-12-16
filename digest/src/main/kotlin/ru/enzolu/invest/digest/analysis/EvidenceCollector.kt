@@ -36,6 +36,9 @@ internal object EvidenceCollector {
     private val publishedMetaReversed = Regex(
         "(?is)<meta\\b[^>]*\\bcontent\\s*=\\s*[\\\"']([^\\\"']+)[\\\"'][^>]*(?:property|name)\\s*=\\s*[\\\"'](?:article:published_time|datePublished)[\\\"'][^>]*>",
     )
+    private val publishedJsonLd = Regex(
+        "(?is)\\\"datePublished\\\"\\s*:\\s*\\\"([^\\\"]+)\\\"",
+    )
     private val isoDate = Regex("\\b(20\\d{2}-\\d{2}-\\d{2})\\b")
     private val ruDate = Regex("\\b(\\d{1,2}\\.\\d{1,2}\\.20\\d{2})\\b")
     private val isinPattern = Regex("\\b[A-Z]{2}[A-Z0-9]{9}[0-9]\\b")
@@ -118,6 +121,7 @@ internal object EvidenceCollector {
         publishedTime.find(html)?.groupValues?.get(1),
         publishedMeta.find(html)?.groupValues?.get(1),
         publishedMetaReversed.find(html)?.groupValues?.get(1),
+        publishedJsonLd.find(html)?.groupValues?.get(1),
     ).firstNotNullOfOrNull { value -> runCatching { Instant.parse(value) }.getOrNull() }
 
     private fun canonical(raw: String) = raw.replace(',', '.').toBigDecimalOrNull()?.stripTrailingZeros()?.toPlainString() ?: raw
