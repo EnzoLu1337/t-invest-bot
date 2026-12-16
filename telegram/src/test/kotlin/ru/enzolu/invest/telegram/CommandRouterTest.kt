@@ -444,13 +444,14 @@ class CommandRouterTest {
         router.handle("/calendar@investbot") shouldBe "CALENDAR"
         router.handle("/income") shouldBe "INCOME"
         router.handle("/dividends") shouldBe "DIVIDENDS"
+        router.handle("Какие у меня дивиденды?") shouldBe "DIVIDENDS"
         router.handle("/income 2024") shouldBe "Команда /income не принимает аргументы."
         router.handle("/income@investbot\t2024") shouldBe "Команда /income не принимает аргументы."
         router.handle("/check\tbuy") shouldBe "Неизвестная команда. Список команд: /help"
         router.handle("/help").contains("/calendar") shouldBe true
         router.handle("/help") shouldContain "/income"
         router.handle("/help") shouldContain "/dividends"
-        pagesRead shouldBe 3
+        pagesRead shouldBe 4
     }
 
     @Test
