@@ -68,6 +68,13 @@ class EvidenceCollectorTest {
 
         EvidenceCollector.collect(listOf(page), now).single().publishedAt shouldBe
             Instant.parse("2026-12-16T08:15:00Z")
+
+        val reversed = page.copy(text = page.text.replace(
+            "property=\"article:published_time\" content=\"2026-12-16T08:15:00Z\"",
+            "content=\"2026-12-16T08:15:00Z\" property=\"article:published_time\"",
+        ))
+        EvidenceCollector.collect(listOf(reversed), now).single().publishedAt shouldBe
+            Instant.parse("2026-12-16T08:15:00Z")
     }
 
     @Test
