@@ -40,10 +40,14 @@ class CommandRouter(
             val newsReply = if (research != null && NEWS_QUESTION.matches(input)) {
                 Reply(research.news(), navigation.related(Action.NEWS))
             } else null
+            val calendarReply = if (corporate != null && CALENDAR_QUESTION.matches(input)) {
+                Reply(corporate.run("/calendar", ""))
+            } else null
             val action = navigation.shortcut(input) ?: return dialog.text(input)?.let(::withCheckButtons)
                 ?: incomeReply
                 ?: dividendsReply
                 ?: newsReply
+                ?: calendarReply
                 ?: research?.question(input)?.let { Reply(it) }
                 ?: Reply(if (research == null) FREE_TEXT else "Спросите «Сколько у меня SBER?» или «Какая моя позиция по SBER TQBR?» или откройте /help")
             return dispatch(action, messageId = messageId)
@@ -154,6 +158,7 @@ class CommandRouter(
         val INCOME_QUESTION = Regex("(?:сколько я заработал|какой у меня доход|мои доходы)\\s*[?]", RegexOption.IGNORE_CASE)
         val DIVIDENDS_QUESTION = Regex("(?:какие у меня дивиденды|сколько дивидендов я получил|мои дивиденды)\\s*[?]", RegexOption.IGNORE_CASE)
         val NEWS_QUESTION = Regex("(?:какие новости|что нового на рынке|что произошло на рынке)\\s*[?]", RegexOption.IGNORE_CASE)
+        val CALENDAR_QUESTION = Regex("(?:какие события|что по купонам|что по облигациям)\\s*[?]", RegexOption.IGNORE_CASE)
         const val UNKNOWN = "Неизвестная команда. Список команд: /help"
         const val FREE_TEXT = "Вопросы свободным текстом пока не поддерживаются. Список команд: /help"
     }
