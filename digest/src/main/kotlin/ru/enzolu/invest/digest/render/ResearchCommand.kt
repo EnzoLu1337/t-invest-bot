@@ -5,6 +5,7 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import ru.enzolu.invest.digest.analysis.ClaimVerifier
+import ru.enzolu.invest.digest.analysis.EvidenceCollector
 import ru.enzolu.invest.digest.analysis.PriceScan
 import ru.enzolu.invest.domain.port.ResearchPages
 import ru.enzolu.invest.domain.port.KeyRateSearch
@@ -195,6 +196,17 @@ class ResearchCommand(
         val mirror = try { pages?.mirror(item) } catch (_: Exception) { null }
         val web = mirror?.takeIf { it.url == "https://www.moex.com/n${item.id}" &&
             it.fetchedAt >= item.publishedAt && it.fetchedAt <= clock.instant() }?.text
+        val evidence = web?.let {
+            EvidenceCollector.collect(
+                listOf(
+                    ru.enzolu.invest.domain.port.FetchedPage(
+                        "https://iss.moex.com/iss/sitenews/${item.id}.json", publication.quote, publication.fetchedAt,
+                    ),
+                    ru.enzolu.invest.domain.port.FetchedPage("https://www.moex.com/n${item.id}", it, mirror.fetchedAt),
+                ),
+                clock.instant(),
+            )
+        }.orEmpty()
         val differs = web != null && !ClaimVerifier.normalize(web).startsWith(ClaimVerifier.normalize(publication.quote))
         val cutoff = publication.fetchedAt.moscowDate().minusDays(2)
         val age = if (item.publishedAt.moscowDate() < cutoff) "Архив" else "Опубликовано за последние 3 дня"
@@ -205,13 +217,26 @@ class ResearchCommand(
                 append("\n\n<b>Расхождение между ISS и сайтом Мосбиржи</b>")
                 append("\nНа сайте · «${escapeHtml(web.take(300))}»")
                 append("\nДанные события требуют проверки.")
+                appendEvidenceStatus(evidence)
             } else {
                 if (pages != null) append(if (web == null) "\nСверено только с ISS." else
                     "\nЦитата совпадает с сайтом Мосбиржи. Издатель один.")
                 append("\n\n${eventSummary(publication.quote, publication.fetchedAt.moscowDate())}")
+                appendEvidenceStatus(evidence)
             }
             append("\nСверено ${time.format(publication.fetchedAt)} МСК.")
         }
+    }
+
+    private fun StringBuilder.appendEvidenceStatus(records: List<ru.enzolu.invest.digest.analysis.EvidenceRecord>) {
+        if (records.isEmpty()) return
+        val status = when {
+            records.any { it.verification == ru.enzolu.invest.digest.analysis.Verification.CONTESTED } -> "спорное"
+            records.all { it.verification == ru.enzolu.invest.digest.analysis.Verification.CONFIRMED } -> "подтверждено"
+            records.any { it.verification == ru.enzolu.invest.digest.analysis.Verification.UNVERIFIED } -> "не подтверждено"
+            else -> "сообщено"
+        }
+        append("\nЧисловое доказательство: $status")
     }
 
     private data class Security(val uid: InstrumentUid, val ticker: String, val isin: String?, val held: Boolean, val issuerEligible: Boolean = false)

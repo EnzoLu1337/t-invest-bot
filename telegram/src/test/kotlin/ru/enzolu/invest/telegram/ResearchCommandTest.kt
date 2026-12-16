@@ -134,11 +134,13 @@ class ResearchCommandTest {
         val command = ResearchCommand({ emptyList() }, pages = pages, source = source,
             clock = java.time.Clock.fixed(now, java.time.ZoneOffset.UTC))
         command.detail(item) shouldContain "Цитата совпадает"
+        command.detail(item) shouldContain "Числовое доказательство: подтверждено"
         web = quote.replace("+10%", "+15%")
         val conflict = command.detail(item)
         conflict shouldContain "Расхождение"
         conflict shouldContain "+15%"
         conflict shouldNotContain "Лимит основной сессии"
+        conflict shouldContain "Числовое доказательство: спорное"
         web = null
         command.detail(item) shouldContain "Сверено только с ISS"
     }
