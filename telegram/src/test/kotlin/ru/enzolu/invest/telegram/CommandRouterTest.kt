@@ -196,6 +196,7 @@ class CommandRouterTest {
         }
         val bot = CommandRouter(portfolio, MarketCommand({ emptyMarket }, MarketRenderer()), check, research = research)
         bot.handle("/news") shouldContain "пуста"
+        bot.handle("Какие новости?") shouldContain "пуста"
         bot.handle("как дела?") shouldContain "Сколько у меня SBER?"
         bot.handle("/help") shouldContain "Сколько у меня SBER?"
         bot.handle("/help") shouldContain "Какая моя позиция по SBER TQBR?"
