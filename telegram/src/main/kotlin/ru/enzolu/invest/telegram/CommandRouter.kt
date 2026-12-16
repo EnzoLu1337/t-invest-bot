@@ -33,7 +33,7 @@ class CommandRouter(
             if (!interactive) return Reply(FREE_TEXT)
             val action = navigation.shortcut(input) ?: return dialog.text(input)?.let(::withCheckButtons)
                 ?: research?.question(input)?.let { Reply(it) }
-                ?: Reply(if (research == null) FREE_TEXT else "Спросите «Сколько у меня SBER?» или откройте /help")
+                ?: Reply(if (research == null) FREE_TEXT else "Спросите «Сколько у меня SBER?» или «Какая моя позиция по SBER TQBR?» или откройте /help")
             return dispatch(action, messageId = messageId)
         }
         val end = input.indexOfFirst(Char::isWhitespace).takeIf { it >= 0 } ?: input.length

@@ -79,7 +79,7 @@ class Navigation(digest: Boolean, corporate: Boolean, research: Boolean = false,
             } else append("\n/${action.token}: ${action.description}")
         }
         append("\n/portfolio full · подробный отчёт по сохранённым снимкам")
-        if (interactive && Action.POSITION in enabled) append("\nМожно спросить «Сколько у меня SBER?»")
+        if (interactive && Action.POSITION in enabled) append("\nМожно спросить «Сколько у меня SBER?» или «Какая моя позиция по SBER TQBR?»")
         if (Action.INCOME in enabled) append("\nКалендарь и доходы используют сохранённые данные. /dividends при необходимости обновляет портфель.")
     }
 }

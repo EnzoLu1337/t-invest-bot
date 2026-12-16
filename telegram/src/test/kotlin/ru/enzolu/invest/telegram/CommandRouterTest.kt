@@ -198,6 +198,7 @@ class CommandRouterTest {
         bot.handle("/news") shouldContain "пуста"
         bot.handle("как дела?") shouldContain "Сколько у меня SBER?"
         bot.handle("/help") shouldContain "Сколько у меня SBER?"
+        bot.handle("/help") shouldContain "Какая моя позиция по SBER TQBR?"
         bot.handle("/position SBER") shouldBe bot.handle("Сколько у меня SBER?")
         bot.handle("/position SBER") shouldContain "не найдена"
         bot.message(1, "/news", false)!!.html shouldNotContain "пуста"
