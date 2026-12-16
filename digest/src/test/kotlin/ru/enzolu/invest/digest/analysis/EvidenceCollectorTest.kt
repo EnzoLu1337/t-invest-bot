@@ -94,6 +94,21 @@ class EvidenceCollectorTest {
     }
 
     @Test
+    fun `future publication metadata stays unverified`() {
+        val page = FetchedPage(
+            "https://cbr.ru/press/keypr/",
+            """
+                <meta property="article:published_time" content="2026-12-17T07:45:00Z">
+                <h1>Банк России</h1>
+                <p>Ставка 16%.</p>
+            """.trimIndent(),
+            now,
+        )
+
+        EvidenceCollector.collect(listOf(page), now).single().verification shouldBe Verification.UNVERIFIED
+    }
+
+    @Test
     fun `deduplicates same publication and keeps conflicting publishers contested`() {
         val first = FetchedPage("https://cbr.ru/currency_base/daily/", "<h1>Курс USD 83,36 RUB</h1>", now)
         val duplicate = first.copy(text = "<h1>Курс USD 83,36 RUB</h1>")
