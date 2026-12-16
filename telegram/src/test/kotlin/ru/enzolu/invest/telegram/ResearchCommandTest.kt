@@ -234,6 +234,7 @@ class ResearchCommandTest {
         })
 
         command.question("  Какая моя позиция по SBER?  ") shouldContain "<b>SBER · TQBR</b>"
+        command.question("Какая у меня позиция по SBER?") shouldContain "<b>SBER · TQBR</b>"
         command.question("Покажи мою позицию SBER") shouldContain "<b>SBER · TQBR</b>"
         command.question("Какая моя позиция по SBER TQBR?") shouldContain "<b>SBER · TQBR</b>"
     }
