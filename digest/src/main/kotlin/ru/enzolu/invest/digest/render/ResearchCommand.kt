@@ -40,7 +40,7 @@ class ResearchCommand(
     private val time = DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm").withZone(MOSCOW)
     private val token = Regex("""[\p{L}\p{N}_]+(?:[.-][\p{L}\p{N}_]+)*@?""")
     private val question = Regex(
-        """(?:сколько у меня|моя позиция|позиция по|покажи позицию|покажи мою позицию|какая моя позиция по)\s+([a-z0-9._@-]{1,64})\s*\??""",
+        """(?:сколько у меня|моя позиция|позиция по|покажи позицию|покажи мою позицию|какая моя позиция по)\s+([a-z0-9._@-]{1,64}(?:\s+[a-z0-9._@-]{1,64})?)\s*\??""",
         RegexOption.IGNORE_CASE)
 
     fun question(text: String): String? = question.matchEntire(text.trim())?.let { position(it.groupValues[1]) }
