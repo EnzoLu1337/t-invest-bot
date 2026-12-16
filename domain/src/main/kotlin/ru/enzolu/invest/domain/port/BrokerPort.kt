@@ -27,6 +27,8 @@ interface BrokerPort {
     fun instrument(uid: InstrumentUid): Instrument?
 
     fun findInstrument(ticker: String): Instrument?
+    /** Exact, unambiguous supported listing only. Fail closed for adapters without lookup support. */
+    fun watchInstrument(ticker: String, board: String?): Instrument? = null
     fun lastPrice(uid: InstrumentUid): LastPrice?
 }
 

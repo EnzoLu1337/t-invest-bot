@@ -145,11 +145,21 @@ class TinvestBroker(
         else -> BrokerAccountType.OTHER
     }
 
-    override fun findInstrument(ticker: String): Instrument? {
-        val response = call("FindInstrument") {
+    private fun search(ticker: String) =
+        call("FindInstrument") {
             instruments.deadline().findInstrument(FindInstrumentRequest.newBuilder().setQuery(ticker).build())
+        }.instrumentsList.filter { it.ticker.equals(ticker, ignoreCase = true) }
+
+    override fun watchInstrument(ticker: String, board: String?): Instrument? {
+        val match = search(ticker).filter { it.classCode in BOARD_ORDER && (board == null || it.classCode == board) }
+            .distinctBy { it.uid }.singleOrNull() ?: return null
+        return instrument(InstrumentUid(match.uid))?.takeIf {
+            it.uid.value == match.uid && it.ticker.equals(ticker, true) && it.classCode == match.classCode
         }
-        val exact = response.instrumentsList.filter { it.ticker.equals(ticker, ignoreCase = true) }
+    }
+
+    override fun findInstrument(ticker: String): Instrument? {
+        val exact = search(ticker)
         val selected = BOARD_ORDER.firstNotNullOfOrNull { board -> exact.firstOrNull { it.classCode == board } } ?: return null
         return instrument(InstrumentUid(selected.uid))
     }

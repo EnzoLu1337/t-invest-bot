@@ -69,6 +69,27 @@ class FinancialHistoryTest {
     }
 
     @Test
+    fun `a sale from flat covered on the same Moscow day realizes FIFO and keeps excess purchases long`() {
+        val flat = listOf(op(BUY, -80, -400, 1), op(SELL, 90, -300, 1))
+        val sale = op(SELL, 110, 10, 1)
+        val cover = op(BUY, -200, 20, 2)
+        val end = snapshot.copy(totalValue = m(305), positions = listOf(
+            Position(uid, BigDecimal.ONE, m(105), m(105), null, null, null)))
+        val result = report(flat + sale + cover, end)
+        val row = result.securities.single()
+        row.realized shouldBe m(10)
+        row.average shouldBe m(100)
+        row.unrealizedChange shouldBe m(5)
+        result.total(rub) shouldBe m(15)
+        report(flat + sale + op(BUY, -115, 20, 1)).total(rub) shouldBe m(-5)
+        report(listOf(sale, cover), end).total(rub) shouldBe null
+        report(flat + sale.copy(ts = start.minusSeconds(1)) + cover, end).total(rub) shouldBe null
+        report(flat + sale + cover.copy(ts = sale.ts), end).total(rub) shouldBe null
+        report(flat + sale + cover).total(rub) shouldBe null
+        report(flat + sale).total(rub) shouldBe null
+    }
+
+    @Test
     fun `split and uid change preserve opening exposure purchases and weighted FIFO basis`() {
         val actions = InstrumentActions(listOf(InstrumentAction(uid, second, start, 2, 1, "test")))
         val end = snapshot.copy(totalValue = m(440), positions = listOf(Position(second, 3.toBigDecimal(), m(240), m(80), null, null, null)))
@@ -139,6 +160,33 @@ class FinancialHistoryTest {
         val history = FinancialHistory(snapshot, emptyList(), earlier, mapOf(uid to share), InstrumentActions(emptyList()),
             mapOf(uid to listOf(bar(date.minusDays(2), 65))), setOf(day, date.minusDays(2)))
         history.period(date, date).total(rub) shouldBe null
+    }
+
+    @Test
+    fun `past amortization allows unchanged bond between checked snapshots without guessing historical nominal`() {
+        val bond = share.copy(type = InstrumentType.BOND, classCode = "TQOB", nominal = m(500))
+        val known = mapOf(uid to bond)
+        val position = Position(uid, BigDecimal.ONE, m(495), m(495), null, m(3), null)
+        val end = snapshot.copy(totalValue = m(698), positions = listOf(position))
+        val prior = snapshot.copy(tradingDate = date.minusDays(1), takenAt = start.minusSeconds(1),
+            cash = m(195), totalValue = m(687),
+            positions = listOf(position.copy(currentPrice = m(490), marketValue = m(490), accruedInterest = m(2))))
+        val ops = listOf(op(BUY, -580, -200000, 1), op(AMORTIZATION, 100, -100000), op(COUPON, 5))
+        val result = report(ops, end, known = known, prior = listOf(prior))
+        result.total(rub) shouldBe m(11)
+        result.securities.single().unrealizedChange shouldBe m(6)
+        result.securities.single().average shouldBe null
+        val older = prior.copy(tradingDate = date.minusDays(2), takenAt = start.minusSeconds(90000))
+        val bar = DailyBar("ABC", "TQOB", prior.tradingDate, 98.toBigDecimal(), QuoteUnit.PERCENT_OF_NOMINAL,
+            null, 2.toBigDecimal())
+        report(ops, end, listOf(bar), known = known, prior = listOf(older)).total(rub) shouldBe null
+        val beforePayment = older.copy(cash = m(95), totalValue = m(587))
+        val during = listOf(ops.first(), op(AMORTIZATION, 100, -86400), ops.last())
+        report(during, end, known = known, prior = listOf(beforePayment, prior), from = date.minusDays(1))
+            .total(rub) shouldBe null
+        val recovered = FinancialHistory(end, listOf(older), ops, known, InstrumentActions(emptyList()),
+            emptyMap(), emptySet(), listOf(prior))
+        recovered.period(date, date).total(rub) shouldBe null
     }
 
     @Test

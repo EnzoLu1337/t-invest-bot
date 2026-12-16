@@ -8,20 +8,26 @@ import org.springframework.context.annotation.Configuration
 import org.springframework.http.client.JdkClientHttpRequestFactory
 import org.springframework.web.client.RestClient
 import ru.enzolu.invest.broker.tinvest.TinvestTls
-import ru.enzolu.invest.domain.port.CbrPort
-import ru.enzolu.invest.domain.port.MoexPort
 import ru.enzolu.invest.marketdata.cbr.CbrClient
 import ru.enzolu.invest.marketdata.moex.MoexIssClient
+import ru.enzolu.invest.marketdata.moex.PublicResearchPages
 
 @Configuration(proxyBeanMethods = false)
 class MarketDataConfig {
 
     @Bean
-    fun moex(properties: MarketProperties, clock: Clock): MoexPort =
+    fun researchPages(clock: Clock) = PublicResearchPages(
+        marketDataRestClientBuilder(readTimeout = Duration.ofSeconds(10)),
+        marketDataRestClientBuilder(moexHttpClient(), Duration.ofSeconds(10)),
+        clock,
+    )
+
+    @Bean
+    fun moex(properties: MarketProperties, clock: Clock): MoexIssClient =
         MoexIssClient(marketDataRestClientBuilder(moexHttpClient()), properties.moexBaseUrl, clock)
 
     @Bean
-    fun cbr(properties: MarketProperties): CbrPort = CbrClient(marketDataRestClientBuilder(), properties.cbrBaseUrl)
+    fun cbr(properties: MarketProperties): CbrClient = CbrClient(marketDataRestClientBuilder(), properties.cbrBaseUrl)
 }
 
 private val CONNECT_TIMEOUT: Duration = Duration.ofSeconds(10)
@@ -39,9 +45,12 @@ private fun marketDataHttpClientBuilder(): HttpClient.Builder = HttpClient.newBu
  * Compression stays off: with it the factory sends `Accept-Encoding: gzip, deflate` and inflates `deflate` as zlib,
  * but cbr.ru (behind ddos-guard) answers with raw deflate, so every CBR read failed with `ZipException`.
  */
-internal fun marketDataRestClientBuilder(http: HttpClient = marketDataHttpClientBuilder().build()): RestClient.Builder {
+internal fun marketDataRestClientBuilder(
+    http: HttpClient = marketDataHttpClientBuilder().build(),
+    readTimeout: Duration = READ_TIMEOUT,
+): RestClient.Builder {
     val requestFactory = JdkClientHttpRequestFactory(http).apply {
-        setReadTimeout(READ_TIMEOUT)
+        setReadTimeout(readTimeout)
         enableCompression(false)
     }
     return RestClient.builder().requestFactory(requestFactory)

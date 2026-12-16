@@ -133,6 +133,9 @@ class PortfolioAnalysis(
     internal val instrumentActions: InstrumentActionsSource = InstrumentActionsSource { InstrumentActions(emptyList()) },
 ) {
 
+    fun priceMoves(syncs: List<AccountSync>, now: Instant): PriceScan =
+        scanPrices(syncs, now, store.bars, instrumentActions.load())
+
     internal fun candidateRating(instrument: Instrument, now: Instant): RatingCheck? {
         val isin = instrument.isin?.takeIf { instrument.type == InstrumentType.BOND } ?: return null
         return ratingHistory?.latest(setOf(isin), now)?.get(isin)
@@ -227,7 +230,7 @@ class PortfolioAnalysis(
             val (policyState, unvalued) = PortfolioStates.of(sync, profiles) { currency -> fxByCurrency[currency] }
             val currentDrawdown = accountReturns.twr?.currentDrawdown
             PolicyView(
-                state = if (digest) policyState else null,
+                state = policyState,
                 fx = fx,
                 load = policyLoad,
                 overridesErrors = (overridesLoad as? OverridesLoad.Invalid)?.errors.orEmpty(),
@@ -296,8 +299,9 @@ class PortfolioAnalysis(
         date: LocalDate,
     ): BondView {
         // T-API accrued interest refers to the T+1 settlement date; a coupon paid on that date goes to the seller.
-        val settle = MarketCalendar.nextTradingDay(date)
         val metrics = schedule?.let { bondSchedule ->
+            if (bondSchedule.faceUnit != CurrencyCode.RUB || instrument.currency != CurrencyCode.RUB) return@let null
+            val settle = MarketCalendar.rubBondSettlement(date) ?: return@let null
             dirtyPrice(position, bondSchedule.faceUnit)
                 ?.let { BondMath.metrics(bondSchedule, BondFlag.FLOATING in instrument.flags, settle, it) }
         }

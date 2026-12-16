@@ -6,6 +6,8 @@ import io.kotest.matchers.string.shouldStartWith
 import java.math.BigDecimal
 import java.nio.charset.Charset
 import java.time.LocalDate
+import java.time.Instant
+import io.kotest.matchers.shouldBe
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import org.springframework.http.HttpMethod
@@ -37,6 +39,25 @@ class CbrClientTest {
     private fun windows1251(xml: String) = withStatus(HttpStatus.OK)
         .contentType(MediaType.parseMediaType("application/xml; charset=windows-1251"))
         .body(xml.toByteArray(Charset.forName("windows-1251")))
+
+    @Test
+    fun `public events accept only original CBR links and valid past publications`() {
+        val link = "https://www.cbr.ru/press/event/?id=33077"
+        val date = "Tue, 15 Dec 2026 14:42:00 +0300"
+        fun item(url: String, at: String = date) =
+            "<item><title>Итоги &amp; обзор</title><link>$url</link><pubDate>$at</pubDate></item>"
+        server.expect(requestTo("$base/rss/eventrss")).andExpect(method(HttpMethod.GET))
+            .andRespond(withStatus(HttpStatus.OK).contentType(MediaType.APPLICATION_XML).body("""
+                <rss><channel>${item(link)}${item(link)}${item(link + "x")}${item(link.replace("www.cbr.ru", "www.cbr.ru.invalid"))}
+                ${item(link + "1", "Tue, 15 Dec 2026 14:42:01 +0300")}${item(link + "2", "invalid")}</channel></rss>
+            """.trimIndent().toByteArray()))
+        val now = Instant.parse("2026-12-15T11:42:00Z")
+        val feed = client.events(now)
+        feed.partial shouldBe true
+        feed.items.single().id shouldBe 33077
+        feed.items.single().title shouldBe "Итоги & обзор"
+        feed.items.single().publishedAt shouldBe now
+    }
 
     @Test
     fun `daily rates are per unit, decoded from windows-1251 and dated by CBR`() {

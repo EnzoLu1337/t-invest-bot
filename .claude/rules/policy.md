@@ -36,7 +36,11 @@
 - `ProForma` checks concentration across the entire account, not just the traded instrument. An unrelated
   position can block a buy. Notes about the affordable candidate do not establish which constraints bind at
   the next lot. Use the same price and snapshot when comparing quantities. `FactorTags.of` maps `financial`
-  to both `BANKS` and `RATE_SENSITIVE` unless profile tags are overridden; label these as policy factors.
+  to both `BANKS` and `RATE_SENSITIVE` unless profile tags are overridden; display BANKS as «Финансовый сектор».
+  FinancialIssuers separately groups direct shares and corporate debt by MOEX EMITTER_ID. Only use
+  ProfileSource.MOEX_ISS here. Numeric overrides, names and tickers cannot establish legal identity.
+  Keep unclassified financial holdings visible. Do not infer indirect exposure via funds or holdings.
+  Verify new IDs using MOEX ISS securities description and record the security and date in the mapping.
 - In `ProForma`, the hypothetical sale price determines proceeds. Value the unsold quantity at its proportional
   snapshot value; do not subtract sale proceeds from the position's snapshot value.
 - Do not expose internal exceptions, policy file contents, or source response bodies in bot replies. Escape dynamic text

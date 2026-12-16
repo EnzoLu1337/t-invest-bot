@@ -15,6 +15,10 @@ Reference checked 2026-12-14 at https://core.telegram.org/bots/api (documentatio
 - `callback_data` is 1 to 64 bytes, not characters. Telegram warns the source message may have no button matching the received data. Validate against allowed actions and current state. Answer authorized queries with `answerCallbackQuery` using the query ID, even when no notification text is needed.
 - `n1:dividend_details` and `n1:dividend_history` are corporate-only inline actions, not commands or persistent
   shortcuts. They read stored data; history must not read schedules. Only the main dividend action may refresh.
+- `/portfolio` refreshes and shows a compact report. Consolidation is local, per currency-compatible
+  same-date observed totals from reconciled real accounts excluding DFA. Never sum returns or missing totals.
+  `/portfolio full` and inline-only `n1:portfolio_details` read the latest stored snapshots without live sync.
+  They can be newer than the originating message. Keep the two paths distinct.
 - `/income` period and report navigation is owner-only. Callback data carries opaque bounded in-memory tokens, never
   financial values. Resolve without reading; acknowledge the callback before rendering. View/page buttons reuse the
   same report snapshot until expiry. Like other commands, `/income` clears the previous `/check` draft. Callbacks
@@ -26,3 +30,6 @@ Reference checked 2026-12-14 at https://core.telegram.org/bots/api (documentatio
   source ID as an edit target. A failed edit may send an already-rendered ordinary reply, never rerun the
   calculation or use the ordinary sender to deliver a digest.
 - `DigestRunner` delivers stored parts in ordinal order. `digest_manual_request` uses `request_key` alone for conflict handling, not the run date. Preserve the existing message key namespace across releases and keep distinct request sources disjoint.
+- Research actions are private-chat only. Keep watch mutations explicit, outside callback routing and free text.
+  Resolve watch additions with unique supported UIDs, optionally narrowed by board. Do not reuse the board
+  preference of `findInstrument` for the persistent watchlist. Guided `/check` owns text while awaiting input.

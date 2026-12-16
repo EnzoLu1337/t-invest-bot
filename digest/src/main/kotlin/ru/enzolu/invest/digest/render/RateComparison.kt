@@ -1,0 +1,61 @@
+package ru.enzolu.invest.digest.render
+
+import java.time.Clock
+import ru.enzolu.invest.digest.analysis.ClaimAge
+import ru.enzolu.invest.digest.analysis.ClaimInput
+import ru.enzolu.invest.digest.analysis.ClaimVerifier
+import ru.enzolu.invest.digest.analysis.Verification
+import ru.enzolu.invest.domain.port.RateSource
+import ru.enzolu.invest.domain.port.ResearchPages
+
+internal fun compareRates(pages: ResearchPages, clock: Clock): String {
+    val tables = RateSource.entries.mapNotNull { source ->
+        val table = try { pages.rates(source) } catch (_: Exception) { null }
+        table?.takeIf { it.page.url == source.url }
+    }
+    val currencies = listOf("USD", "EUR", "CNY")
+    val inputs = tables.flatMap { table ->
+        currencies.mapNotNull { code ->
+            val row = table.rows.singleOrNull { it.code == code } ?: return@mapNotNull null
+            ClaimInput(table.page.url, row.quote, "CBR:$code:${table.date}", row.raw, "RUB", table.date,
+                topic = code, statement = "Официальный курс $code")
+        }
+    }
+    val verified = ClaimVerifier.verify(inputs, tables.map { it.page }, clock.instant())
+        .filter { it.verification != Verification.UNVERIFIED }
+    return buildString {
+        append("<b>Сверка официальных курсов</b>\nРублей за единицу валюты. Даты действия по Москве.")
+        for (src in RateSource.entries) {
+            val label = if (src == RateSource.CBR) "Банк России" else "Финмаркет"
+            val evidence = verified.filter { it.input.url == src.url }
+            append("\n\n")
+            if (evidence.isEmpty()) {
+                append("$label недоступен или нет проверенных строк.")
+                continue
+            }
+            val first = evidence.first()
+            append("<a href=\"${src.url}\">$label</a> · ${RuFormat.date(checkNotNull(first.input.eventDate))}")
+            when (first.freshness) {
+                ClaimAge.BACKGROUND -> append(" · Архив")
+                ClaimAge.UPCOMING -> append(" · ещё не действует")
+                else -> Unit
+            }
+            if (first.verification == Verification.REPORTED) append(" · сообщение издания")
+            for (claim in evidence) {
+                append("\n${claim.input.topic} · ${RuFormat.number(claim.value!!, 4)} ₽")
+            }
+        }
+        append("\n")
+        for (code in currencies) {
+            val pair = verified.filter { it.input.topic == code }
+            val status = when {
+                pair.size < 2 -> "Недостаточно данных"
+                pair.first().input.eventDate != pair.last().input.eventDate -> "Разные даты, сравнение пропущено"
+                pair.any { it.verification == Verification.CONTESTED } -> "Расхождение, проверьте источники"
+                else -> "Курсы совпадают"
+            }
+            append("\n$code · $status")
+        }
+        append("\n\nФинмаркет публикует данные Банка России. Это сверка передачи данных.")
+    }
+}

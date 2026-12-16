@@ -6,7 +6,13 @@ import ru.enzolu.invest.telegram.api.Markup
 
 internal enum class Action(val label: String, val description: String) {
     PORTFOLIO("💼 Портфель", "Обновить портфель и сохранить снимок дня"),
+    PORTFOLIO_DETAILS("📋 Подробно", ""),
     MARKET("📊 Рынок", "Индексы, ставка и курсы по последнему сбору"),
+    NEWS("🗞 Новости", "Публикации Мосбиржи и Банка России"),
+    IDEAS("🔎 Идеи", "Открыть список наблюдения"),
+    WATCH("Добавить", "Добавить в наблюдение · /watch SBER TQBR"),
+    UNWATCH("Убрать", "Убрать из наблюдения · /unwatch SBER TQBR"),
+    POSITION("Позиция", "Позиция по снимкам · /position SBER"),
     DIGEST("📰 Сводка", "Получить сводку по сохранённым данным"),
     CALENDAR("📅 Календарь", "События сегодня и на 30 дней по сохранённым данным"),
     INCOME("💰 Доходы", "Выплаты, расходы и результат по бумагам за период"),
@@ -19,14 +25,18 @@ internal enum class Action(val label: String, val description: String) {
     HIDE("Скрыть", "Убрать клавиатуру"),
     CANCEL("Отмена", "Отменить пошаговую проверку");
 
+    val privateOnly get() = this in setOf(NEWS, POSITION, IDEAS, WATCH, UNWATCH, MENU, HIDE, CANCEL)
     val token = name.lowercase()
     val callback = "n1:$token"
 }
 
-class Navigation(digest: Boolean, corporate: Boolean) {
+class Navigation(digest: Boolean, corporate: Boolean, research: Boolean = false, watch: Boolean = false) {
     private val destinations = mapOf(
-        Action.PORTFOLIO to listOf(Action.INCOME, Action.DIVIDENDS, Action.CALENDAR, Action.DIGEST),
-        Action.MARKET to listOf(Action.PORTFOLIO, Action.DIGEST),
+        Action.PORTFOLIO_DETAILS to listOf(Action.PORTFOLIO, Action.INCOME, Action.DIVIDENDS),
+        Action.PORTFOLIO to listOf(Action.PORTFOLIO_DETAILS, Action.INCOME, Action.DIVIDENDS, Action.CALENDAR, Action.DIGEST),
+        Action.MARKET to listOf(Action.PORTFOLIO, Action.DIGEST, Action.NEWS),
+        Action.NEWS to listOf(Action.IDEAS, Action.MARKET, Action.PORTFOLIO_DETAILS),
+        Action.IDEAS to listOf(Action.NEWS, Action.PORTFOLIO_DETAILS),
         Action.DIGEST to listOf(Action.PORTFOLIO, Action.MARKET, Action.CALENDAR, Action.INCOME),
         Action.CALENDAR to listOf(Action.DIVIDENDS, Action.INCOME, Action.PORTFOLIO),
         Action.DIVIDENDS to listOf(Action.DIVIDEND_DETAILS, Action.DIVIDEND_HISTORY, Action.CALENDAR, Action.INCOME),
@@ -37,12 +47,14 @@ class Navigation(digest: Boolean, corporate: Boolean) {
     )
     private val enabled = Action.entries.filter {
         when (it) {
+            Action.NEWS, Action.POSITION -> research
+            Action.WATCH, Action.UNWATCH, Action.IDEAS -> watch
             Action.DIGEST -> digest
             Action.CALENDAR, Action.DIVIDENDS, Action.DIVIDEND_DETAILS, Action.DIVIDEND_HISTORY, Action.INCOME -> corporate
             else -> true
         }
     }
-    private val listed = enabled.filterNot { it == Action.DIVIDEND_DETAILS || it == Action.DIVIDEND_HISTORY }
+    private val listed = enabled.filterNot { it == Action.PORTFOLIO_DETAILS || it == Action.DIVIDEND_DETAILS || it == Action.DIVIDEND_HISTORY }
     internal val commands = listed.map { BotCommand(it.token, it.description) }
     private val shortcuts = listed.filter { it in destinations || it == Action.MENU }
     internal val keyboard = Markup.Keyboard(shortcuts.map { it.label }.chunked(2))
@@ -60,12 +72,14 @@ class Navigation(digest: Boolean, corporate: Boolean) {
     internal fun help(interactive: Boolean) = buildString {
         append("<b>Команды</b>")
         for (action in listed) {
-            if (!interactive && action in listOf(Action.MENU, Action.HIDE, Action.CANCEL)) continue
+            if (!interactive && action.privateOnly) continue
             if (action == Action.CHECK) {
                 if (interactive) append("\n/check: пошаговая проверка без заявки")
                 append("\n/check &lt;buy|sell|купить|продать&gt; &lt;ТИКЕР&gt; &lt;лоты&gt; [цена]: проверка без заявки")
             } else append("\n/${action.token}: ${action.description}")
         }
+        append("\n/portfolio full · подробный отчёт по сохранённым снимкам")
+        if (interactive && Action.POSITION in enabled) append("\nМожно спросить «Сколько у меня SBER?»")
         if (Action.INCOME in enabled) append("\nКалендарь и доходы используют сохранённые данные. /dividends при необходимости обновляет портфель.")
     }
 }

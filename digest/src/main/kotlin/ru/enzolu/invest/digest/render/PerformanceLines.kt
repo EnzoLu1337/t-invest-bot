@@ -37,7 +37,7 @@ internal fun performanceLines(analysis: AccountAnalysis): List<String> = buildLi
             if (comparison.links.any { link -> link.transfers.any { it.ts < link.end.takenAt && !it.amount.isZero() } }) {
                 add("TWR приблизительный: переводы учтены на момент следующего снимка.")
             }
-            if (comparison.sparse) add("Есть будни без снимков. Просадка между снимками могла быть больше.")
+            if (comparison.sparse) add("Есть торговые дни без снимков. Просадка между снимками могла быть больше.")
         }
     }
     val last = comparison?.links?.last() ?: return@buildList

@@ -88,7 +88,7 @@ internal class CheckLimits(private val done: CheckResult.Done, private val conte
             if (!compact && tag != null) {
                 val names = holdings.filter { tag in it.profile.tags }.map { name(it.uid) }.sorted()
                 if (names.isNotEmpty()) add("Состав фактора «${factor(tag)}»: ${names.joinToString()}")
-                if (tag == FactorTag.BANKS) add("По умолчанию фактор «Банки» включает весь финансовый сектор.")
+                if (tag == FactorTag.BANKS) add("Лимит учитывает весь финансовый сектор с учётом ручных поправок.")
             }
         }
     }
@@ -122,7 +122,7 @@ internal class CheckLimits(private val done: CheckResult.Done, private val conte
     }
 
     private fun factor(tag: FactorTag) = when (tag) {
-        FactorTag.BANKS -> "Банки"
+        FactorTag.BANKS -> "Финансовый сектор"
         FactorTag.RATE_SENSITIVE -> "Чувствительность к ставке"
         FactorTag.EXPORTERS -> "Экспортёры"
         FactorTag.OIL_EXPORTERS -> "Экспортёры нефти"

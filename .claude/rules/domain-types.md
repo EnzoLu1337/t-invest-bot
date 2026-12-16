@@ -63,6 +63,11 @@ paths:
   account. Compare Moscow dates inclusively; prefer checked boundary marks only without later same-day activity.
   Never mix unsupported venues, stale units or incomplete bond accruals into a complete return. Unavailable
   opening quotes need not suppress verified realized trades or cash. Reconstructed marks stay out of TWR and LLM.
+  After a recorded amortization, value an unchanged open bond only from checked snapshots at both boundaries
+  with accrued interest. Never use recovered marks or today's nominal for that history. Leave FIFO cost unknown.
+  For shares and ETFs without unit actions, allow a sale from a previously established flat balance only
+  when the next trade covers the short in full on the same Moscow day. Keep FIFO order and reconcile all
+  checkpoints. Reject opening sales without prior history, oversells from long and overnight shorts.
 - Rounding for display happens only in rendering code.
 - Compare policy credit ratings as `CreditRating`, not as strings: higher credit quality compares greater.
   `CreditRating.parse` normalizes supported Russian national-scale agency affixes and returns `null` for unknown grades.

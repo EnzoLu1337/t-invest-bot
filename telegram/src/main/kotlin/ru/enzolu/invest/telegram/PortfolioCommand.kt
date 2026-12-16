@@ -20,6 +20,8 @@ class PortfolioCommand(
     private val report: PortfolioReport,
     private val plain: PortfolioRenderer,
 ) {
+    fun details(): String = "Сохранённые снимки\n" + render(stored(), stale = false, details = true)
+
     fun run(): String {
         var reason: String? = null
         val syncs = try {
@@ -29,15 +31,18 @@ class PortfolioCommand(
             reason = fallbackReason(e)
             stored()
         }
-        val stale = reason != null
-        val body = try {
-            report.render(syncs.map(analyze), stale)
+        val body = render(syncs, stale = reason != null, details = false)
+        return if (reason == null) body else "$body\n\nПричина: $reason"
+    }
+
+    private fun render(syncs: List<AccountSync>, stale: Boolean, details: Boolean): String =
+        try {
+            val analyses = syncs.map(analyze)
+            if (details) report.render(analyses, stale) else report.compact(analyses, stale)
         } catch (e: Exception) {
             log.error("Portfolio metrics failed, showing the plain portfolio", e)
             plain.render(syncs, stale) + "\n\n" + METRICS_FAILED
         }
-        return if (reason == null) body else "$body\n\nПричина: $reason"
-    }
 
     /**
      * Logs a live failure and returns the HTML text after «Причина:». Broker messages are written for the owner and

@@ -11,6 +11,8 @@ import ru.enzolu.invest.analytics.consistency.ConsistencyReport
 import ru.enzolu.invest.analytics.consistency.PortfolioConsistency
 import ru.enzolu.invest.domain.instrument.Instrument
 import ru.enzolu.invest.domain.instrument.InstrumentUid
+import ru.enzolu.invest.domain.operation.OperationState
+import ru.enzolu.invest.domain.operation.OperationType
 import ru.enzolu.invest.domain.port.AccountRepository
 import ru.enzolu.invest.domain.port.BrokerAccount
 import ru.enzolu.invest.domain.port.BrokerException
@@ -49,13 +51,36 @@ class PortfolioSync(
     private val clock: Clock,
 ) {
     private val lock = ReentrantLock()
+    private var lastHistoryUid: String? = null
 
     /** Syncs every open broker account; throws [BrokerException] when T-Invest is unavailable. */
     fun syncAll(): List<AccountSync> = lock.withLock {
         val now = clock.instant()
         val remote = broker.accounts()
         deactivateMissing(remote)
-        remote.map { syncAccount(it, now) }
+        val current = mutableSetOf<InstrumentUid>()
+        val results = remote.map { syncAccount(it, now, current) }
+        repairCatalogue(results, current)
+        results
+    }
+
+    /** Retry only missing historical entries after all current positions have been resolved. */
+    private fun repairCatalogue(results: List<AccountSync>, current: Set<InstrumentUid>) {
+        val historical = results.filter { it.account.brokerType != BrokerAccountType.DFA }.flatMap { result ->
+            val snapshot = result.snapshot
+            operations.findSince(snapshot.accountId, Instant.EPOCH).filter {
+                it.ts <= snapshot.takenAt && it.state == OperationState.EXECUTED &&
+                    it.type in HISTORY_TYPES
+            }.mapNotNull { it.instrumentUid }
+        }.toSet() - current
+        if (historical.isEmpty()) return
+        val missing = historical - instruments.findByUids(historical).map { it.uid }.toSet()
+        val cursor = lastHistoryUid
+        val (later, earlier) = missing.sortedBy { it.value }.partition { cursor == null || it.value > cursor }
+        (later + earlier).take(HISTORY_BATCH).forEach { uid ->
+            lastHistoryUid = uid.value
+            fetch(uid)?.takeIf { it.uid == uid }?.let(instruments::upsert)
+        }
     }
 
     data class DividendAccounts(val stored: List<StoredAccount>, val refreshFailed: Boolean)
@@ -118,7 +143,7 @@ class PortfolioSync(
             .forEach { accounts.upsert(it.copy(active = false)) }
     }
 
-    private fun syncAccount(remote: BrokerAccount, now: Instant): AccountSync {
+    private fun syncAccount(remote: BrokerAccount, now: Instant, current: MutableSet<InstrumentUid>): AccountSync {
         val account = accounts.upsert(Account(null, remote.brokerAccountId, AccountKind.REAL, remote.name, active = true, brokerType = remote.type))
         val accountId = account.persistedId()
         val pending = broker.portfolio(account).copy(operationsSynced = false)
@@ -132,6 +157,7 @@ class PortfolioSync(
         snapshots.save(snapshot)
 
         val uids = snapshot.positions.map { it.instrumentUid } + window.mapNotNull { it.instrumentUid }
+        current.addAll(uids)
         val known = resolve(uids.toSet(), now)
         val held = snapshot.positions.mapNotNull { known[it.instrumentUid] }.associateBy { it.uid }
         return AccountSync(account, snapshot, consistency(account, snapshot, held), held, window.size)
@@ -160,6 +186,8 @@ class PortfolioSync(
     private fun Account.persistedId(): Long = requireNotNull(id) { "Account $brokerAccountId is not persisted" }
 
     companion object {
+        private const val HISTORY_BATCH = 3
+        private val HISTORY_TYPES = setOf(OperationType.BUY, OperationType.SELL, OperationType.REPAYMENT, OperationType.AMORTIZATION)
         private val log = LoggerFactory.getLogger(PortfolioSync::class.java)
         private val DIVIDEND_SNAPSHOT_TTL = Duration.ofMinutes(15)
         /** Re-read window: PROGRESS operations settle later and T-API operation ids may change. */

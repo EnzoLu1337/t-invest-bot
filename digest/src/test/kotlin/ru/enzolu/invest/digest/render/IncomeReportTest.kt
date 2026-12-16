@@ -26,7 +26,8 @@ class IncomeReportTest {
     private val ops = InMemoryOperations()
     private val bars = InMemoryBars()
     private val snapshots = InMemorySnapshots()
-    private val analysis = IncomeAnalysis(snapshots, ops, InMemoryInstruments().apply { upsert(stock) }, bars) {
+    private val catalogue = InMemoryInstruments().apply { upsert(stock) }
+    private val analysis = IncomeAnalysis(snapshots, ops, catalogue, bars) {
         InstrumentActions(emptyList())
     }
     private fun stored(id: Long, at: Instant = now, synced: Boolean = true): StoredAccount {
@@ -126,5 +127,17 @@ class IncomeReportTest {
         stale shouldContain "раньше начала периода"
         stale shouldNotContain "0,00 ₽"
         report().render(IncomePage.SUMMARY, 0).html shouldContain "Нет активных счетов"
+    }
+
+    @Test
+    fun `fund distributions are a subset of dividends and never added twice`() {
+        val fund = stock.copy(uid = InstrumentUid("fund"), ticker = "FUND", type = ru.enzolu.invest.domain.instrument.InstrumentType.ETF)
+        catalogue.upsert(fund)
+        ops.saveAll(listOf(row(DIVIDEND, "7", -4), row(DIVIDEND, "3", -3).copy(instrumentUid = fund.uid)))
+        val view = report(stored(1))
+        val summary = view.render(IncomePage.SUMMARY, 0).html
+        summary shouldContain "Из них выплаты фондов: +3,00 ₽"
+        summary shouldContain "Выплаты после расходов: +10,00 ₽"
+        view.render(IncomePage.DIVIDENDS, 0).html shouldContain "FUND (фонд)"
     }
 }

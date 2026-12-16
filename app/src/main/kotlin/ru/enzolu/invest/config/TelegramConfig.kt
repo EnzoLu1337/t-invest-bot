@@ -5,7 +5,17 @@ import ru.enzolu.invest.telegram.DigestCommand
 import ru.enzolu.invest.digest.check.CheckRenderer
 import ru.enzolu.invest.digest.check.CheckService
 import java.net.http.HttpClient
+import java.net.URI
 import java.time.Clock
+import ru.enzolu.invest.llm.OmniRouteKeyRate
+import ru.enzolu.invest.domain.port.ResearchPages
+import ru.enzolu.invest.digest.render.ResearchCommand
+import ru.enzolu.invest.domain.port.NewsSource
+import ru.enzolu.invest.domain.port.CbrEvents
+import ru.enzolu.invest.domain.port.SecurityInfoRepository
+import ru.enzolu.invest.domain.port.BrokerPort
+import ru.enzolu.invest.domain.port.Watchlist
+import ru.enzolu.invest.digest.render.WatchCommand
 import java.time.Duration
 import org.springframework.beans.factory.ObjectProvider
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBooleanProperty
@@ -44,6 +54,8 @@ class TelegramConfig {
     fun commandRouter(sync: PortfolioSync, analysis: PortfolioAnalysis, report: PortfolioReport,
         renderer: PortfolioRenderer, overview: MarketOverview, marketRenderer: MarketRenderer,
         checkService: CheckService, checkRenderer: CheckRenderer, clock: Clock,
+        events: CbrEvents, info: SecurityInfoRepository,
+        route: OmniRouteProperties, news: NewsSource, pages: ResearchPages, watchlist: Watchlist, broker: BrokerPort,
         digest: ObjectProvider<DigestCommand>, corporate: ObjectProvider<CorporateCommand>,
     ) = CommandRouter(
         PortfolioCommand(
@@ -59,6 +71,18 @@ class TelegramConfig {
         corporate.getIfAvailable(),
         clock,
         checkService::suggestions,
+        ResearchCommand(
+            sync::latestStored, WatchCommand(watchlist, broker::watchInstrument),
+            cbr = events, clock = clock, moves = analysis::priceMoves, pages = pages, source = news,
+            keySearch = if (route.enabled) {
+                try {
+                    OmniRouteKeyRate(URI(route.baseUrl), route.apiKey, route.model)
+                } catch (_: Exception) {
+                    throw IllegalArgumentException("OmniRoute configuration is invalid")
+                }
+            } else null,
+            issuers = { codes -> info.findBySecids(codes).associate { it.secid to it.emitterId } },
+        ),
     )
 
     @Bean(initMethod = "start", destroyMethod = "close")

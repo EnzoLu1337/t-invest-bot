@@ -24,6 +24,9 @@ import ru.enzolu.invest.domain.market.OfficialFx
 import ru.enzolu.invest.domain.market.SecurityInfo
 import ru.enzolu.invest.domain.money.CurrencyCode
 import ru.enzolu.invest.domain.money.Money
+import ru.enzolu.invest.domain.operation.Operation
+import ru.enzolu.invest.domain.operation.OperationState
+import ru.enzolu.invest.domain.operation.OperationType
 import ru.enzolu.invest.domain.port.CbrPort
 import ru.enzolu.invest.domain.port.MarketBarRepository
 import ru.enzolu.invest.domain.port.MarketDataException
@@ -96,7 +99,7 @@ class MarketDataSyncTest {
     private val accounts = InMemoryAccounts()
     private val snapshots = InMemorySnapshots()
     private val instruments = InMemoryInstruments()
-    private val sync = MarketDataSync(moex, cbr, store, accounts, snapshots, instruments, clock)
+    private val sync = MarketDataSync(moex, cbr, store, accounts, snapshots, instruments, clock, InMemoryOperations())
 
     private fun date(text: String) = LocalDate.parse(text)
 
@@ -125,6 +128,39 @@ class MarketDataSyncTest {
     }
 
     @Test
+    fun `closed securities use executed sales and stored sessions without refreshing references or replacing bars`() {
+        hold()
+        val sold = InstrumentUid("sold")
+        val cancelled = InstrumentUid("cancelled")
+        instruments.upsert(instrument(sold, "OLD", "TQBR", InstrumentType.SHARE))
+        instruments.upsert(instrument(cancelled, "VOID", "TQBR", InstrumentType.SHARE))
+        val ledger = InMemoryOperations()
+        val sale = Operation("sale", 1, null, now.minusSeconds(86400), OperationType.SELL, "OPERATION_TYPE_SELL",
+            OperationState.EXECUTED, sold, BigDecimal.ONE, null, rub("100"))
+        ledger.saveAll(listOf(sale, sale.copy(brokerOpId = "void", state = OperationState.CANCELED, instrumentUid = cancelled),
+            sale.copy(brokerOpId = "held", instrumentUid = SBER), sale.copy(brokerOpId = "unsupported", instrumentUid = trur)))
+        val day = date("2026-10-27")
+        store.bars.saveAll(listOf(day, day.plusDays(1)).map {
+            DailyBar("IMOEX", "SNDX", it, BigDecimal.ONE, MoexMarket.INDEX.unit, null)
+        } + DailyBar("OLD", "TQBR", day, BigDecimal.TEN, MoexMarket.SHARES.unit, null))
+        val source = object : MoexPort by moex {
+            override fun history(market: MoexMarket, board: String, secid: String, from: LocalDate, till: LocalDate): List<DailyBar> {
+                val bars = moex.history(market, board, secid, from, till)
+                return if (secid == "OLD") listOf(day, day.plusDays(1), till).map { bars.single().copy(date = it) } else bars
+            }
+        }
+        val collector = MarketDataSync(source, cbr, store, accounts, snapshots, instruments, clock, ledger)
+        collector.sync().savedBars shouldBe 15
+        moex.historyCalls.map { it.secid } shouldNotContain "VOID"
+        moex.historyCalls.map { it.secid } shouldNotContain "TRUR@"
+        moex.historyCalls.count { it.secid == "SBER" } shouldBe 1
+        moex.infoCalls shouldNotContain "OLD"
+        store.bars.findRange("OLD", "TQBR", day, day.plusDays(3)).map { it.close } shouldBe listOf(BigDecimal.TEN, BigDecimal.ONE)
+        collector.sync()
+        moex.historyCalls.count { it.secid == "OLD" } shouldBe 1
+    }
+
+    @Test
     fun `first sync backfills indices and held MOEX instruments`() {
         hold()
 
@@ -146,6 +182,83 @@ class MarketDataSyncTest {
         cbr.fxCalls shouldBe (0L..10L).map { date("2026-10-20").plusDays(it) }
         cbr.keyRateCalls shouldContainExactly listOf(date("2025-09-25") to date("2026-10-30"))
         store.bars.findRange("SBER", "TQBR", date("2026-10-30"), date("2026-10-30")).size shouldBe 1
+    }
+
+    @Test
+    fun `year opening is repaired first for sold securities even when newer months are missing`() {
+        hold()
+        val sold = InstrumentUid("sold")
+        instruments.upsert(instrument(sold, "OLD", "TQBR", InstrumentType.SHARE))
+        val ledger = InMemoryOperations()
+        ledger.saveAll(listOf(Operation("sale", 1, null, now.minusSeconds(86400), OperationType.SELL,
+            "OPERATION_TYPE_SELL", OperationState.EXECUTED, sold, BigDecimal.ONE, null, rub("100"))))
+        val opening = date("2025-12-30")
+        store.bars.saveAll((listOf(opening) + (1L..5L).map { opening.plusMonths(it) }).map {
+            DailyBar("IMOEX", "SNDX", it, BigDecimal.ONE, MoexMarket.INDEX.unit, null)
+        })
+        val collector = MarketDataSync(moex, cbr, store, accounts, snapshots, instruments, clock, ledger)
+        collector.sync()
+        val calls = moex.historyCalls.filter { it.secid == "OLD" }
+        calls.size shouldBe 3
+        calls.first() shouldBe HistoryCall("TQBR", "OLD", date("2025-12-01"), date("2025-12-31"))
+        moex.historyCalls.clear()
+        collector.sync()
+        moex.historyCalls.filter { it.secid == "OLD" }.none { it in calls } shouldBe true
+    }
+
+    @Test
+    fun `incremental sync fills only missing IMOEX sessions inside stored security history`() {
+        hold()
+        val first = date("2026-10-23")
+        val missing = date("2026-10-27")
+        val latest = date("2026-10-29")
+        store.bars.saveAll(listOf(first.minusDays(1), first, missing, latest).map {
+            DailyBar("IMOEX", "SNDX", it, BigDecimal.ONE, MoexMarket.INDEX.unit, null)
+        })
+        store.bars.saveAll(listOf(first, latest).map {
+            DailyBar("SBER", "TQBR", it, BigDecimal.TEN, MoexMarket.SHARES.unit, null)
+        })
+        val report = sync.sync()
+        moex.historyCalls.filter { it.secid == "SBER" } shouldContainExactly listOf(
+            HistoryCall("TQBR", "SBER", latest, date("2026-10-30")), HistoryCall("TQBR", "SBER", missing, missing))
+        store.bars.findRange("SBER", "TQBR", missing, missing).single().date shouldBe missing
+        report.savedBars shouldBe 15
+        moex.historyCalls.clear()
+        sync.sync()
+        moex.historyCalls.filter { it.secid == "SBER" }.size shouldBe 1
+    }
+
+    @Test
+    fun `unpublished and failed closes cannot block other dates or create synthetic bars`() {
+        hold()
+        val first = date("2026-10-19")
+        val latest = date("2026-10-26")
+        val days = (1L..4L).map { first.plusDays(it) }
+        store.bars.saveAll(days.map { DailyBar("IMOEX", "SNDX", it, BigDecimal.ONE, MoexMarket.INDEX.unit, null) })
+        store.bars.saveAll(listOf(first, latest).map {
+            DailyBar("SBER", "TQBR", it, BigDecimal.TEN, MoexMarket.SHARES.unit, null)
+        })
+        val attempts = mutableListOf<LocalDate>()
+        val partial = object : MoexPort by moex {
+            override fun history(market: MoexMarket, board: String, secid: String, from: LocalDate, till: LocalDate): List<DailyBar> {
+                if (secid == "SBER" && till in days) {
+                    attempts += till
+                    when (till) {
+                        days[3] -> throw MarketDataException("Unavailable")
+                        days[2] -> return emptyList()
+                        days[1] -> return moex.history(market, "TQTF", secid, from, till)
+                    }
+                }
+                return moex.history(market, board, secid, from, till)
+            }
+        }
+        val collector = MarketDataSync(partial, cbr, store, accounts, snapshots, instruments, clock, InMemoryOperations())
+        collector.sync().warnings shouldContain "Unavailable"
+        attempts shouldContainExactly days.reversed().take(3)
+        collector.sync()
+        attempts[3] shouldBe days.first()
+        store.bars.findRange("SBER", "TQBR", days.first(), days.last()).map { it.date } shouldBe listOf(days.first())
+        store.bars.findRange("SBER", "TQTF", days.first(), days.last()) shouldBe emptyList()
     }
 
     @Test
@@ -238,7 +351,7 @@ class MarketDataSyncTest {
             }
         }
 
-        val report = MarketDataSync(flaky, cbr, store, accounts, snapshots, instruments, clock).sync()
+        val report = MarketDataSync(flaky, cbr, store, accounts, snapshots, instruments, clock, InMemoryOperations()).sync()
 
         report.warnings shouldContainExactly listOf("curve unavailable")
         moex.gCurveCalls shouldContainExactlyInAnyOrder listOf(latest, today, recentGap)
@@ -280,7 +393,7 @@ class MarketDataSyncTest {
             override fun gCurve(date: LocalDate): List<GCurvePoint> =
                 if (date in sessions.take(10)) emptyList() else moex.gCurve(date)
         }
-        val collector = MarketDataSync(sparse, cbr, store, accounts, snapshots, instruments, clock)
+        val collector = MarketDataSync(sparse, cbr, store, accounts, snapshots, instruments, clock, InMemoryOperations())
 
         collector.sync()
         collector.sync()
@@ -297,7 +410,7 @@ class MarketDataSyncTest {
                 if (secid == "SBER") null else moex.securityInfo(secid)
         }
 
-        val report = MarketDataSync(undescribedSber, cbr, store, accounts, snapshots, instruments, clock).sync()
+        val report = MarketDataSync(undescribedSber, cbr, store, accounts, snapshots, instruments, clock, InMemoryOperations()).sync()
 
         report.warnings shouldContainExactly listOf("MOEX ISS has no description of SBER")
         store.securityInfo.findBySecids(listOf("SBER", "SU26233RMFS5")).map { it.secid } shouldContainExactly
@@ -311,7 +424,7 @@ class MarketDataSyncTest {
                 throw IllegalStateException("market_bar is unavailable")
             }
         }
-        val failing = MarketDataSync(moex, cbr, store.copy(bars = failingBars), accounts, snapshots, instruments, clock)
+        val failing = MarketDataSync(moex, cbr, store.copy(bars = failingBars), accounts, snapshots, instruments, clock, InMemoryOperations())
 
         shouldThrow<IllegalStateException> { failing.sync() }.message shouldBe "market_bar is unavailable"
     }
@@ -334,5 +447,13 @@ class MarketDataSyncTest {
         moex.historyCalls shouldContain HistoryCall("TQBR", "SBER", date("2025-09-25"), date("2026-10-30"))
         moex.infoCalls shouldContain "SBER"
         report.savedBars shouldBe 1
+    }
+
+    @Test
+    fun `recent curves include working Saturday and skip additional sessions`() {
+        val fixed = java.time.Clock.fixed(Instant.parse("2027-02-24T16:05:00Z"), java.time.ZoneOffset.UTC)
+        MarketDataSync(moex, cbr, store, accounts, snapshots, instruments, fixed, InMemoryOperations()).sync()
+        (date("2027-02-20") in moex.gCurveCalls) shouldBe true
+        (date("2027-02-23") in moex.gCurveCalls) shouldBe false
     }
 }

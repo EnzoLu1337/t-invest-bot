@@ -1,15 +1,20 @@
 package ru.enzolu.invest.digest.collect
 
 import java.time.Clock
-import java.time.DayOfWeek
 import java.time.Duration
 import java.time.LocalDate
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 import org.slf4j.LoggerFactory
+import ru.enzolu.invest.digest.analysis.MarketCalendar
 import ru.enzolu.invest.domain.instrument.Instrument
 import ru.enzolu.invest.domain.instrument.InstrumentType
 import ru.enzolu.invest.domain.market.MoexMarket
+import ru.enzolu.invest.domain.operation.OperationState
+import ru.enzolu.invest.domain.operation.OperationType
+import ru.enzolu.invest.domain.portfolio.AccountKind
+import ru.enzolu.invest.domain.portfolio.BrokerAccountType
+import ru.enzolu.invest.domain.time.MOSCOW
 import ru.enzolu.invest.domain.port.AccountRepository
 import ru.enzolu.invest.domain.port.BondScheduleRepository
 import ru.enzolu.invest.domain.port.CbrPort
@@ -20,6 +25,7 @@ import ru.enzolu.invest.domain.port.KeyRateRepository
 import ru.enzolu.invest.domain.port.MarketBarRepository
 import ru.enzolu.invest.domain.port.MarketDataException
 import ru.enzolu.invest.domain.port.MoexPort
+import ru.enzolu.invest.domain.port.OperationRepository
 import ru.enzolu.invest.domain.port.PortfolioSnapshotRepository
 import ru.enzolu.invest.domain.port.SecurityInfoRepository
 import ru.enzolu.invest.domain.time.moscowDate
@@ -53,9 +59,13 @@ class MarketDataSync(
     private val snapshots: PortfolioSnapshotRepository,
     private val instruments: InstrumentRepository,
     private val clock: Clock,
+    private val operations: OperationRepository,
 ) {
     private val lock = ReentrantLock()
     private var lastCurveGapAttempt: LocalDate? = null // Guarded by lock; only the scan order depends on it.
+    private data class BarGap(val day: LocalDate, val series: MarketSeries,
+        val through: LocalDate = day, val missing: Set<LocalDate> = setOf(day))
+    private var lastBarGapAttempt: BarGap? = null
 
     fun sync(): MarketSyncReport = lock.withLock {
         val now = clock.instant()
@@ -64,8 +74,13 @@ class MarketDataSync(
 
         val heldSeries = heldInstruments().mapNotNull { instrument -> seriesOf(instrument)?.let { instrument to it } }
         var savedBars = 0
+        val incremental = mutableMapOf<MarketSeries, LocalDate>()
         (INDICES + heldSeries.map { (_, series) -> series }).distinct().forEach { series ->
-            attempt(warnings) { savedBars += syncBars(series, today) }
+            attempt(warnings) {
+                val latest = store.bars.latestDate(series.secid, series.board)
+                savedBars += syncBars(series, today, latest)
+                if (latest != null && series.market != MoexMarket.INDEX) incremental[series] = latest
+            }
         }
 
         val staleBefore = now.minus(REFERENCE_MAX_AGE)
@@ -88,7 +103,7 @@ class MarketDataSync(
 
         val curveDates = store.gCurve.latestDates(BACKFILL_DAYS.toInt() + 1).filter { it <= today }.toSet()
         val recent = daysFrom(curveDates.maxOrNull(), today, RECENT_DAYS)
-        recent.filter(::isWeekday).forEach { day -> attempt(warnings) { store.gCurve.saveAll(moex.gCurve(day)) } }
+        recent.filter(MarketCalendar::isTradingDay).forEach { day -> attempt(warnings) { store.gCurve.saveAll(moex.gCurve(day)) } }
         daysFrom(store.fxRates.latestDate(), today, RECENT_DAYS)
             .forEach { day -> attempt(warnings) { store.fxRates.saveAll(cbr.fxRates(day)) } }
         attempt(warnings) {
@@ -98,8 +113,69 @@ class MarketDataSync(
 
         // Repair history only after current market and CBR data have been collected.
         repairCurveGaps(today, recent.first(), curveDates, warnings)
+        val sold = soldSeries(today).minus(heldSeries.map { it.second }.toSet())
+        savedBars += repairBarGaps(today, incremental, sold, warnings)
         log.info("Market data synced: {} bars, {} warnings", savedBars, warnings.size)
         MarketSyncReport(savedBars, warnings)
+    }
+
+    private fun soldSeries(today: LocalDate): Map<MarketSeries, LocalDate> {
+        val from = today.minusDays(BACKFILL_DAYS).atStartOfDay(MOSCOW).toInstant()
+        val sales = accounts.findAllActive().filter { it.kind == AccountKind.REAL && it.brokerType != BrokerAccountType.DFA }
+            .flatMap { account ->
+                val latest = snapshots.findLatest(account.id!!) ?: return@flatMap emptyList()
+                operations.findSince(latest.accountId, from).filter {
+                    it.ts <= latest.takenAt && it.state == OperationState.EXECUTED &&
+                        (it.type == OperationType.SELL || it.type == OperationType.REPAYMENT)
+                }
+            }.mapNotNull { op -> op.instrumentUid?.let { it to op.ts.moscowDate() } }
+            .groupBy({ it.first }, { it.second }).mapValues { it.value.max() }
+        if (sales.isEmpty()) return emptyMap()
+        return instruments.findByUids(sales.keys).mapNotNull { instrument ->
+            seriesOf(instrument)?.takeUnless { it.market == MoexMarket.INDEX }?.let { it to sales.getValue(instrument.uid) }
+        }.groupBy({ it.first }, { it.second }).mapValues { it.value.max() }
+    }
+
+    private fun repairBarGaps(
+        today: LocalDate,
+        incremental: Map<MarketSeries, LocalDate>,
+        sold: Map<MarketSeries, LocalDate>,
+        warnings: MutableList<String>,
+    ): Int {
+        if (incremental.isEmpty() && sold.isEmpty()) return 0
+        val from = today.minusDays(BACKFILL_DAYS)
+        val sessions = store.bars.findRange("IMOEX", "SNDX", from, today).map { it.date }.toSet()
+        val gaps = incremental.flatMap { (series, latest) ->
+            if (latest <= from) return@flatMap emptyList()
+            val stored = store.bars.findRange(series.secid, series.board, from, latest).map { it.date }.toSet()
+            val first = stored.minOrNull() ?: return@flatMap emptyList()
+            sessions.filter { it > first && it < latest && it !in stored }.map { BarGap(it, series) }
+        } + sold.flatMap { (series, exit) ->
+            val stored = store.bars.findRange(series.secid, series.board, from, exit).map { it.date }.toSet()
+            // Request calendar months, keeping the sale date local. A closed position needs no closing mark.
+            sessions.filter { it < exit && it !in stored }.groupBy { it.withDayOfMonth(1) }.map { (month, missing) ->
+                BarGap(maxOf(month, from), series, minOf(today, month.plusMonths(1).minusDays(1)), missing.toSet())
+            }
+        }
+        // A session does not guarantee a trade. Rotate past empty responses and request only missing dates.
+        val yearStart = today.withDayOfYear(1)
+        val opening = sessions.filter { it < yearStart && it >= yearStart.minusDays(8) }.maxOrNull()
+        val order = compareByDescending<BarGap> { opening != null && opening in it.missing }
+            .thenByDescending { it.day }.thenBy { it.series.board }.thenBy { it.series.secid }
+        val cursor = lastBarGapAttempt
+        val (later, earlier) = gaps.sortedWith(order).partition { cursor == null || order.compare(it, cursor) > 0 }
+        var saved = 0
+        (later + earlier).take(BAR_REPAIR_BATCH).forEach { gap ->
+            val (day, series) = gap
+            attempt(warnings) {
+                val bars = moex.history(series.market, series.board, series.secid, day, gap.through)
+                    .filter { it.date in gap.missing && it.board == series.board && it.secid == series.secid && it.unit == series.market.unit }
+                store.bars.saveAll(bars)
+                saved += bars.size
+            }
+            lastBarGapAttempt = gap
+        }
+        return saved
     }
 
     /** Use actual IMOEX sessions, not calendar days. Never extend history before the first stored curve. */
@@ -114,7 +190,7 @@ class MarketDataSync(
         if (from >= recentFrom) return
         val gaps = store.bars.findRange("IMOEX", "SNDX", from, recentFrom.minusDays(1))
             .map { it.date }
-            .filter { isWeekday(it) && it !in stored }
+            .filter { MarketCalendar.isTradingDay(it) && it !in stored }
         // Rotate past failed or unpublished curves so they cannot block other gaps on later runs.
         val cursor = lastCurveGapAttempt
         val (later, earlier) = gaps.partition { cursor == null || it > cursor }
@@ -124,11 +200,10 @@ class MarketDataSync(
         }
     }
 
-    private fun isWeekday(date: LocalDate) = date.dayOfWeek != DayOfWeek.SATURDAY && date.dayOfWeek != DayOfWeek.SUNDAY
 
     /** Bars from the latest stored date (re-fetched: a corrected close replaces the stored one) or a backfill. */
-    private fun syncBars(series: MarketSeries, today: LocalDate): Int {
-        val from = store.bars.latestDate(series.secid, series.board) ?: today.minusDays(BACKFILL_DAYS)
+    private fun syncBars(series: MarketSeries, today: LocalDate, latest: LocalDate? = store.bars.latestDate(series.secid, series.board)): Int {
+        val from = latest ?: today.minusDays(BACKFILL_DAYS)
         val bars = moex.history(series.market, series.board, series.secid, from, today)
         store.bars.saveAll(bars)
         return bars.size
@@ -162,6 +237,7 @@ class MarketDataSync(
         private const val BACKFILL_DAYS = 400L
         private const val RECENT_DAYS = 10L
         private const val CURVE_REPAIR_BATCH = 10
+        private const val BAR_REPAIR_BATCH = 3
         internal val REFERENCE_MAX_AGE: Duration = Duration.ofDays(7)
 
         /** Spec §7.1 indices (deviation 3: MOEXTL dropped; MCFTR, MOEXIT and MOEXRE are on board RTSI). */

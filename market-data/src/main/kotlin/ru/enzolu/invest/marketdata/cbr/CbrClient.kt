@@ -4,6 +4,7 @@ import java.io.ByteArrayInputStream
 import java.math.BigDecimal
 import java.math.MathContext
 import java.nio.charset.StandardCharsets
+import java.time.Instant
 import java.time.LocalDate
 import java.time.OffsetDateTime
 import java.time.format.DateTimeFormatter
@@ -19,16 +20,47 @@ import ru.enzolu.invest.domain.market.KeyRate
 import ru.enzolu.invest.domain.market.OfficialFx
 import ru.enzolu.invest.domain.market.canonical
 import ru.enzolu.invest.domain.money.CurrencyCode
+import ru.enzolu.invest.domain.port.CbrEvents
 import ru.enzolu.invest.domain.port.CbrPort
+import ru.enzolu.invest.domain.port.Headline
+import ru.enzolu.invest.domain.port.NewsPage
 import ru.enzolu.invest.domain.port.MarketDataException
 
 /**
  * Read-only Bank of Russia client (public data, no credentials). The [builder] must carry a request factory with
  * timeouts; every failure is a [MarketDataException].
  */
-class CbrClient(builder: RestClient.Builder, baseUrl: String) : CbrPort {
+class CbrClient(builder: RestClient.Builder, baseUrl: String) : CbrPort, CbrEvents {
 
     private val rest = builder.baseUrl(baseUrl).build()
+
+    override fun events(now: Instant): NewsPage = call("events") {
+        val bytes = rest.get().uri("/rss/eventrss").exchange { _, response ->
+            require(response.statusCode.is2xxSuccessful)
+            response.body.readNBytes(1_000_001)
+        }
+        require(bytes.size <= 1_000_000)
+        val root = parse(bytes).documentElement
+        require(root.tagName == "rss")
+        val rows = root.elements("channel").single().elements("item")
+        val link = Regex("""https://www\.cbr\.ru/press/event/\?id=([1-9][0-9]{0,9})""")
+        val parsed = rows.take(100).mapNotNull { item ->
+            val id = link.matchEntire(item.childText("link").orEmpty())?.groupValues?.get(1)?.toIntOrNull()
+                ?: return@mapNotNull null
+            val title = item.childText("title").orEmpty()
+            if (title.length !in 1..300 || title.any { it.isISOControl() || it.category == CharCategory.FORMAT })
+                return@mapNotNull null
+            val published = try {
+                OffsetDateTime.parse(item.childText("pubDate").orEmpty(), DateTimeFormatter.RFC_1123_DATE_TIME).toInstant()
+            } catch (_: java.time.format.DateTimeParseException) {
+                return@mapNotNull null
+            }
+            if (published <= now) Headline(id, title, published) else null
+        }
+        val distinct = parsed.distinct()
+        val unique = distinct.groupBy { it.id }.values.mapNotNull { it.singleOrNull() }
+        NewsPage(unique.sortedByDescending { it.publishedAt }, parsed.size != rows.size || distinct.size != unique.size)
+    }
 
     override fun fxRates(date: LocalDate): List<OfficialFx> = call("official rates on $date") {
         // The date goes into the template text: as a URI variable its slashes would be encoded as %2F.

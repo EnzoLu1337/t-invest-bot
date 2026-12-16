@@ -158,6 +158,46 @@ class PortfolioAnalysisTest {
     )
 
     @Test
+    fun `news requires consecutive expected closes and uses strict daily thresholds once per uid`() {
+        val dates = generateSequence(date("2026-10-30"), MarketCalendar::previousTradingDay).take(21).toList()
+        fun shares(last: String, tail: String = "100") = dates.mapIndexed { index, day ->
+            bar("SBER", "TQBR", day.toString(), if (index == 0) last else if (index % 2 == 0) tail else "100")
+        }
+        fun bonds(last: String) = listOf(
+            bar("SU26233RMFS5", "TQOB", "2026-10-29", "100", QuoteUnit.PERCENT_OF_NOMINAL),
+            bar("SU26233RMFS5", "TQOB", "2026-10-30", last, QuoteUnit.PERCENT_OF_NOMINAL),
+        )
+        fun scan() = analysis.priceMoves(listOf(sync, sync), now)
+        store.bars.saveAll(shares("104").dropLast(1) + bonds("99").takeLast(1))
+        scan().checked shouldBe 0
+        store.bars.saveAll(shares("103") + bonds("99"))
+        scan().checked shouldBe 2
+        scan().moves shouldBe emptyList()
+        store.bars.saveAll(shares("104") + bonds("98"))
+        scan().moves.map { it.change } shouldBe listOf(r("0.04"), r("-0.02"))
+        store.bars.saveAll(shares("104", "110"))
+        scan().moves.map { it.uid } shouldBe listOf(ofz)
+        analysis.priceMoves(listOf(sync), now.plusSeconds(3 * 86400)).checked shouldBe 0
+    }
+
+    @Test
+    fun `news neutralizes a verified split and skips comparisons without split evidence`() {
+        val dates = generateSequence(date("2026-10-30"), MarketCalendar::previousTradingDay).take(21).toList()
+        store.bars.saveAll(dates.mapIndexed { index, day ->
+            bar("SBER", "TQBR", day.toString(), if (index == 0) "50" else "100")
+        })
+        val split = ru.enzolu.invest.analytics.portfolio.InstrumentAction(SBER, SBER,
+            Instant.parse("2026-10-29T21:00:00Z"), 2, 1, "issuer")
+        fun scan(source: InstrumentActionsSource) = PortfolioAnalysis(store, operations, snapshots, instruments,
+            Clock.fixed(now, ZoneOffset.UTC), policySource, overridesSource, instrumentActions = source)
+            .priceMoves(listOf(sync), now)
+        val adjusted = scan { ru.enzolu.invest.analytics.portfolio.InstrumentActions(listOf(split)) }
+        adjusted.checked shouldBe 1
+        adjusted.moves shouldBe emptyList()
+        scan { null }.checked shouldBe 0
+    }
+
+    @Test
     fun `split adjusts daily change once in both reports and preserves observed prices`() {
         given()
         val split = ru.enzolu.invest.analytics.portfolio.InstrumentAction(SBER, SBER,
@@ -682,5 +722,21 @@ class PortfolioAnalysisTest {
 
         (SBER in withoutCatalogue) shouldBe true
         (SBER in withoutProfile) shouldBe true
+    }
+
+    @Test
+    fun `RUB T plus one skips November holiday and never prices foreign settlement or uncovered years`() {
+        given()
+        fun metrics(day: String, foreign: Boolean = false): Any? {
+            val positions = snapshot.positions.map {
+                if (foreign && it.instrumentUid == ofz) it.copy(currentPrice = usd("567.15"), accruedInterest = usd("15.54")) else it
+            }
+            val snap = snapshot.copy(tradingDate = date(day), takenAt = Instant.parse(day + "T16:05:00Z"), positions = positions)
+            return analysis.analyze(sync.copy(snapshot = snap)).positions.single { it.position.instrumentUid == ofz }.bond!!.metrics
+        }
+        metrics("2026-11-03") shouldBe BondMath.metrics(ofzSchedule, false, date("2026-11-05"), BigDecimal("582.69"))
+        metrics("2027-12-30") shouldBe null
+        store.bondSchedules.upsert(ofzSchedule.copy(faceUnit = CurrencyCode.USD))
+        metrics("2026-11-03", true) shouldBe null
     }
 }

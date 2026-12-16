@@ -1,0 +1,51 @@
+package ru.enzolu.invest.digest.analysis
+
+import io.kotest.matchers.collections.shouldContainExactly
+import io.kotest.matchers.shouldBe
+import java.time.Instant
+import java.time.LocalDate
+import org.junit.jupiter.api.Test
+import ru.enzolu.invest.domain.port.FetchedPage
+
+class EvidenceCollectorTest {
+    private val now = Instant.parse("2026-12-16T12:00:00Z")
+
+    @Test
+    fun `extracts compact facts from html and verifies quote locally`() {
+        val page = FetchedPage(
+            "https://cbr.ru/press/keypr/",
+            """
+                <html><head><title>Решение по ключевой ставке</title></head>
+                <body><h1>Банк России сохранил ключевую ставку</h1>
+                <time datetime="2026-12-15">15.12.2026</time>
+                <p>Ключевая ставка сохранена на уровне 16,00% годовых.</p>
+                <p>Решение относится к RU000A10F397 и SBER.</p></body></html>
+            """.trimIndent(),
+            now,
+        )
+
+        val records = EvidenceCollector.collect(listOf(page), now)
+
+        records.map { it.metric to it.value } shouldContainExactly listOf(
+            "percentage" to "16",
+        )
+        records.single().title shouldBe "Банк России сохранил ключевую ставку"
+        records.single().eventDate shouldBe LocalDate.of(2026, 12, 15)
+        records.single().isin shouldBe "RU000A10F397"
+        records.single().ticker shouldBe "SBER"
+        records.single().verification shouldBe Verification.CONFIRMED
+        records.single().freshness shouldBe ClaimAge.RECENT
+    }
+
+    @Test
+    fun `deduplicates same publication and keeps conflicting publishers contested`() {
+        val first = FetchedPage("https://cbr.ru/currency_base/daily/", "<h1>Курс USD 83,36 RUB</h1>", now)
+        val duplicate = first.copy(text = "<h1>Курс USD 83,36 RUB</h1>")
+        val conflict = FetchedPage("https://finmarket.ru/currency/rates/", "<h1>Курс USD 83,40 RUB</h1>", now)
+
+        val records = EvidenceCollector.collect(listOf(first, duplicate, conflict), now)
+
+        records.size shouldBe 2
+        records.map { it.verification }.toSet() shouldBe setOf(Verification.CONTESTED)
+    }
+}

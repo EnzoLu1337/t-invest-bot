@@ -3,7 +3,9 @@ package ru.enzolu.invest.marketdata.moex
 import java.time.Clock
 import java.time.Instant
 import java.time.LocalDate
+import java.time.LocalDateTime
 import java.time.temporal.ChronoUnit
+import org.jsoup.Jsoup
 import org.springframework.web.client.RestClient
 import ru.enzolu.invest.domain.market.Amortization
 import ru.enzolu.invest.domain.market.BondSchedule
@@ -14,16 +16,66 @@ import ru.enzolu.invest.domain.market.MoexMarket
 import ru.enzolu.invest.domain.market.Offer
 import ru.enzolu.invest.domain.market.SecurityInfo
 import ru.enzolu.invest.domain.money.CurrencyCode
+import ru.enzolu.invest.domain.port.Headline
 import ru.enzolu.invest.domain.port.MarketDataException
 import ru.enzolu.invest.domain.port.MoexPort
+import ru.enzolu.invest.domain.port.NewsPage
+import ru.enzolu.invest.domain.port.NewsSource
+import ru.enzolu.invest.domain.port.Publication
+import ru.enzolu.invest.domain.time.MOSCOW
 
 /**
  * Read-only MOEX ISS client (public data, no credentials). The [builder] must carry a request factory with timeouts;
  * every failure, including an unexpected response shape, is a [MarketDataException].
  */
-class MoexIssClient(builder: RestClient.Builder, baseUrl: String, private val clock: Clock) : MoexPort {
+class MoexIssClient(builder: RestClient.Builder, baseUrl: String, private val clock: Clock) : MoexPort, NewsSource {
 
     private val rest = builder.baseUrl(baseUrl).build()
+
+    override fun headlines(): NewsPage = call("news") {
+        val table = get("/iss/sitenews.json?iss.meta=off").getValue("sitenews")
+        val fetched = now()
+        val rows = table.rows.take(50).mapNotNull { row ->
+            try {
+                val id = requireNotNull(table.int(row, "id"))
+                val title = requireNotNull(table.string(row, "title")).trim()
+                val timestamp = requireNotNull(table.string(row, "published_at"))
+                val published = LocalDateTime.parse(timestamp.replace(' ', 'T'))
+                    .atZone(MOSCOW).toInstant()
+                require(id > 0 && title.length in 1..300 && title.none { it.isISOControl() || it.category == CharCategory.FORMAT } && published <= fetched)
+                Headline(id, title, published)
+            } catch (_: RuntimeException) {
+                null
+            }
+        }
+        val distinct = rows.distinct()
+        val unique = distinct.groupBy { it.id }.values.mapNotNull { it.singleOrNull() }
+        NewsPage(unique.sortedByDescending { it.publishedAt }, rows.size != table.rows.size || unique.size != distinct.size)
+    }
+
+    override fun article(expected: Headline): Publication? = call("publication") {
+        require(expected.id > 0)
+        val table = rest.get().uri("/iss/sitenews/{id}.json?iss.meta=off", expected.id)
+            .exchange { _, response ->
+                require(response.statusCode.is2xxSuccessful)
+                val bytes = response.body.readNBytes(2_000_001)
+                require(bytes.size <= 2_000_000)
+                IssTable.parse(bytes.decodeToString(throwOnInvalidSequence = true)).getValue("content")
+            }
+        val row = table.rows.singleOrNull() ?: return@call null
+        val timestamp = table.string(row, "published_at") ?: return@call null
+        val published = LocalDateTime.parse(timestamp.replace(' ', 'T')).atZone(MOSCOW).toInstant()
+        if (table.int(row, "id") != expected.id || table.string(row, "title")?.trim() != expected.title ||
+            published != expected.publishedAt || published > now()) return@call null
+
+        val body = Jsoup.parseBodyFragment(table.string(row, "body") ?: return@call null).body()
+        body.select("script,style,noscript,template,iframe,svg,form,[hidden],[aria-hidden=true]").remove()
+        val text = body.text()
+        if (text.isBlank() || text.any { it.isISOControl() || it.category == CharCategory.FORMAT }) return@call null
+        val prefix = text.take(300)
+        val quote = if (text.length <= 300) text else prefix.substringBeforeLast(' ', "").trimEnd()
+        if (quote.isEmpty()) null else Publication(quote, now())
+    }
 
     override fun history(market: MoexMarket, board: String, secid: String, from: LocalDate, till: LocalDate): List<DailyBar> =
         call("history of $secid") {

@@ -62,7 +62,7 @@ class CheckServiceTest {
         val compact = renderer.summary(done)
         compact shouldContain "Максимум по политике: 3 лота"
         compact.lines().single { it.startsWith("Почему не") } shouldBe "Почему не 4 лота: доля позиции SBER."
-        compact shouldContain "Фактор «Банки»"
+        compact shouldContain "Фактор «Финансовый сектор»"
         compact shouldNotContain "шт.."
         compact shouldNotContain "Облигации:"
         val details = renderer.render(done)
@@ -71,8 +71,8 @@ class CheckServiceTest {
         details shouldContain "запас 0,10 п. п."
         details shouldContain "жёсткий 92,00 %"
         details shouldContain "91,40 %"
-        details shouldContain "Банки»: SBER"
-        details shouldContain "Фактор «Банки»: 90,00 % → 90,90 %"
+        details shouldContain "Финансовый сектор»: SBER"
+        details shouldContain "Фактор «Финансовый сектор»: 90,00 % → 90,90 %"
         details shouldContain "Следующий объём: 4 лота"
         (compact.length < details.length) shouldBe true
         compact shouldNotContain "жёсткий 100,00 %"
@@ -404,7 +404,7 @@ class CheckServiceTest {
         val snapshots = InMemorySnapshots()
         val operations = InMemoryOperations()
         val sync = PortfolioSync(broker, accounts, instruments, snapshots, operations, clock)
-        val market = MarketDataSync(moex, cbr, store, accounts, snapshots, instruments, clock)
+        val market = MarketDataSync(moex, cbr, store, accounts, snapshots, instruments, clock, operations)
         val overrides = OverridesSource { OverridesLoad.Loaded(corrections) }
         val analysis = PortfolioAnalysis(store, operations, snapshots, instruments, clock, source, overrides, history)
         return CheckService(broker, sync, market, analysis, source, overrides, store, clock, ratings)

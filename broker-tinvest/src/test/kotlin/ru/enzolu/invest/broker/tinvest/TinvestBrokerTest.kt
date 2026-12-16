@@ -251,6 +251,8 @@ class TinvestBrokerTest {
         found.classCode shouldBe "TQBR"
         instruments.findRequests.single().query shouldBe "sber"
         broker.findInstrument("NOPE") shouldBe null
+        broker.watchInstrument("SBER", null) shouldBe null
+        broker.watchInstrument("SBER", "TQTF")?.uid shouldBe InstrumentUid("sber-tqtf")
     }
 
     @Test

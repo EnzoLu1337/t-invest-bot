@@ -41,6 +41,7 @@ internal class SecurityHistory(
     private val latest = checkpoints.last()
     private val current = latest.positions.singleOrNull { it.instrumentUid == uid }
     private val security = known[uid]
+    private val hasAmortization = movements.any { it.type == OperationType.AMORTIZATION }
     private val initial = Balance(chain.firstOrNull()?.from ?: uid, BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO)
     private val balances = TreeMap<Instant, Balance>()
     private val quotes = members.associateWith { key -> bars[key].orEmpty().associateBy { it.date } }
@@ -74,7 +75,8 @@ internal class SecurityHistory(
             prior + principal.last().copy(type = OperationType.SELL, quantity = quantity,
                 amount = principal.map { it.amount }.sum(security.currency))
         }
-        return replayMovements(uid, chain, trades, convert = { change ->
+        var shortDay: LocalDate? = null
+        val valid = replayMovements(uid, chain, trades, convert = { change ->
             val (quantity, fraction) = (balance.pieces * change.newUnits.toBigDecimal()).divideAndRemainder(change.oldUnits.toBigDecimal())
             if (fraction.signum() != 0 || !book.convert(change)) return false
             balance = balance.copy(uid = change.to, pieces = quantity)
@@ -85,11 +87,21 @@ internal class SecurityHistory(
             val buy = op.type == OperationType.BUY
             if (q.stripTrailingZeros().scale() > 0 || op.amount.amount.signum() != (if (buy) -1 else 1) || !book.trade(op)) return false
             val pieces = if (buy) balance.pieces + q else balance.pieces - q
-            if (pieces.signum() < 0) return false
+            // Only a previously closed long followed by a sale from flat and one same-day cover.
+            // FIFO allocates any excess purchase to the new long. Never mark a short overnight.
+            if (shortDay != null) {
+                if (!buy || pieces.signum() < 0 || op.ts.moscowDate() != shortDay) return false
+                shortDay = null
+            } else if (pieces.signum() < 0) {
+                if (balance.pieces.signum() != 0 || balances.isEmpty() || chain.isNotEmpty() ||
+                    security?.type !in setOf(InstrumentType.SHARE, InstrumentType.ETF)) return false
+                shortDay = op.ts.moscowDate()
+            }
             balance = Balance(balance.uid, pieces, book.realized ?: BigDecimal.ZERO, balance.payments + op.amount.amount)
             balances[op.ts] = balance
             true
         })
+        return valid && shortDay == null
     }
 
     private fun matches(snapshot: PortfolioSnapshot): Boolean {
@@ -134,8 +146,8 @@ internal class SecurityHistory(
                 issue != null && !(stable && issue == ResultGap.HISTORY) -> row.copy(gap = issue)
                 c != currency -> row.copy(gap = ResultGap.CURRENCY)
                 else -> {
-                    val opening = mark(from.minusDays(1), start, c)
-                    val closing = mark(through, finish, c)
+                    val opening = mark(from.minusDays(1), start, c, stable)
+                    val closing = mark(through, finish, c, stable)
                     val realized = Money(finish.realized - start.realized, c)
                     val spent = trades.filter { it.type == OperationType.BUY }.map { it.amount }.sum(c)
                     val trading = if (opening == null || closing == null) null else
@@ -152,10 +164,11 @@ internal class SecurityHistory(
         }
     }
 
-    private fun mark(day: LocalDate, balance: Balance, c: CurrencyCode): Money? {
+    private fun mark(day: LocalDate, balance: Balance, c: CurrencyCode, stable: Boolean): Money? {
         if (balance.pieces.signum() == 0) return Money.zero(c)
-        if (movements.any { it.type == OperationType.AMORTIZATION }) return null
         val snapshot = marks[day]
+        // A prior principal payment cancels out only for unchanged holdings with observed currency values.
+        if (hasAmortization && (!stable || security?.type != InstrumentType.BOND || snapshot !in checkpoints)) return null
         if (snapshot != null) {
             val position = snapshot.positions.singleOrNull { it.instrumentUid == balance.uid } ?: return null
             val price = position.currentPrice ?: return null
@@ -170,7 +183,7 @@ internal class SecurityHistory(
     }
 
     private fun quote(day: LocalDate, balance: Balance, c: CurrencyCode): Pair<Money, Money>? {
-        if (balance.pieces.signum() == 0 || c != CurrencyCode.RUB) return null
+        if (hasAmortization || balance.pieces.signum() == 0 || c != CurrencyCode.RUB) return null
         val instrument = known[balance.uid] ?: return null
         val session = sessions.floor(day) ?: return null
         val sessionStart = session.atStartOfDay(MOSCOW).toInstant()

@@ -862,7 +862,7 @@ class StoredFactSheetTest {
         performanceReports(input).forEach { text ->
             text shouldContain "02.12.2026 → 08.12.2026"
             text shouldContain "История частично восстановлена"
-            text shouldContain "Есть будни без снимков"
+            text shouldContain "Есть торговые дни без снимков"
             text shouldContain "TWR приблизительный: переводы учтены на момент следующего снимка."
             text shouldContain "Финансовый результат: -309,64 ₽"
             text shouldContain "Пополнения: 30,00 ₽ · выводы: 20,00 ₽ · чистый поток: +10,00 ₽"
@@ -876,7 +876,7 @@ class StoredFactSheetTest {
     fun `confirmed totals do not imply exact TWR when a transfer falls between observations`() {
         history.save(previous.copy(tradingDate = today.minusDays(4), takenAt = now.minusSeconds(4 * 86400L)))
         performanceReports(analytical()).forEach { text ->
-            text shouldContain "Есть будни без снимков"
+            text shouldContain "Есть торговые дни без снимков"
             text shouldNotContain "TWR приблизительный"
         }
         ledger.saveAll(listOf(flow("deposit", now.minusSeconds(86400), "50")))

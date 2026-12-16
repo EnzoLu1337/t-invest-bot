@@ -121,3 +121,9 @@ paths:
   Invest Box is excluded from policy what-if checks.
 - Executed `BROKER_FEE` operations have `instrument_uid` and `parent_broker_op_id` resolving to a same-account BUY/SELL.
   Actual fee calculation links by `Operation.parentBrokerOpId`; only executed fees and trades in RUB are included.
+- After resolving current holdings and the replaced window, PortfolioSync retries up to three missing
+  historical trade or principal UIDs across non-DFA accounts per sync. Rotate past failures, require
+  an exact UID match and keep historical entries out of the current holdings map.
+- A historical operation UID can return NOT_FOUND while GetInstrumentBy via FIGI and position UID
+  returns a different UID matching FIGI, position UID, asset UID and kind. This does not prove a
+  dated conversion or the original trading board. Never use that response as the historical row.

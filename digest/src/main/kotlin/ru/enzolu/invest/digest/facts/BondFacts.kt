@@ -56,11 +56,11 @@ private fun AnalyticalFacts.exposure(view: PositionView, ref: String, schedule: 
         is FloaterMetrics -> metrics.durationYears
         null -> return null
     }
-    val settle = MarketCalendar.nextTradingDay(snapshot.tradingDate)
+    val settle = MarketCalendar.rubBondSettlement(snapshot.tradingDate) ?: return null
     val cleanPrice = price(clean, ref, snapshot)
     val interest = raw(INPUT_ACCRUED, accrued.decimal(), FactSource.TINVEST, ref = ref, at = snapshot.takenAt)
     val inputs = mutableListOf(cleanPrice, quantity(ref), interest,
-        calc(INPUT_SETTLEMENT, Day(settle), "MarketCalendar.nextTradingDay", listOf(cleanPrice), ref))
+        calc(INPUT_SETTLEMENT, Day(settle), "MarketCalendar.rubBondSettlement", listOf(cleanPrice), ref))
     val source = FactSource.MOEX_ISS
     val fetched = schedule.fetchedAt
     for (coupon in schedule.coupons.filter { it.date > settle }) {

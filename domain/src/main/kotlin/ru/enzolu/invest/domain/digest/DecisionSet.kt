@@ -46,4 +46,4 @@ sealed interface Commentary {
     data class Absent(val reason: NoCommentary) : Commentary
 }
 
-const val DIGEST_PROMPT_VERSION = "digest-watch-v2"
+const val DIGEST_PROMPT_VERSION = "digest-watch-v3"

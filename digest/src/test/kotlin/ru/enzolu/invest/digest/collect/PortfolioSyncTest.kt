@@ -10,6 +10,9 @@ import java.time.Duration
 import java.time.Instant
 import java.time.ZoneOffset
 import org.junit.jupiter.api.Test
+import ru.enzolu.invest.domain.instrument.InstrumentUid
+import ru.enzolu.invest.domain.operation.OperationState
+import ru.enzolu.invest.domain.operation.OperationType
 import ru.enzolu.invest.analytics.consistency.UnresolvedInstrument
 import ru.enzolu.invest.domain.port.BrokerAccount
 import ru.enzolu.invest.domain.port.BrokerException
@@ -185,6 +188,52 @@ class PortfolioSyncTest {
         shouldThrow<BrokerException> { sync.syncAll() }
 
         snapshots.findLatest(1) shouldBe broker.portfolio(accounts.findByBrokerAccountId("2000123456")!!).copy(operationsSynced = false)
+    }
+
+    @Test
+    fun `old executed sales repair missing catalogue entries outside the replacement window`() {
+        val account = accounts.upsert(Account(null, "2000123456", AccountKind.REAL, "Broker", true))
+        val old = InstrumentUid("sold")
+        val sale = broker.operations(account, Instant.EPOCH, now).single().copy(brokerOpId = "old",
+            ts = now.minus(Duration.ofDays(90)), instrumentUid = old, type = OperationType.SELL,
+            rawType = "OPERATION_TYPE_SELL", amount = rub("100"))
+        operations.saveAll(listOf(sale, sale.copy(brokerOpId = "duplicate"),
+            sale.copy(brokerOpId = "cancelled", instrumentUid = InstrumentUid("void"), state = OperationState.CANCELED)))
+        broker.catalogue += old to sberInstrument(now).copy(uid = old, ticker = "OLD")
+        instruments.upsert(sberInstrument(now))
+        operations.saveAll(broker.operations(account, Instant.EPOCH, now))
+
+        sync.syncAll().single().instruments.keys shouldBe setOf(SBER)
+        instruments.findByUid(old) shouldBe broker.catalogue[old]
+        sync.syncAll()
+        broker.instrumentRequests shouldBe listOf(old)
+        operations.findSince(1, Instant.EPOCH).first() shouldBe sale
+    }
+
+    @Test
+    fun `missing historical entries rotate past failures and reject a different UID`() {
+        val account = accounts.upsert(Account(null, "2000123456", AccountKind.REAL, "Broker", true))
+        val recent = broker.operations(account, Instant.EPOCH, now).single()
+        val ids = (1..4).map { InstrumentUid("old-$it") }
+        operations.saveAll(listOf(recent) + ids.map {
+            recent.copy(brokerOpId = it.value, instrumentUid = it, ts = now.minus(Duration.ofDays(30)))
+        })
+        instruments.upsert(sberInstrument(now))
+        broker.catalogue += ids[1] to sberInstrument(now).copy(uid = InstrumentUid("unexpected"))
+        broker.catalogue += ids.last() to sberInstrument(now).copy(uid = ids.last())
+        val flaky = object : BrokerPort by broker {
+            override fun instrument(uid: InstrumentUid) = broker.instrument(uid).also {
+                if (uid == ids.first()) throw BrokerException("unavailable")
+            }
+        }
+        val collector = PortfolioSync(flaky, accounts, instruments, snapshots, operations, Clock.fixed(now, ZoneOffset.UTC))
+        collector.syncAll().single().consistency.ok shouldBe true
+        broker.instrumentRequests shouldBe ids.take(3)
+        instruments.findByUid(InstrumentUid("unexpected")) shouldBe null
+        broker.instrumentRequests.clear()
+        collector.syncAll()
+        broker.instrumentRequests.first() shouldBe ids.last()
+        instruments.findByUid(ids.last()) shouldBe broker.catalogue[ids.last()]
     }
 
     @Test

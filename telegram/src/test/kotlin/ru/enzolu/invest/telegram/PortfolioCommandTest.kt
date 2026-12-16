@@ -58,7 +58,13 @@ class PortfolioCommandTest {
             plain = plain,
         )
 
-        command.run() shouldBe PortfolioReport(plain).render(listOf(bareAnalysis(sync)), stale = false)
+        command.run() shouldBe PortfolioReport(plain).compact(listOf(bareAnalysis(sync)), stale = false)
+    }
+
+    @Test
+    fun `details render all metrics from stored data without broker access`() {
+        val command = PortfolioCommand({ error("unexpected sync") }, { listOf(sync) }, ::bareAnalysis, PortfolioReport(plain), plain)
+        command.details() shouldBe "Сохранённые снимки\n" + PortfolioReport(plain).render(listOf(bareAnalysis(sync)), stale = false)
     }
 
     @Test

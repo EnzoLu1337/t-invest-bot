@@ -19,6 +19,12 @@ Facts verified against the live services on 2026-11-01. Re-verify before relying
 - Use `iss.meta=off` and `iss.only=<blocks>`; a block is `{"columns": [...], "data": [[...]]}`. Read decimals from
   the JSON literal, never through `Double`.
 - History: 100 rows per page; follow `history.cursor` (`INDEX`, `TOTAL`, `PAGESIZE`) with `start=`.
+- Full market sync scans held series for internal gaps on stored IMOEX sessions within 400 days after
+  incremental collection. Share three rotating requests per run between held single dates and calendar
+  months for absent series with executed sales or redemptions through the account snapshot. For absent
+  series save only missing sessions before the last exit. Start each rotation with the last eligible IMOEX
+  session before January 1 for YTD opening marks. Keep trade dates local. A session does not prove a trade.
+  Keep missing bars absent and never substitute a different board. Income report reads stay local.
 - `LEGALCLOSEPRICE` is the main-session close (null without trades); `CLOSE` of shares includes the evening session.
   Indices use `CLOSE`. Bonds: `ACCINT` per bond, `YIELDCLOSE` percent, `DURATION` days.
 - Bond prices are percent of nominal; `bondization.json?limit=unlimited` gives coupons, amortizations, offers;
@@ -31,16 +37,22 @@ Facts verified against the live services on 2026-11-01. Re-verify before relying
   `data_source=amortization`. The client and storage keep 0 as returned; `BondMath` and `UpcomingEvents` skip rows
   with value 0 or less. Whether 0 means unknown or zero is unverified: a live-check item.
 - G-curve: `/iss/engines/stock/zcyc.json`, block `yearyields`; several `tradetime`s per day, keep the latest; empty
-  on weekends. In the digest, accept yields dated today or as far back as the previous weekday (no holiday
-  calendar). Keep older yields dated and marked stale in HTML, but exclude them and their evidence dates from
+  on ordinary weekends. In the digest, accept yields dated today or as far back as the previous main session. Keep older yields dated and marked stale in HTML, but exclude them and their evidence dates from
   the model request. Index closes still require `MarketCalendar.expectedCloseDate` for the model.
 - `/iss/securities/{SECID}/dividends.json?iss.meta=off` returned HTTP 200 with only `description` and
   `boards` for SBER, SBERP, X5 and PHOR (2026-12-13). A missing expected block is not a successful empty result.
 - `YIELDCLOSE` is an effective annual yield; `DURATION` is Macaulay duration in days. The bot shows modified
   duration (`D`), so it is shorter than MOEX `DURATION`/365 (RU000A10FMY2 on 2026-11-09: 781 days = 2.14 years
   Macaulay, D 1.85).
-- Bond metrics are taken on the T+1 settlement date (next weekday after the snapshot trading date; MOEX holidays are
-  not modelled): T-API accrued interest refers to it, and a coupon paid on it goes to the seller. Taking them on the
+- MarketCalendar covers main MOEX sessions for 2025-2027. Verify against ISS SNDX/IMOEX TRADEDATE
+  (observed through 2026-12-14), https://www.moex.com/n105719, https://www.moex.com/n106462 and
+  https://fs.moex.com/f/24030/podrobnyy-kalendar-2027.pdf (domestic RUB column). Additional sessions
+  belong to the next trading day. A working Saturday can have its own close. Keep the weekday estimate
+  outside coverage for freshness only as an approximation. Update coverage bounds alongside exceptions.
+  Do not infer the settlement of a weekend execution or a dividend cutoff from a main close.
+- Domestic RUB bond metrics use T+1 from the snapshot trading date via MarketCalendar.rubBondSettlement.
+  Skip metrics outside calendar coverage or for other currencies. The archived inputs use the same date.
+  For RUB bonds, T-API accrued interest refers to it, and a coupon paid on it goes to the seller. Taking them on the
   trade date put RU000A10FMY2 at 17.61 % against MOEX 16.90 % the day before its coupon (verified 2026-11-09).
 - Column lists go into the URI template text, not variables: ISS needs literal commas.
 
@@ -104,7 +116,7 @@ Facts verified against the live services on 2026-11-01. Re-verify before relying
   default JVM trust. Do not disable TLS certificate or hostname validation.
 - `MarketDataSync` re-fetches bars from the last stored date inclusive. The regular G-curve and FX refresh
   starts no earlier than `today - 10 days`. After current data, each full sync also repairs up to 10 missing
-  G-curve dates from stored weekday IMOEX/SNDX sessions within the 400-day lookback, never before the first
+  G-curve dates from stored main-session IMOEX/SNDX sessions within the 400-day lookback, never before the first
   stored curve. The in-memory cursor rotates past unavailable publications; a restart resets only the order.
   This detects absent dates, not missing tenors within a published date. FX has no historical repair pass.
 - Compression is off (`enableCompression(false)`). With it on, Spring sends `Accept-Encoding: gzip, deflate` and
@@ -124,3 +136,56 @@ Facts verified against the live services on 2026-11-01. Re-verify before relying
 - Spring 7 `RestClient` error messages embed the response body, so `MarketDataException.message` may carry raw
   source text: log it, never put it in a reply.
 - Tests use `MockRestServiceServer` with trimmed recorded responses; nothing in tests calls the live services.
+
+## Price moves in /news
+
+- Use the expected MOEX main-session close date and consecutive same-board closes in the correct unit.
+  Require two for bonds and 21 for shares and ETFs. Keep missing series out of checked counts.
+  InstrumentStats.volatility20 is annualized. Divide by √252 before applying the strict daily 2σ threshold.
+  Reuse verified split history. Unknown split evidence disables equity comparisons.
+- Rank same-Moscow-date headline matches only by unambiguous UID. A headline may follow the close.
+  Publication time alone establishes neither event time nor cause.
+
+## Public evidence in /news
+
+- Keep research on fixed HTTPS endpoints without redirects or portfolio parameters. Bound each HTML body
+  to 2 MB plus one overflow byte and use a 10 s read timeout. PublicResearchPages uses JDK default trust
+  for CBR and Finmarket. Use moexHttpClient() for www.moex.com as well as ISS. Default Java trust
+  failed the public article handshake on 2026-12-16. The dedicated client returned 200.
+- MOEX /n<ID> has h1.news_title, .news_date (Moscow minute precision), and .news_text. Compare only
+  after validating the offered ID through ISS and matching the web title and minute. ISS and the public
+  page share one publisher. Suppress event summaries on conflicting excerpts.
+- CBR /press/keypr/ carries the dated board decision in the lead paragraph. The independent page
+  /hd_base/KeyRate/ lists daily rates in descending order. These dates have different semantics.
+  Fetch the canonical table URL even when search misses it. If extracted decision rate differs from the table, label a conflict. Reject implausible extracted rates before rendering. Never request the URL supplied by a model.
+- CBR /currency_base/daily/ (UTF-8) gives the effective date in the h2 immediately before .table-wrapper.
+  Finmarket /currency/rates/ (Windows-1251) has a dated table.karramba caption and a separate change column.
+  Verify headers, nominal 1 and one row per currency. The publisher republishes the CBR fixing.
+  Compare identical currency, date and unit only, never the displayed change or a live market price.
+- ClaimVerifier matches normalized quotes to the exact fetched URL. Keep source identities grouped by
+  publisher domain. Give each numeric metric key its subject and period. Exclude unverified evidence
+  from corroboration and conflict checks. Use event date before publication date, never retrieval time.
+
+## MOEX publications
+
+- Public ISS `/iss/sitenews.json?iss.meta=off` returns the `sitenews` table with `id`, `title`,
+  `published_at` and a separate cursor. The first page observed in December 2026 contained 50 rows.
+  Match identifiers locally. A headline proves publication only, not an event date or price causality.
+  Build links from positive numeric IDs at `https://www.moex.com/n<ID>`. Never render raw HTML bodies.
+- For a selected headline, ISS `/iss/sitenews/{id}.json?iss.meta=off` returns the `content` table.
+  Check a single row against the offered ID, title and Moscow timestamp before quoting. Read at most
+  2 MB plus one overflow byte. Parse HTML locally with jsoup, never follow embedded links. A publication
+  in the last three Moscow calendar dates does not establish a recent event.
+- MOEX ISS news 107105 and 107104 use a trading-day restriction prefix, 107103 a Russian long-date
+  index launch, 107100 a numeric NCC effective date. Match explicit wording in the verified excerpt,
+  not arbitrary dates in headlines or tables. Use Unicode word boundaries for Cyrillic on the JVM
+  (`(?U)` for Java regex). Keep the event date separate from the publication timestamp.
+- MOEX ISS 107105 and 107104 explicitly specify +10% of the reference price in the first list item.
+  For a main-session restriction show the positive signed limit only with that explicit basis and
+  a single percentage in the excerpt. ISS 107098 names a listing decision date and a separate
+  trading start date in clause 1. Require both roles and chronological order. Never extend this
+  match to every instrument in the article or infer actual trading from a scheduled date.
+- CBR `/rss/eventrss` returned 100 items on 2026-12-16. Accept only numeric event IDs from exact
+  `https://www.cbr.ru/press/event/?id=<id>` links. Keep CBR events separate from MOEX button IDs.
+  For issuer mentions, read stored SecurityInfo.emitterId via MarketDataSync.seriesOf semantics.
+  T-Invest's InstrumentMapping leaves Instrument.emitterId null. Name hits are candidates only.

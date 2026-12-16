@@ -28,6 +28,7 @@ import ru.enzolu.invest.domain.market.Offer
 import ru.enzolu.invest.domain.market.QuoteUnit
 import ru.enzolu.invest.domain.money.CurrencyCode
 import ru.enzolu.invest.domain.port.MarketDataException
+import ru.enzolu.invest.domain.port.Headline
 
 class MoexIssClientTest {
     private val base = "https://iss.test"
@@ -45,6 +46,40 @@ class MoexIssClientTest {
         server.expect(requestTo(url))
             .andExpect(method(HttpMethod.GET))
             .andRespond(withStatus(HttpStatus.OK).contentType(MediaType.APPLICATION_JSON).body(body))
+    }
+
+    @Test
+    fun `article checks all identity fields and returns only visible text`() {
+        val headline = Headline(107103, "Публикация", Instant.parse("2026-11-01T10:00:00Z"))
+        val url = "$base/iss/sitenews/107103.json?iss.meta=off"
+        fun body(id: Int = 107103, title: String = "Публикация", date: String = "2026-11-01 13:00:00") = """
+            {"content":{"columns":["id","title","published_at","body"],"data":[
+            [$id,"$title","$date","<script>unsafe</script><p>Факт &amp; <a href='https://invalid'>текст</a>.</p>"]
+            ]}}
+        """
+        expect(url, body())
+        expect(url, body(id = 8))
+        expect(url, body(title = "Other"))
+        expect(url, body(date = "2026-11-01 12:00:00"))
+        client.article(headline)?.quote shouldBe "Факт & текст."
+        repeat(3) { client.article(headline) shouldBe null }
+    }
+
+    @Test
+    fun `public news uses no portfolio parameters and rejects invalid duplicate or future rows`() {
+        expect("$base/iss/sitenews.json?iss.meta=off", """
+            {"sitenews":{"columns":["title","published_at","id"],"data":[
+              ["SBER","2026-11-01 13:15:30",107103],
+              ["SBER","2026-11-01 13:15:30",107103],
+              ["future","2026-11-01 13:15:31",9],
+              ["invalid","2026-02-30 12:00:00",10],
+              ["invalid","2026-11-01 12:00:00",-1]
+            ]}}
+        """)
+        val feed = client.headlines()
+        feed.partial shouldBe true
+        feed.items.single().id shouldBe 107103
+        feed.items.single().publishedAt shouldBe Instant.parse("2026-11-01T10:15:30Z")
     }
 
     private fun historyUrl(market: String, board: String, secid: String, columns: String, start: Int) =

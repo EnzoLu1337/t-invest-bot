@@ -13,7 +13,7 @@
 - The bot answers only `TELEGRAM_CHAT_ID`; other chats are logged by id, never by message text.
 - OmniRoute settings are optional and default off; never log their key, URL, model, request, response, or exception details.
   Enabling the adapter transfers compact portfolio facts to the configured provider. Keep its activation independent from automatic scheduling.
-  In `digest-watch-v2`, keep `INPUT_*`, `LOCAL_*`, `RECOVERED` results, operation details and calculation links
+  In `digest-watch-v3` (same evidence scope as v2), keep `INPUT_*`, `LOCAL_*`, `RECOVERED` results, operation details and calculation links
   local to the archive. A confirmed latest interval remains independent of a recovered TWR window.
   Only send the scoped analytical results. Rank close moves and clean price contributions separately per account
   (up to three of each). Never trim an oversized encoded request to fit the 16 KiB limit; skip commentary.
@@ -28,6 +28,11 @@
   reading the response. Log only the fixed `NoCommentary` category and elapsed milliseconds on failure.
   Older `PROVIDER_FAILED` records also cover non-2xx responses and rejected completion envelopes; do not
   infer a timeout from that code.
+- Manual /news keyrate uses the configured OmniRoute route only when enabled. Keep its fixed public
+  search independent of portfolio reads and automatic digests. The search endpoint accepted a query
+  and returned results with URLs on 2026-12-16. Enforce caps locally because the supplied limit was
+  exceeded. Never forward snippets, arbitrary URLs, Telegram input or personal data. Send only the
+  validated CBR decision sentence to structured extraction. Check all fields against the fetched text.
 - Digest delivery uses a strict one-attempt sender with the same owner-chat and bot credentials as commands; ordinary command replies keep current retry behavior.
 - Bot replies never carry messages of internal exceptions (they may hold SQL or other internals): show «внутренняя
   ошибка, подробности в логах.» and log the exception with its stack trace. Only `BrokerException`

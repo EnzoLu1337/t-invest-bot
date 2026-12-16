@@ -21,3 +21,4 @@ kotestAssertions = { module = "io.kotest:kotest-assertions-core-jvm", version.re
 tinvestContract = { module = "ru.tinkoff.piapi:java-sdk-grpc-contract", version.ref = "tinvestContract" }
 okhttpJvm = { module = "com.squareup.okhttp3:okhttp-jvm", version.ref = "okhttp" }
 springAiBom = { module = "org.springframework.ai:spring-ai-bom", version.ref = "springAi" }
+jsoup = { module = "org.jsoup:jsoup", version = "1.24.1" }

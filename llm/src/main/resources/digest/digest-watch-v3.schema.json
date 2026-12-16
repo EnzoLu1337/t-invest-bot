@@ -1,0 +1,35 @@
+{
+  "type": "object",
+  "required": ["noMaterialChange", "headline", "changes", "watch"],
+  "additionalProperties": false,
+  "properties": {
+    "noMaterialChange": { "type": "boolean" },
+    "headline": { "type": "array", "items": { "$ref": "#/$defs/statement" } },
+    "changes": { "type": "array", "items": { "$ref": "#/$defs/statement" } },
+    "watch": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["instrumentRef", "reason", "counterArgument", "uncertainty"],
+        "additionalProperties": false,
+        "properties": {
+          "instrumentRef": { "type": "string" },
+          "reason": { "$ref": "#/$defs/statement" },
+          "counterArgument": { "$ref": "#/$defs/statement" },
+          "uncertainty": { "$ref": "#/$defs/statement" }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "statement": {
+      "type": "object",
+      "required": ["text", "evidence"],
+      "additionalProperties": false,
+      "properties": {
+        "text": { "type": "string" },
+        "evidence": { "type": "array", "items": { "type": "string" } }
+      }
+    }
+  }
+}

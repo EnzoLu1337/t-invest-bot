@@ -69,21 +69,21 @@ class OmniRouteDecisionAdapter internal constructor(
 
     private fun invalidConfiguration(message: String): Nothing = throw IllegalArgumentException(message)
 
-    private fun validateBaseUrl(uri: URI): URI {
-        val localLoopback = uri.host == "127.0.0.1" || uri.host == "::1" || uri.host == "[::1]"
-        val validScheme = uri.scheme.equals("https", ignoreCase = true) ||
-            (uri.scheme.equals("http", ignoreCase = true) && localLoopback)
-        val normalizedPath = uri.rawPath?.trimEnd('/')
-        if (!uri.isAbsolute || !validScheme || uri.host.isNullOrBlank() || uri.userInfo != null ||
-            uri.query != null || uri.fragment != null || normalizedPath != "/v1"
-        ) invalidConfiguration("OmniRoute base URL must be an HTTPS /v1 endpoint")
-        return uri
-    }
-
     private class DigestOptionsBuilder : DefaultStructuredOutputChatOptions.Builder<DigestOptionsBuilder>()
 
     private companion object {
         const val MAX_REQUEST_BYTES = 16_384
         val MAX_TIMEOUT: Duration = Duration.ofMinutes(2)
     }
+}
+
+internal fun validateBaseUrl(uri: URI): URI {
+    val localLoopback = uri.host == "127.0.0.1" || uri.host == "::1" || uri.host == "[::1]"
+    val validScheme = uri.scheme.equals("https", ignoreCase = true) ||
+        (uri.scheme.equals("http", ignoreCase = true) && localLoopback)
+    val normalizedPath = uri.rawPath?.trimEnd('/')
+    if (!uri.isAbsolute || !validScheme || uri.host.isNullOrBlank() || uri.userInfo != null ||
+        uri.query != null || uri.fragment != null || normalizedPath != "/v1"
+    ) throw IllegalArgumentException("OmniRoute base URL must be an HTTPS /v1 endpoint")
+    return uri
 }

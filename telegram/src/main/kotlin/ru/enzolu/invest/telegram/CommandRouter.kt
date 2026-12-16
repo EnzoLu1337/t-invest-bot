@@ -1,7 +1,10 @@
 package ru.enzolu.invest.telegram
 
 import java.time.Clock
+import ru.enzolu.invest.digest.render.ResearchCommand
 import ru.enzolu.invest.digest.check.CheckSuggestion
+import ru.enzolu.invest.domain.port.Headline
+import ru.enzolu.invest.telegram.api.Button
 import ru.enzolu.invest.telegram.api.Markup
 
 /** The poller authorizes the owner before entering this serial session. */
@@ -13,9 +16,11 @@ class CommandRouter(
     private val corporate: CorporateCommand? = null,
     clock: Clock = Clock.systemUTC(),
     suggestions: () -> List<CheckSuggestion> = { emptyList() },
+    private val research: ResearchCommand? = null,
 ) : TelegramHandler {
-    private val navigation = Navigation(digest != null, corporate != null)
+    private val navigation = Navigation(digest != null, corporate != null, research != null, research?.watch != null)
     private val dialog = CheckDialog(check, clock, suggestions)
+    private var publications = emptyMap<String, Headline>()
     override val commands = navigation.commands
     override val checking: Boolean get() = dialog.active
 
@@ -26,7 +31,9 @@ class CommandRouter(
         val input = text.trim()
         if (!input.startsWith('/')) {
             if (!interactive) return Reply(FREE_TEXT)
-            val action = navigation.shortcut(input) ?: return dialog.text(input)?.let(::withCheckButtons) ?: Reply(FREE_TEXT)
+            val action = navigation.shortcut(input) ?: return dialog.text(input)?.let(::withCheckButtons)
+                ?: research?.question(input)?.let { Reply(it) }
+                ?: Reply(if (research == null) FREE_TEXT else "Спросите «Сколько у меня SBER?» или откройте /help")
             return dispatch(action, messageId = messageId)
         }
         val end = input.indexOfFirst(Char::isWhitespace).takeIf { it >= 0 } ?: input.length
@@ -34,7 +41,7 @@ class CommandRouter(
         val action = if (token == "start") {
             if (interactive) Action.MENU else Action.HELP
         } else navigation.command(token) ?: return Reply(UNKNOWN)
-        if (!interactive && action in listOf(Action.MENU, Action.HIDE, Action.CANCEL)) return Reply(UNKNOWN)
+        if (!interactive && action.privateOnly) return Reply(UNKNOWN)
         // Preserve the legacy space delimiter for non-corporate commands.
         if (input.getOrNull(end)?.let { it != ' ' } == true &&
             action !in listOf(Action.CALENDAR, Action.DIVIDENDS, Action.INCOME)) return Reply(UNKNOWN)
@@ -44,6 +51,16 @@ class CommandRouter(
     /** Resolve without doing I/O so the poller can acknowledge before executing the action. */
     override fun callback(queryId: String, data: String): (() -> Reply?)? {
         if (queryId.isBlank() || data.toByteArray().size !in 1..64) return null
+        if (data == "news:keyrate" && research?.canSearchRate == true)
+            return { dispatch(Action.NEWS, "keyrate", queryId = queryId) }
+        if (data == "news:rates" && research?.canCompareRates == true)
+            return { dispatch(Action.NEWS, "rates", queryId = queryId) }
+        publications[data]?.let { item ->
+            return {
+                dialog.clear()
+                Reply(checkNotNull(research).detail(item), navigation.related(Action.NEWS))
+            }
+        }
         val target = navigation.target(data)
         if (target != null) return { dispatch(target, queryId = queryId) }
         corporate?.incomeCallback(data)?.let { return it }
@@ -68,7 +85,12 @@ class CommandRouter(
             Action.HIDE -> return Reply("Клавиатура скрыта. Вернуть: /menu", Markup.Remove)
             Action.HELP -> return Reply(navigation.help(interactive) + if (corporate?.income != null)
                 "\n/income ДД.ММ.ГГГГ ДД.ММ.ГГГГ: обе даты включительно, по Москве. Без дат: с начала года." else "")
-            Action.PORTFOLIO -> portfolio.run()
+            Action.PORTFOLIO -> when (args.lowercase()) {
+                "", "now" -> portfolio.run()
+                "full" -> return dispatch(Action.PORTFOLIO_DETAILS, interactive = interactive)
+                else -> return Reply("/portfolio · обновить\n/portfolio full · подробный отчёт по сохранённым снимкам")
+            }
+            Action.PORTFOLIO_DETAILS -> portfolio.details()
             Action.MARKET -> market.run()
             Action.CHECK -> {
                 if (interactive) return if (args.isBlank()) dialog.start() else withCheckButtons(dialog.manual(args))
@@ -84,6 +106,24 @@ class CommandRouter(
             }
             Action.CALENDAR, Action.DIVIDENDS, Action.DIVIDEND_DETAILS, Action.DIVIDEND_HISTORY ->
                 checkNotNull(corporate).run("/${action.token}", args)
+            Action.IDEAS -> checkNotNull(research?.watch).ideas()
+            Action.WATCH -> return Reply(checkNotNull(research?.watch).watch(args))
+            Action.UNWATCH -> return Reply(checkNotNull(research?.watch).unwatch(args))
+            Action.NEWS -> {
+                val command = checkNotNull(research)
+                if (args == "keyrate") return Reply(command.keyRate(), navigation.related(action))
+                if (args == "rates" && command.canCompareRates) return Reply(command.rates(), navigation.related(action))
+                if (args.isNotBlank()) return Reply("Мосбиржа и Банк России · /news")
+                val report = command.report()
+                publications = report.items.associateBy { "news:${it.id}:${it.publishedAt.epochSecond}" }
+                val buttons = publications.keys.mapIndexed { index, key -> Button("Текст ${index + 1}", key) }
+                val rates = buildList {
+                    if (command.canCompareRates) add(Button("Сверить курсы", "news:rates"))
+                    if (command.canSearchRate) add(Button("Ставка ЦБ · ИИ", "news:keyrate"))
+                }.chunked(2)
+                return Reply(report.html, Markup.Inline(buttons.chunked(3) + rates + navigation.related(action).rows))
+            }
+            Action.POSITION -> return Reply(checkNotNull(research).position(args))
             Action.DIGEST -> {
                 val command = checkNotNull(digest)
                 val status = when {

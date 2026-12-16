@@ -125,7 +125,7 @@ class OmniRouteDecisionAdapterTest {
         val format = request.body.jsonObject.getValue("response_format").jsonObject
         format.getValue("type").jsonPrimitive.content shouldBe "json_schema"
         val schema = format.getValue("json_schema").jsonObject
-        schema.getValue("name").jsonPrimitive.content shouldBe "digest_watch_v2"
+        schema.getValue("name").jsonPrimitive.content shouldBe "digest_watch_v3"
         schema.getValue("strict").jsonPrimitive.content shouldBe "true"
         val rootSchema = schema.getValue("schema").jsonObject
         rootSchema.getValue("type").jsonPrimitive.content shouldBe "object"
@@ -140,6 +140,9 @@ class OmniRouteDecisionAdapterTest {
             listOf("instrumentRef", "reason", "counterArgument", "uncertainty")
         rootSchema.getValue("$" + "defs").jsonObject.getValue("statement").jsonObject
             .getValue("required").jsonArray.map { it.jsonPrimitive.content } shouldContainExactly listOf("text", "evidence")
+        val instructions = request.body.jsonObject.getValue("messages").jsonArray[0].jsonObject.getValue("content").jsonPrimitive.content
+        instructions shouldContain "Не придумывай причины"
+        instructions shouldContain "Что проверить"
         val input = Json.parseToJsonElement(request.body.jsonObject.getValue("messages").jsonArray[1].jsonObject.getValue("content").jsonPrimitive.content).jsonObject
         request.body.toString() shouldContain "1000.01"
         request.body.toString() shouldNotContain "brokerAccountId"

@@ -1,6 +1,5 @@
 package ru.enzolu.invest.digest.analysis
 
-import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
@@ -9,12 +8,23 @@ import ru.enzolu.invest.domain.time.MOSCOW
 /** Age of the last main-session close against the close expected now (spec §6.5). */
 enum class Freshness { FRESH, LAGGING, STALE, NO_DATA }
 
-/** Weekday trading calendar (spec deviation 10): a weekday's main-session close is expected from 19:00 MSK. */
+/** MOEX stock market calendar. A main-session close is expected from 19:00 MSK. */
 object MarketCalendar {
     private val CLOSE_EXPECTED: LocalTime = LocalTime.of(19, 0)
     private const val BOND_LAG_DAYS = 5
 
-    fun isTradingDay(date: LocalDate): Boolean = date.dayOfWeek != DayOfWeek.SATURDAY && date.dayOfWeek != DayOfWeek.SUNDAY
+    // MOEX ISS SNDX/IMOEX history through 2026-12-14, MOEX notices 105719 and 106462,
+    // https://fs.moex.com/f/24030/podrobnyy-kalendar-2027.pdf (domestic RUB column).
+    // Weekend sessions belong to the following trading day. Outside coverage retain weekday estimates.
+    private val closed = setOf(
+        "2025-01-01", "2025-01-02", "2025-01-07", "2025-05-01", "2025-05-09", "2025-06-12", "2025-11-04", "2025-12-31",
+        "2026-01-01", "2026-01-02", "2026-01-07", "2026-02-23", "2026-05-01", "2026-06-12", "2026-11-04", "2026-12-31",
+        "2027-01-01", "2027-01-07", "2027-02-23", "2027-03-08", "2027-11-04", "2027-12-31",
+    ).mapTo(mutableSetOf(), LocalDate::parse)
+    private val workingSaturdays = setOf(LocalDate.of(2025, 11, 1), LocalDate.of(2027, 2, 20))
+
+    fun isTradingDay(date: LocalDate): Boolean =
+        if (date.dayOfWeek.value <= 5) date !in closed else date in workingSaturdays
 
     fun previousTradingDay(date: LocalDate): LocalDate {
         var day = date.minusDays(1)
@@ -22,12 +32,16 @@ object MarketCalendar {
         return day
     }
 
-    /** The T+1 settlement date of trades on [date]. Weekends only: MOEX holidays are not known here. */
+    /** Next main session, also used for domestic RUB bond T+1 from the snapshot trading date. */
     fun nextTradingDay(date: LocalDate): LocalDate {
         var day = date.plusDays(1)
         while (!isTradingDay(day)) day = day.plusDays(1)
         return day
     }
+
+    /** Settlement of domestic RUB bonds only. Do not extrapolate the first session of an unpublished year. */
+    fun rubBondSettlement(date: LocalDate): LocalDate? =
+        nextTradingDay(date).takeIf { date.year in 2025..2027 && it.year <= 2027 }
 
     fun expectedCloseDate(now: Instant): LocalDate {
         val moscow = now.atZone(MOSCOW)

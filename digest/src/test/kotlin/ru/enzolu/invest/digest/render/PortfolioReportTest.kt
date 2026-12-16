@@ -427,7 +427,7 @@ class PortfolioReportTest {
             Валюты: RUB 100,0 %
             <b>Политика</b> · черновик
             Классы: акции 6,1 % (цель 50 % ± 10) ⚠️ · облигации 5,4 % (цель 30 % ± 10) ⚠️ · фонды 0,2 % (цель 10 % ± 5) ⚠️ · деньги 88,3 % (цель 10 % ± 5) ⚠️
-            Факторы: банки 9,8 % · чувствительные к ставке 30,5 % · экспортёры 6,0 % · нефтеэкспортёры 2,7 %
+            Факторы: финансовый сектор 9,8 % · чувствительные к ставке 30,5 % · экспортёры 6,0 % · нефтеэкспортёры 2,7 %
             ⚠️ Доля класса «облигации» 5,4 % вне диапазона цели 30 % ± 10
             ⚠️ Проверки рассчитаны по черновику и не означают согласование политики
             Комиссия за 90 дней: 0,040 % от оборота (в политике 0,04 %)
@@ -576,5 +576,62 @@ class PortfolioReportTest {
         )
         report.render(listOf(fullAnalysis.copy(policy = loaded)), stale = false) shouldContain
             "⚠️ эмитент SBER &amp; &lt;issuer&gt;: 31,0 %, жёсткий лимит"
+    }
+
+    @Test
+    fun `financial issuers split by exchange id independently of policy tags and ticker`() {
+        fun holding(uid: InstrumentUid, id: String?, value: String): Holding {
+            val i = known.getValue(uid).copy(emitterId = id, sector = "financial")
+            val profile = ru.enzolu.invest.analytics.profile.ProfileBuilder.build(i, null, null, null, now)
+            return Holding(uid, i.type, BigDecimal.ONE, BigDecimal(value), profile)
+        }
+        val holdings = listOf(holding(sber, "3455", "10"), holding(corp, "484", "20"),
+            holding(trur, "484", "30"))
+        fun render(rows: List<Holding>, missing: Boolean = false): String {
+            val view = PolicyView(PolicyLoad.Loaded(draftPolicy()), emptyList(), emptyList(), emptyMap(),
+                null, null, if (missing) listOf(ofz) else emptyList(), state = PortfolioState(rows, BigDecimal("40")))
+            return report.render(listOf(fullAnalysis.copy(policy = view)), false)
+        }
+        val text = render(holdings)
+        text shouldContain "Банки 20,0 % · RU000A10F397"
+        text shouldContain "Биржи 10,0 % · SBER"
+        text shouldNotContain "Банки 50,0 %"
+        render(holdings, true) shouldNotContain "Банки 20,0 %"
+        val unknown = holding(corp, null, "60")
+        val overridden = unknown.profile.copy(issuerGroup = unknown.profile.issuerGroup.copy(
+            value = "484", source = ru.enzolu.invest.domain.instrument.ProfileSource.OVERRIDE), issuerKnown = true)
+        render(listOf(unknown.copy(profile = overridden))) shouldContain "Тип не установлен 60,0 %"
+        render(listOf(unknown)) shouldNotContain "uid:"
+        render(listOf(holding(sber, "484", "10"), holding(corp, "484", "50"))) shouldContain
+            "Банки 60,0 % · RU000A10F397, SBER"
+        render(listOf(holding(sber, "9767", "60"))) shouldContain "Страхование 60,0 %"
+        render(listOf(holding(sber, "9474", "60"))) shouldContain "Лизинг 60,0 %"
+        render(listOf(holding(sber, null, "60"))) shouldContain "Тип не установлен 60,0 % · SBER"
+        render(listOf(holding(sber, "10763", "60"))) shouldContain "Холдинги 60,0 % · SBER"
+    }
+
+    @Test
+    fun `compact portfolio consolidates comparable observed accounts and avoids duplicated positions`() {
+        val first = fullAnalysis
+        val second = first.copy(sync = first.sync.copy(account = account.copy(id = 2, name = "ИИС <2>"),
+            snapshot = snapshot.copy(accountId = 2)))
+        fun summary(other: AccountAnalysis) = report.compact(listOf(first, other), false).replace(' ', ' ')
+        summary(second) shouldContain "Всего по счетам: 96 614,32 ₽"
+        summary(second) shouldContain "ИИС &lt;2&gt;"
+        summary(second) shouldNotContain "Флоатер"
+        summary(second.copy(sync = second.sync.copy(snapshot = second.sync.snapshot.copy(totalValueObserved = false)))) shouldNotContain "96 614,32"
+        summary(second.copy(sync = second.sync.copy(snapshot = second.sync.snapshot.copy(tradingDate = date("2026-10-29"))))) shouldNotContain "96 614,32"
+    }
+
+    @Test
+    fun `identical deviations only count once per account and upcoming payments stay estimates`() {
+        val issue = AllocationBreach(AssetClass.BONDS, pct("5.37"), Band(pct("30"), pct("10")))
+        val policy = PolicyView(PolicyLoad.Loaded(draftPolicy()), emptyList(), listOf(issue, issue),
+            emptyMap(), null, null, emptyList())
+        val input = listOf(fullAnalysis.copy(policy = policy))
+        val compact = report.compact(input, false)
+        compact shouldContain "Черновик политики · отклонений: 1"
+        compact shouldContain "По графику 06.11.2026"
+        report.render(input, false).lines().count { "Доля класса" in it } shouldBe 1
     }
 }

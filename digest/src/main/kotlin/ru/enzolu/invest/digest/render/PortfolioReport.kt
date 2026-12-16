@@ -1,6 +1,12 @@
 package ru.enzolu.invest.digest.render
 
 import java.math.BigDecimal
+import ru.enzolu.invest.domain.money.sum
+import ru.enzolu.invest.domain.portfolio.AccountKind
+import ru.enzolu.invest.domain.portfolio.BrokerAccountType
+import ru.enzolu.invest.domain.time.MOSCOW
+import ru.enzolu.invest.analytics.profile.FinancialIssuer
+import ru.enzolu.invest.analytics.profile.FinancialIssuers
 import ru.enzolu.invest.digest.policy.PolicyLoad
 import ru.enzolu.invest.domain.policy.AssetClass
 import ru.enzolu.invest.domain.policy.FactorTag
@@ -22,6 +28,71 @@ import ru.enzolu.invest.domain.money.Ratio
 
 /** Extended `/portfolio`: the plan 2 account block with per-position metrics, then the spec §7.4 sections. */
 class PortfolioReport(private val portfolio: PortfolioRenderer) {
+
+    fun compact(analyses: List<AccountAnalysis>, stale: Boolean): String = buildList {
+        add(portfolio.title(stale, analyses.isEmpty()))
+        if (analyses.isEmpty()) return@buildList
+        val included = analyses.map { it.sync }.filter {
+            it.account.kind == AccountKind.REAL && it.account.brokerType != BrokerAccountType.DFA
+        }
+        if (included.size > 1 && !stale) {
+            val snapshots = included.map { it.snapshot }
+            val totals = snapshots.mapNotNull { it.observedTotalValue }
+            val currency = totals.map { it.currency }.distinct().singleOrNull()
+            val comparable = snapshots.map { it.tradingDate }.distinct().size == 1 &&
+                snapshots.map { it.accountId }.distinct().size == snapshots.size && included.all { it.consistency.ok }
+            if (comparable && currency != null && totals.size == snapshots.size) {
+                add("<b>Всего по счетам: ${RuFormat.money(totals.sum(currency))}</b>")
+                val cash = snapshots.mapNotNull { it.observedCash }
+                if (cash.size == snapshots.size && cash.all { it.currency == currency })
+                    add("Деньги: ${RuFormat.money(cash.sum(currency))}")
+            } else add("Общий итог недоступен. Проверьте даты, валюты и полноту снимков.")
+            if (included.size != analyses.size) add("Учтены реальные счета без ЦФА.")
+        }
+        val stamp = DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm").withZone(MOSCOW)
+        for (analysis in analyses) {
+            val sync = analysis.sync
+            val snapshot = sync.snapshot
+            add("")
+            val empty = portfolio.compactLine(sync)
+            if (empty != null) {
+                add(empty)
+                continue
+            }
+            add("<b>${escapeHtml(sync.account.name)}</b> · ${stamp.format(snapshot.takenAt)} МСК")
+            add("Всего: ${snapshot.observedTotalValue?.let(RuFormat::money) ?: NO_DATA} · деньги: " +
+                (snapshot.observedCash?.let(RuFormat::money) ?: NO_DATA))
+            if (!sync.consistency.ok) add("⚠️ Снимок не прошёл сверку")
+            analysis.returns.twr?.let {
+                add("TWR ${RuFormat.date(it.from)} – ${RuFormat.date(it.to)} · ${RuFormat.performance(it.totalReturn)}")
+            }
+            analysis.comparison?.let { comparison ->
+                comparison.profit?.let { add("Результат за период без переводов: ${RuFormat.signedMoney(it)}") }
+                if (comparison.recovered) add("⚠️ История частично восстановлена")
+                if (comparison.links.any { link -> link.transfers.any { it.ts < link.end.takenAt && !it.amount.isZero() } })
+                    add("TWR приблизительный, переводы учтены на конец интервала")
+            }
+            analysis.events.minByOrNull { it.date }?.let { event ->
+                val estimate = event.amount?.let { " · оценка ${RuFormat.money(it)}" }.orEmpty()
+                val code = sync.instruments[event.instrumentUid]?.ticker?.let { " " + escapeHtml(it) }.orEmpty()
+                add("По графику ${RuFormat.date(event.date)} · ${Labels.event(event.kind)}$code$estimate")
+            }
+            analysis.policy?.let { view ->
+                val loaded = view.load as? PolicyLoad.Loaded
+                when {
+                    loaded == null -> add("⚠️ Политика недоступна")
+                    view.overridesErrors.isNotEmpty() || view.unvalued.isNotEmpty() || !view.cashValued ||
+                        !snapshot.cashObserved || !snapshot.totalValueObserved || !sync.consistency.ok ->
+                        add("⚠️ Неполная проверка политики")
+                    view.deviations.isNotEmpty() -> {
+                        val label = if (loaded.policy.status == PolicyStatus.DRAFT) "Черновик политики" else "Политика"
+                        add("$label · отклонений: ${view.deviations.distinct().size}")
+                    }
+                }
+            }
+        }
+        add("\nПодробности по бумагам и рискам: /portfolio full")
+    }.joinToString("\n")
 
     fun render(analyses: List<AccountAnalysis>, stale: Boolean): String = buildString {
         append(portfolio.title(stale, analyses.isEmpty()))
@@ -253,8 +324,31 @@ class PortfolioReport(private val portfolio: PortfolioRenderer) {
                 "${Labels.factor(tag)} ${RuFormat.percent(view.factorExposure.getValue(tag))}"
             }
         }
+        view.state?.let { state ->
+            val groups = FinancialIssuers.exposures(state, complete)
+            if (groups.isNotEmpty()) {
+                lines += "<b>Финансовые эмитенты</b> · " +
+                    if (groups.first().weight != null) "доля счёта без раскрытия фондов" else "неполная оценка, доли недоступны"
+                for (group in groups) {
+                    val label = when (group.kind) {
+                        FinancialIssuer.BANK -> "Банки"
+                        FinancialIssuer.EXCHANGE -> "Биржи"
+                        FinancialIssuer.INSURANCE -> "Страхование"
+                        FinancialIssuer.LEASING -> "Лизинг"
+                        FinancialIssuer.HOLDING -> "Холдинги"
+                        FinancialIssuer.UNKNOWN -> "Тип не установлен"
+                    }
+                    val share = group.weight?.let { " " + RuFormat.percent(it) }.orEmpty()
+                    val members = group.members.take(MAX_SLICES).joinToString { uid ->
+                        escapeHtml(analysis.sync.instruments[uid]?.ticker ?: "нет тикера")
+                    }
+                    val more = (group.members.size - MAX_SLICES).takeIf { it > 0 }?.let { " и ещё $it" }.orEmpty()
+                    lines += "$label$share · $members$more"
+                }
+            }
+        }
         val text = PolicyDeviationText(analysis)
-        view.deviations.forEach { lines += text.render(it) }
+        view.deviations.distinct().forEach { lines += text.render(it) }
         if (loaded.policy.status == PolicyStatus.DRAFT && view.deviations.isNotEmpty()) {
             lines += "⚠️ Проверки рассчитаны по черновику и не означают согласование политики"
         }

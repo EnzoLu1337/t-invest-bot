@@ -28,6 +28,16 @@ import ru.enzolu.invest.digest.render.PortfolioRenderer
 import ru.enzolu.invest.digest.render.PortfolioReport
 import ru.enzolu.invest.domain.digest.DeliveryFailure
 import ru.enzolu.invest.domain.port.BrokerException
+import ru.enzolu.invest.domain.port.ResearchPages
+import ru.enzolu.invest.domain.port.RateSource
+import ru.enzolu.invest.domain.port.RateTable
+import ru.enzolu.invest.domain.port.RateRow
+import ru.enzolu.invest.domain.port.FetchedPage
+import ru.enzolu.invest.domain.port.Headline
+import ru.enzolu.invest.domain.port.NewsPage
+import ru.enzolu.invest.domain.port.NewsSource
+import ru.enzolu.invest.domain.port.Publication
+import ru.enzolu.invest.digest.render.ResearchCommand
 import ru.enzolu.invest.digest.run.RunReply
 
 class CommandRouterTest {
@@ -49,6 +59,152 @@ class CommandRouterTest {
     )
     private val check = CheckCommand({ CheckResult.Rejected("test rejection") }, CheckRenderer())
     private val router = CommandRouter(portfolio, MarketCommand({ emptyMarket }, MarketRenderer()), check)
+
+    @Test
+    fun `key rate runs on explicit request only and refuses invented extraction or undated comparison`() {
+        val at = Instant.parse("2026-12-16T04:30:00Z")
+        var calls = 0
+        val quote = "Совет директоров Банка России 23 октября 2026 года принял решение сохранить ключевую ставку на уровне 14,00% годовых."
+        var rate = "14,00"
+        var found = true
+        val search = object : ru.enzolu.invest.domain.port.KeyRateSearch {
+            override fun findTable(): Boolean { calls++; return found }
+            override fun extract(text: String): ru.enzolu.invest.domain.port.RateExtraction {
+                calls++
+                text shouldBe quote
+                return ru.enzolu.invest.domain.port.RateExtraction(quote, "2026-10-23", rate)
+            }
+        }
+        val pages = object : ResearchPages {
+            override fun mirror(item: Headline) = null
+            override fun rates(source: RateSource) = null
+            override fun keyDecision() = FetchedPage("https://www.cbr.ru/press/keypr/", quote, at)
+            override fun keyTable() = FetchedPage("https://www.cbr.ru/hd_base/KeyRate/", "15.12.2026 14,00", at)
+        }
+        val command = ResearchCommand({ error("no holdings") }, pages = pages, keySearch = search,
+            clock = java.time.Clock.fixed(at, java.time.ZoneOffset.UTC)) { error("no feeds") }
+        val bot = CommandRouter(portfolio, MarketCommand({ emptyMarket }, MarketRenderer()), check, research = command)
+        bot.message(1, "/news keyrate", false)
+        bot.handle("/news keyrate SBER")
+        calls shouldBe 0
+        val reply = bot.handle("/news keyrate")
+        reply shouldContain "Решение от 23.10.2026"
+        reply shouldContain "Архив"
+        reply shouldContain "15.12.2026"
+        reply shouldContain "14,00%"
+        reply shouldContain "ИИ"
+        calls shouldBe 2
+        rate = "15,00"
+        val disagreement = bot.handle("/news keyrate")
+        disagreement shouldContain "Расхождение"
+        disagreement shouldContain "14,00%"
+        disagreement shouldContain "15,00%"
+        disagreement shouldNotContain "Данные совпадают"
+        rate = "99,00"
+        val invalid = bot.handle("/news keyrate")
+        invalid shouldNotContain "99,00"
+        invalid shouldContain "Извлечение не подтверждено"
+        found = false
+        val direct = bot.handle("/news keyrate")
+        direct shouldContain "15.12.2026"
+        direct shouldContain "Прямая проверка"
+        direct shouldNotContain "99,00"
+        liveCalls shouldBe 0
+    }
+
+    @Test
+    fun `rate comparison is private on demand and handles disagreement different dates and outages`() {
+        val at = Instant.parse("2026-12-16T04:30:00Z")
+        var second = "83,36"
+        var day = "2026-12-16"
+        var offline = false
+        var calls = 0
+        val pages = object : ResearchPages {
+            override fun mirror(item: Headline) = null
+            override fun rates(source: RateSource): RateTable {
+                calls++
+                val cbr = source == RateSource.CBR
+                if (offline && cbr) error("private")
+                val raw = if (cbr) "83,3600" else second
+                val date = java.time.LocalDate.parse(if (cbr) "2026-12-16" else day)
+                val quote = "USD 1 Доллар США $raw"
+                return RateTable(FetchedPage(source.url, quote, at), date, listOf(RateRow("USD", raw, quote)))
+            }
+        }
+        val command = ResearchCommand({ emptyList() }, pages = pages,
+            clock = java.time.Clock.fixed(at, java.time.ZoneOffset.UTC)) { NewsPage(emptyList(), false) }
+        val bot = CommandRouter(portfolio, MarketCommand({ emptyMarket }, MarketRenderer()), check, research = command)
+        val rows = (bot.message(1, "/news")!!.markup as Markup.Inline).rows
+        val verify = bot.callback("q", rows.flatten().single { it.data == "news:rates" }.data)!!
+        bot.message(1, "/news rates", false)
+        calls shouldBe 0
+        verify()!!.html shouldContain "Курсы совпадают"
+        calls shouldBe 2
+        second = "84,1234"
+        val conflict = bot.handle("/news rates")
+        conflict shouldContain "Расхождение"
+        conflict shouldContain "84,1234"
+        conflict shouldContain "83,3600"
+        conflict shouldNotContain "Курсы совпадают"
+        day = "2026-12-10"
+        val stale = bot.handle("/news rates")
+        stale shouldContain "Разные даты"
+        stale shouldContain "Архив"
+        stale shouldNotContain "Расхождение"
+        offline = true
+        val partial = bot.handle("/news rates")
+        partial shouldContain "Банк России недоступен"
+        partial shouldContain "Финмаркет"
+        partial shouldNotContain "private"
+        liveCalls shouldBe 0
+    }
+
+    @Test
+    fun `news buttons only fetch offered publications after acknowledgement and escape the excerpt`() {
+        val item = Headline(123, "Тема", Instant.parse("2026-12-01T20:59:00Z"))
+        var calls = 0
+        val source = object : NewsSource {
+            override fun headlines() = NewsPage(listOf(item), false)
+            override fun article(expected: Headline): Publication? {
+                expected shouldBe item
+                calls++
+                if (calls == 3) return null
+                val at = if (calls == 1) "2026-12-03T20:59:00Z" else "2026-12-03T21:00:00Z"
+                return Publication("<текст> & факты", Instant.parse(at))
+            }
+        }
+        val bot = CommandRouter(portfolio, MarketCommand({ emptyMarket }, MarketRenderer()), check,
+            research = ResearchCommand({ emptyList() }, source = source))
+        val page = bot.message(1, "/news")!!
+        val key = (page.markup as Markup.Inline).rows.first().single().data
+        bot.callback("q", "news:999") shouldBe null
+        val fetch = bot.callback("q", key)!!
+        calls shouldBe 0
+        val html = fetch()!!.html
+        html shouldContain "&lt;текст&gt; &amp; факты"
+        html shouldContain "последние 3 дня"
+        html shouldContain "Дата события не установлена"
+        bot.callback("r", key)!!.invoke()!!.html shouldContain "Архив"
+        bot.callback("s", key)!!.invoke()!!.html shouldContain "Не удалось сверить"
+        liveCalls shouldBe 0
+    }
+
+    @Test
+    fun `owner research shortcuts use stored data and respect active checks`() {
+        val research = ru.enzolu.invest.digest.render.ResearchCommand({ emptyList() }) {
+            ru.enzolu.invest.domain.port.NewsPage(emptyList(), false)
+        }
+        val bot = CommandRouter(portfolio, MarketCommand({ emptyMarket }, MarketRenderer()), check, research = research)
+        bot.handle("/news") shouldContain "пуста"
+        bot.handle("как дела?") shouldContain "Сколько у меня SBER?"
+        bot.handle("/help") shouldContain "Сколько у меня SBER?"
+        bot.handle("/position SBER") shouldBe bot.handle("Сколько у меня SBER?")
+        bot.handle("/position SBER") shouldContain "не найдена"
+        bot.message(1, "/news", false)!!.html shouldNotContain "пуста"
+        bot.handle("/check")
+        bot.handle("Сколько у меня SBER?") shouldNotContain "не найдена"
+        liveCalls shouldBe 0
+    }
 
     @Test
     fun `keyboard labels and menu work without optional handlers`() {
@@ -80,7 +236,7 @@ class CommandRouterTest {
         val full = CommandRouter(portfolio, MarketCommand({ emptyMarket }, MarketRenderer()), check,
             DigestCommand("dest") { RunReply.Delivered }, CorporateCommand { it.name })
         val rows = (full.message(1, "💼 Портфель")!!.markup as Markup.Inline).rows
-        rows.flatten().map { it.data } shouldBe listOf("n1:income", "n1:dividends", "n1:calendar", "n1:digest")
+        rows.flatten().map { it.data } shouldBe listOf("n1:portfolio_details", "n1:income", "n1:dividends", "n1:calendar", "n1:digest")
         val old = (full.message(2, "🧮 Проверка")!!.markup as Markup.Inline).rows.first().first().data
         full.callback("1", "n1:income")!!.invoke()!!.html shouldBe "INCOME"
         full.callback("2", old) shouldBe null
@@ -156,7 +312,11 @@ class CommandRouterTest {
                 markup.rows.flatten().forEach { button ->
                     val target = button.data.removePrefix("n1:")
                     val reply = instance.callback("3", button.data)!!.invoke()
-                    if (target in listOf("dividend_details", "dividend_history")) {
+                    if (target == "portfolio_details") {
+                        name shouldBe "portfolio"
+                        reply shouldBe instance.message(3, "/portfolio full")
+                        instance.handle("/$target") shouldContain "Неизвестная команда"
+                    } else if (target in listOf("dividend_details", "dividend_history")) {
                         name shouldBe "dividends"
                         reply!!.html shouldBe target.uppercase()
                         instance.handle("/$target") shouldContain "Неизвестная команда"
@@ -456,5 +616,13 @@ class CommandRouterTest {
         }
         router.handle("Как дела у Сбера?") shouldBe
             "Вопросы свободным текстом пока не поддерживаются. Список команд: /help"
+    }
+
+    @Test
+    fun `details use saved snapshots only and never trigger another live call`() {
+        router.handle("/portfolio full") shouldContain "Сохранённые снимки"
+        router.callback("a", "n1:portfolio_details")!!.invoke()!!.html shouldContain "Сохранённые снимки"
+        router.handle("/portfolio invalid") shouldContain "/portfolio full"
+        liveCalls shouldBe 0
     }
 }

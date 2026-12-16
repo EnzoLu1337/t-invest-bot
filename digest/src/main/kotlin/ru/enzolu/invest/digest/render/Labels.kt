@@ -45,7 +45,7 @@ internal object Labels {
     }
 
     fun factor(tag: FactorTag): String = when (tag) {
-        FactorTag.BANKS -> "банки"
+        FactorTag.BANKS -> "финансовый сектор"
         FactorTag.RATE_SENSITIVE -> "чувствительные к ставке"
         FactorTag.EXPORTERS -> "экспортёры"
         FactorTag.OIL_EXPORTERS -> "нефтеэкспортёры"

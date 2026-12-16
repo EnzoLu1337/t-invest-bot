@@ -20,7 +20,7 @@ data class DigestInput(
     val analyses: Map<String, AccountAnalysis>,
 )
 
-/** A dated curve can lag until the next publication, but not beyond the previous weekday. */
+/** A dated curve can lag until the next publication, but not beyond the previous main session. */
 internal fun Fact.isStaleMoexObservation(today: LocalDate, expectedClose: LocalDate): Boolean =
     source == FactSource.MOEX_ISS && when (metric) {
         FactMetric.INDEX_CLOSE -> date < expectedClose

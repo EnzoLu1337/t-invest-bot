@@ -11,6 +11,7 @@ import ru.enzolu.invest.digest.analysis.IncomeView
 import ru.enzolu.invest.domain.money.CurrencyCode
 import ru.enzolu.invest.domain.money.Money
 import ru.enzolu.invest.domain.money.Ratio
+import ru.enzolu.invest.domain.instrument.InstrumentType
 import ru.enzolu.invest.domain.money.sum
 import ru.enzolu.invest.domain.operation.Operation
 import ru.enzolu.invest.domain.operation.OperationType
@@ -90,6 +91,10 @@ class IncomeReport(private val view: IncomeView) {
                 val cash = result.cash[currency]
                 if (cash != null) {
                     add("${currency.code}: дивиденды ${signed(cash.dividends)} · купоны ${signed(cash.coupons)}")
+                    val funds = cash.rows.filter {
+                        it.type == OperationType.DIVIDEND && account.source.instruments[it.instrumentUid]?.type == InstrumentType.ETF
+                    }
+                    if (funds.isNotEmpty()) add("Из них выплаты фондов: ${signed(funds.map { it.amount }.sum(currency))}")
                     add("Налоги с учётом возвратов: ${signed(cash.withheld + cash.refunded)}")
                     add("Комиссии и плата: ${signed(cash.fees)}")
                     add("<b>Выплаты после расходов: ${signed(cash.net)}</b>")
@@ -174,7 +179,9 @@ class IncomeReport(private val view: IncomeView) {
         } }.sortedByDescending { it.second.ts }
         if (rows.isEmpty()) lines += "Нет зачислений в сохранённых операциях."
         for ((account, entries) in rows.slicePage(index, 10)) {
-            val label = account.source.instruments[entries.instrumentUid]?.ticker?.let(::safeText) ?: "Бумага не определена"
+            val instrument = account.source.instruments[entries.instrumentUid]
+            val label = instrument?.let { safeText(it.ticker) + if (it.type == InstrumentType.ETF) " (фонд)" else "" }
+                ?: "Бумага не определена"
             lines += "${RuFormat.date(entries.ts.moscowDate())} · ${account.name} · $label · ${signed(entries.amount)}"
         }
         lines += "Без вычета отдельных налоговых операций."

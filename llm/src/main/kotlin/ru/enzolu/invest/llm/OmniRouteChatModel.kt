@@ -49,6 +49,7 @@ internal class OmniRouteChatModel(
     private val apiKey: String,
     private val timeoutMillis: Long,
     builder: OkHttpClient.Builder,
+    private val schemaName: String = DIGEST_PROMPT_VERSION.replace('-', '_'),
 ) : ChatModel {
     private val endpoint = "${baseUrl.toString().trimEnd('/')}/chat/completions"
     // A canceled DNS lookup may still occupy a dispatcher worker. Bound outstanding calls as well as caller wait.
@@ -103,7 +104,7 @@ internal class OmniRouteChatModel(
                 putJsonObject("response_format") {
                     put("type", "json_schema")
                     putJsonObject("json_schema") {
-                        put("name", DIGEST_PROMPT_VERSION.replace('-', '_'))
+                        put("name", schemaName)
                         put("strict", true)
                         put("schema", schema)
                     }

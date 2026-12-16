@@ -267,6 +267,11 @@ class CorporateEventsRepositoryTest @Autowired constructor(
                         select count(*) from information_schema.columns where table_schema = :schema
                         and table_name = 'operation' and column_name in ('asset_uid', 'position_uid', 'figi', 'instrument_kind')
                     """.trimIndent()).param("schema", schema).query(Long::class.java).single()
+                    fun watchTable() = schemaJdbc.sql("select to_regclass('watchlist') is not null")
+                        .query(Boolean::class.java).single()
+                    watchTable() shouldBe true
+                    liquibase.rollback(1, Contexts(), LabelExpression())
+                    watchTable() shouldBe false
                     evidenceColumns() shouldBe 4L
                     liquibase.rollback(1, Contexts(), LabelExpression())
                     evidenceColumns() shouldBe 0L
