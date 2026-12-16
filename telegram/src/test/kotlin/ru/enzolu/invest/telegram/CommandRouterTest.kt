@@ -507,6 +507,7 @@ class CommandRouterTest {
         val forward = detailsButtons.single { it.text == "Далее →" }
         full.callback("next-page", forward.data)!!.invoke()!!.html shouldBe "Страница 2 из 2\nDETAILS:1"
         periods.size shouldBe 1
+        full.message(6, "Сколько я заработал?")!!.html shouldBe "SUMMARY:0"
         liveCalls shouldBe 0
     }
 
