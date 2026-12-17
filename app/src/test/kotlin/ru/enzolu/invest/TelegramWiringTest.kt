@@ -87,6 +87,15 @@ class TelegramWiringTest @Autowired constructor(private val context: Application
         source.requests shouldBe 1
     }
 
+    @Test
+    fun `private share screen with no snapshot never contacts market or reports a need`() {
+        val router = context.getBean(CommandRouter::class.java)
+        router.message(1, "/ideas screen", false)!!.html shouldContain "Неизвестная команда"
+        router.handle("/ideas") shouldContain "/ideas screen"
+        router.handle("/ideas screen") shouldContain "сним"
+        router.handle("/ideas") shouldContain "Список наблюдения"
+    }
+
     class TestPages : ResearchPages {
         var requests = 0
         override fun rates(source: RateSource) = null

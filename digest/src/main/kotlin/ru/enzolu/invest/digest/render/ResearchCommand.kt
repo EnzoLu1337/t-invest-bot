@@ -55,6 +55,7 @@ class ResearchCommand(
     private val events: ResearchEvents? = null,
     private val monitor: FinancialMonitor? = null,
     private val fundamentals: FundamentalsMonitor? = null,
+    val shareIdeas: ShareIdeas? = null,
     private val source: NewsSource,
 ) {
     private val time = DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm").withZone(MOSCOW)

@@ -28,7 +28,18 @@ The owner approved combining the period financial report with stage 6.1.5 daily 
 - Owner-private `/news` matches first-page MOEX and CBR event RSS titles against saved instruments and manual watches locally. IssuerMentions ranks possible name matches for ten MOEX issuer IDs from stored holdings. CBR results link directly to the original, with no excerpt buttons. No portfolio sync or model. Numbered buttons retrieve only offered articles and compare ID, title and publication timestamp with ISS before quoting. PublicationEvents extracts explicit start dates from four MOEX quote prefixes (trading restriction, risk parameters, index launch, scheduled start of secondary trading). Keep publication age separate. Show the listing decision date independently of the scheduled start. Extract a single explicit positive reference-price limit for main-session restrictions. Only restrictions carry a security code, resolved locally and only if unique. No general claim extraction or price attribution. See README for limits.
 - `/news` also scans stored holdings on demand via PortfolioAnalysis.priceMoves. See .claude/rules/market-data.md for strict PRICE_MOVE thresholds and evidence. The first three moves are displayed. Both feeds prioritize same-date matches across all qualifying moves. No push notifications or automated attribution.
 - `/position TICKER [BOARD]` and narrowly matched Russian questions about positions, dividends, calendar and income read stored data. Only explicit dividend actions may refresh. News questions use the same public feeds and buttons as `/news`. Guided checks take precedence before any reads. No general agent or chat history yet.
-- `/watch`, `/unwatch` and `/ideas` use migration 027 and the single owner's UID-based list. Only explicit additions use T-Invest lookup. No scheduled screening or recommendations.
+- `/watch`, `/unwatch` and `/ideas` use migration 027 and the single owner's UID-based list. Only explicit additions mutate this list via T-Invest lookup.
+- /ideas also shows a separate weekly share shortlist (migration 030). /ideas screen and
+  FinancialReviewJob request the same background screen. ShareIdeas checks stored snapshots,
+  current policy and watchlist before scheduling and again on display. The first successful
+  screen per Moscow week is immutable, including an empty selection. Failed runs back off
+  for an hour in memory. ShareScreener ranks the prior trading day's MOEXBMI constituents
+  with current broker data and checks up to 12 in depth. See docs/policy.md for the scoring.
+  A packaged read-only probe on 2026-12-17 used 100 constituents from 2026-12-16, 78 broker
+  rows with positive net income and P/E, 12 detailed reviews and five results under synthetic
+  constraints. No personal holdings or watchlist data entered the probe.
+  Pending beyond this share screen: bond and fund buckets, candidate research, rejection
+  cooldown, promotion to a thesis and digest integration. No automated trade recommendations.
 - Stage 6.3 evidence checks: ClaimVerifier implements quote and numeric evidence checks, source tiers, publisher grouping, contested metrics and Moscow freshness. /news rates and its inline button compare CBR and Finmarket daily USD, EUR and CNY tables on demand. MOEX details compare the ISS excerpt with the same publisher's public article. See .claude/rules/market-data.md. Claims are transient and outside the digest and trading paths.
 - `digest/analysis/EvidenceCollector.kt` handles fetched HTML with jsoup and structured publication metadata. MOEX article details use its separate plain-text path for ISS and website excerpts. The numeric comparison requires a recognized metric, matching subject, effective date and unit. Generic percentages stay outside comparison groups.
 - The private movement-review button reuses exact same-day MOEX matches from the latest news report, following the local move ranking. It checks up to two distinct articles and their mirrors on demand, with no model or new feed requests. The rendered result lasts until the next report or restart. The button does not establish price causality.
@@ -50,7 +61,7 @@ The owner approved combining the period financial report with stage 6.1.5 daily 
   Compare rolling revenue, net income, EBITDA and FCF to the previous available observation only
   with the same listing, asset and currency. Require at least 20% of the absolute prior amount.
   Price-sensitive P/E is context only. A partial nonempty snapshot counts for the week. Both event
-  reviews read saved changes only. Screening beyond holdings and watches remains open.
+  reviews read saved changes only. The separate share screen never writes to the TTM history.
   A packaged read-only probe on 2026-12-17 matched six fixed public examples with P/E and four
   complete sets of TTM amounts. No inference of reporting dates or market-wide coverage.
 - The six private financials buttons on `/news` read public issuer data on demand after callback acknowledgement. The individual reports remain independent of the weekly cache. No broker, portfolio, calendar or model calls for these actions. Use the fixed HTTPS indexes and construct only canonical report URLs. Do not follow arbitrary page links. Unsupported or incomplete data yields a source link, never silent substitution of an older period. See .claude/rules/market-data.md.
@@ -59,11 +70,11 @@ The owner approved combining the period financial report with stage 6.1.5 daily 
 - `/news financials PLZL` uses three completed years from Polyus investor charts. `/news financials GMKN` and `/news financials HYDR` explicitly use the 2025 annual reports. Do not claim latest coverage for the latter two. Each new action fetches one fixed public HTML page. The packaged adapter matched all 31 public figures on 2026-12-17. Live checks of the three new Telegram buttons verified source links, selected values and the Polyus production decline, lower Nornickel leverage and RusHydro turnaround. See .claude/rules/market-data.md.
 - IssuerFinancials compares like periods only. The latest comparable period groups risks, improvements and unchanged figures above the numbers. Keep opposing signals visible. See .claude/rules/market-data.md for the classification rules. No extra reads or model calls. Use net debt / EBITDA for leverage, distinguish margins from profit, and keep production separate from sales. Show changes in amounts as percentages for positive bases, margins in percentage points and leverage as a difference of multiples. Use prior amounts for zero or negative bases. A malformed prior group suppresses the comparison for that period only. No prior debt comparison for Yandex.
 - /news keyrate uses a single fixed public OmniRoute search to discover the CBR table and one structured extraction of the decision sentence from a separate fixed release page. Only on explicit owner request with the configured digest route enabled. See README and .claude/rules/secrets.md.
-- Remaining spec work includes broader open-web extraction, other §8.3 triggers and scored research budgets, digest evidence integration, read-only dialogue tools, thesis and recommendation tracking, and policy-driven weekly screening outside holdings. Keep diagnostic requests synthetic.
+- Remaining spec work includes broader open-web extraction, other §8.3 triggers and scored research budgets, digest evidence integration, read-only dialogue tools, thesis and recommendation tracking, and further screening buckets outside holdings. Keep diagnostic requests synthetic.
 
 ## Last verification and local environment
 
-On 2026-12-17 the full run passed: 1070 JVM tests and 23 browser tests, zero skips. An earlier run failed the corporate migration rollback and snapshot cutoff tests. JUnit timestamps were ahead of the XML file modification times. The full rerun passed unchanged. Cause unresolved. Integration and packaged startup tests use disposable PostgreSQL. With Colima running on this Mac, dependencies cached and browser dependencies installed:
+On 2026-12-17 the full run passed: 1082 JVM tests and 23 browser tests, zero skips. An earlier run failed the corporate migration rollback and snapshot cutoff tests. JUnit timestamps were ahead of the XML file modification times. The full rerun passed unchanged. Cause unresolved. Integration and packaged startup tests use disposable PostgreSQL. With Colima running on this Mac, dependencies cached and browser dependencies installed:
 
 ```sh
 export DOCKER_HOST="unix://$HOME/.colima/default/docker.sock"
@@ -73,7 +84,11 @@ git diff --check && ./gradlew --offline :app:bootJar --console=plain && \
   npm --offline --prefix ratings-browser test
 ```
 
-Run sequentially. Never rebuild module jars concurrently with `:app:test`. The final packaged libraries matched the verified module jars. The local `app` alone was updated; PostgreSQL and `ratings-browser` were not restarted. Last check: healthy, zero restarts, JAR SHA-256 `2e1d9524dc147d5d1e825a4adfb6115ca479cdccca39000d8d29120a3120221e`, rollback image `invest-bot:pre-fundamentals-448a8e31e6cb`. Recheck before relying on this snapshot.
+Run sequentially. Never rebuild module jars concurrently with `:app:test`. The final packaged libraries matched the verified module jars. The local `app` alone was updated; PostgreSQL and `ratings-browser` were not restarted. Last check: healthy, zero restarts, JAR SHA-256 `9449849f436194d39354bf6c7043d08e869b19cef9ba7be243cc5ed3b00a32f2`, rollback image `invest-bot:pre-screen-751b7a4b31dd`. Recheck before relying on this snapshot.
+
+On 2026-12-17 /ideas screen started a background review in the updated local Telegram bot.
+The next /ideas returned a draft label, candidate score, sector median, average turnover and
+the manual list. Scheduling was configured but the scheduled run was not observed.
 
 On 2026-12-17 the updated local Telegram bot returned the initial weekly TTM snapshot with
 coverage and P/E via /news fundamentals and the new button on /news. /news events produced

@@ -145,7 +145,17 @@ class CommandRouter(
             }
             Action.CALENDAR, Action.DIVIDENDS, Action.DIVIDEND_DETAILS, Action.DIVIDEND_HISTORY ->
                 checkNotNull(corporate).run("/${action.token}", args)
-            Action.IDEAS -> checkNotNull(research?.watch).ideas()
+            Action.IDEAS -> {
+                val manual = checkNotNull(research?.watch).ideas()
+                val ideas = research.shareIdeas
+                if (ideas == null) manual
+                else if (args.isNotBlank() && args != "screen") "/ideas · список и отбор за неделю\n/ideas screen · запустить отбор"
+                else {
+                    val screen = try { ideas.report(start = args == "screen") }
+                        catch (_: Exception) { "Отбор акций временно недоступен." }
+                    "$screen\n\nЗапуск отбора · /ideas screen\n\n$manual"
+                }
+            }
             Action.WATCH -> return Reply(checkNotNull(research?.watch).watch(args))
             Action.UNWATCH -> return Reply(checkNotNull(research?.watch).unwatch(args))
             Action.NEWS -> {

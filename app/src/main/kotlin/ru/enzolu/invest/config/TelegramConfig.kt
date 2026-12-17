@@ -31,6 +31,15 @@ import ru.enzolu.invest.domain.port.IssueRatingHistory
 import ru.enzolu.invest.domain.port.FinancialObservations
 import ru.enzolu.invest.digest.analysis.FinancialMonitor
 import ru.enzolu.invest.digest.analysis.FundamentalsMonitor
+import ru.enzolu.invest.digest.analysis.InstrumentActionsSource
+import ru.enzolu.invest.digest.analysis.ShareScreener
+import ru.enzolu.invest.digest.render.ShareIdeas
+import ru.enzolu.invest.digest.policy.OverridesSource
+import ru.enzolu.invest.domain.market.MoexMarket
+import ru.enzolu.invest.domain.port.BroadMarketIndex
+import ru.enzolu.invest.domain.port.MoexPort
+import ru.enzolu.invest.domain.port.ShareMetrics
+import ru.enzolu.invest.domain.port.ShareScreens
 import ru.enzolu.invest.domain.port.FundamentalsHistory
 import ru.enzolu.invest.domain.port.FundamentalsSource
 import ru.enzolu.invest.schedule.FinancialReviewJob
@@ -69,13 +78,22 @@ class TelegramConfig {
         FundamentalsMonitor(source, history, clock)
 
     @Bean
-    fun financialReviewJob(monitor: FinancialMonitor, fundamentals: FundamentalsMonitor,
-        sync: PortfolioSync, watchlist: Watchlist) = FinancialReviewJob(monitor) {
+    fun shareIdeas(sync: PortfolioSync, watchlist: Watchlist, analysis: PortfolioAnalysis,
+        history: ShareScreens, index: BroadMarketIndex, metrics: ShareMetrics, market: MoexPort,
+        actions: InstrumentActionsSource, clock: Clock, overrides: OverridesSource) = ShareIdeas(sync::storedAccounts, watchlist::entries,
+        { analysis.analyze(it).policy }, history,
+        ShareScreener(index, metrics, market::securityInfo, { code, from, till ->
+            market.history(MoexMarket.SHARES, "TQBR", code, from, till)
+        }, actions), clock, { task -> Thread.ofVirtual().name("share-screen").start(task) }, overrides)
+
+    @Bean
+    fun financialReviewJob(ideas: ShareIdeas, monitor: FinancialMonitor, fundamentals: FundamentalsMonitor,
+        sync: PortfolioSync, watchlist: Watchlist) = FinancialReviewJob(monitor, ideas) {
         fundamentals.refresh(sync.latestStored(), watchlist.entries())
     }
 
     @Bean
-    fun commandRouter(sync: PortfolioSync, analysis: PortfolioAnalysis, report: PortfolioReport,
+    fun commandRouter(ideas: ShareIdeas, sync: PortfolioSync, analysis: PortfolioAnalysis, report: PortfolioReport,
         renderer: PortfolioRenderer, overview: MarketOverview, marketRenderer: MarketRenderer,
         checkService: CheckService, checkRenderer: CheckRenderer, clock: Clock,
         fundamentals: FundamentalsMonitor, monitor: FinancialMonitor, events: CbrEvents, info: SecurityInfoRepository,
@@ -98,7 +116,7 @@ class TelegramConfig {
         checkService::suggestions,
         ResearchCommand(
             sync::latestStored, WatchCommand(watchlist, broker::watchInstrument),
-            fundamentals = fundamentals, monitor = monitor, cbr = events, clock = clock, moves = analysis::priceMoves, pages = pages, source = news,
+            shareIdeas = ideas, fundamentals = fundamentals, monitor = monitor, cbr = events, clock = clock, moves = analysis::priceMoves, pages = pages, source = news,
             events = ResearchEvents(market.bondSchedules::findBySecids,
                 if (corporate.getIfAvailable() != null) checks::history else null, market, ratings),
             keySearch = if (route.enabled) {

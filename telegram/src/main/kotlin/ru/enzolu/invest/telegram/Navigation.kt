@@ -9,7 +9,7 @@ internal enum class Action(val label: String, val description: String) {
     PORTFOLIO_DETAILS("📋 Подробно", ""),
     MARKET("📊 Рынок", "Индексы, ставка и курсы по последнему сбору"),
     NEWS("🗞 Новости", "Публикации Мосбиржи и Банка России"),
-    IDEAS("🔎 Идеи", "Открыть список наблюдения"),
+    IDEAS("🔎 Идеи", "Отбор акций и список наблюдения"),
     WATCH("Добавить", "Добавить в наблюдение · /watch SBER TQBR"),
     UNWATCH("Убрать", "Убрать из наблюдения · /unwatch SBER TQBR"),
     POSITION("Позиция", "Позиция по снимкам · /position SBER"),

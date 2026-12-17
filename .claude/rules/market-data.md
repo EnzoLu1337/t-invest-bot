@@ -296,3 +296,7 @@ Facts verified against the live services on 2026-11-01. Re-verify before relying
   `https://www.cbr.ru/press/event/?id=<id>` links. Keep CBR events separate from MOEX button IDs.
   For issuer mentions, read stored SecurityInfo.emitterId via MarketDataSync.seriesOf semantics.
   T-Invest's InstrumentMapping leaves Instrument.emitterId null. Name hits are candidates only.
+- On 2026-12-17 MOEXBMI index analytics for 2026-12-16 returned 100 rows in pages of 20.
+  Pin date and start on every page of /iss/statistics/engines/stock/markets/index/analytics/MOEXBMI.json,
+  verify analytics.cursor and reject mixed dates, duplicates or incomplete pages. TQBR daily candles
+  include calendar weekends. Use main-session history for policy turnover and drawdown.

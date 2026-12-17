@@ -20,7 +20,8 @@ import ru.tinkoff.piapi.contract.v1.SharesResponse
 class TinvestFundamentalsTest {
     private val batches = mutableListOf<List<String>>()
     private fun share(id: String, asset: String) = Share.newBuilder().setUid(id).setClassCode("TQBR")
-        .setCurrency("rub").setShareType(ShareType.SHARE_TYPE_COMMON).setAssetUid(asset).build()
+        .setTicker("SEC$id").setIsin("RU0009029540").setSector("financial").setBuyAvailableFlag(true)
+        .setForQualInvestorFlag(id == "i6").setCurrency("rub").setShareType(ShareType.SHARE_TYPE_COMMON).setAssetUid(asset).build()
 
     private val fake = object : InstrumentsServiceGrpc.InstrumentsServiceImplBase() {
         override fun shares(request: InstrumentsRequest, observer: StreamObserver<SharesResponse>) {
@@ -40,7 +41,7 @@ class TinvestFundamentalsTest {
             observer: StreamObserver<GetAssetFundamentalsResponse>) {
             batches.add(request.assetsList)
             fun row(id: String) = StatisticResponse.newBuilder().setAssetUid(id).setCurrency("rub")
-                .setRevenueTtm(120.5).setNetIncomeTtm(-25.0).setEbitdaTtm(Double.NaN).setPeRatioTtm(5.5)
+                .setRevenueTtm(120.5).setEbitdaTtm(Double.NaN).setPeRatioTtm(5.5).setNetIncomeTtm(if (id == "a1") -25.0 else 25.0).setRoe(14.5)
             val reply = GetAssetFundamentalsResponse.newBuilder().addFundamentals(row("unexpected"))
             for (id in request.assetsList.reversed()) {
                 when (id) {
@@ -71,6 +72,15 @@ class TinvestFundamentalsTest {
             first.amounts shouldBe mapOf(Ttm.REVENUE to Money.of("120.5", CurrencyCode.RUB),
                 Ttm.PROFIT to Money.of("-25", CurrencyCode.RUB))
             first.pe shouldBe "5.5".toBigDecimal()
+        }
+    }
+
+    @Test fun `screen uses only exact tradable constituents and keeps broker restrictions`() {
+        InProcessTinvest(fake).use {
+            val result = TinvestFundamentals(it.channel).screen(setOf("SECi7", "SECi6", "SECother", "SECadr", "unknown"))
+            result.map { row -> row.ticker }.sorted() shouldBe listOf("SECi6", "SECi7")
+            result.single { row -> row.ticker == "SECi6" }.qualifiedOnly shouldBe true
+            batches.single().sorted() shouldBe listOf("a6", "a7")
         }
     }
 

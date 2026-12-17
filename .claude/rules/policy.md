@@ -46,3 +46,10 @@
 - Do not expose internal exceptions, policy file contents, or source response bodies in bot replies. Escape dynamic text
   as Telegram HTML; only `BrokerException` messages may be shown, escaped.
 - Docker mounts `./config:/app/config:ro`. Never put secrets in policy files, tests, or logs.
+
+- Keep MOEXBMI screening read-only. Derive share need from the largest eligible saved account,
+  suppress incomplete or stale inputs, and recheck all held and watched listings plus current
+  exclusions and hard exposure limits before display. Keep the public shortlist independent of
+  holdings. Never promote a screening score to a purchase decision or mutate manual watches.
+  Compare broker ROE and yield within each native field only, without inferring their display scale.
+  See docs/policy.md for the two-pass ranking and evidence windows.

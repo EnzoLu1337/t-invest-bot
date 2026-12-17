@@ -16,6 +16,7 @@ import ru.enzolu.invest.domain.market.MoexMarket
 import ru.enzolu.invest.domain.market.Offer
 import ru.enzolu.invest.domain.market.SecurityInfo
 import ru.enzolu.invest.domain.money.CurrencyCode
+import ru.enzolu.invest.domain.port.BroadMarketIndex
 import ru.enzolu.invest.domain.port.Headline
 import ru.enzolu.invest.domain.port.MarketDataException
 import ru.enzolu.invest.domain.port.MoexPort
@@ -28,9 +29,34 @@ import ru.enzolu.invest.domain.time.MOSCOW
  * Read-only MOEX ISS client (public data, no credentials). The [builder] must carry a request factory with timeouts;
  * every failure, including an unexpected response shape, is a [MarketDataException].
  */
-class MoexIssClient(builder: RestClient.Builder, baseUrl: String, private val clock: Clock) : MoexPort, NewsSource {
+class MoexIssClient(builder: RestClient.Builder, baseUrl: String, private val clock: Clock) : MoexPort, NewsSource, BroadMarketIndex {
 
     private val rest = builder.baseUrl(baseUrl).build()
+
+    override fun constituents(date: LocalDate): Set<String> = call("MOEXBMI") {
+        val codes = linkedSetOf<String>()
+        var total = 0
+        do {
+            val blocks = get("/iss/statistics/engines/stock/markets/index/analytics/MOEXBMI.json" +
+                "?iss.meta=off&date={date}&start={start}", date, codes.size)
+            val cursor = blocks.getValue("analytics.cursor")
+            val page = cursor.rows.single()
+            val size = requireNotNull(cursor.int(page, "PAGESIZE"))
+            val count = requireNotNull(cursor.int(page, "TOTAL"))
+            require(cursor.int(page, "INDEX") == codes.size && size > 0 && count in 1..200)
+            require(total == 0 || count == total)
+            total = count
+            val table = blocks.getValue("analytics")
+            require(table.rows.size == minOf(size, total - codes.size))
+            for (row in table.rows) {
+                val ticker = requireNotNull(table.string(row, "ticker"))
+                require(table.string(row, "indexid") == "MOEXBMI" && table.date(row, "tradedate") == date)
+                require(ticker.matches(Regex("[A-Z0-9]{1,16}")) && table.string(row, "secids") == ticker)
+                require(codes.add(ticker))
+            }
+        } while (codes.size < total)
+        codes
+    }
 
     override fun headlines(): NewsPage = call("news") {
         val table = get("/iss/sitenews.json?iss.meta=off").getValue("sitenews")

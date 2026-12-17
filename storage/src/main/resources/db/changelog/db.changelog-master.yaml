@@ -57,3 +57,5 @@ databaseChangeLog:
       file: db/changelog/changes/028-financial-observation.sql
   - include:
       file: db/changelog/changes/029-fundamentals.sql
+  - include:
+      file: db/changelog/changes/030-share-screen.sql

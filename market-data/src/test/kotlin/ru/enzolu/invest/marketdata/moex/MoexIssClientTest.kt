@@ -37,6 +37,28 @@ class MoexIssClientTest {
     private val clock = Clock.fixed(Instant.parse("2026-11-01T10:15:30.123456789Z"), ZoneOffset.UTC)
     private val client = MoexIssClient(builder, base, clock)
 
+    private fun indexPage(start: Int, code: String, day: String = "2026-12-16") {
+        expect("$base/iss/statistics/engines/stock/markets/index/analytics/MOEXBMI.json" +
+            "?iss.meta=off&date=2026-12-16&start=$start", """
+            {"analytics":{"columns":["indexid","tradedate","ticker","secids"],"data":[["MOEXBMI","$day","$code","$code"]]},
+             "analytics.cursor":{"columns":["INDEX","TOTAL","PAGESIZE"],"data":[[$start,2,1]]}}
+        """.trimIndent())
+    }
+
+    @Test fun `MOEXBMI requires a complete pinned trading day`() {
+        indexPage(0, "ABC")
+        indexPage(1, "XYZ")
+        client.constituents(date("2026-12-16")) shouldBe setOf("ABC", "XYZ")
+    }
+
+    @Test fun `index pagination cannot silently mix days or accept repeated listings`() {
+        indexPage(0, "ABC")
+        indexPage(1, "ABC")
+        indexPage(0, "ABC")
+        indexPage(1, "XYZ", "2026-12-15")
+        repeat(2) { shouldThrow<MarketDataException> { client.constituents(date("2026-12-16")) } }
+    }
+
     @AfterEach
     fun verify() = server.verify()
 
