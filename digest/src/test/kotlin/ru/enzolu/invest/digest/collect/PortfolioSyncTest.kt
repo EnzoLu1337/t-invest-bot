@@ -237,6 +237,19 @@ class PortfolioSyncTest {
     }
 
     @Test
+    fun `current catalogue response with a different UID is ignored`() {
+        val unexpected = InstrumentUid("unexpected-current")
+        broker.catalogue = mapOf(SBER to sberInstrument(now).copy(uid = unexpected))
+
+        val result = sync.syncAll().single()
+
+        result.instruments shouldBe emptyMap()
+        instruments.findByUid(SBER) shouldBe null
+        instruments.findByUid(unexpected) shouldBe null
+        result.consistency.problems shouldContain UnresolvedInstrument(SBER)
+    }
+
+    @Test
     fun `fresh instruments are not fetched again`() {
         sync.syncAll()
         broker.instrumentRequests.clear()

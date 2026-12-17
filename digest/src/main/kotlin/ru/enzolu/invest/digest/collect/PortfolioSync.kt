@@ -171,7 +171,7 @@ class PortfolioSync(
             if (cached != null && Duration.between(cached.updatedAt, now) < INSTRUMENT_TTL) {
                 cached
             } else {
-                fetch(uid)?.also(instruments::upsert) ?: cached
+                fetch(uid)?.takeIf { it.uid == uid }?.also(instruments::upsert) ?: cached
             }
         }.associateBy { it.uid }
     }
