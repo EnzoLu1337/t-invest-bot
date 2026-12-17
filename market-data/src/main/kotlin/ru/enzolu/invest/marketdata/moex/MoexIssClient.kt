@@ -16,6 +16,9 @@ import ru.enzolu.invest.domain.market.MoexMarket
 import ru.enzolu.invest.domain.market.Offer
 import ru.enzolu.invest.domain.market.SecurityInfo
 import ru.enzolu.invest.domain.money.CurrencyCode
+import ru.enzolu.invest.domain.port.BondDescriptions
+import ru.enzolu.invest.domain.port.BondBoard
+import ru.enzolu.invest.domain.port.BondClose
 import ru.enzolu.invest.domain.port.BroadMarketIndex
 import ru.enzolu.invest.domain.port.Headline
 import ru.enzolu.invest.domain.port.MarketDataException
@@ -29,7 +32,7 @@ import ru.enzolu.invest.domain.time.MOSCOW
  * Read-only MOEX ISS client (public data, no credentials). The [builder] must carry a request factory with timeouts;
  * every failure, including an unexpected response shape, is a [MarketDataException].
  */
-class MoexIssClient(builder: RestClient.Builder, baseUrl: String, private val clock: Clock) : MoexPort, NewsSource, BroadMarketIndex {
+class MoexIssClient(builder: RestClient.Builder, baseUrl: String, private val clock: Clock) : MoexPort, NewsSource, BroadMarketIndex, BondBoard, BondDescriptions {
 
     private val rest = builder.baseUrl(baseUrl).build()
 
@@ -147,6 +150,46 @@ class MoexIssClient(builder: RestClient.Builder, baseUrl: String, private val cl
             bars
         }
 
+    override fun closes(board: String, date: LocalDate): List<BondClose> = call("bond board") {
+        require(board == "TQOB" || board == "TQCB")
+        val seen = mutableSetOf<String>()
+        val result = mutableListOf<BondClose>()
+        var total = 0
+        do {
+            val blocks = get("/iss/history/engines/stock/markets/bonds/boards/{board}/securities.json" +
+                "?iss.meta=off&iss.only=history,history.cursor&date={date}&start={start}", board, date, seen.size)
+            val cursor = blocks.getValue("history.cursor")
+            val page = cursor.rows.single()
+            val size = requireNotNull(cursor.int(page, "PAGESIZE"))
+            val count = requireNotNull(cursor.int(page, "TOTAL"))
+            require(cursor.int(page, "INDEX") == seen.size && size > 0 && count in 1..5000)
+            require(total == 0 || count == total)
+            total = count
+            val table = blocks.getValue("history")
+            require(table.rows.size == minOf(size, total - seen.size))
+            with(table) {
+                for (row in rows) {
+                    require(string(row, "BOARDID") == board && date(row, "TRADEDATE") == date)
+                    val ticker = requireNotNull(string(row, "SECID"))
+                    require(ticker.isNotBlank() && seen.add(ticker))
+                    if (string(row, "FACEUNIT") !in setOf("RUB", "SUR") || string(row, "CURRENCYID") !in setOf("RUB", "SUR") ||
+                        string(row, "BONDTYPE") != "Облигация с фиксированным (известным) купоном" ||
+                        string(row, "BONDSUBTYPE") != "До погашения" ||
+                        string(row, "COUPON_DETAILS") != "Фиксированный с известными купонами" ||
+                        listOf("CALLOPTIONDATE", "PUTOPTIONDATE", "OFFERDATE", "BUYBACKDATE").any { date(row, it) != null } ||
+                        decimal(row, "LEGALCLOSEPRICE")?.signum() != 1 || (int(row, "NUMTRADES") ?: 0) <= 0) continue
+                    val maturity = date(row, "MATDATE") ?: continue
+                    val yield = decimal(row, "YIELDCLOSE") ?: continue
+                    val duration = int(row, "DURATION") ?: continue
+                    val value = decimal(row, "VALUE") ?: continue
+                    if (yield.signum() > 0 && duration > 0 && value.signum() > 0 && date.plusDays(duration.toLong()) <= maturity)
+                        result.add(BondClose(ticker, maturity, yield, duration, value))
+                }
+            }
+        } while (seen.size < total)
+        result
+    }
+
     override fun gCurve(date: LocalDate): List<GCurvePoint> = call("G-curve on $date") {
         val yields = get("/iss/engines/stock/zcyc.json?iss.meta=off&iss.only=yearyields&date={date}", date).getValue("yearyields")
         val latest = yields.rows.maxOfOrNull { yields.string(it, "tradetime")!! }
@@ -198,12 +241,18 @@ class MoexIssClient(builder: RestClient.Builder, baseUrl: String, private val cl
         )
     }
 
-    override fun securityInfo(secid: String): SecurityInfo? = call("description of $secid") {
+    override fun securityInfo(secid: String): SecurityInfo? = description(secid, null)
+
+    override fun bondInfo(ticker: String, isin: String): SecurityInfo? = description(ticker, isin)
+
+    private fun description(secid: String, isin: String?): SecurityInfo? = call("description of $secid") {
         val description = get(
             "/iss/securities/{secid}.json?iss.meta=off&iss.only=description&description.columns=name,value",
             secid,
         ).getValue("description")
         val fields = description.rows.associate { description.string(it, "name")!! to description.string(it, "value") }
+        if (isin != null && (fields["ISIN"] != isin || fields["HASDEFAULT"] != "0" ||
+                fields["HASTECHNICALDEFAULT"] != "0" || fields.size != description.rows.size)) return@call null
         if (fields.isEmpty()) {
             null
         } else {

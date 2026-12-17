@@ -36,6 +36,13 @@ Facts verified against the live services on 2026-11-01. Re-verify before relying
 - Amortization rows can have `value` 0: the recorded RU000A10F397 schedule has one on 2030-06-06 with
   `data_source=amortization`. The client and storage keep 0 as returned; `BondMath` and `UpcomingEvents` skip rows
   with value 0 or less. Whether 0 means unknown or zero is unverified: a live-check item.
+- For dated TQOB/TQCB board history check FACEUNIT separately from CURRENCYID. ISS on
+  2026-12-16 returned a CNY issue trading in SUR. Match BONDTYPE, BONDSUBTYPE and
+  COUPON_DETAILS together. A linker can have fixed coupons, and a fixed coupon can have an offer.
+  On TQCB, ISS /index.json securitytypes distinguishes exchange_bond and corporate_bond
+  from municipal_bond and subfederal_bond. Require the exact issue ISIN and non-government
+  broker sector for both corporate categories (verified 2026-12-17).
+  Compare YIELDCLOSE in percentage points with same-date yearyields.value at DURATION / 365.
 - G-curve: `/iss/engines/stock/zcyc.json`, block `yearyields`; several `tradetime`s per day, keep the latest; empty
   on ordinary weekends. In the digest, accept yields dated today or as far back as the previous main session. Keep older yields dated and marked stale in HTML, but exclude them and their evidence dates from
   the model request. Index closes still require `MarketCalendar.expectedCloseDate` for the model.

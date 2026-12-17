@@ -343,4 +343,46 @@ class MoexIssClientTest {
         info.bondType shouldBe "Облигация с ипотечным покрытием"
         info.bondSubtype shouldBe "До погашения"
     }
+
+    private fun bondPage(start: Int, code: String, unit: String = "RUB", subtype: String = "До погашения") {
+        expect("$base/iss/history/engines/stock/markets/bonds/boards/TQOB/securities.json" +
+            "?iss.meta=off&iss.only=history,history.cursor&date=2026-12-16&start=$start", """
+            {"history":{"columns":["BOARDID","TRADEDATE","SECID","VALUE","YIELDCLOSE","DURATION","MATDATE",
+            "CURRENCYID","FACEUNIT","BONDTYPE","BONDSUBTYPE","COUPON_DETAILS","LEGALCLOSEPRICE","NUMTRADES",
+            "CALLOPTIONDATE","PUTOPTIONDATE","OFFERDATE","BUYBACKDATE"],
+            "data":[["TQOB","2026-12-16","$code",5000000,14.23,379,"2028-01-19","SUR","$unit",
+            "Облигация с фиксированным (известным) купоном","$subtype","Фиксированный с известными купонами",94,30,null,null,null,null]]},
+            "history.cursor":{"columns":["INDEX","TOTAL","PAGESIZE"],"data":[[$start,2,1]]}}
+        """.trimIndent())
+    }
+
+    @Test fun `dated board checks nominal and yield horizon across pages`() {
+        bondPage(0, "CNY", "CNY")
+        bondPage(1, "SU26212RMFS9")
+        bondPage(0, "CALL", subtype = "До оферты (call)")
+        bondPage(1, "PUT", subtype = "До оферты (put)")
+        val row = client.closes("TQOB", date("2026-12-16")).single()
+        row.ticker shouldBe "SU26212RMFS9"
+        row.yieldPercent shouldBe "14.23".toBigDecimal()
+        row.durationDays shouldBe 379
+        client.closes("TQOB", date("2026-12-16")).size shouldBe 0
+    }
+
+    @Test fun `duplicated or incomplete board cannot become a weekly result`() {
+        bondPage(0, "SU26212RMFS9")
+        bondPage(1, "SU26212RMFS9")
+        shouldThrow<MarketDataException> { client.closes("TQOB", date("2026-12-16")) }
+    }
+
+    @Test fun `bond identity and default status must be known before using an issue rating`() {
+        val url = "$base/iss/securities/SU26212RMFS9.json?iss.meta=off&iss.only=description&description.columns=name,value"
+        val reply = """{"description":{"columns":["name","value"],"data":[["ISIN","RU000A0JTK38"],
+            ["HASDEFAULT","0"],["HASTECHNICALDEFAULT","0"],["TYPE","ofz_bond"]]}}"""
+        expect(url, reply)
+        expect(url, reply.replace("HASDEFAULT", "OTHER"))
+        expect(url, reply)
+        client.bondInfo("SU26212RMFS9", "RU0000000011") shouldBe null
+        client.bondInfo("SU26212RMFS9", "RU000A0JTK38") shouldBe null
+        client.bondInfo("SU26212RMFS9", "RU000A0JTK38")?.securityType shouldBe "ofz_bond"
+    }
 }

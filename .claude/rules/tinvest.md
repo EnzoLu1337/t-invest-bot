@@ -135,3 +135,7 @@ paths:
   X5, PHOR, GAZP and YDEX on TQBR to six distinct asset UIDs. GetAssetFundamentals returned
   all six in RUB, none with fiscal_period_end_date. Two had zero for both EBITDA and FCF.
   Do not assume one asset UID per issuer or complete coverage.
+
+- InstrumentsService.Bonds(BASE) includes foreign nominal issues quoted in RUB and
+  TQCB government issuers (verified 2026-12-17). Check nominal.currency, sector and
+  ISS security type. Match OFZ by ticker, which differs from the rating ISIN.

@@ -53,3 +53,8 @@
   holdings. Never promote a screening score to a purchase decision or mutate manual watches.
   Compare broker ROE and yield within each native field only, without inferring their display scale.
   See docs/policy.md for the two-pass ranking and evidence windows.
+- Weekly share and bond rows share one candidate budget. Count saved rows even when the
+  current report hides them. Keep issue lookups independent of holdings and watchlists.
+  For TQCB require current agency evidence for the exact ISIN at selection and on display.
+  Do not enable ratings implicitly. With ratings off skip TQCB, and keep TQOB independent.
+  Reuse IssueRatingSync for the daily gate and shared reservation of agency lookups.

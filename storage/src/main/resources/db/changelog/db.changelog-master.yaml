@@ -59,3 +59,5 @@ databaseChangeLog:
       file: db/changelog/changes/029-fundamentals.sql
   - include:
       file: db/changelog/changes/030-share-screen.sql
+  - include:
+      file: db/changelog/changes/031-bond-screen.sql

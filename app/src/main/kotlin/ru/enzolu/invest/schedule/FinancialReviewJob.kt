@@ -31,7 +31,7 @@ class FinancialReviewJob(private val monitor: FinancialMonitor, private val idea
             try {
                 ideas.report(start = true)
             } catch (e: Exception) {
-                log.warn("Weekly share screen failed: {}", e.javaClass.simpleName)
+                log.warn("Weekly ideas screen failed: {}", e.javaClass.simpleName)
             }
         }
     }

@@ -10,6 +10,10 @@ import ru.enzolu.invest.analytics.profile.FactorTags
 import ru.enzolu.invest.digest.analysis.MarketCalendar
 import ru.enzolu.invest.digest.analysis.PolicyView
 import ru.enzolu.invest.digest.analysis.PortfolioStates
+import ru.enzolu.invest.digest.analysis.BondScreener
+import ru.enzolu.invest.domain.market.BondSchedule
+import ru.enzolu.invest.domain.port.BondCandidate
+import ru.enzolu.invest.domain.port.BondScreens
 import ru.enzolu.invest.digest.analysis.ShareScreener
 import ru.enzolu.invest.digest.analysis.shareNeed
 import ru.enzolu.invest.digest.collect.AccountSync
@@ -42,6 +46,9 @@ class ShareIdeas(
     private val clock: Clock,
     private val worker: Executor,
     private val corrections: OverridesSource,
+    private val bonds: BondScreens,
+    private val bondScreen: BondScreener,
+    private val schedules: (Collection<String>) -> List<BondSchedule>,
 ) {
     private val running = AtomicBoolean()
     @Volatile private var retryAfter = Instant.MIN
@@ -68,22 +75,23 @@ class ShareIdeas(
         if (!view.cashValued || view.unvalued.isNotEmpty() || view.overridesErrors.isNotEmpty() ||
             state.totalRub.signum() <= 0 || state.cashRub.signum() < 0 ||
             state.holdings.any { it.pieces.signum() <= 0 || it.valueRub.signum() <= 0 }) return incomplete
-        val header = "<b>Отбор акций · MOEXBMI</b>" +
+        val header = "<b>Недельный отбор</b>" +
             (if (policy.status == PolicyStatus.DRAFT) "\nЧерновик политики." else "") +
             "\nПо крупнейшему брокерскому счёту или ИИС."
         val universe = policy.universe
-        if (universe.shares != "MOEXBMI" || CurrencyCode.RUB !in universe.currencies)
-            return "$header\nПолитика не предусматривает отбор MOEXBMI в рублях."
+        if (CurrencyCode.RUB !in universe.currencies)
+            return "$header\nПолитика не предусматривает отбор в рублях."
         val band = policy.strategic.allocation.getValue(AssetClass.SHARES)
         val shares = state.holdings.filter { it.type == InstrumentType.SHARE }.sumOf { it.valueRub }
-        val need = shareNeed(shares, state.cashRub, state.totalRub, band.target.value, band.band.value,
+        val need = if (universe.shares != "MOEXBMI") null else shareNeed(shares, state.cashRub, state.totalRub, band.target.value, band.band.value,
             policy.strategic.allocation.getValue(AssetClass.CASH).target.value)
-            ?: return "$header\nПо политике сейчас нет потребности в новых акциях."
+        val bondIdeas = BondIdeas(policy, state, main, now, bondScreen)
+        val bondNeed = if (universe.bonds.isEmpty()) null else bondIdeas.need(schedules)
         val reason = when (need) {
             ShareNeed.UNDERWEIGHT -> "Доля акций ниже нижней границы."
             ShareNeed.EXCESS_CASH -> "Денег больше цели, доля акций ниже цели."
+            null -> "Сейчас нет потребности в новых акциях."
         }
-        val prefix = "$header\n$reason"
         val blocked = buildSet {
             for (account in syncs) for (position in account.snapshot.positions) {
                 add(position.instrumentUid.value)
@@ -96,19 +104,53 @@ class ShareIdeas(
             it.uid.value !in blocked && it.ticker !in blocked && it.isin !in blocked &&
                 allowed(it, policy, state, overrides[it.ticker] ?: overrides[it.isin])
         }
+        fun allowedBond(item: BondCandidate, cached: Boolean) =
+            item.uid.value !in blocked && item.ticker !in blocked && item.isin !in blocked &&
+                bondIdeas.allowed(item, overrides[item.ticker] ?: overrides[item.isin], cached)
+
         val saved = history.find(week)
-        if (saved != null) return "$prefix\n" + render(saved, saved.candidates.filter(eligible).take(universe.maxNewCandidatesPerWeek))
+        val fixed = bonds.find(week)
+        val budget = universe.maxNewCandidatesPerWeek
+        val available = budget - saved?.candidates.orEmpty().size - fixed?.candidates.orEmpty().size
+        val shareItems = if (need == null) emptyList() else saved?.candidates.orEmpty().filter(eligible).take(minOf(5, budget))
+        val bondItems = if (bondNeed == null) emptyList() else fixed?.candidates.orEmpty()
+            .filter { allowedBond(it, true) }.take(minOf(5, budget) - shareItems.size)
+        val prefix = buildString {
+            append(header)
+            if (universe.shares == "MOEXBMI") {
+                append("\n\n<b>Акции · MOEXBMI</b> · $reason")
+                if (need != null && saved != null) append("\n" + render(saved, shareItems))
+            }
+            if (universe.bonds.isNotEmpty()) append("\n\n" + bondIdeas.render(bondNeed, fixed, bondItems))
+            if (shareItems.isNotEmpty() || bondItems.isNotEmpty())
+                append("\n\nДля изучения. Перед сделкой нужна отдельная проверка /check.")
+        }
+        val wantShares = need != null && saved == null
+        val wantBonds = bondNeed != null && fixed == null && bondIdeas.enabled
+        if (!wantShares && !wantBonds) return prefix
+        if (available <= 0) return "$prefix\nНедельный лимит кандидатов исчерпан."
         if (running.get()) return "$prefix\nОтбор запущен. Результат появится в /ideas."
         if (now < retryAfter) return "$prefix\nНе удалось завершить отбор. Повтор возможен через час."
         if (!MarketCalendar.isTradingDay(day)) return "$prefix\nБлижайший отбор в торговый день."
-        if (!start) return "$prefix\nЗа неделю ещё нет отбора."
+        if (!start) return "$prefix\nПо части бумаг за неделю ещё нет отбора."
         if (running.compareAndSet(false, true)) {
             worker.execute {
                 try {
-                    if (history.find(week) == null) {
+                    // Count saved slots, including candidates no longer visible after policy changes.
+                    val prior = history.find(week)
+                    val previousBonds = bonds.find(week)
+                    var left = budget - prior?.candidates.orEmpty().size - previousBonds?.candidates.orEmpty().size
+                    if (left > 0 && need != null && prior == null) {
+                        val slots = if (wantBonds && previousBonds == null) left - left / 2 else left
                         val result = screen.select(week, previous, need, policy.limits.liquidity.sharesMinAvgDailyValueRub,
-                            universe.maxNewCandidatesPerWeek, eligible)
-                        history.save(result)
+                            slots, eligible)
+                        if (!history.save(result)) return@execute
+                        left -= result.candidates.size
+                    }
+                    if (left > 0 && wantBonds && previousBonds == null) {
+                        val result = bondScreen.select(week, previous, bondNeed, universe.bonds, policy.strategic.horizonYears,
+                            policy.limits.liquidity.bondsMinAvgDailyValueRub, left) { allowedBond(it, false) }
+                        bonds.save(result)
                     }
                 } catch (e: InterruptedException) {
                     Thread.currentThread().interrupt()
@@ -153,7 +195,5 @@ class ShareIdeas(
             if ("LIQUID" in row.reasons) append("\nОборот минимум вдвое выше порога")
             row.drawdown?.let { append("\nОт максимума за 250 сессий · ${RuFormat.change(Ratio(it))}") }
         }
-        if (items.size > 5) append("\nПоказаны первые пять.")
-        append("\n\nДля изучения. Перед сделкой нужна отдельная проверка /check.")
     }
 }

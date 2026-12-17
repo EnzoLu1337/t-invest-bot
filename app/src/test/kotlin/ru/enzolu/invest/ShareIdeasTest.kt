@@ -33,6 +33,17 @@ import ru.enzolu.invest.domain.market.QuoteUnit
 import ru.enzolu.invest.domain.market.SecurityInfo
 import ru.enzolu.invest.domain.money.CurrencyCode
 import ru.enzolu.invest.domain.money.Money
+import ru.enzolu.invest.digest.analysis.BondScreener
+import ru.enzolu.invest.domain.instrument.Instrument
+import ru.enzolu.invest.domain.market.Amortization
+import ru.enzolu.invest.domain.market.BondSchedule
+import ru.enzolu.invest.domain.market.GCurvePoint
+import ru.enzolu.invest.domain.market.IssueRating
+import ru.enzolu.invest.domain.market.RatingCheck
+import ru.enzolu.invest.domain.port.BondListing
+import ru.enzolu.invest.domain.port.BondClose
+import ru.enzolu.invest.domain.port.BondScreen
+import ru.enzolu.invest.domain.port.BondScreens
 import ru.enzolu.invest.domain.port.ShareMetric
 import ru.enzolu.invest.domain.port.ShareScreen
 import ru.enzolu.invest.domain.port.ShareScreens
@@ -66,14 +77,51 @@ class ShareIdeasTest {
     private var overrides = OverridesLoad.Loaded(emptyMap())
     private val watched = mutableListOf<Watched>()
     private val jobs = mutableListOf<Runnable>()
-    private val service = ShareIdeas({ listOf(StoredAccount(account, sync)) }, { watched }, { view }, repo,
+    private val clock = Clock.fixed(now, ZoneOffset.UTC)
+    private var bonds: BondScreen? = null
+    private var maturity = 60L
+    private var boards = 0
+    private val issue = Instrument(InstrumentUid("new"), "", "SU26212RMFS9", "TQOB", "RU000A0JTK38",
+        InstrumentType.BOND, "test", "government", 1, CurrencyCode.RUB, cash, emptySet(), null, now)
+    private val bondRepo = object : BondScreens {
+        override fun find(week: LocalDate) = bonds?.takeIf { it.week == week }
+        override fun save(screen: BondScreen): Boolean {
+            check(bonds == null)
+            bonds = screen
+            return true
+        }
+    }
+    private var grade: String? = "A-.ru"
+    private fun screener(corporate: Boolean): BondScreener {
+        val listing = if (corporate) issue.copy(classCode = "TQCB", ticker = "RU0000000011",
+            isin = "RU0000000011", sector = "energy") else issue
+        return BondScreener({ listOf(BondListing(listing, true)) }, { board, date ->
+            board shouldBe listing.classCode
+            boards++
+            listOf(BondClose(listing.ticker, date.plusYears(3), 15.toBigDecimal(), 730, 5000000.toBigDecimal()))
+        }, { date -> listOf(1, 3).map { GCurvePoint(date, it.toBigDecimal(), 14.toBigDecimal()) } },
+            { SecurityInfo(it.ticker, "1228", null, null, false, false, now, if (corporate) "exchange_bond" else "ofz_bond", qualifiedOnly = false) },
+            { item, _, end -> generateSequence(end, ru.enzolu.invest.digest.analysis.MarketCalendar::previousTradingDay)
+                .take(20).map { DailyBar(item.ticker, item.classCode, it, 100.toBigDecimal(), QuoteUnit.PERCENT_OF_NOMINAL,
+                    5000000.toBigDecimal(), null, 15.toBigDecimal(), 730) }.toList()
+            }, if (corporate) { _ -> Unit } else null, { isin ->
+                grade?.let { RatingCheck(isin, now, listOf(IssueRating("НКР", it, snapshot.tradingDate, "TBND", "NW",
+                    "https://ratings.ru/ratings/press-releases/issue/", now))) }
+            }, clock)
+    }
+    private val service = service(screener(false))
+    private fun service(bondScreen: BondScreener) = ShareIdeas({ listOf(StoredAccount(account, sync)) }, { watched }, { view }, repo,
         ShareScreener({ requests++; check(!fail) { "private-error" }; setOf("ABC", "DEF", "GHI") }, { codes ->
             codes.mapIndexed { i, code -> ShareMetric(InstrumentUid(code), code, code, "financial", false,
                 (i+1).toBigDecimal(), 5.toBigDecimal(), null, null) }
         }, { code -> SecurityInfo(code, "issuer", null, null, false, false, now, qualifiedOnly = false) },
         { code, _, end -> generateSequence(end, ru.enzolu.invest.digest.analysis.MarketCalendar::previousTradingDay)
             .take(20).map { DailyBar(code, "TQBR", it, 1.toBigDecimal(), QuoteUnit.CURRENCY, 50000000.toBigDecimal()) }.toList()
-        }, { InstrumentActions(emptyList()) }), Clock.fixed(now, ZoneOffset.UTC), { jobs.add(it) }, { overrides })
+        }, { InstrumentActions(emptyList()) }), clock, { jobs.add(it) }, { overrides },
+        bondRepo, bondScreen, { codes -> codes.map { code ->
+            BondSchedule(code, CurrencyCode.RUB, emptyList(), listOf(Amortization(
+                snapshot.tradingDate.plusDays(maturity), 100.toBigDecimal(), true)), emptyList(), now)
+        } })
 
     @Test fun `only explicit refresh schedules work and weekly list is rechecked on read`() {
         service.report(false) shouldContain "нет отбора"
@@ -127,5 +175,69 @@ class ShareIdeasTest {
         service.report(false) shouldContain "ABC"
         overrides = OverridesLoad.Loaded(mapOf("ABC" to InstrumentOverride("ABC", "group", setOf(FactorTag.BANKS), null, null)))
         service.report(false) shouldNotContain "ABC"
+    }
+
+    @Test fun `one weekly budget for shares and bonds and no ratings traffic when disabled`() {
+        service.report(true)
+        jobs.single().run()
+        val reply = service.report(false)
+        reply shouldContain "ABC"
+        reply shouldContain issue.ticker
+        reply shouldContain "кривой"
+        reply shouldContain "проверка рейтингов отключена"
+        boards shouldBe 1
+        watched.add(Watched(InstrumentUid("alias"), "other", "TQOB", issue.isin))
+        service.report(false) shouldNotContain issue.ticker
+        watched.clear()
+        bonds = null
+        view = view.copy(load = PolicyLoad.Loaded(policy.copy(universe = policy.universe.copy(maxNewCandidatesPerWeek = 1))))
+        service.report(true) shouldContain "лимит"
+        jobs.size shouldBe 1
+        boards shouldBe 1
+    }
+
+    @Test fun `replacement within sixty days triggers only bonds even at target allocation`() {
+        val existing = issue.copy(uid = InstrumentUid("old"), ticker = "OLD", isin = null)
+        sync = sync.copy(instruments = mapOf(existing.uid to existing))
+        val profile = InstrumentProfile(existing.uid, ProfileField("group", ProfileSource.OVERRIDE, now), true, "government",
+            emptySet(), null, true, true, false, null, null, null)
+        val holding = Holding(existing.uid, InstrumentType.BOND, 1.toBigDecimal(), 40.toBigDecimal(), profile)
+        view = view.copy(state = PortfolioState(listOf(holding, holding.copy(uid = InstrumentUid("other"),
+            type = InstrumentType.SHARE, valueRub = 50.toBigDecimal())), 10.toBigDecimal()))
+        maturity = 61
+        service.report(true)
+        jobs.size shouldBe 0
+        maturity = 60
+        service.report(true) shouldContain "60 дней"
+        jobs.single().run()
+        requests shouldBe 0
+        service.report(false) shouldContain issue.ticker
+    }
+
+    @Test fun `corporate rating and credit exposure are rechecked on every read`() {
+        val ideas = service(screener(true))
+        view = view.copy(load = PolicyLoad.Loaded(policy.copy(universe = policy.universe.copy(bonds = setOf("corporate")))))
+        ideas.report(true)
+        jobs.single().run()
+        ideas.report(false) shouldContain "рейтинг A-"
+        grade = null
+        ideas.report(false) shouldNotContain "RU0000000011"
+        grade = "A-.ru"
+        val uid = InstrumentUid("old")
+        val profile = InstrumentProfile(uid, ProfileField("1228", ProfileSource.MOEX_ISS, now), true, "energy",
+            emptySet(), null, true, false, false, null, null, null)
+        val holding = Holding(uid, InstrumentType.BOND, 1.toBigDecimal(), 5.toBigDecimal(), profile)
+        view = view.copy(state = PortfolioState(listOf(holding), 95.toBigDecimal()))
+        ideas.report(false) shouldNotContain "RU0000000011"
+        boards shouldBe 1
+    }
+
+    @Test fun `a confirmed issue below minimum does not enter weekly results`() {
+        val ideas = service(screener(true))
+        grade = "BBB+.ru"
+        view = view.copy(load = PolicyLoad.Loaded(policy.copy(universe = policy.universe.copy(bonds = setOf("corporate")))))
+        ideas.report(true)
+        jobs.single().run()
+        requireNotNull(bonds).candidates.size shouldBe 0
     }
 }

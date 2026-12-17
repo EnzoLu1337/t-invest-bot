@@ -152,7 +152,7 @@ class CommandRouter(
                 else if (args.isNotBlank() && args != "screen") "/ideas · список и отбор за неделю\n/ideas screen · запустить отбор"
                 else {
                     val screen = try { ideas.report(start = args == "screen") }
-                        catch (_: Exception) { "Отбор акций временно недоступен." }
+                        catch (_: Exception) { "Отбор бумаг временно недоступен." }
                     "$screen\n\nЗапуск отбора · /ideas screen\n\n$manual"
                 }
             }

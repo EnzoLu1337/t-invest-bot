@@ -38,7 +38,17 @@ The owner approved combining the period financial report with stage 6.1.5 daily 
   A packaged read-only probe on 2026-12-17 used 100 constituents from 2026-12-16, 78 broker
   rows with positive net income and P/E, 12 detailed reviews and five results under synthetic
   constraints. No personal holdings or watchlist data entered the probe.
-  Pending beyond this share screen: bond and fund buckets, candidate research, rejection
+  Migration 031 adds an independent immutable bond_screen. ShareIdeas coordinates the shared
+  cap, counting saved candidates even if subsequently filtered out. BondIdeas checks the
+  allocation, stored RUB maturities within 60 days and current policy. BondScreener uses
+  T-Invest Bonds(BASE), previous-session TQOB/TQCB closes and the same-date MOEX curve.
+  Only fixed known coupons through maturity are covered. Two-stage public ranking, up to 15
+  detailed checks per board and up to 10 TQCB rating checks via IssueRatingSync. Ratings off
+  skips TQCB. Earlier share-only weeks are preserved. No new model inputs or manual watches.
+  A packaged public probe using 2026-12-16 data reviewed 30 listings, matched 27 descriptions
+  and reached 10 simulated rating checks. With no rating proof, five OFZ and no corporate
+  issues passed synthetic constraints. This did not test live agency confirmation.
+  Pending beyond these screens: fund bucket, candidate research, rejection
   cooldown, promotion to a thesis and digest integration. No automated trade recommendations.
 - Stage 6.3 evidence checks: ClaimVerifier implements quote and numeric evidence checks, source tiers, publisher grouping, contested metrics and Moscow freshness. /news rates and its inline button compare CBR and Finmarket daily USD, EUR and CNY tables on demand. MOEX details compare the ISS excerpt with the same publisher's public article. See .claude/rules/market-data.md. Claims are transient and outside the digest and trading paths.
 - `digest/analysis/EvidenceCollector.kt` handles fetched HTML with jsoup and structured publication metadata. MOEX article details use its separate plain-text path for ISS and website excerpts. The numeric comparison requires a recognized metric, matching subject, effective date and unit. Generic percentages stay outside comparison groups.
@@ -74,7 +84,7 @@ The owner approved combining the period financial report with stage 6.1.5 daily 
 
 ## Last verification and local environment
 
-On 2026-12-17 the full run passed: 1082 JVM tests and 23 browser tests, zero skips. An earlier run failed the corporate migration rollback and snapshot cutoff tests. JUnit timestamps were ahead of the XML file modification times. The full rerun passed unchanged. Cause unresolved. Integration and packaged startup tests use disposable PostgreSQL. With Colima running on this Mac, dependencies cached and browser dependencies installed:
+On 2026-12-17 the full run passed: 1096 JVM tests and 23 browser tests, zero skips. An earlier run failed the corporate migration rollback and snapshot cutoff tests. JUnit timestamps were ahead of the XML file modification times. The full rerun passed unchanged. Cause unresolved. Integration and packaged startup tests use disposable PostgreSQL. With Colima running on this Mac, dependencies cached and browser dependencies installed:
 
 ```sh
 export DOCKER_HOST="unix://$HOME/.colima/default/docker.sock"
@@ -84,9 +94,14 @@ git diff --check && ./gradlew --offline :app:bootJar --console=plain && \
   npm --offline --prefix ratings-browser test
 ```
 
-Run sequentially. Never rebuild module jars concurrently with `:app:test`. The final packaged libraries matched the verified module jars. The local `app` alone was updated; PostgreSQL and `ratings-browser` were not restarted. Last check: healthy, zero restarts, JAR SHA-256 `9449849f436194d39354bf6c7043d08e869b19cef9ba7be243cc5ed3b00a32f2`, rollback image `invest-bot:pre-screen-751b7a4b31dd`. Recheck before relying on this snapshot.
+Run sequentially. Never rebuild module jars concurrently with `:app:test`. The final packaged libraries matched the verified module jars. The local `app` alone was updated; PostgreSQL and `ratings-browser` were not restarted. Last check: healthy, zero restarts, JAR SHA-256 `ccd05931a15d2bf27ef692a08c49608cc8ed1642ab5312d18bae85b0d91ed669`, rollback image `invest-bot:pre-bonds-a2c792e2efff`. Recheck before relying on this snapshot.
 
-On 2026-12-17 /ideas screen started a background review in the updated local Telegram bot.
+On 2026-12-17 after migration 031 both /ideas screen and /ideas returned the new bond
+section, disabled ratings notice, weekly cap, draft label, shares and manual list in Telegram.
+The prior share screen had filled the cap. No live bond selection was forced. Polling recovered
+after transient Telegram HTTPS failures without a settings change.
+
+Earlier on 2026-12-17 /ideas screen started a background review in the updated local Telegram bot.
 The next /ideas returned a draft label, candidate score, sector median, average turnover and
 the manual list. Scheduling was configured but the scheduled run was not observed.
 

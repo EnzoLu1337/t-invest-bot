@@ -4,6 +4,7 @@ import io.grpc.ManagedChannel
 import java.time.Clock
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
+import ru.enzolu.invest.broker.tinvest.TinvestBonds
 import ru.enzolu.invest.broker.tinvest.TinvestBroker
 import ru.enzolu.invest.broker.tinvest.TinvestChannels
 import ru.enzolu.invest.broker.tinvest.TinvestFundamentals
@@ -22,6 +23,9 @@ class BrokerConfig {
 
     @Bean
     fun fundamentalsSource(tinvestChannel: ManagedChannel): TinvestFundamentals = TinvestFundamentals(tinvestChannel)
+
+    @Bean
+    fun bondCatalogue(tinvestChannel: ManagedChannel, clock: Clock) = TinvestBonds(tinvestChannel, clock)
 
     @Bean
     fun broker(tinvestChannel: ManagedChannel, clock: Clock): BrokerPort = TinvestBroker(tinvestChannel, clock)

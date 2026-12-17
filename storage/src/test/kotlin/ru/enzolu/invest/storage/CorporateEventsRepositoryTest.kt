@@ -273,6 +273,11 @@ class CorporateEventsRepositoryTest @Autowired constructor(
                         .query(Boolean::class.java).single()
                     fun screens() = schemaJdbc.sql("select to_regclass('share_screen') is not null")
                         .query(Boolean::class.java).single()
+                    fun bonds() = schemaJdbc.sql("select to_regclass('bond_screen') is not null")
+                        .query(Boolean::class.java).single()
+                    bonds() shouldBe true
+                    liquibase.rollback(1, Contexts(), LabelExpression())
+                    bonds() shouldBe false
                     screens() shouldBe true
                     liquibase.rollback(1, Contexts(), LabelExpression())
                     screens() shouldBe false
@@ -306,6 +311,7 @@ class CorporateEventsRepositoryTest @Autowired constructor(
                     liquibase.update(Contexts(), LabelExpression())
                     migrationState(schemaJdbc, schema) shouldBe listOf(true, true, true, true)
                     evidenceColumns() shouldBe 4L
+                    bonds() shouldBe true
                     screens() shouldBe true
                     fundamentals() shouldBe true
                     observations() shouldBe true
