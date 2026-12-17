@@ -292,6 +292,11 @@ Facts verified against the live services on 2026-11-01. Re-verify before relying
   `published_at` and a separate cursor. The first page observed in December 2026 contained 50 rows.
   Match identifiers locally. A headline proves publication only, not an event date or price causality.
   Build links from positive numeric IDs at `https://www.moex.com/n<ID>`. Never render raw HTML bodies.
+- The automated candidate feed caches the first nonempty ISS news page per Moscow trading
+  day. Apply 10 s and 2 MB caps. Use the same token matcher as /news on the last three
+  Moscow dates. Only unambiguous exact tickers of at least three characters and valid ISINs
+  can enter CandidateFacts as publication IDs. Keep issuer name matches tentative, display
+  only, and separate from any valuation, trading decision or exclusion. Never pass titles to a model.
 - For a selected headline, ISS `/iss/sitenews/{id}.json?iss.meta=off` returns the `content` table.
   Check a single row against the offered ID, title and Moscow timestamp before quoting. Read at most
   2 MB plus one overflow byte. Parse HTML locally with jsoup, never follow embedded links. A publication

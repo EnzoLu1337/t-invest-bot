@@ -417,4 +417,10 @@ class MoexIssClientTest {
             " ".repeat(2_000_001) + """{"securities":{"columns":[],"data":[]}}""")
         shouldThrow<IllegalArgumentException> { MoexCandidateBoard(builder, base).rows(MoexMarket.SHARES) }
     }
+
+    @Test fun `public news rejects oversized pages before parsing`() {
+        expect("$base/iss/sitenews.json?iss.meta=off", " ".repeat(2_000_001) +
+            """{"sitenews":{"columns":["id","title","published_at"],"data":[]}}""")
+        shouldThrow<MarketDataException> { client.headlines() }
+    }
 }

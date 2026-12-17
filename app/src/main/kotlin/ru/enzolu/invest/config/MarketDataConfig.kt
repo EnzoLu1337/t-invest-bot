@@ -29,8 +29,11 @@ class MarketDataConfig {
     )
 
     @Bean
-    fun moex(properties: MarketProperties, clock: Clock): MoexIssClient =
-        MoexIssClient(marketDataRestClientBuilder(moexHttpClient()), properties.moexBaseUrl, clock)
+    fun moex(properties: MarketProperties, clock: Clock): MoexIssClient {
+        val http = moexHttpClient()
+        return MoexIssClient(marketDataRestClientBuilder(http), properties.moexBaseUrl, clock,
+            marketDataRestClientBuilder(http, Duration.ofSeconds(10)))
+    }
 
     @Bean
     fun cbr(properties: MarketProperties): CbrClient = CbrClient(marketDataRestClientBuilder(), properties.cbrBaseUrl)

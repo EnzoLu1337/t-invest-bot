@@ -284,6 +284,11 @@ class CorporateEventsRepositoryTest @Autowired constructor(
                     schemaJdbc.sql("update $schema.databasechangelog set dateexecuted = timestamp '2026-01-01 00:00:00'")
                         .update()
                     connection.commit()
+                    fun feeds() = schemaJdbc.sql("select to_regclass('candidate_feed') is not null")
+                        .query(Boolean::class.java).single()
+                    feeds() shouldBe true
+                    liquibase.rollback(1, Contexts(), LabelExpression())
+                    feeds() shouldBe false
                     reviews() shouldBe true
                     liquibase.rollback(1, Contexts(), LabelExpression())
                     reviews() shouldBe false
@@ -326,6 +331,7 @@ class CorporateEventsRepositoryTest @Autowired constructor(
                     liquibase.update(Contexts(), LabelExpression())
                     migrationState(schemaJdbc, schema) shouldBe listOf(true, true, true, true)
                     evidenceColumns() shouldBe 4L
+                    feeds() shouldBe true
                     reviews() shouldBe true
                     funds() shouldBe true
                     bonds() shouldBe true

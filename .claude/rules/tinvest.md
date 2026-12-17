@@ -136,6 +136,11 @@ paths:
   all six in RUB, none with fiscal_period_end_date. Two had zero for both EBITDA and FCF.
   Do not assume one asset UID per issuer or complete coverage.
 
+- CandidateInsights loads weekly public TQBR figures without passing holdings or candidate IDs
+  to the source. Keep all signs, including losses, unlike the valuation screen. The packaged
+  2026-12-17 probe returned 245 usable listings. Bound the catalogue to 500, batch distinct
+  asset UIDs by 100 under one 20 s deadline and match listing UID, ticker and ISIN locally.
+  Keep these public snapshots separate from both fundamentals and immutable share_screen.
 - InstrumentsService.Bonds(BASE) includes foreign nominal issues quoted in RUB and
   TQCB government issuers (verified 2026-12-17). Check nominal.currency, sector and
   ISS security type. Match OFZ by ticker, which differs from the rating ISIN.

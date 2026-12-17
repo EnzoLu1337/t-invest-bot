@@ -32,6 +32,9 @@ import ru.enzolu.invest.domain.port.FinancialObservations
 import ru.enzolu.invest.digest.analysis.FinancialMonitor
 import ru.enzolu.invest.digest.analysis.FundamentalsMonitor
 import ru.enzolu.invest.digest.analysis.InstrumentActionsSource
+import ru.enzolu.invest.digest.analysis.CandidateInsights
+import ru.enzolu.invest.domain.port.CandidateFeeds
+import ru.enzolu.invest.domain.port.PublicShareFigures
 import ru.enzolu.invest.digest.analysis.CandidateResearch
 import ru.enzolu.invest.domain.port.CandidateBoard
 import ru.enzolu.invest.domain.port.CandidateReviews
@@ -105,7 +108,11 @@ class TelegramConfig {
         }
 
     @Bean
-    fun shareIdeas(reviews: CandidateReviews, board: CandidateBoard,
+    fun candidateInsights(feeds: CandidateFeeds, news: NewsSource, figures: PublicShareFigures, clock: Clock) =
+        CandidateInsights(feeds, news, figures, clock)
+
+    @Bean
+    fun shareIdeas(insights: CandidateInsights, reviews: CandidateReviews, board: CandidateBoard,
         funds: FundScreens, fundScreen: FundScreener,
         bonds: BondScreens, bondScreen: BondScreener, store: MarketStore,
         sync: PortfolioSync, watchlist: Watchlist, analysis: PortfolioAnalysis,
@@ -116,7 +123,7 @@ class TelegramConfig {
             market.history(MoexMarket.SHARES, "TQBR", code, from, till)
         }, actions), clock, { task -> Thread.ofVirtual().name("weekly-screen").start(task) }, overrides,
         bonds, bondScreen, store.bondSchedules::findBySecids, funds, fundScreen,
-        CandidateResearch(reviews, board, clock))
+        CandidateResearch(reviews, board, clock), insights)
 
     @Bean
     fun financialReviewJob(ideas: ShareIdeas, monitor: FinancialMonitor, fundamentals: FundamentalsMonitor,

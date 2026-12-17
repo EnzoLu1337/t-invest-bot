@@ -91,4 +91,16 @@ class TinvestFundamentalsTest {
             batches.map { batch -> batch.size } shouldBe listOf(100, 1)
         }
     }
+
+    @Test fun `public share feed keeps losses and never filters batches by private lists`() {
+        InProcessTinvest(fake).use {
+            val rows = TinvestFundamentals(it.channel).publicFigures()
+            batches.map { batch -> batch.size } shouldBe listOf(100, 1)
+            val loss = rows.single { row -> row.uid.value == "i1" }
+            loss.figures.amounts[Ttm.PROFIT] shouldBe Money.of("-25", CurrencyCode.RUB)
+            loss.ticker shouldBe "SECi1"
+            loss.isin shouldBe "RU0009029540"
+            rows.none { row -> row.uid.value in setOf("ambiguous", "other", "i2", "i3", "adr", "blank") } shouldBe true
+        }
+    }
 }

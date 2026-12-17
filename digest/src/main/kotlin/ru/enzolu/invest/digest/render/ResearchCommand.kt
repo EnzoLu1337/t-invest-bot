@@ -4,6 +4,7 @@ import java.time.Clock
 import java.time.Instant
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
+import ru.enzolu.invest.digest.analysis.securityToken
 import ru.enzolu.invest.digest.analysis.ClaimVerifier
 import ru.enzolu.invest.digest.analysis.EvidenceCollector
 import ru.enzolu.invest.digest.analysis.EvidenceRecord
@@ -59,7 +60,6 @@ class ResearchCommand(
     private val source: NewsSource,
 ) {
     private val time = DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm").withZone(MOSCOW)
-    private val token = Regex("""[\p{L}\p{N}_]+(?:[.-][\p{L}\p{N}_]+)*@?""")
     private val question = Regex(
         """(?:сколько у меня|сколько (?:бумаг|акций|позиций) у меня|моя позиция|позиция по|покажи позицию|покажи мою позицию|какая моя позиция по|какая у меня позиция по)\s+([a-z0-9._@-]{1,64}(?:\s+[a-z0-9._@-]{1,64})?)\s*\??""",
         RegexOption.IGNORE_CASE)
@@ -165,7 +165,7 @@ class ResearchCommand(
     private fun cbrPage(now: Instant): NewsPage? = try { cbr?.events(now) } catch (_: Exception) { null }
 
     private fun codesIn(item: Headline, codes: Map<String, List<Security>>) =
-        token.findAll(item.title).mapNotNull { codes[it.value]?.singleOrNull()?.uid }.toSet()
+        securityToken.findAll(item.title).mapNotNull { codes[it.value]?.singleOrNull()?.uid }.toSet()
 
     fun events(): String {
         val now = clock.instant()

@@ -6,6 +6,8 @@ import ru.enzolu.invest.domain.instrument.InstrumentUid
 import ru.enzolu.invest.domain.money.CurrencyCode
 import ru.enzolu.invest.domain.money.Money
 import ru.enzolu.invest.domain.port.AssetFigures
+import ru.enzolu.invest.domain.port.CompanyFigures
+import ru.enzolu.invest.domain.port.PublicShareFigures
 import ru.enzolu.invest.domain.port.FundamentalsSource
 import ru.enzolu.invest.domain.port.ShareMetric
 import ru.enzolu.invest.domain.port.ShareMetrics
@@ -18,7 +20,7 @@ import ru.tinkoff.piapi.contract.v1.InstrumentsRequest
 import ru.tinkoff.piapi.contract.v1.InstrumentsServiceGrpc
 import ru.tinkoff.piapi.contract.v1.ShareType
 
-class TinvestFundamentals(channel: Channel) : FundamentalsSource, ShareMetrics {
+class TinvestFundamentals(channel: Channel) : FundamentalsSource, ShareMetrics, PublicShareFigures {
     private val instruments = InstrumentsServiceGrpc.newBlockingStub(channel)
 
     override fun load(uids: Set<InstrumentUid>): Map<InstrumentUid, AssetFigures> {
@@ -28,6 +30,17 @@ class TinvestFundamentals(channel: Channel) : FundamentalsSource, ShareMetrics {
         val assets = stub.catalogue().filter { it.uid in requested }.associate { requested.getValue(it.uid) to it.assetUid }
         val results = stub.metrics(assets.values)
         return assets.mapNotNull { (uid, id) -> results[id]?.figures()?.let { uid to it } }.toMap()
+    }
+
+    override fun publicFigures(): List<CompanyFigures> {
+        val stub = instruments.withDeadlineAfter(20, TimeUnit.SECONDS)
+        val shares = stub.catalogue().filter { it.isin.isNotBlank() && it.ticker.isNotBlank() }
+        require(shares.size in 1..500)
+        val rows = stub.metrics(shares.map { it.assetUid })
+        return shares.mapNotNull { share ->
+            val figures = rows[share.assetUid]?.figures() ?: return@mapNotNull null
+            CompanyFigures(InstrumentUid(share.uid), share.ticker, share.isin, figures)
+        }
     }
 
     override fun screen(tickers: Set<String>): List<ShareMetric> {

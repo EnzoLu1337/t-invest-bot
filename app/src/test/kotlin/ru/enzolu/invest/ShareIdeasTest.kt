@@ -17,6 +17,15 @@ import ru.enzolu.invest.domain.port.CandidateReview
 import ru.enzolu.invest.domain.port.CandidateReviews
 import ru.enzolu.invest.domain.port.Exclusion
 import ru.enzolu.invest.domain.market.MoexMarket
+import ru.enzolu.invest.domain.port.CandidateFeeds
+import ru.enzolu.invest.domain.port.CompanyFigures
+import ru.enzolu.invest.domain.port.DailyHeadlines
+import ru.enzolu.invest.domain.port.WeeklyFigures
+import ru.enzolu.invest.domain.port.Headline
+import ru.enzolu.invest.domain.port.NewsPage
+import ru.enzolu.invest.domain.port.AssetFigures
+import ru.enzolu.invest.domain.port.Ttm
+import ru.enzolu.invest.digest.analysis.CandidateInsights
 import ru.enzolu.invest.digest.analysis.CandidateResearch
 import ru.enzolu.invest.digest.analysis.PolicyView
 import ru.enzolu.invest.digest.analysis.ShareScreener
@@ -156,6 +165,31 @@ class ShareIdeasTest {
         } else listOf(BoardQuote("TQOB", issue.ticker, requireNotNull(issue.isin), date, 95.toBigDecimal(),
             1, 1, "SUR", date.plusYears(3), nominal))
     }, clock)
+    private var news: DailyHeadlines? = null
+    private var weekly: WeeklyFigures? = null
+    private var newsCalls = 0
+    private var financialCalls = 0
+    private var failNews = false
+    private var failData = false
+    private val insights = CandidateInsights(object : CandidateFeeds {
+        override fun save(news: DailyHeadlines): Boolean { this@ShareIdeasTest.news = news; return true }
+        override fun save(companies: WeeklyFigures): Boolean { weekly = companies; return true }
+        override fun news(at: Instant) = news
+        override fun figures(at: Instant) = weekly
+    }, {
+        newsCalls++
+        check(!failNews) { "private-error" }
+        NewsPage(listOf(Headline(101, "ABC <test> & ABC", now),
+            Headline(102, "FUND3P unrelated", now),
+            Headline(103, "ABC stale", now.minusSeconds(3 * 86400)),
+            Headline(104, "FUND3 future", now.plusSeconds(5)),
+            Headline(105, "RU000A0JTK38 schedule", now.minusSeconds(86400))), false)
+    }, {
+        financialCalls++
+        check(!failData) { "private-error" }
+        listOf(CompanyFigures(InstrumentUid("ABC"), "ABC", "ABC", AssetFigures("a",
+            mapOf(Ttm.REVENUE to cash, Ttm.FCF to -cash), null)))
+    }, clock)
     private val service = service(screener(false))
     private fun service(bondScreen: BondScreener) = ShareIdeas({ listOf(StoredAccount(account, sync)) }, { watched }, { view }, repo,
         ShareScreener({ requests++; check(!fail) { "private-error" }; setOf("ABC", "DEF", "GHI") }, { codes ->
@@ -168,7 +202,7 @@ class ShareIdeasTest {
         bondRepo, bondScreen, { codes -> codes.map { code ->
             BondSchedule(code, CurrencyCode.RUB, emptyList(), listOf(Amortization(
                 snapshot.tradingDate.plusDays(maturity), 100.toBigDecimal(), true)), emptyList(), now)
-        } }, fundRepo, fundScreen, research)
+        } }, fundRepo, fundScreen, research, insights)
 
     @Test fun `only explicit refresh schedules work and weekly list is rechecked on read`() {
         service.report(false) shouldContain "нет отбора"
@@ -418,5 +452,82 @@ class ShareIdeasTest {
         requireNotNull(stored).candidates.size shouldBe 0
         watched.size shouldBe 0
         service.report(false) shouldNotContain "ABC"
+    }
+
+    @Test fun `candidate facts and exchange mentions remain available when all slots are taken`() {
+        service.report(true)
+        jobs.single().run()
+        val report = service.report(false)
+        report shouldContain "Финансы акций"
+        report shouldContain "Публикации Мосбиржи"
+        report shouldContain "отрицательный свободный денежный поток"
+        report shouldContain "ABC &lt;test&gt; &amp; ABC"
+        report shouldContain "https://www.moex.com/n105"
+        report shouldNotContain "unrelated"
+        report shouldNotContain "stale"
+        report shouldNotContain "future"
+        service.report(true)
+        jobs.size shouldBe 1
+        newsCalls shouldBe 1
+        financialCalls shouldBe 1
+        watched.add(Watched(InstrumentUid("ABC"), "ABC", "TQBR", null))
+        service.report(false) shouldNotContain "ABC"
+    }
+
+    @Test fun `missing context fills once after exchange verification without repeating selection or board lookups`() {
+        service.report(true)
+        jobs.single().run()
+        news = null
+        weekly = null
+        service.report(false) shouldContain "нет сводки"
+        newsCalls shouldBe 1
+        financialCalls shouldBe 1
+        repeat(2) { service.report(true) shouldContain "Исследование запущено" }
+        jobs.removeLast().run()
+        feeds.size shouldBe 2
+        requests shouldBe 1
+        newsCalls shouldBe 2
+        financialCalls shouldBe 2
+        service.report(false) shouldContain "отрицательный свободный денежный поток"
+    }
+
+    @Test fun `missing news backs off independently without hiding figures or excluding listings`() {
+        failNews = true
+        service.report(true)
+        jobs.single().run()
+        val report = service.report(true)
+        report shouldContain "через час"
+        report shouldContain "отрицательный свободный денежный поток"
+        report shouldNotContain "private-error"
+        jobs.size shouldBe 1
+        reviews.none { it.reason != null } shouldBe true
+    }
+
+    @Test fun `broker failure preserves news and a conflicting identity cannot supply financial risks`() {
+        failData = true
+        service.report(true)
+        jobs.single().run()
+        val report = service.report(true)
+        report shouldContain "https://www.moex.com/n101"
+        report shouldContain "через час"
+        report shouldNotContain "private-error"
+        jobs.size shouldBe 1
+        weekly = WeeklyFigures(now, listOf(CompanyFigures(InstrumentUid("ABC"), "ABC", "wrong",
+            AssetFigures("a", mapOf(Ttm.FCF to -cash), null))))
+        service.report(false) shouldNotContain "отрицательный свободный денежный поток"
+    }
+
+    @Test fun `issuer names are tentative and never promoted to exact security codes`() {
+        service.report(true)
+        jobs.single().run()
+        val shares = requireNotNull(stored)
+        stored = shares.copy(candidates = shares.candidates.map { it.copy(issuer = "484") })
+        news = DailyHeadlines(now, NewsPage(listOf(Headline(201, "Сбербанк изменил условия", now),
+            Headline(202, "Сбербанк-Сервис", now)), true))
+        val report = service.report(false)
+        report shouldContain "неполная лента"
+        report shouldContain "возможно, об эмитенте"
+        report shouldContain "https://www.moex.com/n201"
+        report shouldNotContain "https://www.moex.com/n202"
     }
 }

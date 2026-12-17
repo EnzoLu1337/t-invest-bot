@@ -7,6 +7,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import ru.enzolu.invest.analytics.policy.PolicyCheck
 import ru.enzolu.invest.analytics.policy.PortfolioState
 import ru.enzolu.invest.analytics.profile.FactorTags
+import ru.enzolu.invest.digest.analysis.CandidateInsights
 import ru.enzolu.invest.digest.analysis.CandidateResearch
 import ru.enzolu.invest.digest.analysis.ReviewState
 import ru.enzolu.invest.digest.analysis.ReviewTarget
@@ -60,6 +61,7 @@ class ShareIdeas(
     private val funds: FundScreens,
     private val fundScreen: FundScreener,
     private val research: CandidateResearch,
+    private val insights: CandidateInsights,
 ) {
     private val running = AtomicBoolean()
     @Volatile private var retryAfter = Instant.MIN
@@ -146,6 +148,7 @@ class ShareIdeas(
             savedFunds?.copy(candidates = fundItems))
         val rejected = selected.filter { it.uid.value !in blocked && it.isin !in blocked && it.ticker !in blocked &&
             checked.match(it)?.reason != null }
+        val context = insights.current(now, visible.isNotEmpty(), shareItems.isNotEmpty())
         val prefix = buildString {
             append(header)
             if (universe.shares == "MOEXBMI") {
@@ -155,6 +158,9 @@ class ShareIdeas(
             if (universe.bonds.isNotEmpty()) append("\n\n" + bondIdeas.render(bondNeed, fixed, bondItems))
             if (universe.funds) append("\n\n" + fundIdeas.render(savedFunds, fundItems))
             append(reviewSummary(checked, visible, rejected))
+            val issuerIds = shareItems.associate { it.ticker to it.issuer } +
+                bondItems.filterNot { it.government }.associate { it.ticker to it.issuer }
+            append(context.summary(visible, shareItems.map { it.uid }.toSet(), issuerIds))
             if (visible.isNotEmpty())
                 append("\n\nДля изучения. Перед сделкой нужна отдельная проверка /check.")
         }
@@ -166,13 +172,14 @@ class ShareIdeas(
         val wantReview = checked.missing(selected).isNotEmpty()
         val message = buildString {
             append(prefix)
+            if (context.delayed) append("\nСводка неполная. Повтор возможен через час.")
             if (wantScreen && available <= 0) append("\nНедельный лимит кандидатов исчерпан.")
             if (canScreen && now < retryAfter) append("\nНе удалось завершить отбор. Повтор возможен через час.")
             if (wantReview && now < reviewRetryAfter) append("\nСверка неполная. Повтор возможен через час.")
         }
         val select = canScreen && now >= retryAfter
         val review = wantReview && now >= reviewRetryAfter
-        if (!select && !review) return message
+        if (!select && !review && !context.due) return message
         if (!MarketCalendar.isTradingDay(day)) return "$message\nБлижайшая проверка в торговый день."
         if (!start && !running.get()) return if (select) "$message\nПо части бумаг за неделю ещё нет отбора."
             else "$message\nЗапустить сверку можно через /ideas screen."
@@ -218,11 +225,14 @@ class ShareIdeas(
                             retryAfter = clock.instant().plusSeconds(3600)
                         }
                     }
+                    val sharesNow = history.find(week)
+                    val items = targets(sharesNow, bonds.find(week), funds.find(week))
                     if (!Thread.currentThread().isInterrupted && clock.instant() >= reviewRetryAfter) {
-                        val items = targets(history.find(week), bonds.find(week), funds.find(week))
                         if (!research.refresh(day, items, universe.candidateCooldownDays))
                             reviewRetryAfter = clock.instant().plusSeconds(3600)
                     }
+                    if (!Thread.currentThread().isInterrupted && items.isNotEmpty())
+                        insights.refresh(day, !sharesNow?.candidates.isNullOrEmpty())
                 } catch (e: InterruptedException) {
                     Thread.currentThread().interrupt()
                 } catch (_: Exception) {
@@ -232,7 +242,11 @@ class ShareIdeas(
                 }
             }
         }
-        val action = if (select) "Отбор запущен" else "Сверка запущена"
+        val action = when {
+            select -> "Отбор запущен"
+            review -> "Сверка запущена"
+            else -> "Исследование запущено"
+        }
         return "$message\n$action. Результат появится в /ideas."
     }
 

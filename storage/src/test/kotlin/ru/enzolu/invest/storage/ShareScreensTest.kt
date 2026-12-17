@@ -2,6 +2,16 @@ package ru.enzolu.invest.storage
 
 import io.kotest.matchers.shouldBe
 import java.time.Instant
+import ru.enzolu.invest.domain.money.CurrencyCode
+import ru.enzolu.invest.domain.money.Money
+import ru.enzolu.invest.domain.port.CandidateFeeds
+import ru.enzolu.invest.domain.port.CompanyFigures
+import ru.enzolu.invest.domain.port.DailyHeadlines
+import ru.enzolu.invest.domain.port.WeeklyFigures
+import ru.enzolu.invest.domain.port.Headline
+import ru.enzolu.invest.domain.port.NewsPage
+import ru.enzolu.invest.domain.port.AssetFigures
+import ru.enzolu.invest.domain.port.Ttm
 import java.time.LocalDate
 import ru.enzolu.invest.domain.port.BoardQuote
 import ru.enzolu.invest.domain.port.CandidateReview
@@ -31,7 +41,7 @@ import ru.enzolu.invest.domain.port.ShareNeed
 @Import(PostgresTestcontainer::class)
 @Transactional
 class ShareScreensTest @Autowired constructor(private val history: ShareScreens, private val bonds: BondScreens,
-    private val funds: FundScreens, private val reviews: CandidateReviews) {
+    private val funds: FundScreens, private val reviews: CandidateReviews, private val feeds: CandidateFeeds) {
     @Test fun `one immutable weekly selection including the exact score breakdown`() {
         val week = LocalDate.parse("2026-12-14")
         val item = ScreenCandidate(InstrumentUid("a"), "ABC", "isin", "sector", "123", false,
@@ -88,5 +98,22 @@ class ShareScreensTest @Autowired constructor(private val history: ShareScreens,
         reviews.current(day).toSet() shouldBe setOf(row, share)
         reviews.current(day.plusDays(59)) shouldBe listOf(row)
         reviews.current(day.plusDays(60)) shouldBe emptyList()
+    }
+
+    @Test fun `news rolls at Moscow midnight and public broker figures on Monday with inclusive cutoffs`() {
+        val at = Instant.parse("2026-12-16T21:00:00Z")
+        val page = DailyHeadlines(at, NewsPage(listOf(Headline(34, "ABC & XYZ", at.minusSeconds(5))), true))
+        val data = AssetFigures("a", mapOf(Ttm.FCF to Money.of("-25.00", CurrencyCode.RUB)), null)
+        val rows = WeeklyFigures(at, listOf(CompanyFigures(InstrumentUid("listing"), "ABC", "isin", data)))
+        feeds.save(page) shouldBe true
+        feeds.save(rows) shouldBe true
+        feeds.save(page.copy(checkedAt = at.plusSeconds(5))) shouldBe false
+        feeds.save(rows.copy(checkedAt = at.plusSeconds(86400))) shouldBe false
+        feeds.news(at.minusSeconds(1)) shouldBe null
+        feeds.figures(at.minusSeconds(1)) shouldBe null
+        feeds.news(at) shouldBe page
+        feeds.news(at.plusSeconds(86400)) shouldBe null
+        feeds.figures(at.plusSeconds(86400)) shouldBe rows
+        feeds.figures(at.plusSeconds(4 * 86400)) shouldBe null
     }
 }

@@ -32,9 +32,12 @@ import ru.enzolu.invest.domain.time.MOSCOW
  * Read-only MOEX ISS client (public data, no credentials). The [builder] must carry a request factory with timeouts;
  * every failure, including an unexpected response shape, is a [MarketDataException].
  */
-class MoexIssClient(builder: RestClient.Builder, baseUrl: String, private val clock: Clock) : MoexPort, NewsSource, BroadMarketIndex, BondBoard, ListingDescriptions {
+class MoexIssClient(builder: RestClient.Builder, baseUrl: String, private val clock: Clock,
+    newsBuilder: RestClient.Builder? = null) : MoexPort, NewsSource, BroadMarketIndex, BondBoard, ListingDescriptions {
 
     private val rest = builder.baseUrl(baseUrl).build()
+
+    private val news = newsBuilder?.baseUrl(baseUrl)?.build() ?: rest
 
     override fun constituents(date: LocalDate): Set<String> = call("MOEXBMI") {
         val codes = linkedSetOf<String>()
@@ -62,7 +65,12 @@ class MoexIssClient(builder: RestClient.Builder, baseUrl: String, private val cl
     }
 
     override fun headlines(): NewsPage = call("news") {
-        val table = get("/iss/sitenews.json?iss.meta=off").getValue("sitenews")
+        val table = news.get().uri("/iss/sitenews.json?iss.meta=off").exchange { _, response ->
+            require(response.statusCode.value() == 200)
+            val bytes = response.body.readNBytes(2_000_001)
+            require(bytes.size <= 2_000_000)
+            IssTable.parse(bytes.decodeToString(throwOnInvalidSequence = true)).getValue("sitenews")
+        }
         val fetched = now()
         val rows = table.rows.take(50).mapNotNull { row ->
             try {
