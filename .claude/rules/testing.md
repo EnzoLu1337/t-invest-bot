@@ -33,6 +33,9 @@ paths:
   A disabled cron does not disable readiness. For a seeded `RENDERED` digest, suppress background digest recovery
   and call the wired runner explicitly; disabled digest automation alone still permits recovery. Assert that stored
   reads, duplicate requests and recovery do not trigger corporate refresh.
+- Gradle app tests set INVEST_FINANCIALS_CRON=-. When enabling the Telegram configuration in a
+  context outside Gradle, disable invest.financials.cron and use a primary fake ResearchPages for
+  /news changes. The worker does not fetch at startup.
 - App tests force the ratings browser off in the Gradle test environment. An enabled Spring integration test must
   use a primary fake `IssueRatingSource` and `invest.ratings.cron=-`; the readiness event still runs. Test the
   separate browser adapter with `npm --prefix ratings-browser test` after `npm --prefix ratings-browser ci --ignore-scripts`.

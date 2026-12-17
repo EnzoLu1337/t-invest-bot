@@ -40,6 +40,9 @@ Reference checked 2026-12-14 at https://core.telegram.org/bots/api (documentatio
   and offered titles from both feeds fixed. Rank CBR links by matching event priority before general
   mentions. Keep CBR links outside the numbered MOEX buttons. Share MOEX article checks between
   reviews and defer them until acknowledgement.
-  Only the explicit `/news events` command starts a separate event scan.
+  Only the explicit `/news events` command starts a separate event scan. Both event paths read
+  stored financial changes only. Keep the weekly refresh on its own worker, also accessible through
+  the private /news changes command or its acknowledged button. No portfolio, model or broker reads
+  for this refresh.
 - Docker health checks do not prove Telegram connectivity. When polling fails, compare unauthenticated
   HTTPS requests to the root of api.telegram.org from the host and app. Never use a token in diagnostics.

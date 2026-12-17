@@ -28,6 +28,9 @@ import ru.enzolu.invest.digest.analysis.PortfolioAnalysis
 import ru.enzolu.invest.digest.analysis.ResearchEvents
 import ru.enzolu.invest.digest.collect.MarketStore
 import ru.enzolu.invest.domain.port.IssueRatingHistory
+import ru.enzolu.invest.domain.port.FinancialObservations
+import ru.enzolu.invest.digest.analysis.FinancialMonitor
+import ru.enzolu.invest.schedule.FinancialReviewJob
 import ru.enzolu.invest.domain.port.CorporateEventsRepository
 import ru.enzolu.invest.digest.collect.PortfolioSync
 import ru.enzolu.invest.digest.render.MarketRenderer
@@ -55,10 +58,17 @@ class TelegramConfig {
     }
 
     @Bean
+    fun financialMonitor(pages: ResearchPages, history: FinancialObservations, clock: Clock) =
+        FinancialMonitor(pages, history, clock)
+
+    @Bean
+    fun financialReviewJob(monitor: FinancialMonitor) = FinancialReviewJob(monitor)
+
+    @Bean
     fun commandRouter(sync: PortfolioSync, analysis: PortfolioAnalysis, report: PortfolioReport,
         renderer: PortfolioRenderer, overview: MarketOverview, marketRenderer: MarketRenderer,
         checkService: CheckService, checkRenderer: CheckRenderer, clock: Clock,
-        events: CbrEvents, info: SecurityInfoRepository,
+        monitor: FinancialMonitor, events: CbrEvents, info: SecurityInfoRepository,
         market: MarketStore, ratings: IssueRatingHistory, checks: CorporateEventsRepository,
         route: OmniRouteProperties, news: NewsSource, pages: ResearchPages, watchlist: Watchlist, broker: BrokerPort,
         digest: ObjectProvider<DigestCommand>, corporate: ObjectProvider<CorporateCommand>,
@@ -78,7 +88,7 @@ class TelegramConfig {
         checkService::suggestions,
         ResearchCommand(
             sync::latestStored, WatchCommand(watchlist, broker::watchInstrument),
-            cbr = events, clock = clock, moves = analysis::priceMoves, pages = pages, source = news,
+            monitor = monitor, cbr = events, clock = clock, moves = analysis::priceMoves, pages = pages, source = news,
             events = ResearchEvents(market.bondSchedules::findBySecids,
                 if (corporate.getIfAvailable() != null) checks::history else null, market, ratings),
             keySearch = if (route.enabled) {

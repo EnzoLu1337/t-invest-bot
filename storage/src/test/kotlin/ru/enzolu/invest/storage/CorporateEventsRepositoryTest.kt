@@ -269,6 +269,11 @@ class CorporateEventsRepositoryTest @Autowired constructor(
                     """.trimIndent()).param("schema", schema).query(Long::class.java).single()
                     fun watchTable() = schemaJdbc.sql("select to_regclass('watchlist') is not null")
                         .query(Boolean::class.java).single()
+                    fun observations() = schemaJdbc.sql("select to_regclass('financial_observation') is not null")
+                        .query(Boolean::class.java).single()
+                    observations() shouldBe true
+                    liquibase.rollback(1, Contexts(), LabelExpression())
+                    observations() shouldBe false
                     watchTable() shouldBe true
                     liquibase.rollback(1, Contexts(), LabelExpression())
                     watchTable() shouldBe false
@@ -291,6 +296,7 @@ class CorporateEventsRepositoryTest @Autowired constructor(
                     liquibase.update(Contexts(), LabelExpression())
                     migrationState(schemaJdbc, schema) shouldBe listOf(true, true, true, true)
                     evidenceColumns() shouldBe 4L
+                    observations() shouldBe true
                     schemaJdbc.sql("""
                         select position_uid is null and asset_uid is null and figi is null and instrument_kind is null
                         from operation where broker_op_id = 'legacy'

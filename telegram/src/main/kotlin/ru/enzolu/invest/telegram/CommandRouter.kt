@@ -20,7 +20,7 @@ class CommandRouter(
     private val research: ResearchCommand? = null,
 ) : TelegramHandler {
     private val navigation = Navigation(digest != null, corporate != null, research != null,
-        research?.watch != null, research?.canResearchEvents == true)
+        research?.watch != null, research?.canResearchEvents == true, research?.canMonitor == true)
     private val dialog = CheckDialog(check, clock, suggestions)
     private var publications = emptyMap<String, Headline>()
     private var reviews = emptyMap<String, Lazy<String>>()
@@ -81,6 +81,8 @@ class CommandRouter(
                 return { dispatch(Action.NEWS, "financials YDEX ${it.code}", queryId = queryId) }
             }
         }
+        if (data == "news:changes" && research?.canMonitor == true)
+            return { dispatch(Action.NEWS, "changes", queryId = queryId) }
         if (data == "news:rates" && research?.canCompareRates == true)
             return { dispatch(Action.NEWS, "rates", queryId = queryId) }
         reviews[data]?.let { review ->
@@ -145,6 +147,7 @@ class CommandRouter(
             Action.UNWATCH -> return Reply(checkNotNull(research?.watch).unwatch(args))
             Action.NEWS -> {
                 val command = checkNotNull(research)
+                if (args == "changes" && command.canMonitor) return Reply(command.financialChanges(), navigation.related(action))
                 if (args == "events" && command.canResearchEvents) return Reply(command.events(), navigation.related(action))
                 if (args == "keyrate") return Reply(command.keyRate(), navigation.related(action))
                 if (args == "rates" && command.canCompareRates) return Reply(command.rates(), navigation.related(action))
@@ -170,6 +173,7 @@ class CommandRouter(
                     }
                 }
                 if (args.isNotBlank()) return Reply("Мосбиржа и Банк России · /news" +
+                    (if (command.canMonitor) "\nИзменения в отчётах · /news changes" else "") +
                     (if (command.canResearchEvents) "\nПо событиям в портфеле · /news events" else "") +
                     (if (command.canReadFinancials) annualButtons.keys.joinToString("") { "\nГодовые показатели · /news financials $it" } +
                         "\nКвартальные показатели · /news financials YDEX" else ""))
@@ -189,6 +193,7 @@ class CommandRouter(
                 val buttons = publications.keys.mapIndexed { index, key -> Button("Текст ${index + 1}", key) }
                 val actions = buildList {
                     addAll(reviewButtons)
+                    if (command.canMonitor) add(Button("Изменения в отчётах", "news:changes"))
                     if (command.canCompareRates) add(Button("Сверить курсы", "news:rates"))
                     if (command.canReadFinancials) {
                         annualButtons.forEach { (ticker, label) -> add(Button(label, "news:financials:$ticker")) }

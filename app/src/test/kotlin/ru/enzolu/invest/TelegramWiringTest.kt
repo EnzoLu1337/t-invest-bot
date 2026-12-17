@@ -21,6 +21,12 @@ import ru.enzolu.invest.telegram.CommandRouter
 import ru.enzolu.invest.telegram.TelegramPoller
 import ru.enzolu.invest.digest.run.DigestRunner
 import ru.enzolu.invest.domain.port.DigestSender
+import ru.enzolu.invest.domain.port.ResearchPages
+import ru.enzolu.invest.domain.port.Headline
+import ru.enzolu.invest.domain.port.RateSource
+import ru.enzolu.invest.domain.port.PolyusYear
+import ru.enzolu.invest.domain.money.CurrencyCode
+import ru.enzolu.invest.domain.money.Money
 import ru.enzolu.invest.domain.digest.SendOutcome
 import ru.enzolu.invest.domain.port.DecisionPort
 import ru.enzolu.invest.domain.port.TradingCalendar
@@ -46,7 +52,36 @@ class TelegramWiringTest @Autowired constructor(private val context: Application
     @TestConfiguration(proxyBeanMethods = false)
     class OptionalDigestPorts {
         @Bean @Primary fun fakeCalendar(): TradingCalendar = TradingCalendar { MarketSession.Unknown }
+        @Bean @Primary fun fakeResearch() = TestPages()
         @Bean @Primary fun fakeSender(): FakeSender = FakeSender()
+    }
+
+    class TestPages : ResearchPages {
+        var requests = 0
+        override fun rates(source: RateSource) = null
+        override fun mirror(item: Headline) = null
+        override fun polyusFigures(): List<PolyusYear> {
+            requests++
+            return (2023..2025).map {
+                PolyusYear(it, Money.of("1000000", CurrencyCode.USD), 100,
+                    Money.of(if (it == 2025) "120" else "100", CurrencyCode.USD))
+            }
+        }
+    }
+
+    @Test
+    fun `weekly financials are private deferred and reuse the database snapshot`() {
+        val router = context.getBean(CommandRouter::class.java)
+        val pages = context.getBean(TestPages::class.java)
+        router.message(1, "/news changes", false)!!.html shouldContain "Неизвестная команда"
+        router.handle("/help") shouldContain "/news changes"
+        val open = requireNotNull(router.callback("query", "news:changes"))
+        pages.requests shouldBe 0
+        val html = open()!!.html
+        html shouldContain "PLZL"
+        html shouldContain "Затраты на унцию 100 $ → 120 $"
+        router.handle("/news changes") shouldBe html
+        pages.requests shouldBe 1
     }
 
     class FakeSender : DigestSender {

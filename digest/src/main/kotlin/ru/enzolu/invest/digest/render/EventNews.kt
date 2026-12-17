@@ -213,6 +213,7 @@ internal fun eventNews(
     now: Instant,
     pages: ResearchPages? = null,
     cbr: CbrReview? = null,
+    changes: String = "",
     verify: (Headline) -> String,
 ): String {
     val triggers = plan.events
@@ -221,7 +222,7 @@ internal fun eventNews(
         if (plan.incomplete) append("\nПроверка неполная. Часть данных недоступна.")
         if (plan.missing.isNotEmpty()) append("\nНет сопоставимых данных · " + plan.missing.joinToString { it.label() })
     }
-    if (triggers.isEmpty()) return "Нет событий для поиска по сохранённым данным." + limitations
+    if (triggers.isEmpty()) return changes.ifEmpty { "Нет событий для поиска по сохранённым данным." } + limitations
     val candidates = matchTitles(plan, headlines, now)
     val ranked = triggers.sortedWith(compareByDescending<ResearchEvent> { it.score }.thenBy {
         candidates[it] == null && cbr?.matches?.get(it) == null
@@ -233,6 +234,7 @@ internal fun eventNews(
     return buildString {
         append("<b>События портфеля и рынка</b>")
         append(limitations)
+        if (changes.isNotEmpty()) append("\n\n$changes\n")
         val dividends = DividendReview(pages)
         val reports = ReportReview(pages, now.moscowDate())
         var checks = 0

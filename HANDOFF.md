@@ -36,7 +36,13 @@ The owner approved combining the period financial report with stage 6.1.5 daily 
 - For the first two displayed macro events, /news events and the lazy event button compare both stored levels with exact dated observations from SNDX or the CBR. Failures count toward this separate two-request limit. A missing feed does not prevent checks. The CBR key rate page has a rolling window. A packaged adapter probe on 2026-12-17 returned no pair for December 7-8 and verified December 14-15. Both indices and the Saturday-to-Tuesday USD pair also passed public probes. The report never writes corrections to storage.
 - With the share calendar enabled, /news events displays the dividend record date separately from the detection date. For active X5, PHOR and LKOH ordinary cash dividends it compares saved RUB/share to a unique issuer row. Each eligible issuer gets one fixed page read per review, including failures. No issuer request on cancellation. See .claude/rules/market-data.md. On 2026-12-17 the packaged adapter returned four X5 rows and 47 PHOR rows. The latest PHOR record was historical. Use synthetic data for positive bot checks.
 - With the share calendar enabled, /news events and the event button read fixed X5 and PHOR financial statement indexes on demand. A listing needs the same past or current date, reporting year and period end month as a stored event. Show its cumulative period independently of the scheduled quarter. No PDF fetch or figures. Public probes on 2026-12-17 found 14 X5 and 10 PHOR listings and verified the December LKOH dividend. See .claude/rules/market-data.md.
-- The six private financials buttons on `/news` read public issuer data on demand after callback acknowledgement. No scheduled collection, broker, portfolio, calendar or model calls for these actions. Use the fixed HTTPS indexes and construct only canonical report URLs. Do not follow arbitrary page links. Unsupported or incomplete data yields a source link, never silent substitution of an older period. See .claude/rules/market-data.md.
+- FinancialMonitor and migration 028 store public weekly observations for all six supported issuers.
+  The Telegram configuration schedules FinancialReviewJob on a dedicated worker at 10:15 Moscow
+  daily to fill gaps in the current week. INVEST_FINANCIALS_CRON=- disables scheduling. /news changes
+  and its button share the synchronized refresh and one-hour in-memory failure backoff. Event reviews
+  use stored new-period or revision signals only. See .claude/rules/market-data.md for thresholds.
+  This covers the six public adapters only. GetAssetFundamentals and wider universe screening remain open.
+- The six private financials buttons on `/news` read public issuer data on demand after callback acknowledgement. The individual reports remain independent of the weekly cache. No broker, portfolio, calendar or model calls for these actions. Use the fixed HTTPS indexes and construct only canonical report URLs. Do not follow arbitrary page links. Unsupported or incomplete data yields a source link, never silent substitution of an older period. See .claude/rules/market-data.md.
 - `/news financials PHOR` uses the latest completed interactive annual report from 2025 onward. Require the exact three-year table and validate the unadjusted annual multiple against debt and EBITDA. A matching annual event suggests the latest report separately. `/news financials MGNT` reads five consecutive completed years from the rolling table and validates annual revenue growth.
 - `/news financials YDEX [YYYYQn]` uses the default or requested year index from 2025 onward. Offer published quarters only, rechecking membership on each action. Preserve explicit year/quarter callbacks. Check the reporting period, publication date in Moscow, summary scope, adjusted debt components and the issuer's four-quarter leverage. For Q4, check the multiple against annual adjusted EBITDA. Accept a 0.1 billion RUB debt difference only with the explicit annual rounding note and disclose it.
 - `/news financials PLZL` uses three completed years from Polyus investor charts. `/news financials GMKN` and `/news financials HYDR` explicitly use the 2025 annual reports. Do not claim latest coverage for the latter two. Each new action fetches one fixed public HTML page. The packaged adapter matched all 31 public figures on 2026-12-17. Live checks of the three new Telegram buttons verified source links, selected values and the Polyus production decline, lower Nornickel leverage and RusHydro turnaround. See .claude/rules/market-data.md.
@@ -46,7 +52,7 @@ The owner approved combining the period financial report with stage 6.1.5 daily 
 
 ## Last verification and local environment
 
-On 2026-12-17 the full run passed: 1053 JVM tests and 23 browser tests, zero skips. An earlier run failed the corporate migration rollback and snapshot cutoff tests. JUnit timestamps were ahead of the XML file modification times. The full rerun passed unchanged. Cause unresolved. Integration and packaged startup tests use disposable PostgreSQL. With Colima running on this Mac, dependencies cached and browser dependencies installed:
+On 2026-12-17 the full run passed: 1060 JVM tests and 23 browser tests, zero skips. An earlier run failed the corporate migration rollback and snapshot cutoff tests. JUnit timestamps were ahead of the XML file modification times. The full rerun passed unchanged. Cause unresolved. Integration and packaged startup tests use disposable PostgreSQL. With Colima running on this Mac, dependencies cached and browser dependencies installed:
 
 ```sh
 export DOCKER_HOST="unix://$HOME/.colima/default/docker.sock"
@@ -56,7 +62,12 @@ git diff --check && ./gradlew --offline :app:bootJar --console=plain && \
   npm --offline --prefix ratings-browser test
 ```
 
-Run sequentially. Never rebuild module jars concurrently with `:app:test`. The final packaged libraries matched the verified module jars. The local `app` alone was updated; PostgreSQL and `ratings-browser` were not restarted. Last check: healthy, zero restarts, JAR SHA-256 `1319036421a793a36fa88508f00c1ef8fdd4e9c5e44a8b1d7d5d20a3ab007264`, rollback image `invest-bot:pre-cbr-events-e963e2dec6e5`. Recheck before relying on this snapshot.
+Run sequentially. Never rebuild module jars concurrently with `:app:test`. The final packaged libraries matched the verified module jars. The local `app` alone was updated; PostgreSQL and `ratings-browser` were not restarted. Last check: healthy, zero restarts, JAR SHA-256 `df6aecd31d59361ab2e33a1270aa274a9215d30ac433002e26c4ad5de4ab62a5`, rollback image `invest-bot:pre-weekly-4ee3c889f763`. Recheck before relying on this snapshot.
+
+On 2026-12-17 the packaged weekly monitor obtained all six public reports. The updated Docker app
+returned all six baseline observations and issuer links through /news changes and again via the
+new button on /news. /news events did not promote baseline observations to events. The default cron
+was configured. Weekly rollover, revisions, source failures and new reports used synthetic data.
 
 The packaged CBR adapter read 100 titles on 2026-12-17. Simulated macro triggers on publication dates produced one matching title and link. In the updated local Telegram bot /news showed both feeds and three CBR links. Both /news events and the event button reported no qualifying events, incomplete coverage and a disabled share calendar. Positive mixed-feed and failure cases were tested with synthetic data.
 

@@ -53,3 +53,5 @@ databaseChangeLog:
       file: db/changelog/changes/026-operation-instrument-evidence.sql
   - include:
       file: db/changelog/changes/027-watchlist.sql
+  - include:
+      file: db/changelog/changes/028-financial-observation.sql

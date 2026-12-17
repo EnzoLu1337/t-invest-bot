@@ -90,6 +90,14 @@ Facts verified against the live services on 2026-11-01. Re-verify before relying
   Show cumulative months separately from the broker period. A Q3 event and nine-month document
   can share an end date. That does not identify the broker's standard or establish earnings figures.
   Read each issuer index at most once per review, including failures.
+- FinancialMonitor uses only the six fixed public issuer adapters. Keep one successful observation per
+  issuer and Moscow Monday-based week. A failed, incomplete or regressed period cannot overwrite it.
+  Use only Yandex quarterly group results. Keep capex and Yandex debt out of automatic comparisons.
+  The first observation supplies context only. For a newer period compare against its published prior
+  year. For same-period revisions compare against the preceding saved observation. Do not compare
+  successive quarters or re-emit unchanged results as events. The screening defaults are inclusive
+  at 20% of absolute nonzero base, 2 percentage points of margin or 0.5x leverage. Also flag sign
+  changes involving profit or net margin, including zero. These are descriptive filters only.
 - For private /news financials, derive risks and improvements only from verified like-for-like
   periods in the displayed report. Keep Yandex quarter and cumulative results independent.
   Compare net debt separately from leverage. Lower debt, leverage and TCC are improvements.
