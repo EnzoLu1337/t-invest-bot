@@ -148,8 +148,9 @@ class MarketDataSync(
         val gaps = incremental.flatMap { (series, latest) ->
             if (latest <= from) return@flatMap emptyList()
             val stored = store.bars.findRange(series.secid, series.board, from, latest).map { it.date }.toSet()
-            val first = stored.minOrNull() ?: return@flatMap emptyList()
-            sessions.filter { it > first && it < latest && it !in stored }.map { BarGap(it, series) }
+            // Include sessions before the first stored bar. An incomplete initial response can
+            // otherwise leave the opening mark absent forever while later increments look healthy.
+            sessions.filter { it < latest && it !in stored }.map { BarGap(it, series) }
         } + sold.flatMap { (series, exit) ->
             val stored = store.bars.findRange(series.secid, series.board, from, exit).map { it.date }.toSet()
             // Request calendar months, keeping the sale date local. A closed position needs no closing mark.

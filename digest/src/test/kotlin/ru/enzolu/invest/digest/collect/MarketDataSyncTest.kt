@@ -220,12 +220,34 @@ class MarketDataSyncTest {
         })
         val report = sync.sync()
         moex.historyCalls.filter { it.secid == "SBER" } shouldContainExactly listOf(
-            HistoryCall("TQBR", "SBER", latest, date("2026-10-30")), HistoryCall("TQBR", "SBER", missing, missing))
+            HistoryCall("TQBR", "SBER", latest, date("2026-10-30")),
+            HistoryCall("TQBR", "SBER", missing, missing),
+            HistoryCall("TQBR", "SBER", first.minusDays(1), first.minusDays(1)))
         store.bars.findRange("SBER", "TQBR", missing, missing).single().date shouldBe missing
-        report.savedBars shouldBe 15
+        report.savedBars shouldBe 16
         moex.historyCalls.clear()
         sync.sync()
         moex.historyCalls.filter { it.secid == "SBER" }.size shouldBe 1
+    }
+
+    @Test
+    fun `incremental sync repairs a session before the first stored security bar`() {
+        hold()
+        val openingGap = date("2026-10-22")
+        val first = date("2026-10-23")
+        val latest = date("2026-10-29")
+        store.bars.saveAll(listOf(openingGap, first, latest).map {
+            DailyBar("IMOEX", "SNDX", it, BigDecimal.ONE, MoexMarket.INDEX.unit, null)
+        })
+        store.bars.saveAll(listOf(first, latest).map {
+            DailyBar("SBER", "TQBR", it, BigDecimal.TEN, MoexMarket.SHARES.unit, null)
+        })
+
+        sync.sync()
+
+        moex.historyCalls.filter { it.secid == "SBER" } shouldContain
+            HistoryCall("TQBR", "SBER", openingGap, openingGap)
+        store.bars.findRange("SBER", "TQBR", openingGap, openingGap).single().date shouldBe openingGap
     }
 
     @Test

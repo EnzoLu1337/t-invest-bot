@@ -20,7 +20,7 @@ The owner approved combining the period financial report with stage 6.1.5 daily 
 3. Prefer checked snapshot boundaries without subsequent same-day activity. Legacy observations require a corroborated path; no flag backfill. Historical fallback uses stored same-board MOEX closes, with explicit limitations on unit changes, bond nominal and accrued interest. Never infer transfers from matching tickers or ISINs. Keep reconstructed values out of the existing TWR, digest archive and model inputs.
 4. Local read-only verification exercised five periods. Daily and December-to-date results matched the independent change in account value minus signed external transfers. The December opening mark was recovered, not an observed exchange close. Annual cash reconciled, but annual total profit remained **incomplete** due to missing historical quotes, catalogue or movement evidence. The 30-day window lacked marks for an unsupported venue and an amortizing bond. Missing is not zero. Do not publish partial aggregates as complete or substitute a different venue's history.
 5. Local follow-up after 57cb545 reduced annual gaps from 18 to 6. Three opening marks are missing, one unsupported venue has a movement discrepancy and two historical UIDs are missing from the catalogue. Alternative identifiers resolve to different UIDs. Combined quantities reconcile at synced checkpoints but cannot establish a conversion date. Require dated evidence before joining histories. See .claude/rules/tinvest.md and .claude/rules/domain-types.md.
-6. Full market sync rotates historical quote requests including sold series. Portfolio sync retries missing historical catalogue entries. Both have separate three-request repair budgets. Report reads remain local. Financial replay now covers unchanged amortizing holdings between checked marks and narrowly bounded intraday shorts.
+6. Full market sync rotates historical quote requests including sold series and repairs missing sessions before the first stored bar. Portfolio sync retries missing historical catalogue entries. Both have separate three-request repair budgets. Report reads remain local. Financial replay now covers unchanged amortizing holdings between checked marks and narrowly bounded intraday shorts.
 7. Next candidates, subject to owner priorities: investigate missing price and instrument history, review legacy and bond boundaries, and verify Telegram usability. 6.1.6 financial issuer breakdown verified via /portfolio in Telegram. The banks policy key still covers the financial sector by default. See .claude/rules/policy.md for the separate issuer mapping. 6.1.7 main sessions and RUB bond T+1 deployed locally. The static 2025-2027 schedule matched all 495 IMOEX sessions through 2026-12-14. See .claude/rules/market-data.md before extending coverage. 6.2 compact /portfolio and stored details verified via Telegram. Fund distributions are a subset of broker dividends in /income. Prompt digest-watch-v3 uses unchanged schema and evidence scope. Local synthetic tests passed, live commentary quality remains unverified. News, dialogue and ideas are in progress. Sandbox and live trading are later stages, not authorized here.
 
 ## Research and dialogue increment
@@ -123,7 +123,7 @@ The owner approved combining the period financial report with stage 6.1.5 daily 
 
 ## Last verification and local environment
 
-On 2026-12-18 the full run passed: 1148 JVM tests and 23 browser tests, zero skips.
+On 2026-12-18 the full run passed: 1149 JVM tests and 23 browser tests, zero skips.
 An earlier full run rolled back 029 before 033. The disposable schema now gives migrations
 the same timestamp to order by execution sequence. See .claude/rules/liquibase.md.
 An older intermittent snapshot cutoff failure remains unexplained. Integration and packaged startup tests use disposable PostgreSQL. With Colima running on this Mac, dependencies cached and browser dependencies installed:
@@ -142,6 +142,13 @@ On 2026-12-18 the source-only bond replay hardening passed the full build and te
 run. A repayment without an explicit quantity now stays incomplete instead of being
 treated as full closure. The packaged source build hash was `d8784208d328cfd42ad3d8bbf96007a7ef393c926ba19e4f3795e503b55c711c`.
 The running Docker app was not rebuilt or restarted for this change.
+
+On 2026-12-18 the market history repair now retries sessions before the first stored
+instrument bar, covering incomplete initial responses and missing opening marks while
+keeping the existing three-request budget. Full verification passed with 1149 JVM
+tests and 23 browser tests. The new packaged source build hash is
+`171474e4b88ec23957f7d3dffb7b8ee3dc87296f893c8482ad77f756edcb054f`. The running
+Docker app was not rebuilt or restarted for this change.
 
 On 2026-12-17 the ideas_v1 adapter passed loopback tests including strict output
 and rejected actions. The packaged synthetic five-case probe passed with the
