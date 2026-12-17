@@ -423,4 +423,21 @@ class MoexIssClientTest {
             """{"sitenews":{"columns":["id","title","published_at"],"data":[]}}""")
         shouldThrow<MarketDataException> { client.headlines() }
     }
+
+    @Test fun `candidate excerpt keeps exact code beyond the first 300 characters and retains all identity checks`() {
+        val headline = Headline(107250, "Публикация", Instant.parse("2026-11-01T10:00:00Z"))
+        val prefix = "В соответствии с Методикой определения НКО НКЦ (АО) риск-параметров " +
+            "фондового рынка и рынка депозитов ПАО Московская Биржа "
+        val text = "17.12.2026, 15-20 (мск) изменены значения верхней границы ценового коридора (до 131.43) " +
+            "и диапазона оценки рыночных рисков (до 1540.95 руб., эквивалентно ставке 50.0 %) " +
+            "ценной бумаги RU000A0ZYFN3 (ДОМ.РФ Б10)"
+        repeat(2) {
+            expect("$base/iss/sitenews/107250.json?iss.meta=off", """
+                {"content":{"columns":["id","title","published_at","body"],"data":[
+                [107250,"Публикация","2026-11-01 13:00:00","<p>$prefix$text</p>"]]}}
+            """)
+        }
+        client.candidateArticle(headline)?.quote shouldBe text
+        client.candidateArticle(headline.copy(title = "Other")) shouldBe null
+    }
 }

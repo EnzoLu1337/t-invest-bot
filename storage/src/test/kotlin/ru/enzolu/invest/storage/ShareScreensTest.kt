@@ -5,6 +5,9 @@ import java.time.Instant
 import ru.enzolu.invest.domain.money.CurrencyCode
 import ru.enzolu.invest.domain.money.Money
 import ru.enzolu.invest.domain.port.CandidateFeeds
+import ru.enzolu.invest.domain.port.ArticleSource
+import ru.enzolu.invest.domain.port.CandidateExcerpt
+import ru.enzolu.invest.domain.port.Publication
 import ru.enzolu.invest.domain.port.CompanyFigures
 import ru.enzolu.invest.domain.port.DailyHeadlines
 import ru.enzolu.invest.domain.port.WeeklyFigures
@@ -115,5 +118,17 @@ class ShareScreensTest @Autowired constructor(private val history: ShareScreens,
         feeds.news(at.plusSeconds(86400)) shouldBe null
         feeds.figures(at.plusSeconds(86400)) shouldBe rows
         feeds.figures(at.plusSeconds(4 * 86400)) shouldBe null
+    }
+
+    @Test fun `candidate excerpts are immutable per endpoint and Moscow day and exclude future reads`() {
+        val at = Instant.parse("2026-12-17T20:59:59Z")
+        val iss = CandidateExcerpt(123, ArticleSource.ISS, Publication("quoted", at))
+        val web = iss.copy(source = ArticleSource.WEBSITE)
+        feeds.save(iss) shouldBe true
+        feeds.save(iss.copy(publication = Publication("replacement", at))) shouldBe false
+        feeds.save(web) shouldBe true
+        feeds.excerpts(at.minusSeconds(1)) shouldBe emptyList()
+        feeds.excerpts(at) shouldBe listOf(iss, web)
+        feeds.excerpts(at.plusSeconds(1)) shouldBe emptyList()
     }
 }

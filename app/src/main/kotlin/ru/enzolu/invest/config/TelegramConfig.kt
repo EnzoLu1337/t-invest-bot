@@ -108,8 +108,8 @@ class TelegramConfig {
         }
 
     @Bean
-    fun candidateInsights(feeds: CandidateFeeds, news: NewsSource, figures: PublicShareFigures, clock: Clock) =
-        CandidateInsights(feeds, news, figures, clock)
+    fun candidateInsights(feeds: CandidateFeeds, news: NewsSource, figures: PublicShareFigures,
+        clock: Clock, pages: ResearchPages) = CandidateInsights(feeds, news, figures, clock, pages::mirror)
 
     @Bean
     fun shareIdeas(insights: CandidateInsights, reviews: CandidateReviews, board: CandidateBoard,

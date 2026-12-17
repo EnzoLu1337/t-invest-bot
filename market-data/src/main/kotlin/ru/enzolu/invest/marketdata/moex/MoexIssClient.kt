@@ -90,9 +90,13 @@ class MoexIssClient(builder: RestClient.Builder, baseUrl: String, private val cl
         NewsPage(unique.sortedByDescending { it.publishedAt }, rows.size != table.rows.size || unique.size != distinct.size)
     }
 
-    override fun article(expected: Headline): Publication? = call("publication") {
+    override fun article(expected: Headline) = publication(expected, false)
+
+    override fun candidateArticle(expected: Headline) = publication(expected, true)
+
+    private fun publication(expected: Headline, candidate: Boolean): Publication? = call("publication") {
         require(expected.id > 0)
-        val table = rest.get().uri("/iss/sitenews/{id}.json?iss.meta=off", expected.id)
+        val table = news.get().uri("/iss/sitenews/{id}.json?iss.meta=off", expected.id)
             .exchange { _, response ->
                 require(response.statusCode.is2xxSuccessful)
                 val bytes = response.body.readNBytes(2_000_001)
@@ -109,6 +113,7 @@ class MoexIssClient(builder: RestClient.Builder, baseUrl: String, private val cl
         body.select("script,style,noscript,template,iframe,svg,form,[hidden],[aria-hidden=true]").remove()
         val text = body.text()
         if (text.isBlank() || text.any { it.isISOControl() || it.category == CharCategory.FORMAT }) return@call null
+        if (candidate) return@call Publication.candidate(text, now())
         val prefix = text.take(300)
         val quote = if (text.length <= 300) text else prefix.substringBeforeLast(' ', "").trimEnd()
         if (quote.isEmpty()) null else Publication(quote, now())

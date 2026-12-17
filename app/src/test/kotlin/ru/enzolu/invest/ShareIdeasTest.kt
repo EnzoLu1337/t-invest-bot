@@ -18,11 +18,15 @@ import ru.enzolu.invest.domain.port.CandidateReviews
 import ru.enzolu.invest.domain.port.Exclusion
 import ru.enzolu.invest.domain.market.MoexMarket
 import ru.enzolu.invest.domain.port.CandidateFeeds
+import ru.enzolu.invest.domain.port.CandidateExcerpt
+import ru.enzolu.invest.domain.port.FetchedPage
 import ru.enzolu.invest.domain.port.CompanyFigures
 import ru.enzolu.invest.domain.port.DailyHeadlines
 import ru.enzolu.invest.domain.port.WeeklyFigures
 import ru.enzolu.invest.domain.port.Headline
 import ru.enzolu.invest.domain.port.NewsPage
+import ru.enzolu.invest.domain.port.NewsSource
+import ru.enzolu.invest.domain.port.Publication
 import ru.enzolu.invest.domain.port.AssetFigures
 import ru.enzolu.invest.domain.port.Ttm
 import ru.enzolu.invest.digest.analysis.CandidateInsights
@@ -171,25 +175,45 @@ class ShareIdeasTest {
     private var financialCalls = 0
     private var failNews = false
     private var failData = false
+    private var failArticle = false
+    private val articles = mutableListOf<Int>()
+    private val restriction = "Для ценной бумаги ABC Банк с торгового дня 18.12.2026 " +
+        "в ходе Основной торговой сессии применяется следующее ограничение: +10% от расчетной цены."
+    private val excerpts = mutableListOf<CandidateExcerpt>()
+    private var mirrorText: String? = restriction
+    private val mirrors = mutableListOf<Int>()
     private val insights = CandidateInsights(object : CandidateFeeds {
+        override fun save(excerpt: CandidateExcerpt) = excerpts.add(excerpt)
+        override fun excerpts(at: Instant) = excerpts.toList()
         override fun save(news: DailyHeadlines): Boolean { this@ShareIdeasTest.news = news; return true }
         override fun save(companies: WeeklyFigures): Boolean { weekly = companies; return true }
         override fun news(at: Instant) = news
         override fun figures(at: Instant) = weekly
-    }, {
-        newsCalls++
-        check(!failNews) { "private-error" }
-        NewsPage(listOf(Headline(101, "ABC <test> & ABC", now),
-            Headline(102, "FUND3P unrelated", now),
-            Headline(103, "ABC stale", now.minusSeconds(3 * 86400)),
-            Headline(104, "FUND3 future", now.plusSeconds(5)),
-            Headline(105, "RU000A0JTK38 schedule", now.minusSeconds(86400))), false)
+    }, object : NewsSource {
+        override fun article(expected: Headline): Publication {
+            articles.add(expected.id)
+            check(!failArticle || expected.id != 105) { "private-error" }
+            return Publication(restriction, now)
+        }
+
+        override fun headlines(): NewsPage {
+            newsCalls++
+            check(!failNews) { "private-error" }
+            return NewsPage(listOf(Headline(101, "ABC <test> & ABC", now),
+                Headline(102, "FUND3P unrelated", now),
+                Headline(103, "ABC stale", now.minusSeconds(3 * 86400)),
+                Headline(104, "FUND3 future", now.plusSeconds(5)),
+                Headline(105, "RU000A0JTK38 schedule", now.minusSeconds(86400))), false)
+        }
     }, {
         financialCalls++
         check(!failData) { "private-error" }
         listOf(CompanyFigures(InstrumentUid("ABC"), "ABC", "ABC", AssetFigures("a",
             mapOf(Ttm.REVENUE to cash, Ttm.FCF to -cash), null)))
-    }, clock)
+    }, clock) { item ->
+        mirrors.add(item.id)
+        mirrorText?.let { FetchedPage("https://www.moex.com/n${item.id}", it, now) }
+    }
     private val service = service(screener(false))
     private fun service(bondScreen: BondScreener) = ShareIdeas({ listOf(StoredAccount(account, sync)) }, { watched }, { view }, repo,
         ShareScreener({ requests++; check(!fail) { "private-error" }; setOf("ABC", "DEF", "GHI") }, { codes ->
@@ -529,5 +553,67 @@ class ShareIdeasTest {
         report shouldContain "возможно, об эмитенте"
         report shouldContain "https://www.moex.com/n201"
         report shouldNotContain "https://www.moex.com/n202"
+    }
+
+    @Test fun `offline ideas display a checked limit only after background verification`() {
+        service.report(true)
+        articles.size shouldBe 0
+        jobs.single().run()
+        val report = service.report(false)
+        articles shouldBe listOf(105, 101)
+        mirrors shouldBe articles
+        report shouldContain "Лимит основной сессии +10% от расчётной цены"
+        report shouldContain "18.12.2026"
+        report shouldNotContain "Банк с торгового"
+        service.report(true)
+        jobs.size shouldBe 1
+        articles.size shouldBe 2
+    }
+
+    @Test fun `missing mirrors back off independently and only missing evidence is refetched`() {
+        mirrorText = null
+        service.report(true)
+        jobs.single().run()
+        val report = service.report(true)
+        report shouldContain "через час"
+        report shouldContain "только ISS"
+        report shouldNotContain "Лимит основной сессии"
+        report shouldNotContain "расхождение"
+        jobs.size shouldBe 1
+        excerpts.size shouldBe 2
+        service.report(false)
+        articles.size shouldBe 2
+        mirrors.size shouldBe 2
+    }
+
+    @Test fun `stored articles can be completed independently of weekly slots`() {
+        service.report(true)
+        jobs.single().run()
+        excerpts.removeIf { it.id == 101 && it.source.name == "WEBSITE" }
+        mirrorText = restriction.replace("+10%", "+15%")
+        service.report(false) shouldNotContain "Лимит основной сессии"
+        service.report(true) shouldContain "Исследование запущено"
+        jobs.last().run()
+        articles.size shouldBe 2
+        mirrors shouldBe listOf(105, 101, 101)
+        newsCalls shouldBe 1
+        financialCalls shouldBe 1
+        val report = service.report(false)
+        report shouldContain "расхождение"
+        report shouldNotContain "Лимит основной сессии"
+        report shouldNotContain "+15%"
+    }
+
+    @Test fun `missing ISS counts against budget and blocks its mirror only`() {
+        failArticle = true
+        service.report(true)
+        jobs.single().run()
+        val report = service.report(true)
+        report shouldContain "через час"
+        report shouldContain "Лимит основной сессии"
+        report shouldNotContain "private-error"
+        jobs.size shouldBe 1
+        articles shouldBe listOf(105, 101)
+        mirrors shouldBe listOf(101)
     }
 }

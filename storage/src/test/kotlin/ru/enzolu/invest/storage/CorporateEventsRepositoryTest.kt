@@ -286,6 +286,11 @@ class CorporateEventsRepositoryTest @Autowired constructor(
                     connection.commit()
                     fun feeds() = schemaJdbc.sql("select to_regclass('candidate_feed') is not null")
                         .query(Boolean::class.java).single()
+                    fun excerpts() = schemaJdbc.sql("select to_regclass('candidate_excerpt') is not null")
+                        .query(Boolean::class.java).single()
+                    excerpts() shouldBe true
+                    liquibase.rollback(1, Contexts(), LabelExpression())
+                    excerpts() shouldBe false
                     feeds() shouldBe true
                     liquibase.rollback(1, Contexts(), LabelExpression())
                     feeds() shouldBe false
@@ -331,6 +336,7 @@ class CorporateEventsRepositoryTest @Autowired constructor(
                     liquibase.update(Contexts(), LabelExpression())
                     migrationState(schemaJdbc, schema) shouldBe listOf(true, true, true, true)
                     evidenceColumns() shouldBe 4L
+                    excerpts() shouldBe true
                     feeds() shouldBe true
                     reviews() shouldBe true
                     funds() shouldBe true

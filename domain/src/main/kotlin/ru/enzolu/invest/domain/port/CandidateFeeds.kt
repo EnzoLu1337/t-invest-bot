@@ -12,7 +12,13 @@ data class CompanyFigures(val uid: InstrumentUid, val ticker: String, val isin: 
 data class WeeklyFigures(val checkedAt: Instant, val rows: List<CompanyFigures>)
 data class DailyHeadlines(val checkedAt: Instant, val page: NewsPage)
 
+enum class ArticleSource { ISS, WEBSITE }
+
+data class CandidateExcerpt(val id: Int, val source: ArticleSource, val publication: Publication)
+
 interface CandidateFeeds {
+    fun save(excerpt: CandidateExcerpt): Boolean
+    fun excerpts(at: Instant): List<CandidateExcerpt>
     fun save(news: DailyHeadlines): Boolean
     fun save(companies: WeeklyFigures): Boolean
     fun news(at: Instant): DailyHeadlines?

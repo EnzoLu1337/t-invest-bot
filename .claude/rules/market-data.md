@@ -297,6 +297,11 @@ Facts verified against the live services on 2026-11-01. Re-verify before relying
   Moscow dates. Only unambiguous exact tickers of at least three characters and valid ISINs
   can enter CandidateFacts as publication IDs. Keep issuer name matches tentative, display
   only, and separate from any valuation, trading decision or exclusion. Never pass titles to a model.
+- ISS 107250 and 107244 put the security code beyond the first 300 characters in corridor
+  notices. For candidate research skip only the exact NCC methodology preamble before taking
+  a verbatim excerpt on both endpoints. Keep the date, Moscow minute, side and security in
+  the comparison key. The REPO Y0/Y1Dt boundary percentage and the equivalent risk rate
+  are different measures. Select at most two public articles before matching private candidates.
 - For a selected headline, ISS `/iss/sitenews/{id}.json?iss.meta=off` returns the `content` table.
   Check a single row against the offered ID, title and Moscow timestamp before quoting. Read at most
   2 MB plus one overflow byte. Parse HTML locally with jsoup, never follow embedded links. A publication

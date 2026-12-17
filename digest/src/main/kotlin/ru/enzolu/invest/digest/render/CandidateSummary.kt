@@ -1,6 +1,9 @@
 package ru.enzolu.invest.digest.render
 
+import ru.enzolu.invest.digest.analysis.ArticleFinding
+import ru.enzolu.invest.digest.analysis.ArticleMetric
 import ru.enzolu.invest.digest.analysis.InsightState
+import ru.enzolu.invest.domain.port.ArticleSource
 import ru.enzolu.invest.digest.analysis.IssuerMentions
 import ru.enzolu.invest.digest.analysis.ReviewTarget
 import ru.enzolu.invest.domain.instrument.InstrumentUid
@@ -62,11 +65,32 @@ internal fun InsightState.summary(items: List<ReviewTarget>, shares: Set<Instrum
         }.sortedByDescending { (row, _) -> facts.any { row.id in it.publicationIds } }
         if (related.isEmpty()) append("\nНа первой странице за три дня совпадений нет.")
         else {
-            append("\nЗаголовки за три дня. Содержание не проверено.")
+            append("\nЗа три дня. ISS и сайт Мосбиржи имеют одного издателя.")
             for ((row, names) in related.take(3)) {
                 append("\n$names · ${RuFormat.date(row.publishedAt.moscowDate())} · " +
                     "<a href=\"https://www.moex.com/n${row.id}\">${safeText(row.title)}</a>")
+                val fact = facts.singleOrNull { row.id in it.findings }
+                val finding = fact?.findings?.get(row.id)
+                append("\n")
+                when {
+                    finding != null -> append("${tickers.getValue(finding.uid)} · ${finding.description()}")
+                    !has(row.id, ArticleSource.ISS) -> append("Только заголовок.")
+                    !has(row.id, ArticleSource.WEBSITE) -> append("Доступен только ISS. Сверка не завершена.")
+                    else -> append("Сопоставимого показателя по бумаге нет.")
+                }
             }
         }
     }
+}
+
+private fun ArticleFinding.description(): String {
+    val value = percent?.let(RuFormat::quantity) ?: return "Есть расхождение в числах. Нужна проверка."
+    val label = when (metric) {
+        ArticleMetric.MAIN_LIMIT -> "Лимит основной сессии +$value% от расчётной цены"
+        ArticleMetric.MARKET_RISK_UPPER, ArticleMetric.MARKET_RISK_LOWER -> "Ставка рыночного риска $value%"
+        ArticleMetric.REPO_UPPER -> "Верхняя граница РЕПО Y0/Y1Dt $value%"
+        ArticleMetric.REPO_LOWER -> "Нижняя граница РЕПО Y0/Y1Dt $value%"
+    }
+    val time = minute?.let { " $it МСК" }.orEmpty()
+    return "$label · ${RuFormat.date(date)}$time · сверено"
 }

@@ -64,10 +64,14 @@ The owner approved combining the period financial report with stage 6.1.5 daily 
   weekly T-Invest TTM figures with separate one-hour failure backoffs. Never reuse this data
   as a held listing observation. The packaged 2026-12-17 probe returned 245 listings including
   five public examples and 50 headlines. See .claude/rules/tinvest.md and market-data.md.
-  CandidateFacts contains broker evidence and exact publication IDs only. Tentative issuer
-  mentions stay in the rendered report. No model invocation, recommendations or automatic
-  exclusions on these facts. Article validation, broader research, the decision step,
-  thesis promotion and digest integration are pending.
+  Migration 035 stores immutable daily excerpts for two public articles, keyed by ID and endpoint.
+  CandidateArticles ranks the feed without private inputs. CandidateInsights validates ISS first
+  and retries only missing evidence after one hour. ClaimVerifier compares main-session limits,
+  market risk rates and Y0/Y1Dt REPO boundaries across both endpoints and selected publications.
+  CandidateFacts exposes structured findings and reference IDs. Tentative issuer mentions stay
+  in the rendered report. No model invocation, recommendations or automatic exclusions on these
+  facts. Independent publishers, broader research, decisions, thesis promotion and digest
+  integration are pending.
 - Stage 6.3 evidence checks: ClaimVerifier implements quote and numeric evidence checks, source tiers, publisher grouping, contested metrics and Moscow freshness. /news rates and its inline button compare CBR and Finmarket daily USD, EUR and CNY tables on demand. MOEX details compare the ISS excerpt with the same publisher's public article. See .claude/rules/market-data.md. Claims are transient and outside the digest and trading paths.
 - `digest/analysis/EvidenceCollector.kt` handles fetched HTML with jsoup and structured publication metadata. MOEX article details use its separate plain-text path for ISS and website excerpts. The numeric comparison requires a recognized metric, matching subject, effective date and unit. Generic percentages stay outside comparison groups.
 - The private movement-review button reuses exact same-day MOEX matches from the latest news report, following the local move ranking. It checks up to two distinct articles and their mirrors on demand, with no model or new feed requests. The rendered result lasts until the next report or restart. The button does not establish price causality.
@@ -102,7 +106,7 @@ The owner approved combining the period financial report with stage 6.1.5 daily 
 
 ## Last verification and local environment
 
-On 2026-12-17 the full run passed: 1121 JVM tests and 23 browser tests, zero skips.
+On 2026-12-17 the full run passed: 1131 JVM tests and 23 browser tests, zero skips.
 An earlier full run rolled back 029 before 033. The disposable schema now gives migrations
 the same timestamp to order by execution sequence. See .claude/rules/liquibase.md.
 An older intermittent snapshot cutoff failure remains unexplained. Integration and packaged startup tests use disposable PostgreSQL. With Colima running on this Mac, dependencies cached and browser dependencies installed:
@@ -115,7 +119,13 @@ git diff --check && ./gradlew --offline :app:bootJar --console=plain && \
   npm --offline --prefix ratings-browser test
 ```
 
-Run sequentially. Never rebuild module jars concurrently with `:app:test`. The final packaged libraries matched the verified module jars. The local `app` alone was updated; PostgreSQL and `ratings-browser` were not restarted. Last check: healthy, zero restarts, JAR SHA-256 `a5d62b151055c823208cd053410573c6e36d875d79663b0aa6a51257ce9c7170`, rollback image `invest-bot:pre-insights-95280dcdcc08`. Recheck before relying on this snapshot.
+Run sequentially. Never rebuild module jars concurrently with `:app:test`. The final packaged libraries matched the verified module jars. The local `app` alone was updated; PostgreSQL and `ratings-browser` were not restarted. Last check: healthy, zero restarts, JAR SHA-256 `5fb9026b565ea723ab1c79d36b39932aa0a45a8668cf1170bfb7cd3c665d1f5d`, rollback image `invest-bot:pre-articles-a5d62b151055`. Recheck before relying on this snapshot.
+
+On 2026-12-17 migration 035 applied locally. The owner chat /ideas screen started
+research at the weekly cap. Two ISS and two website excerpts were stored. The subsequent
+/ideas returned three headline-only matches without retry warnings. The packaged public
+probe matched market risk rates on 107250 and 107248 using synthetic instrument identities.
+Conflict handling and positive candidate rendering used fixtures. No scheduled tick observed.
 
 On 2026-12-17 migration 034 applied locally. After intermittent Telegram TLS failures,
 the private /ideas screen started research with no free slots. The subsequent /ideas

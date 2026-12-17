@@ -67,3 +67,5 @@ databaseChangeLog:
       file: db/changelog/changes/033-candidate-review.sql
   - include:
       file: db/changelog/changes/034-candidate-feed.sql
+  - include:
+      file: db/changelog/changes/035-candidate-excerpt.sql
