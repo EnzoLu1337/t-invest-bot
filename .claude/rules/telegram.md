@@ -33,3 +33,8 @@ Reference checked 2026-12-14 at https://core.telegram.org/bots/api (documentatio
 - Research actions are private-chat only. Keep watch mutations explicit, outside callback routing and free text.
   Resolve watch additions with unique supported UIDs, optionally narrowed by board. Do not reuse the board
   preference of `findInstrument` for the persistent watchlist. Guided `/check` owns text while awaiting input.
+  Resolve shortcuts and guided input before running any question handler, including feed and report reads.
+  Dividend questions use saved data only. Keep the refresh callback exclusive to explicit dividend actions.
+  Route news questions through the same dispatch as `/news` to replace the offered article IDs and buttons together.
+- Docker health checks do not prove Telegram connectivity. When polling fails, compare unauthenticated
+  HTTPS requests to the root of api.telegram.org from the host and app. Never use a token in diagnostics.

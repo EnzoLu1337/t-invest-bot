@@ -30,6 +30,15 @@ class ClaimVerifierTest {
     }
 
     @Test
+    fun `numeric keys cannot join different effective dates or instrument identities`() {
+        val first = claim("finmarket.ru")
+        val second = claim("rbc.ru").copy(eventDate = day.minusDays(1))
+        check(first, second).first().verification shouldBe Verification.REPORTED
+        val other = claim("rbc.ru").copy(instrumentUid = ru.enzolu.invest.domain.instrument.InstrumentUid("other"))
+        check(first, other).first().verification shouldBe Verification.REPORTED
+    }
+
+    @Test
     fun `independent identical nonnumeric reports confirm one fact without merging unrelated events`() {
         val fact = claim("interfax.ru").copy(valueText = null, unit = null, quote = "Торги начались",
             statement = "Торги начались", metricKey = "SBER:start:2026-12-16")

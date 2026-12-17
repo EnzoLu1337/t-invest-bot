@@ -165,6 +165,11 @@ Facts verified against the live services on 2026-11-01. Re-verify before relying
 - ClaimVerifier matches normalized quotes to the exact fetched URL. Keep source identities grouped by
   publisher domain. Give each numeric metric key its subject and period. Exclude unverified evidence
   from corroboration and conflict checks. Use event date before publication date, never retrieval time.
+  Keep unclassified percentages and undated FX values out of comparison groups. For MOEX use the
+  main-session reference-price template, exact security code and effective date. ISS and the mirror
+  already provide decoded text. Never parse those excerpts as HTML a second time.
+  Movement reviews reuse the offered MOEX list. Match exact unambiguous codes on the scan date,
+  at most two distinct articles per report. Resolve callbacks without I/O and reuse the result.
 
 ## MOEX publications
 

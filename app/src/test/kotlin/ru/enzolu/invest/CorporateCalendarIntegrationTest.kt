@@ -163,6 +163,9 @@ class CorporateCalendarIntegrationTest @Autowired constructor(
         context.getBeansOfType(CorporateEventsSync::class.java).size shouldBe 1
         val job = context.getBean(CorporateEventsJob::class.java)
         val queue = worker as QueuedCorporateWorker
+        // Empty storage would trigger a broker refresh on the explicit command.
+        router.handle("Мои дивиденды?")
+        broker.calls.get() shouldBe 0
         seedSyntheticPortfolio()
 
         job.scheduled()
@@ -187,6 +190,7 @@ class CorporateCalendarIntegrationTest @Autowired constructor(
             calendar shouldNotContain excluded
         }
         val summary = router.handle("/dividends")
+        router.handle("Сколько дивидендов я получил?") shouldBe summary
         summary shouldContain "Декабрь 2026"
         summary shouldContain "RUB: +12,00 ₽"
         summary shouldNotContain "Последний день покупки"

@@ -6,6 +6,8 @@ import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import ru.enzolu.invest.digest.analysis.ClaimVerifier
 import ru.enzolu.invest.digest.analysis.EvidenceCollector
+import ru.enzolu.invest.digest.analysis.EvidenceRecord
+import ru.enzolu.invest.digest.analysis.Verification
 import ru.enzolu.invest.digest.analysis.PriceScan
 import ru.enzolu.invest.domain.port.ResearchPages
 import ru.enzolu.invest.domain.port.KeyRateSearch
@@ -24,7 +26,11 @@ import ru.enzolu.invest.domain.port.NewsSource
 import ru.enzolu.invest.domain.time.MOSCOW
 import ru.enzolu.invest.domain.time.moscowDate
 
-data class NewsReport(val html: String, val items: List<Headline> = emptyList())
+data class NewsReport(
+    val html: String,
+    val items: List<Headline> = emptyList(),
+    val movementReview: Lazy<String>? = null,
+)
 
 class ResearchCommand(
     private val stored: () -> List<AccountSync>,
@@ -165,7 +171,20 @@ class ResearchCommand(
                 }
             }
         }
-        return NewsReport(html, selected)
+        // Use the existing move ranking and only articles offered in this response.
+        val targets = scan?.moves.orEmpty().asSequence().mapNotNull { move ->
+            matches.firstOrNull { it.publishedAt.moscowDate() == scan?.date && move.uid in exact.getValue(it) }
+        }.distinctBy { it.id }.take(2).toList()
+        val review = if (targets.isEmpty()) null else lazy {
+            buildString {
+                append("<b>Публикации за день движения</b>\nПричина движения не установлена.")
+                for (item in targets) {
+                    append("\n\nТекст ${selected.indexOf(item) + 1}\n")
+                    append(detail(item))
+                }
+            }
+        }
+        return NewsReport(html, selected, review)
     }
 
     private fun movementSummary(scan: PriceScan?): String = buildString {
@@ -198,12 +217,12 @@ class ResearchCommand(
         val web = mirror?.takeIf { it.url == "https://www.moex.com/n${item.id}" &&
             it.fetchedAt >= item.publishedAt && it.fetchedAt <= clock.instant() }?.text
         val evidence = web?.let {
-            EvidenceCollector.collect(
+            EvidenceCollector.excerpts(
                 listOf(
                     ru.enzolu.invest.domain.port.FetchedPage(
                         "https://iss.moex.com/iss/sitenews/${item.id}.json", publication.quote, publication.fetchedAt,
                     ),
-                    ru.enzolu.invest.domain.port.FetchedPage("https://www.moex.com/n${item.id}", it, mirror.fetchedAt),
+                    ru.enzolu.invest.domain.port.FetchedPage("https://www.moex.com/n${item.id}", it.take(300), mirror.fetchedAt),
                 ),
                 clock.instant(),
             )
@@ -218,24 +237,26 @@ class ResearchCommand(
                 append("\n\n<b>Расхождение между ISS и сайтом Мосбиржи</b>")
                 append("\nНа сайте · «${escapeHtml(web.take(300))}»")
                 append("\nДанные события требуют проверки.")
-                appendEvidenceStatus(evidence)
+                appendEvidenceStatus(evidence, differs)
             } else {
                 if (pages != null) append(if (web == null) "\nСверено только с ISS." else
                     "\nЦитата совпадает с сайтом Мосбиржи. Издатель один.")
                 append("\n\n${eventSummary(publication.quote, publication.fetchedAt.moscowDate())}")
-                appendEvidenceStatus(evidence)
+                appendEvidenceStatus(evidence, differs)
             }
             append("\nСверено ${time.format(publication.fetchedAt)} МСК.")
         }
     }
 
-    private fun StringBuilder.appendEvidenceStatus(records: List<ru.enzolu.invest.digest.analysis.EvidenceRecord>) {
+    private fun StringBuilder.appendEvidenceStatus(records: List<EvidenceRecord>, differs: Boolean) {
         if (records.isEmpty()) return
+        val comparable = records.size == 2 && records.first().metricKey != null &&
+            records.map { it.metricKey to it.unit }.distinct().size == 1 && records.map { it.source }.distinct().size == 2
         val status = when {
-            records.any { it.verification == ru.enzolu.invest.digest.analysis.Verification.CONTESTED } -> "спорное"
-            records.all { it.verification == ru.enzolu.invest.digest.analysis.Verification.CONFIRMED } -> "подтверждено"
-            records.any { it.verification == ru.enzolu.invest.digest.analysis.Verification.UNVERIFIED } -> "не подтверждено"
-            else -> "сообщено"
+            !comparable -> "не подтверждено"
+            records.all { it.verification == Verification.CONTESTED } -> "спорное"
+            !differs && records.all { it.verification == Verification.CONFIRMED } -> "подтверждено"
+            else -> "не подтверждено"
         }
         append("\nЧисловое доказательство: $status")
     }

@@ -141,6 +141,14 @@ class ResearchCommandTest {
         conflict shouldContain "+15%"
         conflict shouldNotContain "Лимит основной сессии"
         conflict shouldContain "Числовое доказательство: спорное"
+        for (different in listOf(quote.replace("SBER", "GAZP"), quote.replace("02.12", "03.12"),
+            quote.replace("от расчетной цены", "от другой цены"), "Доходность 12%.")) {
+            web = different
+            val unrelated = command.detail(item)
+            unrelated shouldContain "Расхождение"
+            unrelated shouldNotContain "Числовое доказательство: подтверждено"
+            unrelated shouldNotContain "Числовое доказательство: спорное"
+        }
         web = null
         command.detail(item) shouldContain "Сверено только с ISS"
     }

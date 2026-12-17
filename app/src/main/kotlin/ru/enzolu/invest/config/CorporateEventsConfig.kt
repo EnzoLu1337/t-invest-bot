@@ -66,11 +66,7 @@ class CorporateEventsConfig {
     ): CorporateCommand {
         val renderer = CorporateRenderer()
         val analysis = IncomeAnalysis(snapshots, operations, instruments, bars, actions)
-        return CorporateCommand(income = { from, through ->
-            val view = analysis.read(sync.storedAccounts(), clock.instant(), from, through)
-            IncomePages(IncomeReport(view)::render)
-        }, clock = clock) { page ->
-            val refreshed = if (page == CalendarPage.DIVIDENDS) sync.dividendAccounts() else null
+        fun render(page: CalendarPage, refreshed: PortfolioSync.DividendAccounts? = null): String {
             val stored = refreshed?.stored ?: sync.storedAccounts()
             val asOf = clock.instant()
             val view = when (page) {
@@ -81,7 +77,13 @@ class CorporateEventsConfig {
             val warning = if (refreshed?.refreshFailed == true) {
                 "Не удалось обновить портфель. Показываю сохранённые данные.\n"
             } else ""
-            warning + renderer.render(page, view)
+            return warning + renderer.render(page, view)
         }
+        return CorporateCommand(income = { from, through ->
+            val view = analysis.read(sync.storedAccounts(), clock.instant(), from, through)
+            IncomePages(IncomeReport(view)::render)
+        }, clock = clock, refreshDividends = {
+            render(CalendarPage.DIVIDENDS, sync.dividendAccounts())
+        }) { page -> render(page) }
     }
 }

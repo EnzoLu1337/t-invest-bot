@@ -1,6 +1,7 @@
 package ru.enzolu.invest.telegram
 
 import java.time.Clock
+import java.util.UUID
 import ru.enzolu.invest.digest.render.ResearchCommand
 import ru.enzolu.invest.digest.check.CheckSuggestion
 import ru.enzolu.invest.domain.port.Headline
@@ -21,6 +22,7 @@ class CommandRouter(
     private val navigation = Navigation(digest != null, corporate != null, research != null, research?.watch != null)
     private val dialog = CheckDialog(check, clock, suggestions)
     private var publications = emptyMap<String, Headline>()
+    private var movementReviews = emptyMap<String, Lazy<String>>()
     override val commands = navigation.commands
     override val checking: Boolean get() = dialog.active
 
@@ -31,26 +33,20 @@ class CommandRouter(
         val input = text.trim()
         if (!input.startsWith('/')) {
             if (!interactive) return Reply(FREE_TEXT)
-            val incomeReply = if (corporate?.income != null && INCOME_QUESTION.matches(input)) {
-                corporate.runIncome("")
-            } else null
-            val dividendsReply = if (corporate != null && DIVIDENDS_QUESTION.matches(input)) {
-                Reply(corporate.run("/dividends", ""))
-            } else null
-            val newsReply = if (research != null && NEWS_QUESTION.matches(input)) {
-                Reply(research.news(), navigation.related(Action.NEWS))
-            } else null
-            val calendarReply = if (corporate != null && CALENDAR_QUESTION.matches(input)) {
-                Reply(corporate.run("/calendar", ""))
-            } else null
-            val action = navigation.shortcut(input) ?: return dialog.text(input)?.let(::withCheckButtons)
-                ?: incomeReply
-                ?: dividendsReply
-                ?: newsReply
-                ?: calendarReply
-                ?: research?.question(input)?.let { Reply(it) }
-                ?: Reply(if (research == null) FREE_TEXT else "Спросите «Сколько у меня SBER?» или «Какая моя позиция по SBER TQBR?» или откройте /help")
-            return dispatch(action, messageId = messageId)
+            navigation.shortcut(input)?.let { return dispatch(it, messageId = messageId) }
+            dialog.text(input)?.let { return withCheckButtons(it) }
+            return when {
+                corporate?.income != null && INCOME_QUESTION.matches(input) -> dispatch(Action.INCOME)
+                corporate != null && DIVIDENDS_QUESTION.matches(input) -> {
+                    dialog.clear()
+                    Reply(corporate.storedDividends(), navigation.related(Action.DIVIDENDS))
+                }
+                research != null && NEWS_QUESTION.matches(input) -> dispatch(Action.NEWS)
+                corporate != null && CALENDAR_QUESTION.matches(input) -> dispatch(Action.CALENDAR)
+                research != null -> Reply(research.question(input)
+                    ?: "Спросите «Сколько у меня SBER?» или «Какая моя позиция по SBER TQBR?» или откройте /help")
+                else -> Reply(FREE_TEXT)
+            }
         }
         val end = input.indexOfFirst(Char::isWhitespace).takeIf { it >= 0 } ?: input.length
         val token = input.substring(1, end).substringBefore('@').lowercase()
@@ -71,6 +67,12 @@ class CommandRouter(
             return { dispatch(Action.NEWS, "keyrate", queryId = queryId) }
         if (data == "news:rates" && research?.canCompareRates == true)
             return { dispatch(Action.NEWS, "rates", queryId = queryId) }
+        movementReviews[data]?.let { review ->
+            return {
+                dialog.clear()
+                Reply(review.value, navigation.related(Action.NEWS))
+            }
+        }
         publications[data]?.let { item ->
             return {
                 dialog.clear()
@@ -132,12 +134,14 @@ class CommandRouter(
                 if (args.isNotBlank()) return Reply("Мосбиржа и Банк России · /news")
                 val report = command.report()
                 publications = report.items.associateBy { "news:${it.id}:${it.publishedAt.epochSecond}" }
+                movementReviews = report.movementReview?.let { mapOf("moves:${UUID.randomUUID()}" to it) }.orEmpty()
                 val buttons = publications.keys.mapIndexed { index, key -> Button("Текст ${index + 1}", key) }
-                val rates = buildList {
+                val actions = buildList {
+                    movementReviews.keys.singleOrNull()?.let { add(Button("Сверить за день движения", it)) }
                     if (command.canCompareRates) add(Button("Сверить курсы", "news:rates"))
                     if (command.canSearchRate) add(Button("Ставка ЦБ · ИИ", "news:keyrate"))
                 }.chunked(2)
-                return Reply(report.html, Markup.Inline(buttons.chunked(3) + rates + navigation.related(action).rows))
+                return Reply(report.html, Markup.Inline(buttons.chunked(3) + actions + navigation.related(action).rows))
             }
             Action.POSITION -> return Reply(checkNotNull(research).position(args))
             Action.DIGEST -> {

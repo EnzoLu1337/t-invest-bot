@@ -40,6 +40,20 @@ import ru.enzolu.invest.domain.port.Publication
 import ru.enzolu.invest.digest.render.ResearchCommand
 import ru.enzolu.invest.digest.run.RunReply
 
+import ru.enzolu.invest.analytics.consistency.ConsistencyReport
+import ru.enzolu.invest.digest.analysis.PriceMove
+import ru.enzolu.invest.digest.analysis.PriceScan
+import ru.enzolu.invest.domain.money.Ratio
+import ru.enzolu.invest.domain.instrument.Instrument
+import ru.enzolu.invest.domain.instrument.InstrumentType
+import ru.enzolu.invest.domain.instrument.InstrumentUid
+import ru.enzolu.invest.domain.money.CurrencyCode
+import ru.enzolu.invest.domain.money.Money
+import ru.enzolu.invest.domain.portfolio.Account
+import ru.enzolu.invest.domain.portfolio.AccountKind
+import ru.enzolu.invest.domain.portfolio.PortfolioSnapshot
+import ru.enzolu.invest.domain.portfolio.Position
+
 class CommandRouterTest {
 
     private var liveCalls = 0
@@ -187,6 +201,125 @@ class CommandRouterTest {
         bot.callback("r", key)!!.invoke()!!.html shouldContain "Архив"
         bot.callback("s", key)!!.invoke()!!.html shouldContain "Не удалось сверить"
         liveCalls shouldBe 0
+    }
+
+    @Test
+    fun `guided and non-interactive text never starts reports or feed reads`() {
+        val reads = mutableListOf<String>()
+        val bot = CommandRouter(portfolio, MarketCommand({ emptyMarket }, MarketRenderer()), check,
+            corporate = CorporateCommand(income = { _, _ ->
+                reads += "income"
+                IncomePages { _, _ -> IncomeText("income") }
+            }) { reads += it.name; it.name },
+            research = ResearchCommand({ reads += "portfolio"; emptyList() }) {
+                reads += "news"
+                NewsPage(emptyList(), false)
+            })
+        val inputs = listOf("Мои доходы?", "Мои дивиденды?", "Какие события?", "Какие новости?", "Сколько у меня SBER?")
+        inputs.forEach { bot.message(1, it, false) }
+        reads shouldBe emptyList()
+        bot.handle("/check")
+        for (input in inputs) {
+            bot.handle(input)
+            bot.checking shouldBe true
+        }
+        reads shouldBe emptyList()
+    }
+
+    @Test
+    fun `movement review uses only offered exact same-day matches once per report with a two-article budget`() {
+        val now = Instant.parse("2026-12-01T22:00:00Z")
+        val share = Instrument(InstrumentUid("one"), "f", "SBER", "TQBR", "RU0009029540",
+            InstrumentType.SHARE, "<bank>", null, 10, CurrencyCode.RUB, null, emptySet(), null, now)
+        val day = LocalDate.parse("2026-12-02")
+        val held = listOf(share, share.copy(uid = InstrumentUid("two"), ticker = "BBBB", isin = null),
+            share.copy(uid = InstrumentUid("three"), ticker = "CCCC", isin = null))
+        val scan = PriceScan(day, 3, 3, held.map { PriceMove(it.uid, it.ticker, "TQBR", Ratio("0.04".toBigDecimal())) })
+        val articles = mutableListOf<Int>()
+        var feeds = 0
+        val source = object : NewsSource {
+            override fun headlines(): NewsPage {
+                feeds++
+                val old = Headline(9, "SBER", now.minusSeconds(86400))
+                return NewsPage(if (feeds == 1) listOf(old, Headline(1, "SBER", now), Headline(2, "SBER", now),
+                    Headline(3, "BBBB", now), Headline(4, "CCCC", now)) else listOf(old), false)
+            }
+            override fun article(expected: Headline): Publication {
+                articles += expected.id
+                if (expected.id == 1) error("private")
+                return Publication("Сообщение <биржи>", now)
+            }
+        }
+        val rub = Money.of("100", CurrencyCode.RUB)
+        val snapshot = PortfolioSnapshot(1, day, now, rub, rub,
+            held.map { Position(it.uid, "2".toBigDecimal(), rub, null, null, null, null) })
+        val sync = AccountSync(Account(1, "test", AccountKind.REAL, "A", true),
+            snapshot, ConsistencyReport(emptyList(), true), held.associateBy { it.uid }, 0)
+        val research = ResearchCommand({ listOf(sync) }, moves = { _, _ -> scan }, source = source)
+        val bot = CommandRouter(portfolio, MarketCommand({ emptyMarket }, MarketRenderer()), check, research = research)
+        fun buttons() = (bot.message(1, "Какие новости?")!!.markup as Markup.Inline).rows.flatten()
+        val key = buttons().single { it.data.startsWith("moves:") }.data
+        val run = bot.callback("q", key)!!
+        articles.size shouldBe 0
+        val reply = run()!!.html
+        reply shouldContain "Причина движения не установлена"
+        reply shouldContain "Не удалось сверить"
+        reply shouldContain "Сообщение &lt;биржи&gt;"
+        reply shouldNotContain "private"
+        bot.callback("repeat", key)!!.invoke()!!.html shouldBe reply
+        articles shouldBe listOf(1, 3)
+        feeds shouldBe 1
+        buttons().none { it.data.startsWith("moves:") } shouldBe true
+        bot.callback("old", key) shouldBe null
+    }
+
+    @Test
+    fun `natural news replaces offered articles and supports deferred fetch`() {
+        var item = Headline(123, "Тема", Instant.parse("2026-12-01T20:59:00Z"))
+        var calls = 0
+        val source = object : NewsSource {
+            override fun headlines() = NewsPage(listOf(item), false)
+            override fun article(expected: Headline): Publication {
+                expected shouldBe item
+                calls++
+                return Publication("Новая публикация", item.publishedAt)
+            }
+        }
+        val bot = CommandRouter(portfolio, MarketCommand({ emptyMarket }, MarketRenderer()), check,
+            research = ResearchCommand({ emptyList() }, source = source))
+        fun key(input: String) = (bot.message(1, input)!!.markup as Markup.Inline)
+            .rows.flatten().single { it.data.startsWith("news:") }.data
+        val old = key("/news")
+        item = item.copy(id = 124)
+        val current = key("Какие новости?")
+        bot.callback("old", old) shouldBe null
+        val fetch = bot.callback("current", current)!!
+        calls shouldBe 0
+        fetch()!!.html shouldContain "Новая публикация"
+        calls shouldBe 1
+    }
+
+    @Test
+    fun `only explicit dividend actions can refresh`() {
+        var refreshes = 0
+        val bot = CommandRouter(portfolio, MarketCommand({ emptyMarket }, MarketRenderer()), check,
+            corporate = CorporateCommand(refreshDividends = { refreshes++; "live" }) { it.name })
+        bot.handle("Мои дивиденды?") shouldBe "DIVIDENDS"
+        bot.handle("/dividends extra")
+        bot.handle("/check")
+        bot.handle("Сколько дивидендов я получил?")
+        refreshes shouldBe 0
+        bot.handle("/dividends") shouldBe "live"
+        bot.callback("q", "n1:dividends")!!.invoke()!!.html shouldBe "live"
+        refreshes shouldBe 2
+    }
+
+    @Test
+    fun `natural corporate reports include the same navigation as commands`() {
+        val bot = CommandRouter(portfolio, MarketCommand({ emptyMarket }, MarketRenderer()), check,
+            corporate = CorporateCommand { it.name })
+        bot.message(1, "Какие события?") shouldBe bot.message(2, "/calendar")
+        bot.message(3, "Мои дивиденды?") shouldBe bot.message(4, "/dividends")
     }
 
     @Test

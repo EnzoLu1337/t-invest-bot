@@ -21,14 +21,19 @@ fun interface IncomePages {
 class CorporateCommand(
     val income: ((LocalDate?, LocalDate) -> IncomePages)? = null,
     private val clock: Clock = Clock.systemUTC(),
+    private val refreshDividends: (() -> String)? = null,
     private val runPage: (CalendarPage) -> String,
 ) {
     private val incomeNavigation = income?.let { IncomeNavigation(it, clock) }
 
     fun run(command: String, args: String): String {
         if (args.isNotBlank()) return "Команда $command не принимает аргументы."
-        return runPage(CalendarPage.valueOf(command.removePrefix("/").uppercase()))
+        val page = CalendarPage.valueOf(command.removePrefix("/").uppercase())
+        if (page == CalendarPage.DIVIDENDS && refreshDividends != null) return refreshDividends()
+        return runPage(page)
     }
+
+    fun storedDividends(): String = runPage(CalendarPage.DIVIDENDS)
 
     fun runIncome(args: String): Reply? = incomeNavigation?.run(args)
 

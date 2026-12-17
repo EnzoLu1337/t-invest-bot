@@ -71,8 +71,7 @@ internal object ClaimVerifier {
             Claim("C${index + 1}", input, domain, tier, page?.fetchedAt, value, status, age)
         }
         fun key(claim: Claim) = with(claim.input) {
-            if (claim.value == null) Triple(metricKey, eventDate, normalize(statement))
-            else Triple(metricKey, null, unit)
+            Triple(metricKey to instrumentUid, eventDate, if (claim.value == null) normalize(statement) else unit)
         }
         val groups = claims.filter { it.verification != Verification.UNVERIFIED &&
             !it.input.metricKey.isNullOrBlank() }.groupBy(::key)
