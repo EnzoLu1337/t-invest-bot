@@ -90,6 +90,12 @@ Facts verified against the live services on 2026-11-01. Re-verify before relying
   Show cumulative months separately from the broker period. A Q3 event and nine-month document
   can share an end date. That does not identify the broker's standard or establish earnings figures.
   Read each issuer index at most once per review, including failures.
+- For private /news financials, derive risks and improvements only from verified like-for-like
+  periods in the displayed report. Keep Yandex quarter and cumulative results independent.
+  Compare net debt separately from leverage. Lower debt, leverage and TCC are improvements.
+  Treat higher revenue, earnings, margins and production as improvements. A shrinking net loss
+  or a recovering but still negative net margin retains a risk alongside the improvement.
+  Keep capex descriptive. Never infer a score, cause or trade from these directions.
 - PHOR's `https://www.phosagro.ru/investors/reports/year/` lists interactive reports as
   `https://arYYYY.phosagro.ru/` with matching «ИНТЕРАКТИВНАЯ ВЕРСИЯ YYYY» labels.
   Annual links are in the Vue v-slot:body template. Preserve that slot on this index.

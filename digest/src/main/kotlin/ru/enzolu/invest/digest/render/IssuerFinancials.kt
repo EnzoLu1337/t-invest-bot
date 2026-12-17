@@ -33,26 +33,85 @@ private fun multiple(current: BigDecimal, prior: BigDecimal?): String {
 
 private fun unavailable(link: String) = "Показатели не удалось проверить.\n$link"
 
-private fun <T : Comparable<T>> direction(label: String, current: T, previous: T) = when {
-    current > previous -> "$label выросла."
-    current < previous -> "$label снизилась."
-    else -> "$label не изменилась."
+private class FinancialChanges {
+    private val risks = mutableListOf<String>()
+    private val improvements = mutableListOf<String>()
+    private val unchanged = mutableListOf<String>()
+
+    fun metric(label: String, change: Int, lowerIsBetter: Boolean = false) {
+        if (change == 0) {
+            unchanged += label
+            return
+        }
+        val name = label.replaceFirstChar(Char::uppercase)
+        val text = if (change > 0) "$name выросла." else "$name снизилась."
+        val improved = if (lowerIsBetter) change < 0 else change > 0
+        if (improved) improvements += text else risks += text
+    }
+
+    fun income(current: Money, previous: Money) {
+        val change = current.compareTo(previous)
+        when {
+            current.isZero() && change > 0 -> improvements += "Чистая прибыль равна нулю."
+            current.isZero() && change < 0 -> risks += "Чистая прибыль равна нулю."
+            current.isNegative() && !previous.isNegative() -> risks += "Компания получила убыток."
+            current.isNegative() && change > 0 -> {
+                risks += "За период сохранился чистый убыток."
+                improvements += "Убыток сократился."
+            }
+            current.isNegative() -> risks += if (change < 0) "Убыток вырос." else "Убыток не изменился."
+            previous.isNegative() -> improvements += "Убыток сменился прибылью."
+            else -> metric("чистая прибыль", change)
+        }
+    }
+
+    fun netMargin(current: Ratio, previous: Ratio) {
+        when {
+            current < Ratio.ZERO && previous >= Ratio.ZERO -> risks += "Чистая маржа стала отрицательной."
+            current > Ratio.ZERO && previous <= Ratio.ZERO -> improvements += "Чистая маржа стала положительной."
+            else -> {
+                if (current < Ratio.ZERO && current >= previous) risks += "Чистая маржа остаётся отрицательной."
+                metric("чистая маржа", current.compareTo(previous))
+            }
+        }
+    }
+
+    fun debt(current: Money, previous: Money) {
+        when {
+            current > previous -> risks += "Чистый долг вырос."
+            current < previous -> improvements += "Чистый долг снизился."
+            else -> unchanged += "чистый долг"
+        }
+    }
+
+    fun production(current: Int, previous: Int) {
+        when {
+            current < previous -> risks += "Производство золота снизилось."
+            current > previous -> improvements += "Производство золота выросло."
+            else -> unchanged += "производство золота"
+        }
+    }
+
+    fun unitCost(current: Money, previous: Money) {
+        when {
+            current > previous -> risks += "Затраты на унцию выросли."
+            current < previous -> improvements += "Затраты на унцию снизились."
+            else -> unchanged += "затраты на унцию"
+        }
+    }
+
+    fun render() = buildString {
+        if (risks.isNotEmpty()) append("\n<b>Риски</b>\n${risks.joinToString(" ")}")
+        if (improvements.isNotEmpty()) append("\n<b>Положительные изменения</b>\n${improvements.joinToString(" ")}")
+        if (unchanged.isNotEmpty()) {
+            append("\n<b>Без изменений</b>\n")
+            append(unchanged.joinToString(", ").replaceFirstChar(Char::uppercase))
+        }
+    }
 }
 
-private fun incomeTrend(current: Money, previous: Money) = when {
-    current.isZero() -> "Чистая прибыль равна нулю."
-    previous.isNegative() && !current.isNegative() -> "Убыток сменился прибылью."
-    !previous.isNegative() && current.isNegative() -> "Компания получила убыток."
-    current.isNegative() && current > previous -> "Убыток сократился."
-    current.isNegative() && current < previous -> "Убыток вырос."
-    current.isNegative() -> "Убыток не изменился."
-    else -> direction("Чистая прибыль", current, previous)
-}
-
-private fun netMarginTrend(current: Ratio, previous: Ratio) = when {
-    current < Ratio.ZERO && previous >= Ratio.ZERO -> "Чистая маржа стала отрицательной."
-    current > Ratio.ZERO && previous <= Ratio.ZERO -> "Чистая маржа стала положительной."
-    else -> direction("Чистая маржа", current, previous)
+private fun StringBuilder.changes(compare: FinancialChanges.() -> Unit) {
+    append(FinancialChanges().apply(compare).render())
 }
 
 internal fun magnitReport(pages: ResearchPages?): String {
@@ -63,10 +122,13 @@ internal fun magnitReport(pages: ResearchPages?): String {
         append("<b>Магнит · MGNT · ${rows.first().year}–${rows.last().year}</b>\nСуммы в млрд ₽. Изменения год к году.")
         val last = rows.last()
         val previous = rows[rows.lastIndex - 1]
-        append("\n\n<b>${last.year} к ${previous.year}</b>\n")
-        append(direction("Выручка", last.revenue, previous.revenue))
-        append(" " + netMarginTrend(last.netMargin, previous.netMargin))
-        append(" " + direction("Долговая нагрузка", last.leverage, previous.leverage))
+        append("\n\n<b>${last.year} к ${previous.year}</b>")
+        changes {
+            metric("выручка", last.revenue.compareTo(previous.revenue))
+            metric("маржа EBITDA", last.ebitdaMargin.compareTo(previous.ebitdaMargin))
+            netMargin(last.netMargin, previous.netMargin)
+            metric("долговая нагрузка", last.leverage.compareTo(previous.leverage), lowerIsBetter = true)
+        }
         for (i in rows.indices.reversed()) {
             val row = rows[i]
             val prior = rows.getOrNull(i - 1)
@@ -102,10 +164,14 @@ private fun annualReport(name: String, units: String, rows: List<AnnualFigures>,
     val priorYear = rows[rows.lastIndex - 1]
     return buildString {
         append("<b>$name · ${rows.first().year}–${last.year}</b>\nСуммы в $units. Долг на 31 декабря. Изменения год к году.")
-        append("\n\n<b>${last.year} к ${priorYear.year}</b>\n")
-        append(direction("Выручка", last.revenue, priorYear.revenue))
-        append(" " + incomeTrend(last.profit, priorYear.profit))
-        append(" " + direction("Долговая нагрузка", last.netDebtToEbitda, priorYear.netDebtToEbitda))
+        append("\n\n<b>${last.year} к ${priorYear.year}</b>")
+        changes {
+            metric("выручка", last.revenue.compareTo(priorYear.revenue))
+            income(last.profit, priorYear.profit)
+            metric("EBITDA", last.ebitda.compareTo(priorYear.ebitda))
+            debt(last.netDebt, priorYear.netDebt)
+            metric("долговая нагрузка", last.netDebtToEbitda.compareTo(priorYear.netDebtToEbitda), lowerIsBetter = true)
+        }
         for (i in rows.indices.reversed()) {
             val row = rows[i]
             val prior = rows.getOrNull(i - 1)
@@ -126,8 +192,12 @@ internal fun yandexReport(pages: ResearchPages?, release: YandexRelease): String
     val data = try { pages?.yandexFigures(release) } catch (_: Exception) { null } ?: return unavailable(link)
     fun StringBuilder.results(value: GroupResults, prior: GroupResults?) {
         if (prior != null) {
-            append("\n" + direction("Выручка", value.revenue, prior.revenue))
-            append(" " + incomeTrend(value.profit, prior.profit))
+            changes {
+                metric("выручка", value.revenue.compareTo(prior.revenue))
+                income(value.profit, prior.profit)
+                metric("скорректированная EBITDA", value.adjustedEbitda.compareTo(prior.adjustedEbitda))
+            }
+            append("\n")
         }
         append("\nВыручка ${amount(value.revenue, prior?.revenue, 9)}")
         append("\nЧистая прибыль ${amount(value.profit, prior?.profit, 9)}")
@@ -158,9 +228,13 @@ internal fun rusHydroReport(pages: ResearchPages?): String {
     val previous = rows[1]
     return buildString {
         append("<b>РусГидро · HYDR · 2023–2025</b>\nСуммы в млрд ₽. Изменения год к году.")
-        append("\n\n<b>2025 к 2024</b>\n")
-        append(incomeTrend(last.profit, previous.profit))
-        append(" " + direction("Маржа EBITDA", last.ebitdaMargin, previous.ebitdaMargin))
+        append("\n\n<b>2025 к 2024</b>")
+        changes {
+            income(last.profit, previous.profit)
+            metric("EBITDA", last.ebitda.compareTo(previous.ebitda))
+            metric("маржа EBITDA", last.ebitdaMargin.compareTo(previous.ebitdaMargin))
+            netMargin(last.netMargin, previous.netMargin)
+        }
         for (i in rows.indices.reversed()) {
             val row = rows[i]
             val prior = rows.getOrNull(i - 1)
@@ -182,18 +256,12 @@ internal fun polyusReport(pages: ResearchPages?): String {
     val previous = rows[1]
     return buildString {
         append("<b>Полюс · PLZL · ${rows.first().year}–${last.year}</b>\nИзменения год к году.")
-        append("\n\n<b>${last.year} к ${previous.year}</b>\n")
-        append(direction("Выручка", last.revenue, previous.revenue))
-        append(when {
-            last.goldThousandOunces < previous.goldThousandOunces -> " Производство золота снизилось."
-            last.goldThousandOunces > previous.goldThousandOunces -> " Производство золота выросло."
-            else -> " Производство золота не изменилось."
-        })
-        append(when {
-            last.tccPerOunce < previous.tccPerOunce -> " Затраты на унцию снизились."
-            last.tccPerOunce > previous.tccPerOunce -> " Затраты на унцию выросли."
-            else -> " Затраты на унцию не изменились."
-        })
+        append("\n\n<b>${last.year} к ${previous.year}</b>")
+        changes {
+            metric("выручка", last.revenue.compareTo(previous.revenue))
+            production(last.goldThousandOunces, previous.goldThousandOunces)
+            unitCost(last.tccPerOunce, previous.tccPerOunce)
+        }
         for (i in rows.indices.reversed()) {
             val row = rows[i]
             val prior = rows.getOrNull(i - 1)

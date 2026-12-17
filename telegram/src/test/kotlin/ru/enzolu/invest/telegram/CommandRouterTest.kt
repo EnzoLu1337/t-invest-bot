@@ -193,18 +193,94 @@ class CommandRouterTest {
         calls.size shouldBe 0
         val replies = actions.map { it()!!.html }
         calls shouldBe issuers
-        replies[0] shouldContain "Производство золота снизилось."
+        replies[0] shouldContain "<b>Риски</b>\nПроизводство золота снизилось."
+        replies[0] shouldNotContain "Положительные изменения"
         replies[0] shouldContain "Затраты на унцию выросли."
         replies[0] shouldContain "120 · +20,0 %"
         replies[1] shouldContain "млн долл. США"
-        replies[1] shouldContain "Долговая нагрузка снизилась."
+        replies[1] shouldContain "<b>Положительные изменения</b>\nЧистый долг снизился. Долговая нагрузка снизилась."
+        replies[1] shouldNotContain "Риски"
         replies[1] shouldNotContain "₽"
-        replies[2] shouldContain "Убыток сменился прибылью."
+        replies[2] shouldContain "<b>Положительные изменения</b>\nУбыток сменился прибылью. Чистая маржа стала положительной."
+        replies[2] shouldNotContain "Риски"
         replies[2] shouldContain "1,0 · год назад -1,0"
         replies[2] shouldContain "+20,00 п.п."
         issuers.forEachIndexed { i, ticker -> bot.handle("/news financials $ticker") shouldBe replies[i] }
         calls shouldBe issuers + issuers
         liveCalls shouldBe 0
+    }
+
+    @Test
+    fun `rising debt and falling leverage are separate even when every other measure improves`() {
+        val pages = object : ResearchPages {
+            override fun rates(source: RateSource) = null
+            override fun mirror(item: Headline) = null
+            override fun nornickelFigures(): List<AnnualFigures> {
+                fun usd(millions: Int) = Money.of("${millions}000000", CurrencyCode.USD)
+                return listOf(
+                    AnnualFigures(2024, usd(300), usd(40), usd(100), usd(200), "2.0".toBigDecimal()),
+                    AnnualFigures(2025, usd(400), usd(50), usd(150), usd(225), "1.5".toBigDecimal()),
+                )
+            }
+        }
+        val command = ResearchCommand({ error("no accounts") }, pages = pages) { error("no news") }
+        val bot = CommandRouter(portfolio, MarketCommand({ emptyMarket }, MarketRenderer()), check, research = command)
+        val report = bot.handle("/news financials GMKN")
+        report shouldContain "<b>Риски</b>\nЧистый долг вырос."
+        report.substringAfter("<b>Положительные изменения</b>") shouldContain "EBITDA выросла. Долговая нагрузка снизилась."
+        report shouldContain "Чистый долг 225,0 · +12,5 %"
+        report shouldContain "за 12 мес. 1,5× · -0,5×"
+    }
+
+    @Test
+    fun `a smaller loss is progress but still a risk and break even is distinct from profit`() {
+        val pages = object : ResearchPages {
+            override fun rates(source: RateSource) = null
+            override fun mirror(item: Headline) = null
+            override fun yandexReleases(year: Int?) = listOf(YandexRelease(2026, 3))
+            override fun yandexFigures(release: YandexRelease): YandexFigures {
+                fun rub(billions: Int) = Money.of("${billions}000000000", CurrencyCode.RUB)
+                val prior = GroupResults(rub(10), rub(-2), rub(1))
+                return YandexFigures(prior.copy(profit = rub(-1)), prior.copy(profit = rub(0)),
+                    rub(1), "0.2".toBigDecimal(), prior, prior)
+            }
+        }
+        val command = ResearchCommand({ error("no accounts") }, pages = pages,
+            clock = Clock.fixed(Instant.parse("2026-12-17T00:00:00Z"), ZoneOffset.UTC)) { error("no news") }
+        val bot = CommandRouter(portfolio, MarketCommand({ emptyMarket }, MarketRenderer()), check, research = command)
+        val report = bot.handle("/news financials YDEX")
+        val quarter = report.substringBefore("9 месяцев 2026")
+        quarter shouldContain "<b>Риски</b>\nЗа период сохранился чистый убыток."
+        quarter shouldContain "<b>Положительные изменения</b>\nУбыток сократился."
+        val cumulative = report.substringAfter("9 месяцев 2026")
+        cumulative shouldNotContain "Риски"
+        cumulative shouldContain "<b>Положительные изменения</b>\nЧистая прибыль равна нулю."
+        cumulative shouldNotContain "сменился прибылью"
+    }
+
+    @Test
+    fun `a missing quarter comparison leaves only the cumulative signals and stable figures stay neutral`() {
+        val pages = object : ResearchPages {
+            override fun rates(source: RateSource) = null
+            override fun mirror(item: Headline) = null
+            override fun yandexReleases(year: Int?) = listOf(YandexRelease(2026, 2))
+            override fun yandexFigures(release: YandexRelease): YandexFigures {
+                val unit = Money.of("1000000000", CurrencyCode.RUB)
+                val quarter = GroupResults(unit, unit, unit)
+                val half = GroupResults(unit + unit, unit, unit)
+                return YandexFigures(quarter, half, unit, "0.2".toBigDecimal(),
+                    priorCumulative = half.copy(revenue = half.revenue + unit))
+            }
+        }
+        val command = ResearchCommand({ error("no accounts") }, pages = pages,
+            clock = Clock.fixed(Instant.parse("2026-12-17T00:00:00Z"), ZoneOffset.UTC)) { error("no news") }
+        val bot = CommandRouter(portfolio, MarketCommand({ emptyMarket }, MarketRenderer()), check, research = command)
+        val report = bot.handle("/news financials YDEX")
+        report.substringBefore("6 месяцев 2026") shouldContain "Нет сопоставимых данных"
+        report.substringBefore("6 месяцев 2026") shouldNotContain "Риски"
+        report.substringAfter("6 месяцев 2026") shouldContain "<b>Риски</b>\nВыручка снизилась."
+        report shouldContain "<b>Без изменений</b>\nЧистая прибыль, скорректированная EBITDA"
+        report shouldNotContain "Положительные изменения"
     }
 
     @Test
@@ -242,7 +318,7 @@ class CommandRouterTest {
                 val cumulative = if (release == YandexRelease(2026, 1)) null else quarter.copy(revenue = rub("30100000000"))
                 val prior = GroupResults(rub("8000000000"), rub("-1000000000"), rub("0"))
                 return YandexFigures(quarter, cumulative, rub("1600000000"), "0.005".toBigDecimal(),
-                    prior, cumulative?.copy(revenue = rub("28000000000")))
+                    prior, cumulative?.copy(revenue = rub("28000000000"), adjustedEbitda = rub("4000000000")))
             }
         }
         val command = ResearchCommand({ emptyList() }, pages = pages, clock = Clock.fixed(Instant.parse("2026-12-17T00:00:00Z"), ZoneOffset.UTC)) { NewsPage(emptyList(), false) }
@@ -259,8 +335,12 @@ class CommandRouterTest {
         reply.html shouldContain "III квартал 2026"
         reply.html shouldContain "Выручка 10,0 · +25,0 %"
         reply.html shouldContain "Чистая прибыль 2,2 · год назад -1,0"
-        reply.html.substringBefore("9 месяцев 2026") shouldContain "Убыток сменился прибылью."
-        reply.html.substringAfter("9 месяцев 2026") shouldContain "Чистая прибыль не изменилась."
+        val quarter = reply.html.substringBefore("9 месяцев 2026")
+        quarter shouldContain "<b>Положительные изменения</b>\nВыручка выросла. Убыток сменился прибылью."
+        quarter shouldContain "Скорректированная EBITDA выросла."
+        quarter shouldNotContain "Риски"
+        reply.html.substringAfter("9 месяцев 2026") shouldContain "<b>Риски</b>\nСкорректированная EBITDA снизилась."
+        reply.html.substringAfter("9 месяцев 2026") shouldContain "<b>Без изменений</b>\nЧистая прибыль"
         reply.html shouldContain "Скорректированная EBITDA 3,4 · год назад 0,0"
         reply.html.substringAfter("На 30.09.2026") shouldNotContain "%"
         reply.html shouldContain "9 месяцев 2026"
@@ -299,6 +379,8 @@ class CommandRouterTest {
             clock = Clock.fixed(Instant.parse("2026-12-17T00:00:00Z"), ZoneOffset.UTC)) { error("no news") }
         val bot = CommandRouter(portfolio, MarketCommand({ emptyMarket }, MarketRenderer()), check, research = command)
         val annual = bot.handle("/news financials YDEX 2025Q4")
+        annual shouldNotContain "Риски"
+        annual shouldNotContain "Положительные изменения"
         annual shouldContain "Скорректированный чистый долг 47,7"
         annual shouldContain "Сумма по округлённым компонентам отличается от итога на 0,1 млрд ₽."
         bot.handle("/news financials YDEX 2025Q3") shouldNotContain "отличается от итога"
@@ -360,7 +442,7 @@ class CommandRouterTest {
                 fun rub(value: String) = Money.of(value, CurrencyCode.RUB)
                 return (2022..2026).map { year ->
                     MagnitYear(year, rub(if (year == 2026) "110000000000" else "100000000000"),
-                        Ratio.ofPercent("4.8"), Ratio.ofPercent(if (year == 2026) "-0.5" else "1.6"),
+                        Ratio.ofPercent(if (year == 2026) "4.8" else "5.2"), Ratio.ofPercent(if (year == 2026) "-0.5" else "1.6"),
                         rub("5000000000"), (if (year == 2026) "2.9" else "1.5").toBigDecimal())
                 }
             }
@@ -374,7 +456,9 @@ class CommandRouterTest {
         val text = show()!!.html
         text shouldBe bot.handle("/news financials MGNT")
         text shouldContain "2022–2026"
-        text shouldContain "Выручка выросла."
+        text shouldContain "<b>Положительные изменения</b>\nВыручка выросла."
+        text shouldContain "<b>Риски</b>\nМаржа EBITDA снизилась."
+        text.substringBefore("<b>2026 год") shouldNotContain "Капзатраты"
         text shouldContain "Чистая маржа стала отрицательной."
         text shouldContain "Долговая нагрузка выросла."
         text shouldContain "Выручка 110 · +10,0 %"
@@ -422,8 +506,9 @@ class CommandRouterTest {
         reply shouldContain "2023"
         reply.replace('\u00a0', ' ') shouldContain "1 245,6"
         reply shouldContain "Чистая прибыль 45,2 · +13,0 %"
-        reply shouldContain "Чистая прибыль выросла."
-        reply shouldContain "Долговая нагрузка не изменилась."
+        reply shouldContain "<b>Положительные изменения</b>\nЧистая прибыль выросла."
+        reply shouldNotContain "Риски"
+        reply shouldContain "<b>Без изменений</b>\nВыручка, EBITDA, чистый долг, долговая нагрузка"
         reply.substringAfter("2023 год").substringBefore("Годовой отчёт") shouldNotContain "%"
         reply shouldContain "1,8×"
         reply shouldContain "млн ₽"
