@@ -1,4 +1,4 @@
-# Invest Bot handoff: 2026-12-17
+# Invest Bot handoff: 2026-12-18
 
 ## Resume here
 
@@ -123,7 +123,7 @@ The owner approved combining the period financial report with stage 6.1.5 daily 
 
 ## Last verification and local environment
 
-On 2026-12-17 the full run passed: 1147 JVM tests and 23 browser tests, zero skips.
+On 2026-12-18 the full run passed: 1148 JVM tests and 23 browser tests, zero skips.
 An earlier full run rolled back 029 before 033. The disposable schema now gives migrations
 the same timestamp to order by execution sequence. See .claude/rules/liquibase.md.
 An older intermittent snapshot cutoff failure remains unexplained. Integration and packaged startup tests use disposable PostgreSQL. With Colima running on this Mac, dependencies cached and browser dependencies installed:
@@ -138,14 +138,18 @@ git diff --check && ./gradlew --offline :app:bootJar --console=plain && \
 
 Run sequentially. Never rebuild module jars concurrently with `:app:test`. The final packaged libraries matched the verified module jars. The local `app` alone was updated; PostgreSQL and `ratings-browser` were not restarted. Last check: healthy, zero restarts, JAR SHA-256 `702a866ce391620a4cc731923e8f4a723b3169caec7a90495ad8cdf0a92726bd`, rollback image `invest-bot:pre-ideas-effort-94020a9e7ccb`. Recheck before relying on this snapshot.
 
+On 2026-12-18 the source-only bond replay hardening passed the full build and test
+run. A repayment without an explicit quantity now stays incomplete instead of being
+treated as full closure. The packaged source build hash was `d8784208d328cfd42ad3d8bbf96007a7ef393c926ba19e4f3795e503b55c711c`.
+The running Docker app was not rebuilt or restarted for this change.
+
 On 2026-12-17 the ideas_v1 adapter passed loopback tests including strict output
-and rejected actions. A synthetic five-case probe using the packaged client in a
-disposable app container failed to decode. A separate diagnostic probe returned
-HTTP 404 for chat completions. Authenticated /v1/models returned HTTP 200 without
-the configured model ID. Check the owner-selected route and repeat the synthetic
-probe before enabling. No provider fallback, live candidate data or remote deployment.
-In the local owner chat /ideas ai confirmed disabled mode. /ideas returned all five
-local outcomes, the new command hint and the manual list.
+and rejected actions. The packaged synthetic five-case probe passed with the
+owner-selected route, including `reasoning_effort=high`; no provider fallback,
+live candidate data or remote deployment was used. The local owner chat had
+`IDEAS_OMNIROUTE_ENABLED=true`: `/ideas ai` first returned the pending draft and,
+after the bounded wait, returned validated WATCH/DEFER theses with local evidence
+and no trade actions. `/ideas` remained offline and returned all five local outcomes.
 
 On 2026-12-17 the owner chat returned all five candidate outcomes with reasons,
 news and the manual list for a single /ideas command after intermittent polling TLS

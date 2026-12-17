@@ -192,12 +192,20 @@ class FinancialHistoryTest {
     @Test
     fun `repaid principal settles a closed bond without turning principal into income`() {
         val bond = share.copy(type = InstrumentType.BOND, classCode = "TQOB", nominal = m(500))
-        val ops = listOf(op(BUY, -480, 1, 1), op(AMORTIZATION, 100, 2), op(REPAYMENT, 400, 3), op(COUPON, 5, 4))
+        val ops = listOf(op(BUY, -480, 1, 1), op(AMORTIZATION, 100, 2), op(REPAYMENT, 400, 3, 1), op(COUPON, 5, 4))
         val result = report(ops, known = mapOf(uid to bond))
         result.cash.getValue(rub).net shouldBe m(5)
         result.securities.single().realized shouldBe m(20)
         result.total(rub) shouldBe m(25)
         report(ops, known = mapOf(uid to share)).total(rub) shouldBe null
+    }
+
+    @Test
+    fun `bond repayment without quantity stays incomplete instead of assuming full closure`() {
+        val bond = share.copy(type = InstrumentType.BOND, classCode = "TQOB", nominal = m(500))
+        val ops = listOf(op(BUY, -480, 1, 1), op(REPAYMENT, 400, 3), op(COUPON, 5, 4))
+
+        report(ops, known = mapOf(uid to bond)).total(rub) shouldBe null
     }
 
     @Test

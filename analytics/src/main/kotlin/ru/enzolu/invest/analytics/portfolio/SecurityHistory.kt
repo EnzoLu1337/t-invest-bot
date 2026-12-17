@@ -64,7 +64,8 @@ internal class SecurityHistory(
                 movements.any { it.amount.currency != security.currency }) return false
             val first = movements.indexOfFirst { !it.isTrade() }
             val principal = movements.drop(first)
-            if (principal.last().type != OperationType.REPAYMENT || principal.dropLast(1).any { it.type != OperationType.AMORTIZATION } ||
+            if (principal.last().type != OperationType.REPAYMENT || principal.last().quantity == null ||
+                principal.dropLast(1).any { it.type != OperationType.AMORTIZATION } ||
                 principal.any { it.amount.amount.signum() <= 0 } || movements.zipWithNext().any { (a, b) -> a.ts >= b.ts }) return false
             val prior = movements.take(first)
             val quantity = prior.fold(BigDecimal.ZERO) { sum, op ->
