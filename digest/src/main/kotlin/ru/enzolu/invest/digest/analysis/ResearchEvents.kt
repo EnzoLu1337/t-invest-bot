@@ -7,23 +7,35 @@ import ru.enzolu.invest.analytics.corporate.RevisionKind
 import ru.enzolu.invest.digest.collect.AccountSync
 import ru.enzolu.invest.digest.collect.MarketDataSync
 import ru.enzolu.invest.digest.collect.MarketStore
+import ru.enzolu.invest.domain.port.DividendIssuer
 import ru.enzolu.invest.domain.port.IssueRatingHistory
 import ru.enzolu.invest.domain.port.Watched
 import ru.enzolu.invest.domain.instrument.Instrument
 import ru.enzolu.invest.domain.instrument.InstrumentType
 import ru.enzolu.invest.domain.instrument.InstrumentUid
+import ru.enzolu.invest.domain.instrument.ShareType
 import ru.enzolu.invest.domain.market.BondSchedule
 import ru.enzolu.invest.domain.market.CorporateCheck
 import ru.enzolu.invest.domain.market.CorporateKey
 import ru.enzolu.invest.domain.market.CorporateKind
+import ru.enzolu.invest.domain.market.DividendRow
 import ru.enzolu.invest.domain.market.MoexMarket
 import ru.enzolu.invest.domain.market.supportsShareCalendar
+import ru.enzolu.invest.domain.money.CurrencyCode
+import ru.enzolu.invest.domain.money.Money
 import ru.enzolu.invest.domain.time.moscowDate
 
 internal enum class Topic(val weight: Int) {
     WITHDRAWAL(10), DOWNGRADE(9), KEY_RATE(8), MOVE(7), UPGRADE(6),
     DIVIDEND(5), REPORT(5), OFFER(5), MATURITY(5), AMORTIZATION(5), USD(4), IMOEX(4), RGBI(4)
 }
+
+internal data class DividendChange(
+    val record: LocalDate,
+    val cancelled: Boolean,
+    val issuer: DividendIssuer?,
+    val perShare: Money?,
+) : EventEvidence
 
 internal data class ResearchEvent(
     val uid: InstrumentUid?, val ticker: String, val date: LocalDate, val topic: Topic,
@@ -93,7 +105,14 @@ class ResearchEvents(
                             last.detected.moscowDate() in today.minusDays(2)..today &&
                             series.fresh(day) && day !in series.ambiguous &&
                             (last.kind == RevisionKind.CANCELLED || series.active.any { it.day == day })) {
-                            events += share.event(last.detected.moscowDate(), Topic.DIVIDEND)
+                            val row = series.active.singleOrNull { it.day == day } as? DividendRow
+                            val issuer = DividendIssuer.entries.singleOrNull {
+                                share.shareType == ShareType.COMMON && share.ticker == it.ticker && share.isin == it.isin
+                            }
+                            val amount = row?.takeIf { it.type.isBlank() || it.type == "Regular Cash" }?.amount
+                                ?.takeIf { it.currency == CurrencyCode.RUB && it.amount.signum() > 0 }
+                            val change = DividendChange(day, last.kind == RevisionKind.CANCELLED, issuer, amount)
+                            events += ResearchEvent(share.uid, share.ticker, last.detected.moscowDate(), Topic.DIVIDEND, change)
                         }
                     }
                 }

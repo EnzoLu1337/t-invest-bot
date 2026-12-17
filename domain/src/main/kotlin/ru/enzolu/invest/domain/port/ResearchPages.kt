@@ -4,6 +4,7 @@ import java.math.BigDecimal
 import java.time.Instant
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
+import ru.enzolu.invest.domain.money.Money
 
 enum class RateSource(val url: String) {
     CBR("https://www.cbr.ru/currency_base/daily/"),
@@ -13,6 +14,11 @@ enum class RateSource(val url: String) {
 data class FetchedPage(val url: String, val text: String, val fetchedAt: Instant)
 data class RateRow(val code: String, val raw: String, val quote: String)
 data class RateTable(val page: FetchedPage, val date: LocalDate, val rows: List<RateRow>)
+
+enum class DividendIssuer(val ticker: String, val isin: String, val url: String) {
+    X5("X5", "RU000A108X38", "https://www.x5.ru/ru/investors/dividends/"),
+    PHOR("PHOR", "RU000A0JRKT8", "https://www.phosagro.ru/investors/dividends/"),
+}
 
 enum class MarketSeries { IMOEX, RGBI, USD, KEY_RATE }
 
@@ -35,6 +41,9 @@ data class MarketValues(val previous: BigDecimal, val current: BigDecimal)
 
 /** Only public pages with fixed hosts. No user-provided URLs or portfolio arguments. */
 interface ResearchPages {
+    /** Unique record dates and RUB amounts per ordinary share. Missing rows carry no evidence. */
+    fun issuerDividends(issuer: DividendIssuer): Map<LocalDate, Money> = emptyMap()
+
     /** Return both exact, adjacent observations in the requested series or no evidence. */
     fun observations(window: MarketWindow): MarketValues? = null
     fun keyDecision(): FetchedPage? = null

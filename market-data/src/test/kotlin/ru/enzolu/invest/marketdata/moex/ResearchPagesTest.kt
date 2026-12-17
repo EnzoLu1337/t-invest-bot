@@ -10,6 +10,9 @@ import org.springframework.test.web.client.MockRestServiceServer
 import org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo
 import org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess
 import org.springframework.web.client.RestClient
+import ru.enzolu.invest.domain.money.CurrencyCode
+import ru.enzolu.invest.domain.money.Money
+import ru.enzolu.invest.domain.port.DividendIssuer
 import ru.enzolu.invest.domain.port.Headline
 import ru.enzolu.invest.domain.port.MarketSeries
 import ru.enzolu.invest.domain.port.MarketValues
@@ -126,6 +129,45 @@ class ResearchPagesTest {
         repeat(invalid.size) { client.observations(window) shouldBe null }
         client.observations(window.copy(till = till.plusDays(1))) shouldBe null
         client.observations(window.copy(till = till.plusDays(10))) shouldBe null
+        server.verify()
+    }
+
+    @Test
+    fun `X5 uses only the record and per share columns and rejects ambiguous dates`() {
+        val row = """<tr><td>9М 2026</td><td>11 декабря 2026 г.</td><td>12 декабря 2026 г.</td>
+            <td>10 декабря 2026 г.</td><td>50 183 377 800,00</td><td>204,00</td></tr>"""
+        val table = """<table><thead><tr><th></th><th>Дата закрытия реестра</th><th>Экс-дивидендная дата</th>
+            <th>Последний день для покупки акций с&nbsp;дивидендами в&nbsp;режиме Т+1</th>
+            <th>Сумма<br>дивидендов, руб.</th><th>Дивиденды на&nbsp;одну акцию, руб.</th></tr></thead>
+            <tbody>$row</tbody></table>"""
+        val invalid = listOf(table.replace(row, row + row.replace("204,00", "205,00")),
+            table.replace("204,00", "0"), table.replace("204,00", "1.2e6"),
+            table.replace("11 декабря", "31 ноября"), table.replace("на&nbsp;одну акцию", "на ГДР"),
+            table.replace("Дата закрытия реестра", "Дата выплаты"), table + table)
+        for (text in listOf(table) + invalid) server.expect(requestTo("https://www.x5.ru/ru/investors/dividends/"))
+            .andRespond(withSuccess().body(text))
+        client.issuerDividends(DividendIssuer.X5) shouldBe
+            mapOf(LocalDate.parse("2026-12-11") to Money.of("204", CurrencyCode.RUB))
+        repeat(invalid.size) { client.issuerDividends(DividendIssuer.X5) shouldBe emptyMap() }
+        server.verify()
+    }
+
+    @Test
+    fun `PhosAgro requires a share rather than a GDR and distinguishes decision and record dates`() {
+        val row = """<z-table-row><z-table-col index="0">1-2 кв.25</z-table-col><z-table-col index="1">35 353,5</z-table-col>
+            <z-table-col index="2">91</z-table-col><z-table-col index="3">273</z-table-col>
+            <z-table-col index="4">11.09.2025</z-table-col><z-table-col index="5">01.10.2025</z-table-col></z-table-row>"""
+        val table = """<z-table title="История выплат дивидендов"
+            :columns="['Квартал', 'Общий размер объявленных дивидендов, млн руб.', 'Размер дивидендов на 1 гдр, руб.', 'Размер дивидендов&lt;br /&gt;на&nbsp;1&nbsp;акцию, руб.', 'Дата принятия решения о выплате', 'Дата списка лиц, имеющих право на&nbsp;получение дивидендов']">
+            $row</z-table>"""
+        val invalid = listOf(table.replace("акцию", "гдр"), table.replace("Дата списка лиц", "Дата выплаты"),
+            table.replace("01.10", "31.09"), table.replace(row, row + row), table.replace("273", "-273"),
+            table.replace("""index="3"""", """index="2""""))
+        for (text in listOf(table) + invalid) server.expect(requestTo("https://www.phosagro.ru/investors/dividends/"))
+            .andRespond(withSuccess().body(text))
+        client.issuerDividends(DividendIssuer.PHOR) shouldBe
+            mapOf(LocalDate.parse("2025-10-01") to Money.of("273", CurrencyCode.RUB))
+        repeat(invalid.size) { client.issuerDividends(DividendIssuer.PHOR) shouldBe emptyMap() }
         server.verify()
     }
 }

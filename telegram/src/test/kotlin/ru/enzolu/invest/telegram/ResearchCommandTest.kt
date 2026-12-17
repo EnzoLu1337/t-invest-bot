@@ -31,6 +31,7 @@ import ru.enzolu.invest.domain.money.CurrencyCode
 import ru.enzolu.invest.domain.money.Money
 import ru.enzolu.invest.domain.port.Watchlist
 import ru.enzolu.invest.domain.port.Watched
+import ru.enzolu.invest.domain.port.DividendIssuer
 import ru.enzolu.invest.domain.port.ResearchPages
 import ru.enzolu.invest.domain.port.RateSource
 import ru.enzolu.invest.domain.port.FetchedPage
@@ -138,6 +139,7 @@ class ResearchCommandTest {
         fetches.size shouldBe 2
         fetches shouldBe listOf(5, 6)
         result shouldContain "изменение дивидендов"
+        result shouldContain "реестр 12.12.2026"
         result shouldContain "01.12.2026"
         result shouldContain "07.12.2026"
         result shouldNotContain "30.11.2026"
@@ -147,6 +149,83 @@ class ResearchCommandTest {
         result shouldNotContain "private"
         result shouldNotContain "общее собрание"
         result shouldNotContain "SBERX"
+    }
+
+    private val x5 = share.copy(ticker = "X5", isin = "RU000A108X38", shareType = ShareType.COMMON)
+    private val record = LocalDate.parse("2026-12-11")
+    private val cash = DividendRow(Instant.parse("2026-12-11T00:00:00Z"), Money.of("204", CurrencyCode.RUB))
+    private val requests = mutableListOf<DividendIssuer>()
+
+    private fun dividendReview(
+        stock: Instrument = x5,
+        rows: List<DividendRow> = listOf(cash),
+        lookup: () -> Map<LocalDate, Money>,
+    ): ResearchCommand {
+        val window = EventWindow(today.minusDays(14), today.plusDays(90))
+        val pages = object : ResearchPages {
+            override fun rates(source: RateSource) = null
+            override fun mirror(item: Headline) = null
+            override fun issuerDividends(issuer: DividendIssuer): Map<LocalDate, Money> {
+                requests += issuer
+                return lookup()
+            }
+        }
+        val events = ResearchEvents({ emptyList() }, { keys, _ -> keys.associateWith { key ->
+            val payouts = rows.filter { key.kind == CorporateKind.DIVIDEND }
+            val old = now.minusSeconds(3600)
+            listOf(CorporateCheck(key, window, old, old, payouts.map { DividendRow(it.at, rub) }),
+                CorporateCheck(key, window, now, now, payouts))
+        } })
+        return ResearchCommand({ listOf(account(stock)) }, clock = fixed, pages = pages, events = events) {
+            error("feed unavailable")
+        }
+    }
+
+    @Test
+    fun `issuer review uses record date and one lookup for several changes and repeated button presses`() {
+        val later = cash.copy(at = cash.at.plusSeconds(86400))
+        val review = dividendReview(rows = listOf(cash, later)) {
+            mapOf(today to rub, record to Money.of("204.00", CurrencyCode.RUB), record.plusDays(1) to rub)
+        }.report().eventReview!!
+        requests.size shouldBe 0
+        review.value shouldContain "реестр 11.12.2026"
+        review.value shouldContain "реестр 12.12.2026"
+        review.value shouldContain "Сумма на акцию совпала"
+        review.value shouldContain "Суммы на акцию расходятся"
+        review.value shouldContain "204 ₽"
+        review.value shouldContain "100 ₽"
+        review.value shouldContain "https://www.x5.ru/ru/investors/dividends/"
+        requests shouldBe listOf(DividendIssuer.X5)
+    }
+
+    @Test
+    fun `issuer failures and missing record dates do not prove cancellation or agreement`() {
+        val stock = x5.copy(ticker = "PHOR", isin = "RU000A0JRKT8")
+        val missing = dividendReview(stock) { mapOf(today to rub) }.events()
+        missing shouldContain "https://www.phosagro.ru/investors/dividends/"
+        missing shouldContain "Не удалось сверить"
+        missing shouldNotContain "отмен"
+        val failed = dividendReview(rows = listOf(cash, cash.copy(at = cash.at.plusSeconds(86400)))) {
+            throw java.io.IOException("private failure")
+        }.events()
+        failed shouldContain "Не удалось сверить"
+        failed shouldNotContain "private failure"
+        requests shouldBe listOf(DividendIssuer.PHOR, DividendIssuer.X5)
+    }
+
+    @Test
+    fun `unrelated shares unsupported terms and cancellations skip issuer requests`() {
+        for (stock in listOf(x5.copy(isin = null), x5.copy(isin = "RU000A0JRKT8"), x5.copy(ticker = "OTHER"),
+            x5.copy(shareType = ShareType.PREFERRED))) {
+            dividendReview(stock) { emptyMap() }.events() shouldNotContain "https://www.x5.ru"
+        }
+        for (row in listOf(cash.copy(amount = null), cash.copy(amount = Money.of("204", CurrencyCode.USD)),
+            cash.copy(type = "Return of Capital"), cash.copy(amount = Money.of("0", CurrencyCode.RUB)))) {
+            dividendReview(rows = listOf(row)) { emptyMap() }.events() shouldNotContain "Сумма на акцию совпала"
+        }
+        val cancelled = dividendReview(rows = listOf(cash.copy(type = "Cancelled", amount = null))) { emptyMap() }.events()
+        cancelled shouldContain "отмена дивидендов"
+        requests.size shouldBe 0
     }
 
     @Test

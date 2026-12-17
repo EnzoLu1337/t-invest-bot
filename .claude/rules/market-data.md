@@ -64,13 +64,21 @@ Facts verified against the live services on 2026-11-01. Re-verify before relying
 - `MarketDataSync.syncInstrument(instrument)` refreshes one candidate's market bars and bond references using the same
   locking, age, and warning behavior as collection of held instruments.
 
-## Corporate events and news (checked 2026-12-13)
+## Corporate events and news
+
+- For issuer dividend checks in /news events require ordinary TQBR shares with exact ticker and ISIN. ISS confirmed X5 RU000A108X38
+  and PHOR RU000A0JRKT8 on 2026-12-17. Check active positive RUB per-share amounts for blank or Regular Cash
+  types against unique issuer record dates. Keep detection day separate. Skip cancellations and never use
+  missing rows as proof. Read each fixed public page once per review, including failures, without parameters.
+  Do not include broker, portfolio or calendar fields in requests.
 
 - `https://www.x5.ru/ru/investors/dividends/` serves an HTML table with separate record date, ex-date,
   T+1 last buy date, total and per-share dividends. Do not infer ex-date from record date or treat a board
   recommendation as shareholder approval. X5 robots.txt disallows `/wp-content/uploads/`.
 - `https://www.phosagro.ru/investors/dividends/` serves `z-table-row` entries with separate amounts per GDR
-  and per share. Its first row was H1 2025; missing recent rows do not rule out later events. The site's
+  and per share. Validate `:columns` after normalizing NBSP and `<br />`. Column 3 has RUB per ordinary
+  share, 5 has record date (zero-based). The separate tax-agent table differs. First row on 2026-12-17
+  was H1 2025. Missing recent rows do not rule out later events. The site's
   robots.txt disallows query strings and PDFs, among other paths.
 - `https://www.cbr.ru/development/RSS/` lists public RSS XML: `/rss/RssNews` (site updates), `/rss/RssPress`
   (press releases) and `/rss/eventrss` (events and commentary). Items sampled had `guid`, `link` and `pubDate`.

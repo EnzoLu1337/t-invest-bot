@@ -10,6 +10,8 @@ import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
 import org.springframework.web.client.RestClient
 import org.w3c.dom.Element
+import ru.enzolu.invest.domain.money.Money
+import ru.enzolu.invest.domain.port.DividendIssuer
 import ru.enzolu.invest.domain.port.FetchedPage
 import ru.enzolu.invest.domain.port.Headline
 import ru.enzolu.invest.domain.port.KEY_DECISION
@@ -50,6 +52,9 @@ class PublicResearchPages(
             select("script,style,noscript,template,iframe,svg,form,[hidden],[aria-hidden=true]").remove()
         }
     }
+
+    override fun issuerDividends(issuer: DividendIssuer): Map<LocalDate, Money> =
+        dividendTable(issuer, rest.fetch(issuer.url))
 
     override fun keyDecision(): FetchedPage? {
         val lead = rest.fetch(KEY_DECISION).select("p").map { it.text() }

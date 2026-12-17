@@ -1,12 +1,16 @@
 package ru.enzolu.invest.digest.render
 
 import java.time.Instant
+import java.time.LocalDate
+import ru.enzolu.invest.digest.analysis.DividendChange
 import ru.enzolu.invest.digest.analysis.EventScan
 import ru.enzolu.invest.digest.analysis.MarketChange
 import ru.enzolu.invest.digest.analysis.RegistryChange
 import ru.enzolu.invest.digest.analysis.ResearchEvent
 import ru.enzolu.invest.digest.analysis.Topic
 import ru.enzolu.invest.domain.instrument.InstrumentUid
+import ru.enzolu.invest.domain.money.Money
+import ru.enzolu.invest.domain.port.DividendIssuer
 import ru.enzolu.invest.domain.port.Headline
 import ru.enzolu.invest.domain.port.MarketSeries
 import ru.enzolu.invest.domain.port.MarketValues
@@ -37,6 +41,7 @@ private fun ResearchEvent.description(): String {
         is MarketChange -> if (topic == Topic.KEY_RATE) {
             "Ключевая ставка ЦБ · ${RuFormat.rate(fact.saved.previous)} → ${RuFormat.rate(fact.saved.current)}"
         } else (if (topic == Topic.USD) "USD/RUB ЦБ" else name) + " · " + RuFormat.performance(fact.change)
+        is DividendChange -> if (fact.cancelled) "$name · отмена дивидендов замечена" else "$name · ${topic.label()}"
         is RegistryChange -> buildString {
             append(name)
             if (watched) append(" (наблюдение)")
@@ -80,6 +85,27 @@ private fun MarketChange.compareWith(pages: ResearchPages): String {
     else "Значения расходятся · $period\nСохранено ${saved.display()} · $link ${actual.display()}"
 }
 
+/** One fixed page per issuer for the whole report, including empty and failed reads. */
+private class DividendReview(private val pages: ResearchPages?) {
+    private val cache = mutableMapOf<DividendIssuer, Map<LocalDate, Money>>()
+
+    fun compare(change: DividendChange): String {
+        val date = "реестр ${RuFormat.date(change.record)}"
+        val issuer = change.issuer ?: return date
+        val saved = change.perShare ?: return date
+        if (pages == null || change.cancelled) return date
+        val rows = cache.getOrPut(issuer) {
+            try { pages.issuerDividends(issuer) } catch (_: Exception) { emptyMap() }
+        }
+        val link = "<a href=\"${issuer.url}\">эмитент</a>"
+        val official = rows[change.record]?.takeIf { it.currency == saved.currency && it.amount.signum() > 0 }
+            ?: return "$date · Не удалось сверить · $link"
+        fun amount(value: Money) = RuFormat.quantity(value.amount) + " ₽"
+        return if (official == saved) "$date · Сумма на акцию совпала · ${amount(saved)} · $link"
+        else "$date · Суммы на акцию расходятся\nСохранено ${amount(saved)} · $link ${amount(official)}"
+    }
+}
+
 /** Search the fetched page locally. A failed verification still consumes one article slot. */
 internal fun eventNews(
     plan: EventScan,
@@ -118,11 +144,13 @@ internal fun eventNews(
     return buildString {
         append("<b>События портфеля и рынка</b>")
         append(limitations)
+        val dividends = DividendReview(pages)
         var checks = 0
         for (event in shown) {
             append("\n${event.description()} ${RuFormat.date(event.date)}")
             val index = selected.indexOf(candidates[event])
             if (index >= 0) append(" · публикация ${index + 1}")
+            if (event.evidence is DividendChange) append("\n${dividends.compare(event.evidence)}")
             if (event.evidence is MarketChange && pages != null) {
                 append("\n")
                 if (checks++ < PRIMARY_LIMIT) append(event.evidence.compareWith(pages))
