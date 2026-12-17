@@ -11,11 +11,28 @@ import org.springframework.transaction.annotation.Transactional
 import ru.enzolu.invest.domain.market.IssueRating
 import ru.enzolu.invest.domain.market.RatingCheck
 import ru.enzolu.invest.domain.port.IssueRatingRepository
+import ru.enzolu.invest.domain.port.IssueRatingHistory
 
 @SpringBootTest(classes = [StorageTestApplication::class])
 @Import(PostgresTestcontainer::class)
 @Transactional
-class IssueRatingRepositoryTest @Autowired constructor(private val repository: IssueRatingRepository) {
+class IssueRatingRepositoryTest @Autowired constructor(
+    private val repository: IssueRatingRepository,
+    private val history: IssueRatingHistory,
+) {
+    @Test
+    fun `recent checks are bounded per issue as of snapshot and retain failures`() {
+        val now = Instant.parse("2026-10-30T16:00:00Z")
+        val isins = setOf("RU0000000011", "RU0000000029")
+        val checks = isins.associateWith { isin ->
+            (-1L..4L).map { offset ->
+                RatingCheck(isin, now.minusSeconds(offset), if (offset == 1L) null else emptyList())
+            }.also { it.forEach(repository::append) }
+        }
+        history.recent(isins, now) shouldBe checks.mapValues { it.value.drop(1).take(4) }
+        history.recent(emptySet(), now) shouldBe emptyMap()
+    }
+
     @Test
     fun `submicrosecond confirmation never becomes later than the PostgreSQL check`() {
         val at = Instant.parse("2026-10-30T16:00:00Z")

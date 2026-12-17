@@ -61,6 +61,8 @@ import ru.enzolu.invest.domain.market.CorporateKey
 import ru.enzolu.invest.domain.market.CorporateKind
 import ru.enzolu.invest.domain.market.Coupon
 import ru.enzolu.invest.domain.market.Offer
+import ru.enzolu.invest.domain.market.IssueRating
+import ru.enzolu.invest.domain.market.RatingCheck
 import ru.enzolu.invest.domain.market.DailyBar
 import ru.enzolu.invest.domain.market.EventWindow
 import ru.enzolu.invest.domain.market.KeyRate
@@ -79,6 +81,7 @@ import ru.enzolu.invest.domain.port.CorporateEventsSource
 import ru.enzolu.invest.domain.port.DecisionPort
 import ru.enzolu.invest.domain.port.DigestRunStore
 import ru.enzolu.invest.domain.port.InstrumentRepository
+import ru.enzolu.invest.domain.port.IssueRatingRepository
 import ru.enzolu.invest.domain.port.KeyRateRepository
 import ru.enzolu.invest.domain.port.MarketBarRepository
 import ru.enzolu.invest.domain.port.NewsPage
@@ -131,6 +134,7 @@ class CorporateCalendarIntegrationTest @Autowired constructor(
     private val transport: CapturingOmniRoute,
     private val accounts: AccountRepository,
     private val instruments: InstrumentRepository,
+    private val ratings: IssueRatingRepository,
     private val snapshots: PortfolioSnapshotRepository,
     private val operations: OperationRepository,
     private val bars: MarketBarRepository,
@@ -286,7 +290,20 @@ class CorporateCalendarIntegrationTest @Autowired constructor(
 
         schedules.upsert(BondSchedule("CORPBOND", CurrencyCode.RUB, emptyList(), emptyList(),
             listOf(Offer(TODAY.plusDays(2), null, null)), NOW))
+        val isin = "RU0009029540"
+        instruments.upsert(instrument(BOND, "CORPBOND", "Облигация", InstrumentType.BOND).copy(isin = isin))
+        val old = IssueRating("НКР", "A+.ru", TODAY.minusDays(10), "TBND", "NW")
+        val downgrade = old.copy(grade = "A.ru", published = TODAY, action = "DG")
+        ratings.append(RatingCheck(isin, NOW.minusSeconds(86400), listOf(old)))
+        ratings.append(RatingCheck(isin, NOW, listOf(downgrade)))
+        ratings.append(RatingCheck(isin, NOW.plusSeconds(1), null))
+        keyRates.saveAll(listOf(KeyRate(TODAY.minusDays(1), BigDecimal("17"))))
+        bars.saveAll(listOf(DailyBar("IMOEX", "SNDX", TODAY.minusDays(1), BigDecimal("2500"), QuoteUnit.POINTS, null)))
         val events = router.handle("/news events")
+        events shouldContain "IMOEX · +12,00 %"
+        events shouldContain "Ключевая ставка ЦБ · 17 % → 16,5 %"
+        events shouldContain "CORPBOND · понижение рейтинга"
+        events shouldContain "НКР · A+.ru → A.ru"
         events shouldContain "CORPBOND · оферта 10.12.2026"
         events shouldContain "Проверка неполная"
         events shouldNotContain "Календарь акций отключён"

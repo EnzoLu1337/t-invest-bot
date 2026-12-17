@@ -10,6 +10,11 @@ fun interface IssueRatingSource {
     fun confirm(isin: String, row: IssueRating): Boolean = false
 }
 
+/** Newest four observations per issue at or before the snapshot, including failures. */
+fun interface IssueRatingHistory {
+    fun recent(isins: Set<String>, asOf: Instant): Map<String, List<RatingCheck>>
+}
+
 interface IssueRatingRepository {
     fun reserveAgencyQuery(weekStart: LocalDate): Boolean
     fun append(check: RatingCheck)

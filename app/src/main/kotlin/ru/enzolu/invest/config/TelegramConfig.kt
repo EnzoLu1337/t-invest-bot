@@ -26,7 +26,8 @@ import org.springframework.web.client.RestClient
 import ru.enzolu.invest.digest.analysis.MarketOverview
 import ru.enzolu.invest.digest.analysis.PortfolioAnalysis
 import ru.enzolu.invest.digest.analysis.ResearchEvents
-import ru.enzolu.invest.domain.port.BondScheduleRepository
+import ru.enzolu.invest.digest.collect.MarketStore
+import ru.enzolu.invest.domain.port.IssueRatingHistory
 import ru.enzolu.invest.domain.port.CorporateEventsRepository
 import ru.enzolu.invest.digest.collect.PortfolioSync
 import ru.enzolu.invest.digest.render.MarketRenderer
@@ -58,7 +59,7 @@ class TelegramConfig {
         renderer: PortfolioRenderer, overview: MarketOverview, marketRenderer: MarketRenderer,
         checkService: CheckService, checkRenderer: CheckRenderer, clock: Clock,
         events: CbrEvents, info: SecurityInfoRepository,
-        bonds: BondScheduleRepository, checks: CorporateEventsRepository,
+        market: MarketStore, ratings: IssueRatingHistory, checks: CorporateEventsRepository,
         route: OmniRouteProperties, news: NewsSource, pages: ResearchPages, watchlist: Watchlist, broker: BrokerPort,
         digest: ObjectProvider<DigestCommand>, corporate: ObjectProvider<CorporateCommand>,
     ) = CommandRouter(
@@ -78,7 +79,8 @@ class TelegramConfig {
         ResearchCommand(
             sync::latestStored, WatchCommand(watchlist, broker::watchInstrument),
             cbr = events, clock = clock, moves = analysis::priceMoves, pages = pages, source = news,
-            events = ResearchEvents(bonds::findBySecids, if (corporate.getIfAvailable() != null) checks::history else null),
+            events = ResearchEvents(market.bondSchedules::findBySecids,
+                if (corporate.getIfAvailable() != null) checks::history else null, market, ratings),
             keySearch = if (route.enabled) {
                 try {
                     OmniRouteKeyRate(URI(route.baseUrl), route.apiKey, route.model)

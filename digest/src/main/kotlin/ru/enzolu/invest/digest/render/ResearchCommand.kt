@@ -26,6 +26,7 @@ import ru.enzolu.invest.domain.market.MoexMarket
 import ru.enzolu.invest.domain.port.CbrEvents
 import ru.enzolu.invest.domain.market.validIsin
 import ru.enzolu.invest.domain.port.Headline
+import ru.enzolu.invest.domain.port.Watched
 import ru.enzolu.invest.domain.port.NewsSource
 import ru.enzolu.invest.domain.time.MOSCOW
 import ru.enzolu.invest.domain.time.moscowDate
@@ -104,9 +105,10 @@ class ResearchCommand(
         val now = clock.instant()
         val accounts = stored()
         val scan = try { moves?.invoke(accounts, now) } catch (_: RuntimeException) { null }
-        val plan = eventPlan(accounts, now, scan)
+        val watched = watch?.entries().orEmpty()
+        val plan = eventPlan(accounts, now, scan, watched)
         if (plan.events.isEmpty()) return eventNews(plan, events?.sharesEnabled == true, false, emptyMap(), now, ::detail)
-        val codes = securities(accounts)
+        val codes = securities(accounts, watched)
         val page = try { source.headlines() } catch (_: Exception) { null }
         val headlines = page?.items.orEmpty().associateWith { item ->
             token.findAll(item.title).mapNotNull { codes[it.value]?.singleOrNull()?.uid }.toSet()
@@ -114,15 +116,15 @@ class ResearchCommand(
         return eventNews(plan, events?.sharesEnabled == true, page == null || page.partial, headlines, now) { detail(it, codes) }
     }
 
-    private fun eventPlan(accounts: List<AccountSync>, now: Instant, scan: PriceScan?): EventScan {
-        val schedule = events?.scan(accounts, now)
+    private fun eventPlan(accounts: List<AccountSync>, now: Instant, scan: PriceScan?, watched: List<Watched>): EventScan {
+        val schedule = events?.scan(accounts, now, watched)
         val triggers = buildList {
             addAll(schedule?.events.orEmpty())
             if (scan != null) scan.moves.forEach { add(ResearchEvent(it.uid, it.ticker, scan.date, Topic.MOVE)) }
         }
         val partial = schedule?.incomplete == true || (moves != null && scan == null) ||
             (scan != null && scan.checked < scan.total)
-        return EventScan(triggers, partial)
+        return EventScan(triggers, partial, schedule?.missing.orEmpty())
     }
 
     fun report(): NewsReport {
@@ -132,7 +134,8 @@ class ResearchCommand(
         val syncs = stored()
         val scan = try { moves?.invoke(syncs, now) } catch (_: Exception) { null }
         val moving = scan?.moves.orEmpty().map { it.uid }.toSet()
-        val codes = securities(syncs)
+        val watched = watch?.entries().orEmpty()
+        val codes = securities(syncs, watched)
         fun uid(code: String) = codes[code]?.singleOrNull()?.uid
         val held = codes.entries.mapNotNull { (code, matches) ->
             matches.singleOrNull()?.takeIf { it.issuerEligible && it.ticker == code }?.ticker
@@ -220,7 +223,7 @@ class ResearchCommand(
             }
         }
         val eventReview = if (!canResearchEvents) null else {
-            val plan = eventPlan(syncs, now, scan)
+            val plan = eventPlan(syncs, now, scan, watched)
             val offered = selected.associateWith { exact.getValue(it) }
             val partial = page == null || page.partial
             lazy { eventNews(plan, this.events?.sharesEnabled == true, partial, offered, now, ::verify) }
@@ -306,7 +309,7 @@ class ResearchCommand(
 
     private data class Security(val uid: InstrumentUid, val ticker: String, val isin: String?, val held: Boolean, val issuerEligible: Boolean = false)
 
-    private fun securities(syncs: List<AccountSync> = stored()): Map<String, List<Security>> {
+    private fun securities(syncs: List<AccountSync> = stored(), entries: List<Watched> = watch?.entries().orEmpty()): Map<String, List<Security>> {
         val held = syncs.flatMap { sync ->
             sync.snapshot.positions.filter { it.quantity.signum() != 0 }.mapNotNull { p ->
                 sync.instruments[p.instrumentUid]?.let {
@@ -316,7 +319,7 @@ class ResearchCommand(
                 }
             }
         }
-        val watched = watch?.entries().orEmpty().map { Security(it.uid, it.ticker, it.isin, false) }
+        val watched = entries.map { Security(it.uid, it.ticker, it.isin, false) }
         return (held + watched).distinctBy { it.uid }.flatMap { security ->
             listOfNotNull(security.ticker.uppercase().takeIf { it.length >= 3 }, security.isin?.takeIf(::validIsin))
                 .distinct().map { it to security }

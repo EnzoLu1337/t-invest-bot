@@ -2,6 +2,10 @@ package ru.enzolu.invest.digest.render
 
 import java.time.Instant
 import ru.enzolu.invest.digest.analysis.EventScan
+import ru.enzolu.invest.digest.analysis.IndexOrFxChange
+import ru.enzolu.invest.digest.analysis.KeyRateChange
+import ru.enzolu.invest.digest.analysis.RegistryChange
+import ru.enzolu.invest.digest.analysis.ResearchEvent
 import ru.enzolu.invest.digest.analysis.Topic
 import ru.enzolu.invest.domain.instrument.InstrumentUid
 import ru.enzolu.invest.domain.port.Headline
@@ -10,7 +14,13 @@ import ru.enzolu.invest.domain.time.moscowDate
 private const val ARTICLE_LIMIT = 2
 private const val EVENT_LIMIT = 5
 
+private val rating = Regex("""(?iuU)\bрейтинг\p{L}*""")
 private val terms = mapOf(
+    Topic.DOWNGRADE to rating, Topic.UPGRADE to rating, Topic.WITHDRAWAL to rating,
+    Topic.KEY_RATE to Regex("""(?iuU)\bключев\p{L}* ставк\p{L}*\b"""),
+    Topic.USD to Regex("""(?iuU)\b(?:USD[/ ]?RUB|доллар\p{L}* США)\b"""),
+    Topic.IMOEX to Regex("""(?iuU)\b(?:IMOEX|индекс\p{L}* (?:Мосбиржи|Московской биржи))\b"""),
+    Topic.RGBI to Regex("""(?iuU)\bRGBI\b"""),
     Topic.DIVIDEND to Regex("""(?iuU)\bдивиденд\p{L}*"""),
     Topic.REPORT to Regex("""(?iuU)\b(?:отч[её]т\p{L}*|МСФО|РСБУ|финансов\p{L}* результат\p{L}*)\b"""),
     Topic.OFFER to Regex("""(?iuU)\b(?:оферт\p{L}*|выкуп\p{L}*)"""),
@@ -18,7 +28,29 @@ private val terms = mapOf(
     Topic.AMORTIZATION to Regex("""(?iuU)\bамортизаци\p{L}*"""),
 )
 
+private fun ResearchEvent.description(): String {
+    val name = safeText(ticker)
+    return when (val fact = evidence) {
+        is IndexOrFxChange -> (if (topic == Topic.USD) "USD/RUB ЦБ" else name) + " · " + RuFormat.performance(fact.change)
+        is KeyRateChange -> "Ключевая ставка ЦБ · ${RuFormat.rate(fact.previous)} → ${RuFormat.rate(fact.current)}"
+        is RegistryChange -> buildString {
+            append(name)
+            if (watched) append(" (наблюдение)")
+            append(" · ${topic.label()} · ${safeText(fact.agency)} · ${safeText(fact.previous)}")
+            fact.current?.let { append(" → ${safeText(it)}") }
+            append(" · реестр ЦБ, справочно")
+        }
+        null -> "$name · ${topic.label()}"
+    }
+}
+
 private fun Topic.label() = when (this) {
+    Topic.DOWNGRADE -> "понижение рейтинга"
+    Topic.UPGRADE -> "повышение рейтинга"
+    Topic.WITHDRAWAL -> "отзыв рейтинга"
+    Topic.USD -> "USD/RUB ЦБ"
+    Topic.KEY_RATE -> "ключевая ставка ЦБ"
+    Topic.IMOEX, Topic.RGBI -> name
     Topic.DIVIDEND -> "изменение дивидендов замечено"
     Topic.REPORT -> "отчёт по графику"
     Topic.OFFER -> "оферта"
@@ -40,6 +72,7 @@ internal fun eventNews(
     val limitations = buildString {
         if (!sharesEnabled) append("\nКалендарь акций отключён.")
         if (plan.incomplete) append("\nПроверка неполная. Часть данных недоступна.")
+        if (plan.missing.isNotEmpty()) append("\nНет сопоставимых данных · " + plan.missing.joinToString { it.label() })
     }
     if (triggers.isEmpty()) return "Нет событий для поиска по сохранённым данным." + limitations
     val recent = now.moscowDate().minusDays(2)..now.moscowDate()
@@ -47,21 +80,24 @@ internal fun eventNews(
     val candidates = triggers.associateWith { event ->
         ordered.firstOrNull { item ->
             val day = item.publishedAt.moscowDate()
-            event.uid in headlines.getValue(item) && when (event.topic) {
-                Topic.MOVE -> day == event.date
-                else -> day in recent && terms.getValue(event.topic).containsMatchIn(item.title)
+            val exact = event.uid != null && event.uid in headlines.getValue(item)
+            when {
+                event.uid == null -> day == event.date && terms.getValue(event.topic).containsMatchIn(item.title)
+                event.topic == Topic.MOVE -> exact && day == event.date
+                event.evidence is RegistryChange -> exact && day >= event.date && day in recent && rating.containsMatchIn(item.title)
+                else -> exact && day in recent && terms.getValue(event.topic).containsMatchIn(item.title)
             }
         }
     }
-    val matched = triggers.filter { candidates[it] != null }
-    val firstPerSecurity = matched.distinctBy { it.uid }
-    val shown = (firstPerSecurity + matched + triggers).distinct().take(EVENT_LIMIT)
+    val ranked = triggers.sortedWith(compareByDescending<ResearchEvent> { it.score }.thenBy { candidates[it] == null })
+    val first = ranked.distinctBy { it.uid ?: it.topic }
+    val shown = (first + ranked).distinct().take(EVENT_LIMIT)
     val selected = shown.mapNotNull { candidates[it] }.distinctBy { it.id }.take(ARTICLE_LIMIT)
     return buildString {
-        append("<b>События по сохранённым позициям</b>")
+        append("<b>События портфеля и рынка</b>")
         append(limitations)
         for (event in shown) {
-            append("\n${safeText(event.ticker)} · ${event.topic.label()} ${RuFormat.date(event.date)}")
+            append("\n${event.description()} ${RuFormat.date(event.date)}")
             val index = selected.indexOf(candidates[event])
             if (index >= 0) append(" · публикация ${index + 1}")
         }

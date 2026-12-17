@@ -148,12 +148,23 @@ Facts verified against the live services on 2026-11-01. Re-verify before relying
 
 ## On-demand /news events
 
-- Read saved holdings only. Use fresh MOEX bond schedules (under seven days, never future) for
+- Use fresh MOEX bond schedules (under seven days, never future) for held bonds. Check for
   offers and positive amortization or maturity through Moscow today + 14 inclusive. Ordinary coupon
   dates do not prove resets. For eligible shares use EventHistory only when the calendar is enabled.
   Include active reports from the previous through the third next trading day and fresh unambiguous
   dividend additions, changes or confirmed cancellations detected in the last three Moscow dates.
-- Reuse PriceScan for moves. Require an unambiguous code and matching session date for moves,
+- Compare consecutive expected SNDX closes in points for IMOEX (>2%) and RGBI (>1%) in absolute terms.
+  For official USD/RUB (>2%) require today's effective rate against yesterday or Saturday to Tuesday.
+  For key rate changes use adjacent dates or Friday to Monday, with the change in the last three
+  Moscow dates. Skip missing pairs. Match macro titles by topic and date without a security code.
+- Use IssueRatingHistory.recent (four checks per ISIN, including failures) for held or watched bonds.
+  Require a check today or yesterday and a release in the last three Moscow dates. Compare one agency
+  and TBND issue on a compatible scale. A withdrawal needs a previous grade. UP and DG must agree with
+  CreditRating ordering. Never bridge a failed or ambiguous check. Keep registry events informational.
+  Ignore titles preceding the release. The reader does not trigger a refresh or spend agency queries.
+- Rank by Topic weight, doubled for portfolio and market events relative to watches. Prefer distinct
+  instruments or macro topics before filling extra slots. Reuse PriceScan for moves.
+  Require an unambiguous code and matching session date for moves,
   or a matching topic and publication within the last three Moscow dates for scheduled events.
   Reject future headlines. Skip the feed when no trigger qualifies. Use at most one public MOEX page,
   five event rows and two distinct article checks per review, including failures. No model or broker.

@@ -6,6 +6,9 @@ import ru.enzolu.invest.analytics.corporate.EventHistory
 import ru.enzolu.invest.analytics.corporate.RevisionKind
 import ru.enzolu.invest.digest.collect.AccountSync
 import ru.enzolu.invest.digest.collect.MarketDataSync
+import ru.enzolu.invest.digest.collect.MarketStore
+import ru.enzolu.invest.domain.port.IssueRatingHistory
+import ru.enzolu.invest.domain.port.Watched
 import ru.enzolu.invest.domain.instrument.Instrument
 import ru.enzolu.invest.domain.instrument.InstrumentType
 import ru.enzolu.invest.domain.instrument.InstrumentUid
@@ -17,18 +20,31 @@ import ru.enzolu.invest.domain.market.MoexMarket
 import ru.enzolu.invest.domain.market.supportsShareCalendar
 import ru.enzolu.invest.domain.time.moscowDate
 
-internal enum class Topic { DIVIDEND, REPORT, OFFER, MATURITY, AMORTIZATION, MOVE }
-internal data class ResearchEvent(val uid: InstrumentUid, val ticker: String, val date: LocalDate, val topic: Topic)
-internal data class EventScan(val events: List<ResearchEvent>, val incomplete: Boolean)
+internal enum class Topic(val weight: Int) {
+    WITHDRAWAL(10), DOWNGRADE(9), KEY_RATE(8), MOVE(7), UPGRADE(6),
+    DIVIDEND(5), REPORT(5), OFFER(5), MATURITY(5), AMORTIZATION(5), USD(4), IMOEX(4), RGBI(4)
+}
+
+internal data class ResearchEvent(
+    val uid: InstrumentUid?, val ticker: String, val date: LocalDate, val topic: Topic,
+    val evidence: EventEvidence? = null, val watched: Boolean = false,
+) {
+    val score get() = topic.weight * if (watched) 1 else 2
+}
+internal data class EventScan(
+    val events: List<ResearchEvent>, val incomplete: Boolean, val missing: Set<Topic> = emptySet(),
+)
 
 /** Only read saved schedules. The caller supplies the same snapshot used for headline identity. */
 class ResearchEvents(
     private val schedules: (Collection<String>) -> List<BondSchedule>,
     private val history: ((Set<CorporateKey>, Instant) -> Map<CorporateKey, List<CorporateCheck>>)? = null,
+    private val market: MarketStore? = null,
+    private val ratings: IssueRatingHistory? = null,
 ) {
     internal val sharesEnabled get() = history != null
 
-    internal fun scan(accounts: List<AccountSync>, now: Instant): EventScan {
+    internal fun scan(accounts: List<AccountSync>, now: Instant, watched: List<Watched>): EventScan {
         val today = now.moscowDate()
         val held = accounts.flatMap { sync ->
             sync.snapshot.positions.filter { it.quantity.signum() > 0 }.mapNotNull { sync.instruments[it.instrumentUid] }
@@ -83,7 +99,15 @@ class ResearchEvents(
                 }
             }
         }
-        return EventScan(events.sortedWith(compareBy({ it.date }, { it.topic }, { it.ticker })), incomplete)
+        val missing = mutableSetOf<Topic>()
+        fun include(scan: EventScan) {
+            events += scan.events
+            missing += scan.missing
+            incomplete = incomplete || scan.incomplete
+        }
+        market?.let { include(marketEvents(it, now)) }
+        ratings?.let { include(ratingEvents(it, accounts, watched, now)) }
+        return EventScan(events.sortedWith(compareBy({ it.date }, { it.topic }, { it.ticker })), incomplete, missing)
     }
 
     private fun Instrument.event(date: LocalDate, topic: Topic) = ResearchEvent(uid, ticker, date, topic)

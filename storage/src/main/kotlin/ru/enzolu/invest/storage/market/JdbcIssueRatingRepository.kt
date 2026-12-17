@@ -13,9 +13,10 @@ import org.springframework.stereotype.Repository
 import ru.enzolu.invest.domain.market.IssueRating
 import ru.enzolu.invest.domain.market.RatingCheck
 import ru.enzolu.invest.domain.port.IssueRatingRepository
+import ru.enzolu.invest.domain.port.IssueRatingHistory
 
 @Repository
-class JdbcIssueRatingRepository(private val jdbc: JdbcClient) : IssueRatingRepository {
+class JdbcIssueRatingRepository(private val jdbc: JdbcClient) : IssueRatingRepository, IssueRatingHistory {
     override fun reserveAgencyQuery(weekStart: LocalDate): Boolean = jdbc.sql("""
         insert into profile_research_budget (week_start, queries) values (:week, 1)
         on conflict (week_start) do update set queries = profile_research_budget.queries + 1
@@ -31,12 +32,21 @@ class JdbcIssueRatingRepository(private val jdbc: JdbcClient) : IssueRatingRepos
             .param("rows", payload?.let { Json.encodeToString(it) }, Types.VARCHAR).update()
     }
 
-    override fun latest(isins: Set<String>, asOf: Instant): Map<String, RatingCheck> {
-        if (isins.isEmpty()) return emptyMap()
+    override fun latest(isins: Set<String>, asOf: Instant) =
+        observations(isins, asOf, 1).associateBy { it.isin }
+
+    override fun recent(isins: Set<String>, asOf: Instant) =
+        observations(isins, asOf, 4).groupBy { it.isin }
+
+    private fun observations(isins: Set<String>, asOf: Instant, limit: Int): List<RatingCheck> {
+        if (isins.isEmpty()) return emptyList()
         return jdbc.sql("""
-            select distinct on (isin) isin, checked_at, observations from issue_rating_check
-            where isin in (:isins) and checked_at <= :at order by isin, checked_at desc
-        """.trimIndent()).param("isins", isins).param("at", asOf.truncatedTo(MICROS).atOffset(UTC))
+            select isin, checked_at, observations from (
+                select isin, checked_at, observations,
+                       row_number() over (partition by isin order by checked_at desc) as position
+                from issue_rating_check where isin in (:isins) and checked_at <= :at
+            ) ranked where position <= :limit order by isin, checked_at desc
+        """.trimIndent()).param("isins", isins).param("at", asOf.truncatedTo(MICROS).atOffset(UTC)).param("limit", limit)
             .query { rs, _ ->
                 val rows = rs.getString("observations")?.let { Json.decodeFromString<List<Row>>(it) }
                 RatingCheck(rs.getString("isin"), rs.getObject("checked_at", OffsetDateTime::class.java).toInstant(),
@@ -44,7 +54,7 @@ class JdbcIssueRatingRepository(private val jdbc: JdbcClient) : IssueRatingRepos
                         IssueRating(it.agency, it.grade, LocalDate.parse(it.published), it.objectType, it.action,
                             it.releaseUrl, it.confirmedAt?.let(Instant::parse))
                     })
-            }.list().associateBy { it.isin }
+            }.list()
     }
 
     @Serializable
