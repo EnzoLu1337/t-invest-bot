@@ -13,6 +13,7 @@ import ru.enzolu.invest.digest.analysis.PriceScan
 import ru.enzolu.invest.digest.analysis.ResearchEvent
 import ru.enzolu.invest.digest.analysis.ResearchEvents
 import ru.enzolu.invest.digest.analysis.Topic
+import ru.enzolu.invest.domain.port.YANDEX_RELEASES
 import ru.enzolu.invest.domain.port.YandexRelease
 import ru.enzolu.invest.domain.port.ResearchPages
 import ru.enzolu.invest.domain.port.KeyRateSearch
@@ -102,7 +103,20 @@ class ResearchCommand(
 
     fun financials(): String = phorReport(pages)
     fun magnitFinancials(): String = magnitReport(pages)
-    fun yandexFinancials(release: YandexRelease): String = yandexReport(pages, release)
+    fun completedRelease(code: String): YandexRelease? =
+        YandexRelease.parse(code)?.takeIf { it.date < clock.instant().moscowDate() }
+
+    data class YandexReport(val html: String, val alternatives: List<YandexRelease>)
+
+    fun yandexFinancials(requested: YandexRelease?): YandexReport {
+        val reports = try { pages?.yandexReleases(requested?.year).orEmpty() } catch (_: Exception) { emptyList() }
+        val release = requested ?: reports.firstOrNull()
+        if (release == null || release !in reports) {
+            val url = requested?.let { "$YANDEX_RELEASES?year=${it.year}" } ?: YANDEX_RELEASES
+            return YandexReport("Показатели не удалось проверить.\n<a href=\"$url\">Финансовые результаты Яндекса</a>", reports)
+        }
+        return YandexReport(yandexReport(pages, release), reports - release)
+    }
 
     fun news(): String = report().html
 

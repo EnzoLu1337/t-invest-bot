@@ -31,7 +31,7 @@ class ResearchPagesTest {
     private val moexServer = MockRestServiceServer.bindTo(moexBuilder).build()
     private val client = PublicResearchPages(builder, moexBuilder, Clock.fixed(now, ZoneOffset.UTC))
 
-    private val phor = AnnualReport.PHOR_2025
+    private val phor = AnnualReport(2025)
     private val annual = """
         <h2>Основные финансовые показатели</h2><figure class="b-table">
         <div class="b-table__sticky-head"><table><thead><tr>
@@ -48,6 +48,29 @@ class ResearchPagesTest {
         <tr><td>Чистый долг&nbsp;/ EBITDA за 12 месяцев, коэф.</td><td>1,2</td><td>1,8</td><td>1,8</td><td>(1,1)</td></tr>
         </tbody></table></div></figure>
     """.trimIndent()
+
+    @Test
+    fun `annual index uses latest completed interactive year and verifies the linked table`() {
+        val fixed = Clock.fixed(Instant.parse("2027-01-02T00:00:00Z"), ZoneOffset.UTC)
+        val adapter = PublicResearchPages(builder, moexBuilder, fixed)
+        val index = "https://www.phosagro.ru/investors/reports/year/"
+        fun link(year: Int) = """<a href="https://ar$year.phosagro.ru/">ИНТЕРАКТИВНАЯ ВЕРСИЯ $year</a>"""
+        val next = annual.replace("2025", "2026").replace("2024", "2025").replace("2023", "2024")
+        server.expect(requestTo(index)).andRespond(withSuccess().body(
+            "<template v-slot:body>" + link(2025) + link(2026) + link(2027) + "</template>"))
+        val url = "https://ar2026.phosagro.ru/perfomance-review/financial-performance/"
+        server.expect(requestTo(url)).andRespond(withSuccess().body(next))
+        server.expect(requestTo(url)).andRespond(withSuccess().body(annual))
+        val bad = listOf(link(2026).replace(".ru/", ".ru.invalid/"), link(2026).replace("ВЕРСИЯ 2026", "ВЕРСИЯ 2025"),
+            "<template>" + link(2026) + "</template>", link(2026) + link(2026))
+        bad.forEach { server.expect(requestTo(index)).andRespond(withSuccess().body(it)) }
+        val report = checkNotNull(adapter.latestAnnualReport())
+        report.year shouldBe 2026
+        adapter.annualFigures(report).map { it.year } shouldBe listOf(2024, 2025, 2026)
+        adapter.annualFigures(report) shouldBe emptyList()
+        bad.forEach { adapter.latestAnnualReport() shouldBe null }
+        server.verify()
+    }
 
     @Test
     fun `annual figures use matching headings and unadjusted rows in millions with a separate multiple`() {

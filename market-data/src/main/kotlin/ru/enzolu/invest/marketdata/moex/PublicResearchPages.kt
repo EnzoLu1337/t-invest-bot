@@ -24,11 +24,13 @@ import ru.enzolu.invest.domain.port.MagnitYear
 import ru.enzolu.invest.domain.port.MarketSeries
 import ru.enzolu.invest.domain.port.MarketValues
 import ru.enzolu.invest.domain.port.MarketWindow
+import ru.enzolu.invest.domain.port.PHOR_REPORTS
 import ru.enzolu.invest.domain.port.RateRow
 import ru.enzolu.invest.domain.port.RateSource
 import ru.enzolu.invest.domain.port.RateTable
 import ru.enzolu.invest.domain.port.ReportIssuer
 import ru.enzolu.invest.domain.port.ResearchPages
+import ru.enzolu.invest.domain.port.YANDEX_RELEASES
 import ru.enzolu.invest.domain.port.YandexFigures
 import ru.enzolu.invest.domain.port.YandexRelease
 import ru.enzolu.invest.domain.time.MOSCOW
@@ -53,31 +55,61 @@ class PublicResearchPages(
             response.body.readNBytes(2_000_001).also { require(it.size <= 2_000_000) }
         }
 
-    private fun RestClient.fetch(url: String, encoding: String = "UTF-8", reportTabs: Boolean = false): Document {
+    private fun RestClient.fetch(url: String, encoding: String = "UTF-8"): Document {
         val bytes = bytes(url)
         val html = charset(encoding).newDecoder().decode(java.nio.ByteBuffer.wrap(bytes)).toString()
         return Jsoup.parse(html).apply {
             select("script,style,noscript,iframe,svg,form,[hidden],[aria-hidden=true]").remove()
-            // PhosAgro publishes its financial tabs in Vue content slots.
-            if (reportTabs) select("template").filterNot { it.hasAttr("v-slot:content") || it.hasAttr("v-slot:body") }.forEach { it.remove() }
-            else select("template").remove()
+            // Only the two PhosAgro indexes carry visible report links in Vue slots.
+            select("template").filterNot { slot ->
+                when (url) {
+                    PHOR_REPORTS -> slot.hasAttr("v-slot:body")
+                    ReportIssuer.PHOR.url -> slot.hasAttr("v-slot:content") || slot.hasAttr("v-slot:body")
+                    else -> false
+                }
+            }.forEach { it.remove() }
         }
     }
 
     override fun issuerDividends(issuer: DividendIssuer): Map<LocalDate, Money> =
         dividendTable(issuer, rest.fetch(issuer.url))
 
-    override fun magnitFigures(): List<MagnitYear> = magnitFigures(rest.fetch(MAGNIT_FIGURES))
+    override fun magnitFigures(): List<MagnitYear> =
+        magnitFigures(rest.fetch(MAGNIT_FIGURES), clock.instant().moscowDate().year)
 
-    override fun yandexFigures(release: YandexRelease): YandexFigures? =
-        yandexFigures(rest.fetch(release.url), release)
-
-    override fun annualFigures(report: AnnualReport): List<AnnualFigures> = when (report) {
-        AnnualReport.PHOR_2025 -> phorAnnualFigures(rest.fetch(report.url))
+    override fun yandexReleases(year: Int?): List<YandexRelease> {
+        val today = clock.instant().moscowDate()
+        if (year != null && year !in 2025..today.year) return emptyList()
+        val url = if (year == null) YANDEX_RELEASES else "$YANDEX_RELEASES?year=$year"
+        val reports = mutableListOf<YandexRelease>()
+        for (item in rest.fetch(url).select("article.financials-list__item")) {
+            val link = item.select("a.financials-list__title-link").singleOrNull() ?: return emptyList()
+            val href = link.attr("href")
+            val code = href.removePrefix("$YANDEX_RELEASES?year=").replace("&report=q", "Q")
+            val release = YandexRelease.parse(code) ?: return emptyList()
+            if (href != release.url || item.attr("data-url") != href || link.text() != "${release.quarter} квартал" ||
+                (year != null && year != release.year)) return emptyList()
+            val date = item.select(".financials-list__date .date").singleOrNull()?.text() ?: return emptyList()
+            val published = runCatching { LocalDate.parse(date, longDate) }.getOrNull() ?: return emptyList()
+            if (published <= release.date || release in reports) return emptyList()
+            if (published <= today) reports += release
+        }
+        if (reports.map { it.year }.distinct().size != 1) return emptyList()
+        return reports.sortedByDescending { it.date }
     }
 
+    override fun yandexFigures(release: YandexRelease): YandexFigures? =
+        if (release.date < clock.instant().moscowDate()) yandexFigures(rest.fetch(release.url), release) else null
+
+    override fun latestAnnualReport(): AnnualReport? =
+        latestPhorReport(rest.fetch(PHOR_REPORTS), clock.instant().moscowDate().year)
+
+    override fun annualFigures(report: AnnualReport): List<AnnualFigures> =
+        if (report.year < clock.instant().moscowDate().year) phorAnnualFigures(rest.fetch(report.url), report)
+        else emptyList()
+
     override fun statements(issuer: ReportIssuer): List<ListedStatement> =
-        statementIndex(issuer, rest.fetch(issuer.url, reportTabs = issuer == ReportIssuer.PHOR), clock.instant().moscowDate())
+        statementIndex(issuer, rest.fetch(issuer.url), clock.instant().moscowDate())
 
     override fun keyDecision(): FetchedPage? {
         val lead = rest.fetch(KEY_DECISION).select("p").map { it.text() }

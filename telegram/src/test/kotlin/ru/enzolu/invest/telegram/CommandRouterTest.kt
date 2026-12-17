@@ -152,41 +152,49 @@ class CommandRouterTest {
             override fun rates(source: RateSource) = null
             override fun mirror(item: Headline) = null
         }
-        val command = ResearchCommand({ error("no accounts") }, pages = pages) { error("no news") }
+        val command = ResearchCommand({ error("no accounts") }, pages = pages, clock = Clock.fixed(Instant.parse("2026-12-17T00:00:00Z"), ZoneOffset.UTC)) { error("no news") }
         val bot = CommandRouter(portfolio, MarketCommand({ emptyMarket }, MarketRenderer()), check, research = command)
         bot.message(1, "/news financials YDEX", false)!!.html shouldContain "Неизвестная команда"
         bot.handle("/news financials YDEX") shouldContain "Показатели не удалось проверить"
-        bot.handle("/news financials YDEX 2026Q1") shouldContain "year=2026&amp;report=q1"
+        bot.handle("/news financials YDEX 2026Q1") shouldContain "https://ir.yandex.ru/financial-releases"
+        bot.handle("/news financials YDEX 2025Q4") shouldContain "Показатели не удалось проверить"
         bot.handle("/news financials YDEX 2026Q4") shouldContain "/news financials YDEX"
         liveCalls shouldBe 0
     }
 
     @Test
-    fun `Yandex buttons defer one request each and keep adjusted debt separate from quarterly income`() {
+    fun `Yandex buttons defer discovery and keep adjusted debt separate from quarterly income`() {
         val calls = mutableListOf<YandexRelease>()
+        val indexes = mutableListOf<Int?>()
         val pages = object : ResearchPages {
             override fun rates(source: RateSource) = null
             override fun mirror(item: Headline) = null
+            override fun yandexReleases(year: Int?): List<YandexRelease> {
+                indexes += year
+                return (3 downTo 1).map { YandexRelease(2026, it) }
+            }
             override fun yandexFigures(release: YandexRelease): YandexFigures {
                 calls += release
-                if (release == YandexRelease.Q2) error("private")
+                if (release == YandexRelease(2026, 2)) error("private")
                 fun rub(amount: String) = Money.of(amount, CurrencyCode.RUB)
                 val quarter = GroupResults(rub("10000000000"), rub("2200000000"), rub("3400000000"))
-                val cumulative = if (release == YandexRelease.Q1) null else quarter.copy(revenue = rub("30100000000"))
+                val cumulative = if (release == YandexRelease(2026, 1)) null else quarter.copy(revenue = rub("30100000000"))
                 val prior = GroupResults(rub("8000000000"), rub("-1000000000"), rub("0"))
                 return YandexFigures(quarter, cumulative, rub("1600000000"), "0.005".toBigDecimal(),
                     prior, cumulative?.copy(revenue = rub("28000000000")))
             }
         }
-        val command = ResearchCommand({ emptyList() }, pages = pages) { NewsPage(emptyList(), false) }
+        val command = ResearchCommand({ emptyList() }, pages = pages, clock = Clock.fixed(Instant.parse("2026-12-17T00:00:00Z"), ZoneOffset.UTC)) { NewsPage(emptyList(), false) }
         val bot = CommandRouter(portfolio, MarketCommand({ emptyMarket }, MarketRenderer()), check, research = command)
         val rows = (bot.message(1, "/news")!!.markup as Markup.Inline).rows
-        val open = bot.callback("q", rows.flatten().single { it.data == "news:YDEX:2026Q3" }.data)!!
+        val open = bot.callback("q", rows.flatten().single { it.data == "news:financials:YDEX" }.data)!!
+        indexes.size shouldBe 0
         bot.callback("q", "news:YDEX:2026Q4") shouldBe null
         bot.handle("/news financials YDEX 2026Q1 extra")
         bot.message(1, "/news financials YDEX", false)
         calls.size shouldBe 0
         val reply = open()!!
+        indexes shouldBe listOf<Int?>(null)
         reply.html shouldContain "III квартал 2026"
         reply.html shouldContain "Выручка 10,0 · +25,0 %"
         reply.html shouldContain "Чистая прибыль 2,2 · год назад -1,0"
@@ -200,14 +208,67 @@ class CommandRouterTest {
         reply.html shouldContain "0,005×"
         val periods = (reply.markup as Markup.Inline).rows.flatten()
         val first = bot.callback("q", periods.single { it.data == "news:YDEX:2026Q1" }.data)!!
-        calls shouldBe listOf(YandexRelease.Q3)
+        calls shouldBe listOf(YandexRelease(2026, 3))
         val q1 = first()!!.html
         q1 shouldContain "31.03.2026"
         q1 shouldNotContain "месяцев 2026"
         val q2 = bot.handle("/news financials YDEX 2026Q2")
         q2 shouldContain "Показатели не удалось проверить"
         q2 shouldNotContain "private"
-        calls shouldBe listOf(YandexRelease.Q3, YandexRelease.Q1, YandexRelease.Q2)
+        bot.handle("/news financials YDEX 2025Q4") shouldContain "Показатели не удалось проверить"
+        indexes shouldBe listOf(null, 2026, 2026, 2025)
+        calls shouldBe listOf(YandexRelease(2026, 3), YandexRelease(2026, 1), YandexRelease(2026, 2))
+    }
+
+    @Test
+    fun `annual debt rounding is disclosed only when components differ from the published total`() {
+        val pages = object : ResearchPages {
+            override fun rates(source: RateSource) = null
+            override fun mirror(item: Headline) = null
+            override fun yandexReleases(year: Int?) = listOf(YandexRelease(2025, 4), YandexRelease(2025, 3))
+            override fun yandexFigures(release: YandexRelease): YandexFigures {
+                val amount = Money.of("47700000000", CurrencyCode.RUB)
+                val group = GroupResults(amount, amount, amount)
+                return YandexFigures(group, group, amount, "0.2".toBigDecimal(), roundedDebt = release.quarter == 4)
+            }
+        }
+        val command = ResearchCommand({ error("no accounts") }, pages = pages,
+            clock = Clock.fixed(Instant.parse("2026-12-17T00:00:00Z"), ZoneOffset.UTC)) { error("no news") }
+        val bot = CommandRouter(portfolio, MarketCommand({ emptyMarket }, MarketRenderer()), check, research = command)
+        val annual = bot.handle("/news financials YDEX 2025Q4")
+        annual shouldContain "Скорректированный чистый долг 47,7"
+        annual shouldContain "Сумма по округлённым компонентам отличается от итога на 0,1 млрд ₽."
+        bot.handle("/news financials YDEX 2025Q3") shouldNotContain "отличается от итога"
+    }
+
+    @Test
+    fun `latest Yandex button rolls forward and skips unpublished quarters without substituting a report`() {
+        val calls = mutableListOf<String>()
+        val pages = object : ResearchPages {
+            override fun rates(source: RateSource) = null
+            override fun mirror(item: Headline) = null
+            override fun yandexReleases(year: Int?): List<YandexRelease> {
+                calls += "index $year"
+                return listOf(YandexRelease(2027, 3), YandexRelease(2027, 1))
+            }
+            override fun yandexFigures(release: YandexRelease): YandexFigures? {
+                calls += release.code
+                return null
+            }
+        }
+        val command = ResearchCommand({ error("no accounts") }, pages = pages,
+            clock = Clock.fixed(Instant.parse("2027-10-30T00:00:00Z"), ZoneOffset.UTC)) { error("no news") }
+        val bot = CommandRouter(portfolio, MarketCommand({ emptyMarket }, MarketRenderer()), check, research = command)
+        val show = bot.callback("q", "news:financials:YDEX")!!
+        bot.callback("q", "news:YDEX:2027Q4") shouldBe null
+        bot.callback("q", "news:YDEX:2027Q2?x") shouldBe null
+        calls.size shouldBe 0
+        val reply = show()!!
+        reply.html shouldContain "year=2027&amp;report=q3"
+        (reply.markup as Markup.Inline).rows.flatten().map { it.data }.filter { it.startsWith("news:YDEX:") } shouldBe
+            listOf("news:YDEX:2027Q1")
+        bot.handle("/news financials YDEX 2027Q2") shouldNotContain "report=q"
+        calls shouldBe listOf("index null", "2027Q3", "index 2027")
     }
 
     @Test
@@ -234,10 +295,10 @@ class CommandRouterTest {
                 calls++
                 if (calls > 2) error("private")
                 fun rub(value: String) = Money.of(value, CurrencyCode.RUB)
-                return (2021..2025).map { year ->
-                    MagnitYear(year, rub(if (year == 2025) "110000000000" else "100000000000"),
-                        Ratio.ofPercent("4.8"), Ratio.ofPercent(if (year == 2025) "-0.5" else "1.6"),
-                        rub("5000000000"), (if (year == 2025) "2.9" else "1.5").toBigDecimal())
+                return (2022..2026).map { year ->
+                    MagnitYear(year, rub(if (year == 2026) "110000000000" else "100000000000"),
+                        Ratio.ofPercent("4.8"), Ratio.ofPercent(if (year == 2026) "-0.5" else "1.6"),
+                        rub("5000000000"), (if (year == 2026) "2.9" else "1.5").toBigDecimal())
                 }
             }
         }
@@ -249,6 +310,7 @@ class CommandRouterTest {
         calls shouldBe 0
         val text = show()!!.html
         text shouldBe bot.handle("/news financials MGNT")
+        text shouldContain "2022–2026"
         text shouldContain "Выручка 110 · +10,0 %"
         text shouldContain "Маржа чистой прибыли -0,5 % · -2,10 п.п."
         text shouldContain "Чистый долг / EBITDA 2,9× · +1,4×"
@@ -266,9 +328,10 @@ class CommandRouterTest {
         val pages = object : ResearchPages {
             override fun rates(source: RateSource) = null
             override fun mirror(item: Headline) = null
+            override fun latestAnnualReport() = AnnualReport(2025)
             override fun annualFigures(report: AnnualReport): List<AnnualFigures> {
                 calls++
-                report shouldBe AnnualReport.PHOR_2025
+                report shouldBe AnnualReport(2025)
                 if (calls > 2) error("private")
                 fun rub(amount: String) = Money.of(amount, CurrencyCode.RUB)
                 return report.years.map {
@@ -288,7 +351,7 @@ class CommandRouterTest {
         val reply = verify()!!.html
         calls shouldBe 1
         reply shouldBe bot.handle("/news financials PHOR")
-        reply shouldContain AnnualReport.PHOR_2025.url
+        reply shouldContain AnnualReport(2025).url
         reply shouldContain "2025"
         reply shouldContain "2023"
         reply.replace('\u00a0', ' ') shouldContain "1 245,6"

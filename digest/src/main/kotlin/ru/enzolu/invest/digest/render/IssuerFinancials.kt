@@ -3,12 +3,11 @@ package ru.enzolu.invest.digest.render
 import java.math.BigDecimal
 import ru.enzolu.invest.domain.money.Money
 import ru.enzolu.invest.domain.money.Ratio
-import ru.enzolu.invest.domain.port.AnnualReport
 import ru.enzolu.invest.domain.port.GroupResults
 import ru.enzolu.invest.domain.port.MAGNIT_FIGURES
+import ru.enzolu.invest.domain.port.PHOR_REPORTS
 import ru.enzolu.invest.domain.port.ResearchPages
 import ru.enzolu.invest.domain.port.YandexRelease
-import ru.enzolu.invest.domain.port.magnitYears
 
 private fun amount(current: Money, prior: Money?, units: Int, digits: Int = 1): String {
     fun format(value: Money) = RuFormat.number(value.amount.movePointLeft(units), digits)
@@ -33,9 +32,9 @@ private fun unavailable(link: String) = "Показатели не удалос�
 internal fun magnitReport(pages: ResearchPages?): String {
     val link = "<a href=\"$MAGNIT_FIGURES\">Финансовые показатели Магнита</a>"
     val rows = try { pages?.magnitFigures().orEmpty() } catch (_: Exception) { emptyList() }
-    if (rows.map { it.year } != magnitYears.toList()) return unavailable(link)
+    if (rows.size != 5 || rows.zipWithNext().any { (a, b) -> b.year != a.year + 1 }) return unavailable(link)
     return buildString {
-        append("<b>Магнит · MGNT · 2021–2025</b>\nСуммы в млрд ₽. Изменения год к году.")
+        append("<b>Магнит · MGNT · ${rows.first().year}–${rows.last().year}</b>\nСуммы в млрд ₽. Изменения год к году.")
         for (i in rows.indices.reversed()) {
             val row = rows[i]
             val prior = rows.getOrNull(i - 1)
@@ -51,12 +50,13 @@ internal fun magnitReport(pages: ResearchPages?): String {
 }
 
 internal fun phorReport(pages: ResearchPages?): String {
-    val report = AnnualReport.PHOR_2025
-    val link = "<a href=\"${report.url}\">Годовой отчёт ФосАгро за 2025 год</a>"
+    val report = try { pages?.latestAnnualReport() } catch (_: Exception) { null }
+        ?: return unavailable("<a href=\"$PHOR_REPORTS\">Годовые отчёты ФосАгро</a>")
+    val link = "<a href=\"${report.url}\">Годовой отчёт ФосАгро за ${report.year} год</a>"
     val rows = try { pages?.annualFigures(report).orEmpty() } catch (_: Exception) { emptyList() }
     if (rows.map { it.year } != report.years.toList()) return unavailable(link)
     return buildString {
-        append("<b>ФосАгро · PHOR · 2023–2025</b>\nСуммы в млн ₽. Долг на 31 декабря. Изменения год к году.")
+        append("<b>ФосАгро · PHOR · ${report.years.first}–${report.year}</b>\nСуммы в млн ₽. Долг на 31 декабря. Изменения год к году.")
         for (i in rows.indices.reversed()) {
             val row = rows[i]
             val prior = rows.getOrNull(i - 1)
@@ -92,6 +92,7 @@ internal fun yandexReport(pages: ResearchPages?, release: YandexRelease): String
         append("\n\n<b>На ${RuFormat.date(release.date)}</b>")
         append("\nСкорректированный чистый долг ${amount(data.adjustedNetDebt, null, 9)}")
         append("\nК скорректированной EBITDA за 4 квартала ${RuFormat.quantity(data.adjustedLeverage)}×")
+        if (data.roundedDebt) append("\nСумма по округлённым компонентам отличается от итога на 0,1 млрд ₽.")
         append("\n\n$link")
     }
 }

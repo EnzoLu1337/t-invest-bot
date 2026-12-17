@@ -27,9 +27,20 @@ private fun List<Element>.values(label: String, pattern: Regex): List<BigDecimal
 private fun List<Element>.amounts(label: String) =
     values("$label, млн руб.", millions)?.map { Money(it.movePointRight(6), CurrencyCode.RUB) }
 
-internal fun phorAnnualFigures(doc: Document): List<AnnualFigures> {
-    val years = AnnualReport.PHOR_2025.years
-    val change = "Изменение 2025 к 2024, %"
+internal fun latestPhorReport(doc: Document, currentYear: Int): AnnualReport? {
+    val label = Regex("""ИНТЕРАКТИВНАЯ ВЕРСИЯ (20[0-9]{2})""")
+    val links = doc.select("a[href]").mapNotNull { anchor ->
+        val year = label.matchEntire(anchor.text())?.groupValues?.get(1)?.toInt() ?: return@mapNotNull null
+        if (year in 2025 until currentYear) year to anchor.attr("href") else null
+    }
+    val latest = links.maxOfOrNull { it.first } ?: return null
+    val link = links.singleOrNull { it.first == latest } ?: return null
+    return AnnualReport(latest).takeIf { link.second == "https://ar$latest.phosagro.ru/" }
+}
+
+internal fun phorAnnualFigures(doc: Document, report: AnnualReport): List<AnnualFigures> {
+    val years = report.years
+    val change = "Изменение ${report.year} к ${report.year - 1}, %"
     val table = doc.select("h2 + figure.b-table").singleOrNull {
         it.previousElementSibling()?.text() == "Основные финансовые показатели"
     } ?: return emptyList()

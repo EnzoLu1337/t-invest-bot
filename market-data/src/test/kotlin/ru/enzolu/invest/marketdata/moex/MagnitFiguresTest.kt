@@ -14,7 +14,7 @@ import ru.enzolu.invest.domain.money.Ratio
 class MagnitFiguresTest {
     private val builder = RestClient.builder()
     private val server = MockRestServiceServer.bindTo(builder).build()
-    private val client = PublicResearchPages(builder, RestClient.builder(), Clock.systemUTC())
+    private val client = PublicResearchPages(builder, RestClient.builder(), Clock.fixed(java.time.Instant.parse("2026-12-31T21:00:00Z"), java.time.ZoneOffset.UTC))
     private val url = "https://www.magnit.com/ru/shareholders-and-investors/key-figures/"
 
     private fun row(vararg cells: String) = cells.mapIndexed { i, value ->
@@ -33,6 +33,16 @@ class MagnitFiguresTest {
         ${row("Чистый долг / EBITDA", "1,5x", "0,7x", "1,0x", "1,5x", "2,9x")}
         </z-table>
     """.trimIndent()
+
+    @Test
+    fun `roll forward only to five consecutive years completed in Moscow`() {
+        fun shifted(by: Int) = table.replace(Regex("20[0-9]{2}")) { (it.value.toInt() + by).toString() }
+        for (body in listOf(shifted(1), shifted(2), shifted(1).replace("2026", "2027")))
+            server.expect(requestTo(url)).andRespond(withSuccess().body(body))
+        client.magnitFigures().map { it.year } shouldBe (2022..2026).toList()
+        repeat(2) { client.magnitFigures() shouldBe emptyList() }
+        server.verify()
+    }
 
     @Test
     fun `Magnit reads annual amounts margins and multiples from the financial table only`() {

@@ -27,8 +27,12 @@ enum class ReportIssuer(val issuer: DividendIssuer, val url: String) {
     PHOR(DividendIssuer.PHOR, "https://www.phosagro.ru/investors/reports_and_results/"),
 }
 
-enum class AnnualReport(val issuer: ReportIssuer, val years: IntRange, val url: String) {
-    PHOR_2025(ReportIssuer.PHOR, 2023..2025, "https://ar2025.phosagro.ru/perfomance-review/financial-performance/"),
+const val PHOR_REPORTS = "https://www.phosagro.ru/investors/reports/year/"
+
+data class AnnualReport(val year: Int) {
+    init { require(year in 2025..2099) }
+    val years get() = year - 2..year
+    val url get() = "https://ar$year.phosagro.ru/perfomance-review/financial-performance/"
 }
 
 /** Unadjusted annual amounts in RUB and the issuer's year-end leverage multiple. */
@@ -41,13 +45,23 @@ data class AnnualFigures(
     val netDebtToEbitda: BigDecimal,
 )
 
-enum class YandexRelease(val numeral: String, val date: LocalDate) {
-    Q1("I", LocalDate.of(2026, 3, 31)),
-    Q2("II", LocalDate.of(2026, 6, 30)),
-    Q3("III", LocalDate.of(2026, 9, 30));
+const val YANDEX_RELEASES = "https://ir.yandex.ru/financial-releases"
 
-    val code get() = "${date.year}$name"
-    val url get() = "https://ir.yandex.ru/financial-releases?year=${date.year}&report=${name.lowercase()}"
+data class YandexRelease(val year: Int, val quarter: Int) {
+    init { require(year in 2025..2099 && quarter in 1..4) }
+    val date = java.time.YearMonth.of(year, quarter * 3).atEndOfMonth()
+    val numeral get() = listOf("I", "II", "III", "IV")[quarter - 1]
+    val code get() = "${year}Q$quarter"
+    val url get() = "$YANDEX_RELEASES?year=$year&report=q$quarter"
+
+    companion object {
+        fun parse(code: String): YandexRelease? {
+            if (!Regex("20[0-9]{2}Q[1-4]").matches(code)) return null
+            val year = code.take(4).toInt()
+            if (year < 2025) return null
+            return YandexRelease(year, code.last().digitToInt())
+        }
+    }
 }
 
 data class GroupResults(val revenue: Money, val profit: Money, val adjustedEbitda: Money)
@@ -59,10 +73,10 @@ data class YandexFigures(
     val adjustedLeverage: BigDecimal,
     val priorQuarter: GroupResults? = null,
     val priorCumulative: GroupResults? = null,
+    val roundedDebt: Boolean = false,
 )
 
 const val MAGNIT_FIGURES = "https://www.magnit.com/ru/shareholders-and-investors/key-figures/"
-val magnitYears = 2021..2025
 
 data class MagnitYear(
     val year: Int,
@@ -106,7 +120,12 @@ interface ResearchPages {
 
     fun magnitFigures(): List<MagnitYear> = emptyList()
 
+    /** Newest first. Only published quarters of the requested or current index year. */
+    fun yandexReleases(year: Int? = null): List<YandexRelease> = emptyList()
+
     fun yandexFigures(release: YandexRelease): YandexFigures? = null
+
+    fun latestAnnualReport(): AnnualReport? = null
 
     fun annualFigures(report: AnnualReport): List<AnnualFigures> = emptyList()
 

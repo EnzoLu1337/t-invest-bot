@@ -7,18 +7,21 @@ import ru.enzolu.invest.domain.money.CurrencyCode
 import ru.enzolu.invest.domain.money.Money
 import ru.enzolu.invest.domain.money.Ratio
 import ru.enzolu.invest.domain.port.MagnitYear
-import ru.enzolu.invest.domain.port.magnitYears
 
 private val amount = Regex("""(?:0|[1-9][0-9]{0,2}(?: [0-9]{3})?)""")
 private val percent = Regex("""-?(?:0|[1-9][0-9]?),[0-9]""")
 private val multiple = Regex("""(?:0|[1-9][0-9]?),[0-9]x""")
 
-internal fun magnitFigures(doc: Document): List<MagnitYear> {
+internal fun magnitFigures(doc: Document, currentYear: Int): List<MagnitYear> {
     val table = doc.select("h3 + z-table").singleOrNull {
         it.previousElementSibling()?.text() == "Финансовые показатели"
     } ?: return emptyList()
+    val columns = table.attr(":columns")
+    val last = Regex("""'(20[0-9]{2})']$""").find(columns)?.groupValues?.get(1)?.toInt() ?: return emptyList()
+    if (last !in 2025 until currentYear) return emptyList()
+    val magnitYears = last - 4..last
     val headers = listOf("Показатель") + magnitYears.map { it.toString() }
-    if (table.attr(":columns") != headers.joinToString(", ", "[", "]") { "'$it'" }) return emptyList()
+    if (columns != headers.joinToString(", ", "[", "]") { "'$it'" }) return emptyList()
     val rows = table.select("z-table-row").map { row ->
         val cells = row.children()
         if (cells.size != headers.size || cells.withIndex().any { (index, cell) ->

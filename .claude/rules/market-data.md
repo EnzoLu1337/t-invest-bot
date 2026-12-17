@@ -85,24 +85,35 @@ Facts verified against the live services on 2026-11-01. Re-verify before relying
 - For /news events financial statements use the fixed X5 financial-statements index and PHOR
   reports_and_results index. Do not fetch PDFs. Bind X5 desktop rows to the adjacent IFRS or RAS
   heading and the issuer name. PHOR uses Vue v-slot:body and v-slot:content, with fin-quarter or
-  financial-quarter IDs. Permit those slots only on this page. Require agreement with the title.
+  financial-quarter IDs. Permit both slots only on the statement index. Require agreement with the title.
   Report only listings with the exact nonfuture calendar date, year and period end month.
   Show cumulative months separately from the broker period. A Q3 event and nine-month document
   can share an end date. That does not identify the broker's standard or establish earnings figures.
   Read each issuer index at most once per review, including failures.
-- PHOR's 2025 annual report uses the literal path `https://ar2025.phosagro.ru/perfomance-review/financial-performance/`.
+- PHOR's `https://www.phosagro.ru/investors/reports/year/` lists interactive reports as
+  `https://arYYYY.phosagro.ru/` with matching «ИНТЕРАКТИВНАЯ ВЕРСИЯ YYYY» labels.
+  Annual links are in the Vue v-slot:body template. Preserve that slot on this index.
+  Construct the performance URL only from the verified completed year. The 2025 annual report uses the literal path `https://ar2025.phosagro.ru/perfomance-review/financial-performance/`.
   In «Основные финансовые показатели» the visible sticky header identifies 2023, 2024 and 2025.
   The duplicate content thead is aria-hidden. A second header dates debt balances at each December 31.
   Match exact unadjusted rows in millions of RUB and the 12-month net debt / EBITDA multiple.
   The last column is a percentage change. Keep historical annual figures separate from quarterly events.
 - Magnit publishes annual 2021–2025 data at `https://www.magnit.com/ru/shareholders-and-investors/key-figures/`.
-  Select the z-table after «Финансовые показатели», verify :columns and each zero-based cell index.
+  Use consecutive completed years from the z-table after «Финансовые показатели», verify :columns and each zero-based cell index.
   Revenue and capex are rounded billions of RUB. EBITDA and net income are margins in percent.
   Do not infer absolute profits or debt from rounded margins or the leverage multiple.
+- Yandex IR lists the current release year at `https://ir.yandex.ru/financial-releases`.
+  Use `?year=YYYY` for a specific year. Check article data-url against the title link, quarter
+  and Russian publication date. Q4 is published the following year. Never follow arbitrary hrefs.
+  Q4 2025 has a standalone seven-row group summary with three- and twelve-month columns.
+  The segment summary omits unadjusted profit. Rounded debt components differ from the published
+  total by 0.1 billion RUB. The release explicitly notes rounding of totals.
 - Yandex IR publishes HTML at `https://ir.yandex.ru/financial-releases?year=2026&report=q3`
   and the corresponding q1 and q2 links. Q1 repeats revenue and net income in two tables.
   Use the standalone summary with units and an explicit change column.
-  Q2 and Q3 place the group block above segments in a single table. Validate period headers and
+  In 2025 standalone summaries, Q1 and Q2 also contain a separate EBITDA excluding operating
+  lease expenses. Never substitute it for adjusted EBITDA. Q1 uses a shorter lease definition.
+  Q2 and Q3 of 2026 place the group block above segments in a single table. Validate period headers and
   year order before reading quarterly and cumulative billions of RUB. Keep adjusted EBITDA and
   adjusted net debt distinct from unadjusted profit. The published leverage denominator spans four
   quarters. Reconcile debt plus the specified leases less cash and deposits at the same quarter end.
