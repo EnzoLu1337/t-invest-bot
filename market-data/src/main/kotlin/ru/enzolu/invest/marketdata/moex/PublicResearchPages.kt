@@ -1,5 +1,6 @@
 package ru.enzolu.invest.marketdata.moex
 
+import java.math.BigDecimal
 import java.time.Clock
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
@@ -8,15 +9,21 @@ import java.util.Locale
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
 import org.springframework.web.client.RestClient
+import org.w3c.dom.Element
 import ru.enzolu.invest.domain.port.FetchedPage
 import ru.enzolu.invest.domain.port.Headline
 import ru.enzolu.invest.domain.port.KEY_DECISION
 import ru.enzolu.invest.domain.port.KEY_TABLE
+import ru.enzolu.invest.domain.port.MarketSeries
+import ru.enzolu.invest.domain.port.MarketValues
+import ru.enzolu.invest.domain.port.MarketWindow
 import ru.enzolu.invest.domain.port.RateRow
 import ru.enzolu.invest.domain.port.RateSource
 import ru.enzolu.invest.domain.port.RateTable
 import ru.enzolu.invest.domain.port.ResearchPages
 import ru.enzolu.invest.domain.time.MOSCOW
+import ru.enzolu.invest.domain.time.moscowDate
+import ru.enzolu.invest.marketdata.cbr.parseCbrXml
 
 class PublicResearchPages(
     builder: RestClient.Builder, moexBuilder: RestClient.Builder, private val clock: Clock,
@@ -30,11 +37,14 @@ class PublicResearchPages(
     private val heading = Regex("""^Центральный банк Российской Федерации установил с (\d{2}\.\d{2}\.\d{4}) следующие курсы иностранных валют к рублю(?: .*)?$""")
     private val caption = Regex("""^ЦБ РФ - Банк России - курсы всех валют на (\d{1,2} [а-я]+ \d{4}) года$""")
 
-    private fun RestClient.fetch(url: String, encoding: String = "UTF-8"): Document {
-        val bytes = get().uri(url).exchange { _, response ->
+    private fun RestClient.bytes(url: String): ByteArray =
+        get().uri(url).exchange { _, response ->
             require(response.statusCode.is2xxSuccessful)
             response.body.readNBytes(2_000_001).also { require(it.size <= 2_000_000) }
         }
+
+    private fun RestClient.fetch(url: String, encoding: String = "UTF-8"): Document {
+        val bytes = bytes(url)
         val html = charset(encoding).newDecoder().decode(java.nio.ByteBuffer.wrap(bytes)).toString()
         return Jsoup.parse(html).apply {
             select("script,style,noscript,template,iframe,svg,form,[hidden],[aria-hidden=true]").remove()
@@ -49,13 +59,82 @@ class PublicResearchPages(
         return FetchedPage(KEY_DECISION, lead.take(end + "годовых.".length), clock.instant())
     }
 
-    override fun keyTable(): FetchedPage? {
+    private fun keyRows(): List<Pair<LocalDate, String>> {
         val table = rest.fetch(KEY_TABLE).select("table.data")
-            .singleOrNull { it.select("th").eachText() == listOf("Дата", "Ставка") } ?: return null
-        val rows = table.select("tr").filter { it.select("td").size == 2 }
-        val dates = rows.map { LocalDate.parse(it.select("td").first()!!.text(), shortDate) }
-        if (dates.isEmpty() || dates.zipWithNext().any { (a, b) -> a <= b }) return null
-        return FetchedPage(KEY_TABLE, rows.first().text(), clock.instant())
+            .singleOrNull { it.select("th").eachText() == listOf("Дата", "Ставка") } ?: return emptyList()
+        val rows = table.select("tr").mapNotNull { row ->
+            val cells = row.select("td")
+            if (cells.isEmpty()) return@mapNotNull null
+            if (cells.size != 2) return emptyList()
+            LocalDate.parse(cells[0].text(), shortDate) to cells[1].text()
+        }
+        if (rows.zipWithNext().any { (a, b) -> a.first <= b.first }) return emptyList()
+        return rows
+    }
+
+    override fun keyTable(): FetchedPage? {
+        val (date, value) = keyRows().firstOrNull() ?: return null
+        return FetchedPage(KEY_TABLE, "${shortDate.format(date)} $value", clock.instant())
+    }
+
+    override fun observations(window: MarketWindow): MarketValues? {
+        if (window.till > clock.instant().moscowDate()) return null
+        return try {
+            when (window.series) {
+                MarketSeries.KEY_RATE -> {
+                    val (last, first) = keyRows().zipWithNext().singleOrNull { (b, a) ->
+                        a.first == window.from && b.first == window.till
+                    } ?: return null
+                    MarketValues(positive(first.second), positive(last.second))
+                }
+                MarketSeries.USD -> usdRates(window)
+                MarketSeries.IMOEX, MarketSeries.RGBI -> closes(window)
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun positive(raw: String): BigDecimal {
+        require(raw.matches(Regex("""[0-9]{1,9}([,.][0-9]{1,9})?""")))
+        return raw.replace(',', '.').toBigDecimal().also { require(it.signum() > 0) }
+    }
+
+    private fun closes(window: MarketWindow): MarketValues {
+        val history = IssTable.parse(moex.bytes(window.url).decodeToString(throwOnInvalidSequence = true)).getValue("history")
+        val columns = listOf("SECID", "BOARDID", "TRADEDATE", "CLOSE")
+        require(history.hasColumns(columns) && history.rows.size == 2)
+        val values = history.rows.map { row ->
+            require(row.size == columns.size && history.string(row, "SECID") == window.series.name &&
+                history.string(row, "BOARDID") == "SNDX")
+            history.date(row, "TRADEDATE") to positive(history.string(row, "CLOSE").orEmpty())
+        }
+        require(values.map { it.first } == listOf(window.from, window.till))
+        return MarketValues(values.first().second, values.last().second)
+    }
+
+    private fun usdRates(window: MarketWindow): MarketValues {
+        val root = parseCbrXml(rest.bytes(window.url)).documentElement
+        require(root.tagName == "ValCurs" && root.getAttribute("ID") == "R01235")
+        require(root.getAttribute("DateRange1") == shortDate.format(window.from) &&
+            root.getAttribute("DateRange2") == shortDate.format(window.till))
+        val rows = root.getElementsByTagName("Record")
+        require(rows.length == 2)
+        fun rate(index: Int, date: LocalDate): BigDecimal {
+            val row = rows.item(index) as Element
+            require(row.parentNode == root && row.getAttribute("Id") == "R01235" &&
+                row.getAttribute("Date") == shortDate.format(date))
+            fun field(tag: String): String {
+                val nodes = row.getElementsByTagName(tag)
+                require(nodes.length == 1 && nodes.item(0).parentNode == row)
+                return nodes.item(0).textContent.trim()
+            }
+            require(field("Nominal") == "1")
+            val value = positive(field("VunitRate"))
+            require(value.compareTo(positive(field("Value"))) == 0)
+            return value
+        }
+        return MarketValues(rate(0, window.from), rate(1, window.till))
     }
 
     override fun mirror(item: Headline): FetchedPage? {

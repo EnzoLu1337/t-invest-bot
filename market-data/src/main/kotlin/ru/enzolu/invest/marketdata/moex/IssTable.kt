@@ -14,6 +14,8 @@ import ru.enzolu.invest.domain.market.canonical
 /** One MOEX ISS data block (`columns` + `data` rows) with cells addressed by column name. */
 internal class IssTable(private val columns: List<String>, val rows: List<JsonArray>) {
 
+    fun hasColumns(expected: List<String>) = columns == expected
+
     fun string(row: JsonArray, column: String): String? = cell(row, column)?.content
 
     /** Exact decimal from the JSON literal, never through `Double`. */

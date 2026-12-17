@@ -2,16 +2,19 @@ package ru.enzolu.invest.digest.render
 
 import java.time.Instant
 import ru.enzolu.invest.digest.analysis.EventScan
-import ru.enzolu.invest.digest.analysis.IndexOrFxChange
-import ru.enzolu.invest.digest.analysis.KeyRateChange
+import ru.enzolu.invest.digest.analysis.MarketChange
 import ru.enzolu.invest.digest.analysis.RegistryChange
 import ru.enzolu.invest.digest.analysis.ResearchEvent
 import ru.enzolu.invest.digest.analysis.Topic
 import ru.enzolu.invest.domain.instrument.InstrumentUid
 import ru.enzolu.invest.domain.port.Headline
+import ru.enzolu.invest.domain.port.MarketSeries
+import ru.enzolu.invest.domain.port.MarketValues
+import ru.enzolu.invest.domain.port.ResearchPages
 import ru.enzolu.invest.domain.time.moscowDate
 
 private const val ARTICLE_LIMIT = 2
+private const val PRIMARY_LIMIT = 2
 private const val EVENT_LIMIT = 5
 
 private val rating = Regex("""(?iuU)\bрейтинг\p{L}*""")
@@ -31,8 +34,9 @@ private val terms = mapOf(
 private fun ResearchEvent.description(): String {
     val name = safeText(ticker)
     return when (val fact = evidence) {
-        is IndexOrFxChange -> (if (topic == Topic.USD) "USD/RUB ЦБ" else name) + " · " + RuFormat.performance(fact.change)
-        is KeyRateChange -> "Ключевая ставка ЦБ · ${RuFormat.rate(fact.previous)} → ${RuFormat.rate(fact.current)}"
+        is MarketChange -> if (topic == Topic.KEY_RATE) {
+            "Ключевая ставка ЦБ · ${RuFormat.rate(fact.saved.previous)} → ${RuFormat.rate(fact.saved.current)}"
+        } else (if (topic == Topic.USD) "USD/RUB ЦБ" else name) + " · " + RuFormat.performance(fact.change)
         is RegistryChange -> buildString {
             append(name)
             if (watched) append(" (наблюдение)")
@@ -59,6 +63,23 @@ private fun Topic.label() = when (this) {
     Topic.MOVE -> "движение цены"
 }
 
+private fun MarketChange.compareWith(pages: ResearchPages): String {
+    val (publisher, unit) = when (window.series) {
+        MarketSeries.KEY_RATE -> "ЦБ" to "%"
+        MarketSeries.USD -> "ЦБ" to "₽"
+        MarketSeries.IMOEX, MarketSeries.RGBI -> "Мосбиржа" to "п."
+    }
+    val link = "<a href=\"${escapeHtml(window.url)}\">$publisher</a>"
+    val period = "${RuFormat.date(window.from)} → ${RuFormat.date(window.till)}"
+    val actual = try { pages.observations(window) } catch (_: Exception) { null }
+        ?: return "Не удалось сверить · $link · $period"
+    fun MarketValues.display() = "${previous.stripTrailingZeros().toPlainString()} → ${current.stripTrailingZeros().toPlainString()}"
+        .replace('.', ',') + " $unit"
+    return if (actual.previous.compareTo(saved.previous) == 0 && actual.current.compareTo(saved.current) == 0)
+        "Значения совпали · $link · $period · ${actual.display()}"
+    else "Значения расходятся · $period\nСохранено ${saved.display()} · $link ${actual.display()}"
+}
+
 /** Search the fetched page locally. A failed verification still consumes one article slot. */
 internal fun eventNews(
     plan: EventScan,
@@ -66,6 +87,7 @@ internal fun eventNews(
     feedIncomplete: Boolean,
     headlines: Map<Headline, Set<InstrumentUid>>,
     now: Instant,
+    pages: ResearchPages? = null,
     verify: (Headline) -> String,
 ): String {
     val triggers = plan.events
@@ -96,10 +118,16 @@ internal fun eventNews(
     return buildString {
         append("<b>События портфеля и рынка</b>")
         append(limitations)
+        var checks = 0
         for (event in shown) {
             append("\n${event.description()} ${RuFormat.date(event.date)}")
             val index = selected.indexOf(candidates[event])
             if (index >= 0) append(" · публикация ${index + 1}")
+            if (event.evidence is MarketChange && pages != null) {
+                append("\n")
+                if (checks++ < PRIMARY_LIMIT) append(event.evidence.compareWith(pages))
+                else append("Лимит сверок исчерпан.")
+            }
         }
         if (shown.size < triggers.size) append("\nЕщё событий: ${triggers.size - shown.size}.")
         if (feedIncomplete) append("\nЛента Мосбиржи недоступна или неполна.")

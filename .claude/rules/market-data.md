@@ -168,6 +168,13 @@ Facts verified against the live services on 2026-11-01. Re-verify before relying
   or a matching topic and publication within the last three Moscow dates for scheduled events.
   Reject future headlines. Skip the feed when no trigger qualifies. Use at most one public MOEX page,
   five event rows and two distinct article checks per review, including failures. No model or broker.
+- Allow two additional direct macro lookups in display order, failures included. Compare both exact
+  saved values and dates, independent of title matches. The event button defers reads until first use.
+  ISS history on SNDX returns SECID,BOARDID,TRADEDATE,CLOSE for both IMOEX and RGBI in one bounded GET.
+  CBR XML_dynamic.asp uses literal dd/MM/yyyy dates and R01235 for USD. Verify ValCurs ID and range,
+  both Record Ids, nominal 1 and matching Value and VunitRate. A Saturday to Tuesday window can yield
+  exactly two records. Use adjacent effective dates from /hd_base/KeyRate/ for the key rate.
+  Never infer the effective date from a press release or treat a matching percentage as a pair match.
 
 ## Public evidence in /news
 

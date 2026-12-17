@@ -80,14 +80,20 @@ import ru.enzolu.invest.domain.port.CorporateEventsRepository
 import ru.enzolu.invest.domain.port.CorporateEventsSource
 import ru.enzolu.invest.domain.port.DecisionPort
 import ru.enzolu.invest.domain.port.DigestRunStore
+import ru.enzolu.invest.domain.port.Headline
 import ru.enzolu.invest.domain.port.InstrumentRepository
 import ru.enzolu.invest.domain.port.IssueRatingRepository
 import ru.enzolu.invest.domain.port.KeyRateRepository
 import ru.enzolu.invest.domain.port.MarketBarRepository
+import ru.enzolu.invest.domain.port.MarketSeries
+import ru.enzolu.invest.domain.port.MarketValues
+import ru.enzolu.invest.domain.port.MarketWindow
 import ru.enzolu.invest.domain.port.NewsPage
 import ru.enzolu.invest.domain.port.NewsSource
 import ru.enzolu.invest.domain.port.OperationRepository
 import ru.enzolu.invest.domain.port.PortfolioSnapshotRepository
+import ru.enzolu.invest.domain.port.RateSource
+import ru.enzolu.invest.domain.port.ResearchPages
 import ru.enzolu.invest.domain.port.TradingCalendar
 import ru.enzolu.invest.domain.portfolio.Account
 import ru.enzolu.invest.domain.portfolio.AccountKind
@@ -301,6 +307,9 @@ class CorporateCalendarIntegrationTest @Autowired constructor(
         bars.saveAll(listOf(DailyBar("IMOEX", "SNDX", TODAY.minusDays(1), BigDecimal("2500"), QuoteUnit.POINTS, null)))
         val events = router.handle("/news events")
         events shouldContain "IMOEX · +12,00 %"
+        events shouldContain "Значения совпали"
+        events shouldContain "Значения расходятся"
+        events shouldContain "2501 → 2800"
         events shouldContain "Ключевая ставка ЦБ · 17 % → 16,5 %"
         events shouldContain "CORPBOND · понижение рейтинга"
         events shouldContain "НКР · A+.ru → A.ru"
@@ -520,6 +529,16 @@ class CorporateCalendarIntegrationTest @Autowired constructor(
     class Fakes {
         @Bean @Primary fun corporateTestSource() = FakeCorporateSource()
         @Bean @Primary fun corporateTestNews() = NewsSource { NewsPage(emptyList(), false) }
+        @Bean @Primary fun corporateTestPages() = object : ResearchPages {
+            override fun rates(source: RateSource) = null
+            override fun mirror(item: Headline) = null
+            override fun observations(window: MarketWindow) = when (window.series) {
+                MarketSeries.KEY_RATE -> MarketValues(BigDecimal("17.00"), BigDecimal("16.50"))
+                MarketSeries.IMOEX -> MarketValues(BigDecimal("2501"), BigDecimal("2800"))
+                else -> null
+            }
+        }
+
         @Bean @Primary fun corporateTestClock(): Clock = Clock.fixed(NOW, MOSCOW)
         @Bean @Primary fun corporateTestSender() = FakeSender()
         @Bean @Primary fun corporateTestTelegram() = IdleTelegramApi()

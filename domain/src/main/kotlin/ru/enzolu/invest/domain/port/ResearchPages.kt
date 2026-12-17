@@ -1,7 +1,9 @@
 package ru.enzolu.invest.domain.port
 
+import java.math.BigDecimal
 import java.time.Instant
 import java.time.LocalDate
+import java.time.format.DateTimeFormatter
 
 enum class RateSource(val url: String) {
     CBR("https://www.cbr.ru/currency_base/daily/"),
@@ -12,8 +14,29 @@ data class FetchedPage(val url: String, val text: String, val fetchedAt: Instant
 data class RateRow(val code: String, val raw: String, val quote: String)
 data class RateTable(val page: FetchedPage, val date: LocalDate, val rows: List<RateRow>)
 
+enum class MarketSeries { IMOEX, RGBI, USD, KEY_RATE }
+
+private val requestDate = DateTimeFormatter.ofPattern("dd/MM/uuuu")
+
+data class MarketWindow(val series: MarketSeries, val from: LocalDate, val till: LocalDate) {
+    init { require(from < till) }
+
+    val url: String get() = when (series) {
+        MarketSeries.KEY_RATE -> KEY_TABLE
+        MarketSeries.USD -> "https://www.cbr.ru/scripts/XML_dynamic.asp?date_req1=${requestDate.format(from)}" +
+            "&date_req2=${requestDate.format(till)}&VAL_NM_RQ=R01235"
+        MarketSeries.IMOEX, MarketSeries.RGBI ->
+            "https://iss.moex.com/iss/history/engines/stock/markets/index/boards/SNDX/securities/${series.name}.json" +
+                "?iss.meta=off&iss.only=history&history.columns=SECID,BOARDID,TRADEDATE,CLOSE&from=$from&till=$till"
+    }
+}
+
+data class MarketValues(val previous: BigDecimal, val current: BigDecimal)
+
 /** Only public pages with fixed hosts. No user-provided URLs or portfolio arguments. */
 interface ResearchPages {
+    /** Return both exact, adjacent observations in the requested series or no evidence. */
+    fun observations(window: MarketWindow): MarketValues? = null
     fun keyDecision(): FetchedPage? = null
     fun keyTable(): FetchedPage? = null
     fun rates(source: RateSource): RateTable?

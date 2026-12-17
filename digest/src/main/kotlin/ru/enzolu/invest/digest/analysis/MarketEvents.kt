@@ -3,16 +3,31 @@ package ru.enzolu.invest.digest.analysis
 import java.math.BigDecimal
 import java.time.DayOfWeek
 import java.time.Instant
+import java.time.LocalDate
 import ru.enzolu.invest.analytics.math.BigMath
 import ru.enzolu.invest.digest.collect.MarketStore
 import ru.enzolu.invest.domain.market.QuoteUnit
 import ru.enzolu.invest.domain.money.CurrencyCode
 import ru.enzolu.invest.domain.money.Ratio
+import ru.enzolu.invest.domain.port.MarketSeries
+import ru.enzolu.invest.domain.port.MarketValues
+import ru.enzolu.invest.domain.port.MarketWindow
 import ru.enzolu.invest.domain.time.moscowDate
 
+private val MarketSeries.topic get() = when (this) {
+    MarketSeries.IMOEX -> Topic.IMOEX
+    MarketSeries.RGBI -> Topic.RGBI
+    MarketSeries.KEY_RATE -> Topic.KEY_RATE
+    MarketSeries.USD -> Topic.USD
+}
+
 internal sealed interface EventEvidence
-internal data class IndexOrFxChange(val change: Ratio) : EventEvidence
-internal data class KeyRateChange(val previous: BigDecimal, val current: BigDecimal) : EventEvidence
+internal data class MarketChange(
+    val window: MarketWindow,
+    val saved: MarketValues,
+) : EventEvidence {
+    val change get() = Ratio((saved.current - saved.previous).divide(saved.previous, BigMath.MC))
+}
 
 /** Strict pairs only. CBR effective dates do not use the MOEX trading calendar. */
 internal fun marketEvents(store: MarketStore, now: Instant): EventScan {
@@ -22,11 +37,15 @@ internal fun marketEvents(store: MarketStore, now: Instant): EventScan {
     val events = mutableListOf<ResearchEvent>()
     val missing = mutableSetOf<Topic>()
     fun <T> read(block: () -> List<T>) = try { block() } catch (_: RuntimeException) { emptyList<T>() }
-    fun change(before: BigDecimal, after: BigDecimal, threshold: Int): IndexOrFxChange? {
-        if ((after - before).abs().movePointRight(2) <= before * threshold.toBigDecimal()) return null
-        return IndexOrFxChange(Ratio((after - before).divide(before, BigMath.MC)))
+    fun record(series: MarketSeries, from: LocalDate, till: LocalDate, before: BigDecimal, after: BigDecimal, threshold: Int) {
+        if ((after - before).abs().movePointRight(2) <= before * threshold.toBigDecimal()) return
+        val topic = series.topic
+        val window = MarketWindow(series, from, till)
+        events += ResearchEvent(null, if (topic == Topic.USD) "USD/RUB" else topic.name, till, topic,
+            MarketChange(window, MarketValues(before, after)))
     }
-    for (topic in listOf(Topic.IMOEX, Topic.RGBI)) {
+    for (series in listOf(MarketSeries.IMOEX, MarketSeries.RGBI)) {
+        val topic = series.topic
         val bars = read { store.bars.findRange(topic.name, "SNDX", start, end) }.sortedBy { it.date }
         if (bars.map { it.date } != listOf(start, end) || bars.any {
                 it.secid != topic.name || it.board != "SNDX" || it.unit != QuoteUnit.POINTS || it.close.signum() <= 0
@@ -34,9 +53,7 @@ internal fun marketEvents(store: MarketStore, now: Instant): EventScan {
             missing += topic
             continue
         }
-        change(bars.first().close, bars.last().close, if (topic == Topic.IMOEX) 2 else 1)?.let {
-            events += ResearchEvent(null, topic.name, end, topic, it)
-        }
+        record(series, start, end, bars.first().close, bars.last().close, if (topic == Topic.IMOEX) 2 else 1)
     }
 
     val yesterday = today.minusDays(1)
@@ -45,8 +62,9 @@ internal fun marketEvents(store: MarketStore, now: Instant): EventScan {
         .filter { it.currency == CurrencyCode.USD }.sortedBy { it.date }
     if (fx.lastOrNull()?.date != today || fx.getOrNull(fx.lastIndex - 1)?.date !in setOf(previousFixing, yesterday))
         missing += Topic.USD
-    else change(fx[fx.lastIndex - 1].rubPerUnit, fx.last().rubPerUnit, 2)?.let {
-        events += ResearchEvent(null, "USD/RUB", today, Topic.USD, it)
+    else {
+        val prior = fx[fx.lastIndex - 1]
+        record(MarketSeries.USD, prior.date, today, prior.rubPerUnit, fx.last().rubPerUnit, 2)
     }
 
     val rates = read { store.keyRates.findRange(today.minusDays(5), today) }.sortedBy { it.date }
@@ -56,7 +74,7 @@ internal fun marketEvents(store: MarketStore, now: Instant): EventScan {
     }
     if (pairs.lastOrNull()?.second?.date != today) missing += Topic.KEY_RATE
     pairs.lastOrNull { (a, b) -> a.percent.compareTo(b.percent) != 0 }?.let { (a, b) ->
-        events += ResearchEvent(null, "KEY_RATE", b.date, Topic.KEY_RATE, KeyRateChange(a.percent, b.percent))
+        record(MarketSeries.KEY_RATE, a.date, b.date, a.percent, b.percent, 0)
     }
     return EventScan(events, missing.isNotEmpty(), missing)
 }

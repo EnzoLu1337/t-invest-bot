@@ -40,7 +40,7 @@ class CbrClient(builder: RestClient.Builder, baseUrl: String) : CbrPort, CbrEven
             response.body.readNBytes(1_000_001)
         }
         require(bytes.size <= 1_000_000)
-        val root = parse(bytes).documentElement
+        val root = parseCbrXml(bytes).documentElement
         require(root.tagName == "rss")
         val rows = root.elements("channel").single().elements("item")
         val link = Regex("""https://www\.cbr\.ru/press/event/\?id=([1-9][0-9]{0,9})""")
@@ -66,7 +66,7 @@ class CbrClient(builder: RestClient.Builder, baseUrl: String) : CbrPort, CbrEven
         // The date goes into the template text: as a URI variable its slashes would be encoded as %2F.
         val bytes = rest.get().uri("/scripts/XML_daily.asp?date_req=${REQUEST_DATE.format(date)}")
             .retrieve().body(ByteArray::class.java) ?: throw MarketDataException("CBR returned an empty body")
-        val root = parse(bytes).documentElement
+        val root = parseCbrXml(bytes).documentElement
         val ratesDate = LocalDate.parse(root.getAttribute("Date"), CBR_DATE)
         root.elements("Valute").map { valute ->
             val unitRate = valute.childText("VunitRate")?.let(::decimal)
@@ -86,38 +86,12 @@ class CbrClient(builder: RestClient.Builder, baseUrl: String) : CbrPort, CbrEven
             .header("SOAPAction", "\"http://web.cbr.ru/KeyRateXML\"")
             .body(request)
             .retrieve().body(ByteArray::class.java) ?: throw MarketDataException("CBR returned an empty body")
-        parse(bytes).documentElement.elements("KR")
+        parseCbrXml(bytes).documentElement.elements("KR")
             .map { kr ->
                 val date = OffsetDateTime.parse(kr.childText("DT")!!).toLocalDate()
                 KeyRate(date, BigDecimal(kr.childText("Rate")!!).canonical())
             }
             .sortedBy { it.date }
-    }
-
-    private fun parse(bytes: ByteArray): Document {
-        val factory = DocumentBuilderFactory.newInstance().apply {
-            setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
-            setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true)
-            isXIncludeAware = false
-            isExpandEntityReferences = false
-        }
-        val builder = factory.newDocumentBuilder()
-        // Without a handler the JDK parser prints every parse error to stderr before throwing.
-        builder.setErrorHandler(StrictXmlErrors)
-        return builder.parse(ByteArrayInputStream(bytes))
-    }
-
-    /** Rejects malformed XML, recoverable errors included; warnings are ignored. */
-    private object StrictXmlErrors : ErrorHandler {
-        override fun warning(exception: SAXParseException) {}
-
-        override fun error(exception: SAXParseException) {
-            throw exception
-        }
-
-        override fun fatalError(exception: SAXParseException) {
-            throw exception
-        }
     }
 
     private fun Element.elements(tag: String): List<Element> {
@@ -139,5 +113,31 @@ class CbrClient(builder: RestClient.Builder, baseUrl: String) : CbrPort, CbrEven
     private companion object {
         val REQUEST_DATE: DateTimeFormatter = DateTimeFormatter.ofPattern("dd/MM/yyyy")
         val CBR_DATE: DateTimeFormatter = DateTimeFormatter.ofPattern("dd.MM.yyyy")
+    }
+}
+
+internal fun parseCbrXml(bytes: ByteArray): Document {
+    val factory = DocumentBuilderFactory.newInstance().apply {
+        setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
+        setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true)
+        isXIncludeAware = false
+        isExpandEntityReferences = false
+    }
+    val builder = factory.newDocumentBuilder()
+    // Without a handler the JDK parser prints every parse error to stderr before throwing.
+    builder.setErrorHandler(StrictXmlErrors)
+    return builder.parse(ByteArrayInputStream(bytes))
+}
+
+/** Rejects malformed XML, recoverable errors included; warnings are ignored. */
+private object StrictXmlErrors : ErrorHandler {
+    override fun warning(exception: SAXParseException) {}
+
+    override fun error(exception: SAXParseException) {
+        throw exception
+    }
+
+    override fun fatalError(exception: SAXParseException) {
+        throw exception
     }
 }

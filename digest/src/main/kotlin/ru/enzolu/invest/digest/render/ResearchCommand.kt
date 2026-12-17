@@ -107,13 +107,13 @@ class ResearchCommand(
         val scan = try { moves?.invoke(accounts, now) } catch (_: RuntimeException) { null }
         val watched = watch?.entries().orEmpty()
         val plan = eventPlan(accounts, now, scan, watched)
-        if (plan.events.isEmpty()) return eventNews(plan, events?.sharesEnabled == true, false, emptyMap(), now, ::detail)
+        if (plan.events.isEmpty()) return eventNews(plan, events?.sharesEnabled == true, false, emptyMap(), now, pages, ::detail)
         val codes = securities(accounts, watched)
         val page = try { source.headlines() } catch (_: Exception) { null }
         val headlines = page?.items.orEmpty().associateWith { item ->
             token.findAll(item.title).mapNotNull { codes[it.value]?.singleOrNull()?.uid }.toSet()
         }
-        return eventNews(plan, events?.sharesEnabled == true, page == null || page.partial, headlines, now) { detail(it, codes) }
+        return eventNews(plan, events?.sharesEnabled == true, page == null || page.partial, headlines, now, pages) { detail(it, codes) }
     }
 
     private fun eventPlan(accounts: List<AccountSync>, now: Instant, scan: PriceScan?, watched: List<Watched>): EventScan {
@@ -226,7 +226,7 @@ class ResearchCommand(
             val plan = eventPlan(syncs, now, scan, watched)
             val offered = selected.associateWith { exact.getValue(it) }
             val partial = page == null || page.partial
-            lazy { eventNews(plan, this.events?.sharesEnabled == true, partial, offered, now, ::verify) }
+            lazy { eventNews(plan, this.events?.sharesEnabled == true, partial, offered, now, pages, ::verify) }
         }
         return NewsReport(html, selected, review, eventReview)
     }
