@@ -80,8 +80,15 @@ The owner approved combining the period financial report with stage 6.1.5 daily 
   current horizon. These results are transient. Only existing exchange exclusions
   carry cooldowns. No new migration, calls, recommendation records or manual watch edits.
   See docs/policy.md for the criteria. Cross-publisher checks of identical metrics,
-  broader research, model decisions, pro-forma validation for recommendations, thesis
+  broader research, trade decisions, pro-forma validation for recommendations, thesis
   promotion and digest integration are pending.
+- Private /ideas ai runs only on explicit request with IDEAS_OMNIROUTE_ENABLED=true,
+  independently of digest activation. Reuse the configured model and one-attempt transport.
+  CandidateDecisions.forAdvisor projects only eligible Watch cases. OmniRouteIdeas sends
+  ordinal references and categorical signals using ideas_v1. IdeaTheses validates the
+  full response, renders local templates and caches one batch keyed by Moscow day,
+  identity and signals. Failed calls back off for an hour. Neither scheduler nor normal
+  /ideas calls the model. No trade advice or persisted changes to watch entries.
 - Stage 6.3 evidence checks: ClaimVerifier implements quote and numeric evidence checks, source tiers, publisher grouping, contested metrics and Moscow freshness. /news rates and its inline button compare CBR and Finmarket daily USD, EUR and CNY tables on demand. MOEX details compare the ISS excerpt with the same publisher's public article. See .claude/rules/market-data.md. Claims are transient and outside the digest and trading paths.
 - `digest/analysis/EvidenceCollector.kt` handles fetched HTML with jsoup and structured publication metadata. MOEX article details use its separate plain-text path for ISS and website excerpts. The numeric comparison requires a recognized metric, matching subject, effective date and unit. Generic percentages stay outside comparison groups.
 - The private movement-review button reuses exact same-day MOEX matches from the latest news report, following the local move ranking. It checks up to two distinct articles and their mirrors on demand, with no model or new feed requests. The rendered result lasts until the next report or restart. The button does not establish price causality.
@@ -116,7 +123,7 @@ The owner approved combining the period financial report with stage 6.1.5 daily 
 
 ## Last verification and local environment
 
-On 2026-12-17 the full run passed: 1141 JVM tests and 23 browser tests, zero skips.
+On 2026-12-17 the full run passed: 1145 JVM tests and 23 browser tests, zero skips.
 An earlier full run rolled back 029 before 033. The disposable schema now gives migrations
 the same timestamp to order by execution sequence. See .claude/rules/liquibase.md.
 An older intermittent snapshot cutoff failure remains unexplained. Integration and packaged startup tests use disposable PostgreSQL. With Colima running on this Mac, dependencies cached and browser dependencies installed:
@@ -129,7 +136,16 @@ git diff --check && ./gradlew --offline :app:bootJar --console=plain && \
   npm --offline --prefix ratings-browser test
 ```
 
-Run sequentially. Never rebuild module jars concurrently with `:app:test`. The final packaged libraries matched the verified module jars. The local `app` alone was updated; PostgreSQL and `ratings-browser` were not restarted. Last check: healthy, zero restarts, JAR SHA-256 `648f1111310dcac8c3fb6ebd04fc617deaff0ca447e44845a25373c93470203c`, rollback image `invest-bot:pre-decisions-2ebbb5a3a772`. Recheck before relying on this snapshot.
+Run sequentially. Never rebuild module jars concurrently with `:app:test`. The final packaged libraries matched the verified module jars. The local `app` alone was updated; PostgreSQL and `ratings-browser` were not restarted. Last check: healthy, zero restarts, JAR SHA-256 `94020a9e7ccb4cc9e5bc601d9f9ecbe3e4eed51f11153c88791b13446be51cad`, rollback image `invest-bot:pre-ideas-ai-648f1111310d`. Recheck before relying on this snapshot.
+
+On 2026-12-17 the ideas_v1 adapter passed loopback tests including strict output
+and rejected actions. A synthetic five-case probe using the packaged client in a
+disposable app container failed to decode. A separate diagnostic probe returned
+HTTP 404 for chat completions. Authenticated /v1/models returned HTTP 200 without
+the configured model ID. Check the owner-selected route and repeat the synthetic
+probe before enabling. No provider fallback, live candidate data or remote deployment.
+In the local owner chat /ideas ai confirmed disabled mode. /ideas returned all five
+local outcomes, the new command hint and the manual list.
 
 On 2026-12-17 the owner chat returned all five candidate outcomes with reasons,
 news and the manual list for a single /ideas command after intermittent polling TLS

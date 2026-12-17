@@ -28,6 +28,11 @@
   reading the response. Log only the fixed `NoCommentary` category and elapsed milliseconds on failure.
   Older `PROVIDER_FAILED` records also cover non-2xx responses and rejected completion envelopes; do not
   infer a timeout from that code.
+- /ideas ai requires separate IDEAS_OMNIROUTE_ENABLED opt-in and an explicit private command.
+  Keep scheduled reviews, /ideas and /ideas screen offline from the model. Only send ordinal
+  refs and enum signals for locally eligible Watch cases. Never send text, identities,
+  financial amounts, watchlists or policy. Validate the entire permutation and per-ref evidence
+  before rendering local templates. Keep the one-attempt bound and suppress provider errors.
 - Manual /news keyrate uses the configured OmniRoute route only when enabled. Keep its fixed public
   search independent of portfolio reads and automatic digests. The search endpoint accepted a query
   and returned results with URLs on 2026-12-16. Enforce caps locally because the supplied limit was

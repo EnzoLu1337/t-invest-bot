@@ -12,6 +12,13 @@ import org.junit.jupiter.api.Test
 import ru.enzolu.invest.analytics.consistency.ConsistencyReport
 import ru.enzolu.invest.analytics.policy.PortfolioState
 import ru.enzolu.invest.analytics.portfolio.InstrumentActions
+import ru.enzolu.invest.domain.port.IdeaAdvisor
+import ru.enzolu.invest.domain.port.IdeaCase
+import ru.enzolu.invest.domain.port.IdeaThesis
+import ru.enzolu.invest.domain.port.IdeaKind
+import ru.enzolu.invest.domain.port.IdeaRisk
+import ru.enzolu.invest.domain.port.IdeaAction
+import ru.enzolu.invest.domain.port.IdeaSupport
 import ru.enzolu.invest.domain.port.BoardQuote
 import ru.enzolu.invest.domain.port.CandidateReview
 import ru.enzolu.invest.domain.port.CandidateReviews
@@ -226,7 +233,7 @@ class ShareIdeasTest {
         mirrorText?.let { FetchedPage("https://www.moex.com/n${item.id}", it, now) }
     }
     private val service = service(screener(false))
-    private fun service(bondScreen: BondScreener) = ShareIdeas({ listOf(StoredAccount(account, sync)) }, { watched }, { view }, repo,
+    private fun service(bondScreen: BondScreener, advisor: IdeaAdvisor? = null) = ShareIdeas({ listOf(StoredAccount(account, sync)) }, { watched }, { view }, repo,
         ShareScreener({ requests++; check(!fail) { "private-error" }; setOf("ABC", "DEF", "GHI") }, { codes ->
             codes.mapIndexed { i, code -> ShareMetric(InstrumentUid(code), code, code, "financial", false,
                 (i+1).toBigDecimal(), 5.toBigDecimal(), null, null) }
@@ -237,7 +244,7 @@ class ShareIdeasTest {
         bondRepo, bondScreen, { codes -> codes.map { code ->
             BondSchedule(code, CurrencyCode.RUB, emptyList(), listOf(Amortization(
                 snapshot.tradingDate.plusDays(maturity), 100.toBigDecimal(), true)), emptyList(), now)
-        } }, fundRepo, fundScreen, research, insights)
+        } }, fundRepo, fundScreen, research, insights, advisor)
 
     @Test fun `only explicit refresh schedules work and weekly list is rechecked on read`() {
         service.report(false) shouldContain "нет отбора"
@@ -804,5 +811,94 @@ class ShareIdeasTest {
         result shouldContain "ABC · Отложить · неоднозначный идентификатор"
         result shouldContain "FUND3 · Отложить · неоднозначный идентификатор"
         result shouldContain "${issue.ticker} · Наблюдать"
+    }
+
+    @Test fun `manual AI batches only eligible candidates and caches results against current evidence`() {
+        val calls = mutableListOf<List<IdeaCase>>()
+        val ideas = service(screener(false)) { cases ->
+            calls.add(cases)
+            cases.mapIndexed { i, item -> IdeaThesis("I${i+1}", IdeaAction.WATCH, item.supports.first(), item.risks.first()) }
+        }
+        ideas.ai() shouldContain "Нет кандидатов"
+        ideas.report(true)
+        jobs.removeLast().run()
+        ideas.report(false)
+        jobs.size shouldBe 0
+        repeat(2) { ideas.ai() shouldContain "Запущен" }
+        calls.size shouldBe 0
+        jobs.single().run()
+        jobs.clear()
+        calls.single().map { it.kind } shouldBe listOf(IdeaKind.SOVEREIGN_BOND)
+        val reply = ideas.ai()
+        reply shouldContain "${issue.ticker} · Наблюдать"
+        reply shouldContain "Черновик политики"
+        reply shouldContain "Риск"
+        reply shouldContain "Проверить"
+        reply shouldNotContain "ABC"
+        repeat(2) { ideas.ai() shouldBe reply }
+        jobs.size shouldBe 0
+        profit(cash)
+        ideas.ai() shouldContain "Запущен"
+        jobs.removeLast().run()
+        calls.last().map { it.kind } shouldBe listOf(IdeaKind.SHARE, IdeaKind.SOVEREIGN_BOND)
+        ideas.ai() shouldContain "ABC · Наблюдать"
+        watched.add(Watched(issue.uid, issue.ticker, issue.classCode, issue.isin))
+        profit(-cash)
+        ideas.ai() shouldContain "Нет кандидатов"
+        jobs.size shouldBe 0
+        newsCalls shouldBe 1
+        financialCalls shouldBe 1
+        watched.size shouldBe 1
+    }
+
+    @Test fun `foreign evidence duplicate or missing references and provider errors fail closed without retries`() {
+        service.report(true)
+        jobs.removeLast().run()
+        profit(cash)
+        val a = IdeaThesis("I1", IdeaAction.DEFER, IdeaSupport.TTM_PROFIT, IdeaRisk.EARNINGS_CYCLE)
+        val b = IdeaThesis("I2", IdeaAction.WATCH, IdeaSupport.YIELD_PREMIUM, IdeaRisk.RATE_CHANGE)
+        for (invalid in listOf(listOf(a), listOf(a, a), listOf(a.copy(ref = "I3"), b),
+                listOf(a.copy(support = b.support), b), listOf(a, b.copy(risk = a.risk)), null)) {
+            val ideas = service(screener(false)) { invalid ?: error("private-error") }
+            ideas.ai() shouldContain "Запущен"
+            jobs.removeLast().run()
+            val text = ideas.ai()
+            text shouldContain "через час"
+            text shouldNotContain "private-error"
+            text shouldNotContain "ABC"
+            jobs.size shouldBe 0
+        }
+        val ideas = service(screener(false)) { listOf(b, a) }
+        ideas.ai()
+        jobs.removeLast().run()
+        ideas.ai() shouldContain "ABC · Отложить"
+        ideas.ai() shouldContain "${issue.ticker} · Наблюдать"
+    }
+
+    @Test fun `fund signals include only verified advantages and a disputed share never reaches AI`() {
+        mirrorText = restriction.replace("+10%", "+11%")
+        val batches = mutableListOf<List<IdeaCase>>()
+        val ideas = service(screener(false)) { cases ->
+            batches.add(cases)
+            cases.mapIndexed { i, item -> IdeaThesis("I${i + 1}", IdeaAction.DEFER, item.supports.last(), item.risks.last()) }
+        }
+        ideas.report(true)
+        jobs.removeLast().run()
+        profit(cash)
+        val batch = requireNotNull(funds)
+        funds = batch.copy(candidates = batch.candidates.mapIndexed { i, fund ->
+            fund.copy(listing = fund.listing.copy(fee = (i + 1).toBigDecimal()), lowerFee = i == 0)
+        }, medianFee = 2.toBigDecimal())
+        ideas.ai()
+        jobs.removeLast().run()
+        val inputs = batches.single()
+        inputs.map { it.kind } shouldBe listOf(IdeaKind.SOVEREIGN_BOND, IdeaKind.FUND, IdeaKind.FUND, IdeaKind.FUND)
+        inputs[1].supports shouldBe setOf(IdeaSupport.LIQUIDITY, IdeaSupport.LOW_FEE)
+        inputs[2].supports shouldBe setOf(IdeaSupport.LIQUIDITY)
+        val reply = ideas.ai()
+        reply shouldContain "FUND3 · Отложить"
+        reply shouldNotContain "ABC"
+        reply shouldNotContain "Банк"
+        jobs.size shouldBe 0
     }
 }

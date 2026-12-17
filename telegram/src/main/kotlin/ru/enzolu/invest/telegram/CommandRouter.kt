@@ -146,14 +146,20 @@ class CommandRouter(
             Action.CALENDAR, Action.DIVIDENDS, Action.DIVIDEND_DETAILS, Action.DIVIDEND_HISTORY ->
                 checkNotNull(corporate).run("/${action.token}", args)
             Action.IDEAS -> {
-                val manual = checkNotNull(research?.watch).ideas()
-                val ideas = research.shareIdeas
+                val command = checkNotNull(research)
+                val ideas = command.shareIdeas
+                if (args == "ai" && ideas != null) return Reply(try {
+                    ideas.ai()
+                } catch (_: Exception) {
+                    "Разбор идей временно недоступен."
+                })
+                val manual = checkNotNull(command.watch).ideas()
                 if (ideas == null) manual
-                else if (args.isNotBlank() && args != "screen") "/ideas · список и отбор за неделю\n/ideas screen · запустить отбор"
+                else if (args.isNotBlank() && args != "screen") "/ideas · список и отбор за неделю\n/ideas screen · запустить отбор\n/ideas ai · тезисы ИИ"
                 else {
                     val screen = try { ideas.report(start = args == "screen") }
                         catch (_: Exception) { "Отбор бумаг временно недоступен." }
-                    "$screen\n\nЗапуск отбора · /ideas screen\n\n$manual"
+                    "$screen\n\nЗапуск отбора · /ideas screen\nТезисы ИИ · /ideas ai\n\n$manual"
                 }
             }
             Action.WATCH -> return Reply(checkNotNull(research?.watch).watch(args))

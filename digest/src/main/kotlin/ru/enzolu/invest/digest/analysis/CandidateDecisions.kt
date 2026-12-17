@@ -4,6 +4,10 @@ import ru.enzolu.invest.domain.port.BondCandidate
 import ru.enzolu.invest.domain.port.CandidateReview
 import ru.enzolu.invest.domain.port.DailyHeadlines
 import ru.enzolu.invest.domain.port.FundCandidate
+import ru.enzolu.invest.domain.port.IdeaCase
+import ru.enzolu.invest.domain.port.IdeaKind
+import ru.enzolu.invest.domain.port.IdeaRisk
+import ru.enzolu.invest.domain.port.IdeaSupport
 import ru.enzolu.invest.domain.port.Indicator
 import ru.enzolu.invest.domain.port.ScreenCandidate
 import ru.enzolu.invest.domain.port.Ttm
@@ -63,5 +67,39 @@ internal class CandidateDecisions(
         facts.figures?.amounts?.get(Ttm.PROFIT) == null -> CandidateDecision.Defer.MISSING_PROFIT
         item.pe.signum() <= 0 || item.pe >= item.median -> CandidateDecision.Defer.NO_PE_DISCOUNT
         else -> CandidateDecision.Watch.PROFIT_AND_PE
+    }
+
+    /** The model may narrow the local watch set, never promote a blocked candidate. */
+    fun forAdvisor(item: ReviewTarget, facts: CandidateFacts): IdeaCase? {
+        val watch = evaluate(item, facts) as? CandidateDecision.Watch ?: return null
+        return when (watch) {
+            CandidateDecision.Watch.PROFIT_AND_PE -> {
+                val share = shares.single { it.uid == item.uid }
+                val profit = facts.report?.figures?.get(Indicator.PROFIT)
+                val change = profit?.prior?.let { profit.value.compareTo(it) }
+                IdeaCase(IdeaKind.SHARE, buildSet {
+                    add(IdeaSupport.PE_DISCOUNT)
+                    add(IdeaSupport.TTM_PROFIT)
+                    if (facts.figures?.amounts?.get(Ttm.FCF)?.amount?.signum() == 1) add(IdeaSupport.POSITIVE_FCF)
+                    if (change == 1) add(IdeaSupport.PROFIT_GROWTH)
+                }, buildSet {
+                    add(IdeaRisk.EARNINGS_CYCLE)
+                    if (facts.report == null) add(IdeaRisk.NO_ISSUER_REPORT)
+                    if (change == -1) add(IdeaRisk.PROFIT_DECLINE)
+                    if ("DRAWDOWN" in share.reasons) add(IdeaRisk.DRAWDOWN)
+                })
+            }
+            CandidateDecision.Watch.POSITIVE_SPREAD -> {
+                val bond = bonds.single { it.uid == item.uid }
+                IdeaCase(if (bond.government) IdeaKind.SOVEREIGN_BOND else IdeaKind.CORPORATE_BOND,
+                    setOf(IdeaSupport.YIELD_PREMIUM, IdeaSupport.DURATION_FITS),
+                    setOf(IdeaRisk.RATE_CHANGE, if (bond.government) IdeaRisk.REINVESTMENT else IdeaRisk.CREDIT))
+            }
+            CandidateDecision.Watch.LOWER_FEE, CandidateDecision.Watch.FUND_LIQUIDITY ->
+                IdeaCase(IdeaKind.FUND, buildSet {
+                    add(IdeaSupport.LIQUIDITY)
+                    if (watch == CandidateDecision.Watch.LOWER_FEE) add(IdeaSupport.LOW_FEE)
+                }, setOf(IdeaRisk.TRACKING, IdeaRisk.TOTAL_COST))
+        }
     }
 }

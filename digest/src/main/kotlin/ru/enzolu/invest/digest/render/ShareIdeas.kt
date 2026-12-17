@@ -38,6 +38,7 @@ import ru.enzolu.invest.domain.money.Ratio
 import ru.enzolu.invest.domain.policy.AssetClass
 import ru.enzolu.invest.domain.policy.InvestmentPolicy
 import ru.enzolu.invest.domain.policy.PolicyStatus
+import ru.enzolu.invest.domain.port.IdeaAdvisor
 import ru.enzolu.invest.domain.port.FinancialObservation
 import ru.enzolu.invest.domain.port.ScreenCandidate
 import ru.enzolu.invest.domain.port.ShareNeed
@@ -63,13 +64,23 @@ class ShareIdeas(
     private val fundScreen: FundScreener,
     private val research: CandidateResearch,
     private val insights: CandidateInsights,
+    advisor: IdeaAdvisor? = null,
 ) {
     private val running = AtomicBoolean()
     @Volatile private var retryAfter = Instant.MIN
 
     @Volatile private var reviewRetryAfter = Instant.MIN
 
-    fun report(start: Boolean): String {
+    private val theses = advisor?.let { IdeaTheses(it, worker, clock) }
+
+    fun ai(): String {
+        if (theses == null) return "ИИ для идей выключен. Локальный разбор доступен в /ideas."
+        return report(start = false, ai = theses)
+    }
+
+    fun report(start: Boolean): String = report(start, null)
+
+    private fun report(start: Boolean, ai: IdeaTheses?): String {
         val now = clock.instant()
         val week = FinancialObservation.weekOf(now)
         val day = now.moscowDate()
@@ -154,6 +165,13 @@ class ShareIdeas(
         val facts = context.facts(visible, shareIds)
         val decisions = CandidateDecisions(checked, context.news, policy.strategic.horizonYears,
             shareItems, bondItems, fundItems)
+        if (ai != null) {
+            val cases = visible.zip(facts).mapNotNull { (item, fact) ->
+                decisions.forAdvisor(item, fact)?.let { item to it }
+            }
+            val note = if (policy.status == PolicyStatus.DRAFT) "Черновик политики.\n" else ""
+            return note + ai.review(day, cases)
+        }
         val prefix = buildString {
             append(header)
             if (visible.isNotEmpty() || rejected.isNotEmpty()) {

@@ -45,6 +45,13 @@ import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
+import ru.enzolu.invest.domain.port.IdeaAdvisor
+import ru.enzolu.invest.domain.port.IdeaCase
+import ru.enzolu.invest.domain.port.IdeaThesis
+import ru.enzolu.invest.domain.port.IdeaKind
+import ru.enzolu.invest.domain.port.IdeaRisk
+import ru.enzolu.invest.domain.port.IdeaAction
+import ru.enzolu.invest.domain.port.IdeaSupport
 import ru.enzolu.invest.domain.digest.Commentary
 import ru.enzolu.invest.domain.digest.DecisionRequest
 import ru.enzolu.invest.domain.digest.Fact
@@ -568,4 +575,30 @@ class OmniRouteDecisionAdapterTest {
         val captured: MutableList<CapturedRequest>,
         val requestCount: AtomicInteger,
     )
+
+    @Test fun `idea requests carry only fixed signals and decode a separate strict contract`() {
+        val content = """{"ideas":[{"ref":"I1","action":"WATCH","support":"TTM_PROFIT","risk":"EARNINGS_CYCLE"}]}"""
+        val endpoint = server { reply(it, 200, envelope(content)) }
+        val advisor = OmniRouteIdeas(endpoint.baseUri, "test-key", "test-model")
+        val item = IdeaCase(IdeaKind.SHARE, setOf(IdeaSupport.TTM_PROFIT), setOf(IdeaRisk.EARNINGS_CYCLE))
+        advisor.review(listOf(item)) shouldBe listOf(
+            IdeaThesis("I1", IdeaAction.WATCH, IdeaSupport.TTM_PROFIT, IdeaRisk.EARNINGS_CYCLE))
+        advisor.review(emptyList()) shouldBe null
+        advisor.review(List(6) { item }) shouldBe null
+        val request = endpoint.captured.single()
+        request.noCache shouldBe "true"
+        val body = request.body.jsonObject
+        val input = body.getValue("messages").jsonArray.last().jsonObject.getValue("content").jsonPrimitive.content
+        Json.parseToJsonElement(input) shouldBe Json.parseToJsonElement(
+            """[{"ref":"I1","kind":"SHARE","supports":["TTM_PROFIT"],"risks":["EARNINGS_CYCLE"]}]""")
+        val schema = body.getValue("response_format").jsonObject.getValue("json_schema").jsonObject
+        schema.getValue("name").jsonPrimitive.content shouldBe "ideas_v1"
+        for (bad in listOf(content.replace("WATCH", "BUY"), content.replace("TTM_PROFIT", "unknown"),
+            content.replace("\"ref\":", "\"ref\":\"I2\",\"ref\":"), content.replace("\"risk\":", "\"text\":\"buy\",\"risk\":"),
+            content + " {}", "not-json")) {
+            val broken = server { reply(it, 200, envelope(bad)) }
+            OmniRouteIdeas(broken.baseUri, "test-key", "test-model").review(listOf(item)) shouldBe null
+            broken.captured.size shouldBe 1
+        }
+    }
 }

@@ -48,6 +48,7 @@ data class OmniRouteProperties(
     val baseUrl: String = "",
     val apiKey: String = "",
     val model: String = "",
+    val ideasEnabled: Boolean = false,
 ) {
     override fun toString() = "OmniRouteProperties(enabled=$enabled, settings=***)"
 }

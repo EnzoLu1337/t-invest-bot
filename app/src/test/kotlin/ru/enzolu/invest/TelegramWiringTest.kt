@@ -91,6 +91,9 @@ class TelegramWiringTest @Autowired constructor(private val context: Application
     fun `private share screen with no snapshot never contacts market or reports a need`() {
         val router = context.getBean(CommandRouter::class.java)
         router.message(1, "/ideas screen", false)!!.html shouldContain "Неизвестная команда"
+        router.message(2, "/ideas ai", false)!!.html shouldContain "Неизвестная команда"
+        router.handle("/ideas ai") shouldBe "ИИ для идей выключен. Локальный разбор доступен в /ideas."
+        router.handle("/ideas ai SBER") shouldContain "/ideas ai"
         router.handle("/ideas") shouldContain "/ideas screen"
         router.handle("/ideas screen") shouldContain "сним"
         router.handle("/ideas") shouldContain "Список наблюдения"

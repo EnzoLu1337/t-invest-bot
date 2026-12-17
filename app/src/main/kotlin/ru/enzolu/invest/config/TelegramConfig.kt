@@ -8,6 +8,7 @@ import java.net.http.HttpClient
 import java.net.URI
 import java.time.Clock
 import ru.enzolu.invest.llm.OmniRouteKeyRate
+import ru.enzolu.invest.llm.OmniRouteIdeas
 import ru.enzolu.invest.domain.port.ResearchPages
 import ru.enzolu.invest.digest.render.ResearchCommand
 import ru.enzolu.invest.domain.port.NewsSource
@@ -113,7 +114,7 @@ class TelegramConfig {
         CandidateInsights(feeds, news, figures, clock, reports::recent, pages::mirror)
 
     @Bean
-    fun shareIdeas(insights: CandidateInsights, reviews: CandidateReviews, board: CandidateBoard,
+    fun shareIdeas(route: OmniRouteProperties, insights: CandidateInsights, reviews: CandidateReviews, board: CandidateBoard,
         funds: FundScreens, fundScreen: FundScreener,
         bonds: BondScreens, bondScreen: BondScreener, store: MarketStore,
         sync: PortfolioSync, watchlist: Watchlist, analysis: PortfolioAnalysis,
@@ -124,7 +125,14 @@ class TelegramConfig {
             market.history(MoexMarket.SHARES, "TQBR", code, from, till)
         }, actions), clock, { task -> Thread.ofVirtual().name("weekly-screen").start(task) }, overrides,
         bonds, bondScreen, store.bondSchedules::findBySecids, funds, fundScreen,
-        CandidateResearch(reviews, board, clock), insights)
+        CandidateResearch(reviews, board, clock), insights,
+        if (route.ideasEnabled) {
+            try {
+                OmniRouteIdeas(URI(route.baseUrl), route.apiKey, route.model)
+            } catch (_: Exception) {
+                throw IllegalArgumentException("OmniRoute ideas configuration is invalid")
+            }
+        } else null)
 
     @Bean
     fun financialReviewJob(ideas: ShareIdeas, monitor: FinancialMonitor, fundamentals: FundamentalsMonitor,

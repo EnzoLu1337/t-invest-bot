@@ -43,6 +43,7 @@ invest:
     automatic-enabled: ${DIGEST_AUTOMATIC_ENABLED:false}
     omniroute:
       enabled: ${DIGEST_OMNIROUTE_ENABLED:false}
+      ideas-enabled: ${IDEAS_OMNIROUTE_ENABLED:false}
       base-url: ${OMNIROUTE_URL:}
       api-key: ${OMNIROUTE_KEY:}
       model: ${OMNIROUTE_DIGEST_MODEL:}
