@@ -13,6 +13,8 @@ Facts verified against the live services on 2026-11-01. Re-verify before relying
 - `SPBRU` is not a supported MOEX board. `TRUR@` on `SPBRU` and `TRUR` on `TQTF` share ISIN and asset UID,
   but have different position UIDs and FIGIs (verified 2026-12-14). Do not infer a transfer or use the MOEX
   series as the other venue's turnover for policy checks.
+- ISS description TYPE=exchange_ppif for GOLD, OBLG and SBMX (2026-12-17).
+  Use the exact ISIN and board when matching the broker catalogue.
 - MOEX confirmed a 1:10 split for T (RU000A107UL4), trading resumed on 2026-04-17. The adjusted reference
   close for April 16 was 319.68 RUB; the lot remained one share. Do not equate the trading boundary with an
   exact depository posting time. See `https://www.moex.com/n99355` and `https://www.moex.com/n99222`.

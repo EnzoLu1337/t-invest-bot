@@ -33,10 +33,13 @@ import ru.enzolu.invest.digest.analysis.FinancialMonitor
 import ru.enzolu.invest.digest.analysis.FundamentalsMonitor
 import ru.enzolu.invest.digest.analysis.InstrumentActionsSource
 import ru.enzolu.invest.digest.analysis.BondScreener
+import ru.enzolu.invest.digest.analysis.FundScreener
+import ru.enzolu.invest.domain.port.FundCatalogue
+import ru.enzolu.invest.domain.port.FundScreens
 import ru.enzolu.invest.digest.collect.IssueRatingSync
 import ru.enzolu.invest.domain.port.BondBoard
 import ru.enzolu.invest.domain.port.BondCatalogue
-import ru.enzolu.invest.domain.port.BondDescriptions
+import ru.enzolu.invest.domain.port.ListingDescriptions
 import ru.enzolu.invest.domain.port.BondScreens
 import ru.enzolu.invest.domain.port.IssueRatingRepository
 import ru.enzolu.invest.digest.analysis.ShareScreener
@@ -85,15 +88,22 @@ class TelegramConfig {
         FundamentalsMonitor(source, history, clock)
 
     @Bean
-    fun bondScreener(catalogue: BondCatalogue, board: BondBoard, descriptions: BondDescriptions, market: MoexPort,
+    fun bondScreener(catalogue: BondCatalogue, board: BondBoard, descriptions: ListingDescriptions, market: MoexPort,
         ratings: IssueRatingSync?, history: IssueRatingRepository, clock: Clock) =
         BondScreener(catalogue, board, market::gCurve,
-            { descriptions.bondInfo(it.ticker, requireNotNull(it.isin)) },
+            { descriptions.listingInfo(it.ticker, requireNotNull(it.isin)) },
             { issue, from, till -> market.history(MoexMarket.BONDS, issue.classCode, issue.ticker, from, till) },
             ratings?.let { it::refreshCandidate }, { history.latest(setOf(it), clock.instant())[it] }, clock)
 
     @Bean
-    fun shareIdeas(bonds: BondScreens, bondScreen: BondScreener, store: MarketStore,
+    fun fundScreener(catalogue: FundCatalogue, descriptions: ListingDescriptions, market: MoexPort) =
+        FundScreener(catalogue, descriptions) { code, from, till ->
+            market.history(MoexMarket.SHARES, "TQBR", code, from, till)
+        }
+
+    @Bean
+    fun shareIdeas(funds: FundScreens, fundScreen: FundScreener,
+        bonds: BondScreens, bondScreen: BondScreener, store: MarketStore,
         sync: PortfolioSync, watchlist: Watchlist, analysis: PortfolioAnalysis,
         history: ShareScreens, index: BroadMarketIndex, metrics: ShareMetrics, market: MoexPort,
         actions: InstrumentActionsSource, clock: Clock, overrides: OverridesSource) = ShareIdeas(sync::storedAccounts, watchlist::entries,
@@ -101,7 +111,7 @@ class TelegramConfig {
         ShareScreener(index, metrics, market::securityInfo, { code, from, till ->
             market.history(MoexMarket.SHARES, "TQBR", code, from, till)
         }, actions), clock, { task -> Thread.ofVirtual().name("weekly-screen").start(task) }, overrides,
-        bonds, bondScreen, store.bondSchedules::findBySecids)
+        bonds, bondScreen, store.bondSchedules::findBySecids, funds, fundScreen)
 
     @Bean
     fun financialReviewJob(ideas: ShareIdeas, monitor: FinancialMonitor, fundamentals: FundamentalsMonitor,

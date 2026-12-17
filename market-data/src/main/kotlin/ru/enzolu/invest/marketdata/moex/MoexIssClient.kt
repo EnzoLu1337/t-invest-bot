@@ -16,7 +16,7 @@ import ru.enzolu.invest.domain.market.MoexMarket
 import ru.enzolu.invest.domain.market.Offer
 import ru.enzolu.invest.domain.market.SecurityInfo
 import ru.enzolu.invest.domain.money.CurrencyCode
-import ru.enzolu.invest.domain.port.BondDescriptions
+import ru.enzolu.invest.domain.port.ListingDescriptions
 import ru.enzolu.invest.domain.port.BondBoard
 import ru.enzolu.invest.domain.port.BondClose
 import ru.enzolu.invest.domain.port.BroadMarketIndex
@@ -32,7 +32,7 @@ import ru.enzolu.invest.domain.time.MOSCOW
  * Read-only MOEX ISS client (public data, no credentials). The [builder] must carry a request factory with timeouts;
  * every failure, including an unexpected response shape, is a [MarketDataException].
  */
-class MoexIssClient(builder: RestClient.Builder, baseUrl: String, private val clock: Clock) : MoexPort, NewsSource, BroadMarketIndex, BondBoard, BondDescriptions {
+class MoexIssClient(builder: RestClient.Builder, baseUrl: String, private val clock: Clock) : MoexPort, NewsSource, BroadMarketIndex, BondBoard, ListingDescriptions {
 
     private val rest = builder.baseUrl(baseUrl).build()
 
@@ -243,7 +243,7 @@ class MoexIssClient(builder: RestClient.Builder, baseUrl: String, private val cl
 
     override fun securityInfo(secid: String): SecurityInfo? = description(secid, null)
 
-    override fun bondInfo(ticker: String, isin: String): SecurityInfo? = description(ticker, isin)
+    override fun listingInfo(ticker: String, isin: String): SecurityInfo? = description(ticker, isin)
 
     private fun description(secid: String, isin: String?): SecurityInfo? = call("description of $secid") {
         val description = get(

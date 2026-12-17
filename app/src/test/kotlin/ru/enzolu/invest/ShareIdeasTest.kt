@@ -34,6 +34,10 @@ import ru.enzolu.invest.domain.market.SecurityInfo
 import ru.enzolu.invest.domain.money.CurrencyCode
 import ru.enzolu.invest.domain.money.Money
 import ru.enzolu.invest.digest.analysis.BondScreener
+import ru.enzolu.invest.digest.analysis.FundScreener
+import ru.enzolu.invest.domain.port.FundListing
+import ru.enzolu.invest.domain.port.FundScreen
+import ru.enzolu.invest.domain.port.FundScreens
 import ru.enzolu.invest.domain.instrument.Instrument
 import ru.enzolu.invest.domain.market.Amortization
 import ru.enzolu.invest.domain.market.BondSchedule
@@ -109,6 +113,25 @@ class ShareIdeasTest {
                     "https://ratings.ru/ratings/press-releases/issue/", now))) }
             }, clock)
     }
+    private var funds: FundScreen? = null
+    private var fundRequests = 0
+    private val fundRepo = object : FundScreens {
+        override fun find(week: LocalDate) = funds?.takeIf { it.week == week }
+        override fun save(screen: FundScreen): Boolean {
+            check(funds == null)
+            funds = screen
+            return true
+        }
+    }
+    private val fundScreen = FundScreener({
+        fundRequests++
+        (1..6).map { FundListing(InstrumentUid("f$it"), "FUND$it", "isin$it", "Test <fund>", null, null,
+            it == 1, it != 2, null) }
+    }, { ticker, _ -> SecurityInfo(ticker, "issuer", null, null, false, false, now,
+        "exchange_ppif", qualifiedOnly = false) }, { code, _, end ->
+        generateSequence(end, ru.enzolu.invest.digest.analysis.MarketCalendar::previousTradingDay)
+            .take(20).map { DailyBar(code, "TQBR", it, 1.toBigDecimal(), QuoteUnit.CURRENCY, 50000000.toBigDecimal()) }.toList()
+    })
     private val service = service(screener(false))
     private fun service(bondScreen: BondScreener) = ShareIdeas({ listOf(StoredAccount(account, sync)) }, { watched }, { view }, repo,
         ShareScreener({ requests++; check(!fail) { "private-error" }; setOf("ABC", "DEF", "GHI") }, { codes ->
@@ -121,7 +144,7 @@ class ShareIdeasTest {
         bondRepo, bondScreen, { codes -> codes.map { code ->
             BondSchedule(code, CurrencyCode.RUB, emptyList(), listOf(Amortization(
                 snapshot.tradingDate.plusDays(maturity), 100.toBigDecimal(), true)), emptyList(), now)
-        } })
+        } }, fundRepo, fundScreen)
 
     @Test fun `only explicit refresh schedules work and weekly list is rechecked on read`() {
         service.report(false) shouldContain "нет отбора"
@@ -197,6 +220,7 @@ class ShareIdeasTest {
     }
 
     @Test fun `replacement within sixty days triggers only bonds even at target allocation`() {
+        view = view.copy(load = PolicyLoad.Loaded(policy.copy(universe = policy.universe.copy(funds = false))))
         val existing = issue.copy(uid = InstrumentUid("old"), ticker = "OLD", isin = null)
         sync = sync.copy(instruments = mapOf(existing.uid to existing))
         val profile = InstrumentProfile(existing.uid, ProfileField("group", ProfileSource.OVERRIDE, now), true, "government",
@@ -239,5 +263,57 @@ class ShareIdeasTest {
         ideas.report(true)
         jobs.single().run()
         requireNotNull(bonds).candidates.size shouldBe 0
+    }
+
+    @Test fun `funds use remaining slots after shares and bonds and recheck restrictions offline`() {
+        service.report(false) shouldContain "Фонды"
+        fundRequests shouldBe 0
+        service.report(true)
+        jobs.single().run()
+        val reply = service.report(false)
+        reply shouldContain "FUND3"
+        reply shouldContain "Test &lt;fund&gt;"
+        reply shouldNotContain "FUND1"
+        reply shouldNotContain "FUND2"
+        requireNotNull(funds).candidates.size shouldBe 3
+        watched.add(Watched(InstrumentUid("old"), "OLD", "TQTF", "isin3"))
+        service.report(false) shouldNotContain "FUND3"
+        view = view.copy(load = PolicyLoad.Loaded(policy.copy(universe = policy.universe.copy(funds = false))))
+        service.report(true) shouldNotContain "FUND4"
+        fundRequests shouldBe 1
+        jobs.size shouldBe 1
+    }
+
+    @Test fun `existing screens already at cap prevent fund lookups even when shares are now watched`() {
+        view = view.copy(load = PolicyLoad.Loaded(policy.copy(universe = policy.universe.copy(funds = false))))
+        service.report(true)
+        jobs.single().run()
+        watched.add(Watched(InstrumentUid("ABC"), "ABC", "TQBR", null))
+        view = view.copy(load = PolicyLoad.Loaded(policy.copy(universe = policy.universe.copy(maxNewCandidatesPerWeek = 2))))
+        service.report(true) shouldContain "лимит"
+        fundRequests shouldBe 0
+        jobs.size shouldBe 1
+    }
+
+    @Test fun `fund need respects cash target and fund band including equality`() {
+        val uid = InstrumentUid("existing")
+        val profile = InstrumentProfile(uid, ProfileField("group", ProfileSource.OVERRIDE, now), true, null,
+            emptySet(), null, false, false, false, null, null, null)
+        val holding = Holding(uid, InstrumentType.ETF, 1.toBigDecimal(), 5.toBigDecimal(), profile)
+        fun portfolio(value: Int, cash: Int) = PortfolioState(listOf(holding.copy(valueRub = value.toBigDecimal()),
+            holding.copy(type = InstrumentType.SHARE, uid = InstrumentUid("share"),
+                valueRub = (100 - value - cash).toBigDecimal())), cash.toBigDecimal())
+        val universe = policy.universe.copy(bonds = emptySet())
+        view = view.copy(load = PolicyLoad.Loaded(policy.copy(universe = universe)), state = portfolio(5, 10))
+        service.report(true) shouldContain "нет потребности в новых фондах"
+        view = view.copy(state = portfolio(10, 11))
+        service.report(true) shouldContain "нет потребности в новых фондах"
+        jobs.size shouldBe 0
+        view = view.copy(state = portfolio(5, 11))
+        service.report(true) shouldContain "доля фондов ниже цели"
+        jobs.single().run()
+        fundRequests shouldBe 1
+        requests shouldBe 0
+        boards shouldBe 0
     }
 }

@@ -14,11 +14,15 @@ object FactorTags {
         }
     }
 
-    fun of(instrument: Instrument): Set<FactorTag> = buildSet {
+    fun forFund(sector: String?, focus: String?): Set<FactorTag> = buildSet {
+        addAll(forSector(sector))
+        if (focus in setOf("fixed_income", "real_estate")) add(FactorTag.RATE_SENSITIVE)
+    }
+
+    fun of(instrument: Instrument): Set<FactorTag> = if (instrument.type == InstrumentType.ETF)
+        forFund(instrument.sector, instrument.fundFocus)
+    else buildSet {
         addAll(forSector(instrument.sector))
         if (instrument.type == InstrumentType.BOND) add(FactorTag.RATE_SENSITIVE)
-        if (instrument.type == InstrumentType.ETF && instrument.fundFocus in setOf("fixed_income", "real_estate")) {
-            add(FactorTag.RATE_SENSITIVE)
-        }
     }
 }

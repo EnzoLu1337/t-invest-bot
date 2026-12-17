@@ -12,6 +12,11 @@ import ru.enzolu.invest.domain.port.BondCandidate
 import ru.enzolu.invest.domain.port.BondScreen
 import ru.enzolu.invest.domain.port.BondScreens
 import ru.enzolu.invest.domain.port.BondNeed
+import ru.enzolu.invest.domain.port.FundCandidate
+import ru.enzolu.invest.domain.port.FundListing
+import ru.enzolu.invest.domain.port.FundNeed
+import ru.enzolu.invest.domain.port.FundScreen
+import ru.enzolu.invest.domain.port.FundScreens
 import ru.enzolu.invest.domain.port.ScreenCandidate
 import ru.enzolu.invest.domain.port.ShareScreen
 import ru.enzolu.invest.domain.port.ShareScreens
@@ -20,7 +25,8 @@ import ru.enzolu.invest.domain.port.ShareNeed
 @SpringBootTest(classes = [StorageTestApplication::class])
 @Import(PostgresTestcontainer::class)
 @Transactional
-class ShareScreensTest @Autowired constructor(private val history: ShareScreens, private val bonds: BondScreens) {
+class ShareScreensTest @Autowired constructor(private val history: ShareScreens, private val bonds: BondScreens,
+    private val funds: FundScreens) {
     @Test fun `one immutable weekly selection including the exact score breakdown`() {
         val week = LocalDate.parse("2026-12-14")
         val item = ScreenCandidate(InstrumentUid("a"), "ABC", "isin", "sector", "123", false,
@@ -45,5 +51,20 @@ class ShareScreensTest @Autowired constructor(private val history: ShareScreens,
         bonds.save(row.copy(candidates = emptyList())) shouldBe false
         bonds.find(week) shouldBe row
         history.find(week) shouldBe null
+    }
+
+    @Test fun `immutable weekly fund evidence preserves fees and unknowns`() {
+        val week = LocalDate.parse("2026-12-14")
+        val item = FundListing(InstrumentUid("one"), "TEST", "isin", "Fund", null, "equity", false,
+            true, "0.250000000".toBigDecimal())
+        val row = FundScreen(week, week.minusDays(3), FundNeed.EXCESS_CASH, 30, 12, "0.50".toBigDecimal(),
+            listOf(FundCandidate(item, 123.toBigDecimal(), false, true)))
+        funds.find(week) shouldBe null
+        funds.save(row) shouldBe true
+        funds.save(row.copy(candidates = emptyList())) shouldBe false
+        funds.find(week) shouldBe row
+        val empty = row.copy(week = week.plusWeeks(1), candidates = emptyList(), medianFee = null)
+        funds.save(empty) shouldBe true
+        funds.find(empty.week) shouldBe empty
     }
 }

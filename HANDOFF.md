@@ -48,7 +48,12 @@ The owner approved combining the period financial report with stage 6.1.5 daily 
   A packaged public probe using 2026-12-16 data reviewed 30 listings, matched 27 descriptions
   and reached 10 simulated rating checks. With no rating proof, five OFZ and no corporate
   issues passed synthetic constraints. This did not test live agency confirmation.
-  Pending beyond these screens: fund bucket, candidate research, rejection
+  Migration 032 adds fund_screen. FundScreener ranks buyable RUB TQBR Etfs(BASE) against
+  the FUNDS allocation with the share liquidity threshold and relative fixed_commission.
+  Check up to 100 histories and 15 descriptions. FundIdeas rechecks policy, factor exposure,
+  qualification, IIS and exclusions. ShareIdeas divides remaining slots across needed classes
+  in share, bond, fund order. Existing weeks keep their saved slots. See docs/policy.md.
+  Pending beyond these screens: candidate research, rejection
   cooldown, promotion to a thesis and digest integration. No automated trade recommendations.
 - Stage 6.3 evidence checks: ClaimVerifier implements quote and numeric evidence checks, source tiers, publisher grouping, contested metrics and Moscow freshness. /news rates and its inline button compare CBR and Finmarket daily USD, EUR and CNY tables on demand. MOEX details compare the ISS excerpt with the same publisher's public article. See .claude/rules/market-data.md. Claims are transient and outside the digest and trading paths.
 - `digest/analysis/EvidenceCollector.kt` handles fetched HTML with jsoup and structured publication metadata. MOEX article details use its separate plain-text path for ISS and website excerpts. The numeric comparison requires a recognized metric, matching subject, effective date and unit. Generic percentages stay outside comparison groups.
@@ -80,11 +85,11 @@ The owner approved combining the period financial report with stage 6.1.5 daily 
 - `/news financials PLZL` uses three completed years from Polyus investor charts. `/news financials GMKN` and `/news financials HYDR` explicitly use the 2025 annual reports. Do not claim latest coverage for the latter two. Each new action fetches one fixed public HTML page. The packaged adapter matched all 31 public figures on 2026-12-17. Live checks of the three new Telegram buttons verified source links, selected values and the Polyus production decline, lower Nornickel leverage and RusHydro turnaround. See .claude/rules/market-data.md.
 - IssuerFinancials compares like periods only. The latest comparable period groups risks, improvements and unchanged figures above the numbers. Keep opposing signals visible. See .claude/rules/market-data.md for the classification rules. No extra reads or model calls. Use net debt / EBITDA for leverage, distinguish margins from profit, and keep production separate from sales. Show changes in amounts as percentages for positive bases, margins in percentage points and leverage as a difference of multiples. Use prior amounts for zero or negative bases. A malformed prior group suppresses the comparison for that period only. No prior debt comparison for Yandex.
 - /news keyrate uses a single fixed public OmniRoute search to discover the CBR table and one structured extraction of the decision sentence from a separate fixed release page. Only on explicit owner request with the configured digest route enabled. See README and .claude/rules/secrets.md.
-- Remaining spec work includes broader open-web extraction, other §8.3 triggers and scored research budgets, digest evidence integration, read-only dialogue tools, thesis and recommendation tracking, and further screening buckets outside holdings. Keep diagnostic requests synthetic.
+- Remaining spec work includes broader open-web extraction, other §8.3 triggers and scored research budgets, digest evidence integration, read-only dialogue tools, thesis and recommendation tracking, and candidate follow-up outside holdings. Keep diagnostic requests synthetic.
 
 ## Last verification and local environment
 
-On 2026-12-17 the full run passed: 1096 JVM tests and 23 browser tests, zero skips. An earlier run failed the corporate migration rollback and snapshot cutoff tests. JUnit timestamps were ahead of the XML file modification times. The full rerun passed unchanged. Cause unresolved. Integration and packaged startup tests use disposable PostgreSQL. With Colima running on this Mac, dependencies cached and browser dependencies installed:
+On 2026-12-17 the full run passed: 1105 JVM tests and 23 browser tests, zero skips. An earlier run failed the corporate migration rollback and snapshot cutoff tests. JUnit timestamps were ahead of the XML file modification times. The full rerun passed unchanged. Cause unresolved. Integration and packaged startup tests use disposable PostgreSQL. With Colima running on this Mac, dependencies cached and browser dependencies installed:
 
 ```sh
 export DOCKER_HOST="unix://$HOME/.colima/default/docker.sock"
@@ -94,7 +99,13 @@ git diff --check && ./gradlew --offline :app:bootJar --console=plain && \
   npm --offline --prefix ratings-browser test
 ```
 
-Run sequentially. Never rebuild module jars concurrently with `:app:test`. The final packaged libraries matched the verified module jars. The local `app` alone was updated; PostgreSQL and `ratings-browser` were not restarted. Last check: healthy, zero restarts, JAR SHA-256 `ccd05931a15d2bf27ef692a08c49608cc8ed1642ab5312d18bae85b0d91ed669`, rollback image `invest-bot:pre-bonds-a2c792e2efff`. Recheck before relying on this snapshot.
+Run sequentially. Never rebuild module jars concurrently with `:app:test`. The final packaged libraries matched the verified module jars. The local `app` alone was updated; PostgreSQL and `ratings-browser` were not restarted. Last check: healthy, zero restarts, JAR SHA-256 `aa4d99db1ca00543d4eb176c0736c5423ccaa0521907edb100fc7166910fd63d`, rollback image `invest-bot:pre-funds-9570522c3aa1`. Recheck before relying on this snapshot.
+
+On 2026-12-17 after migration 032 both /ideas screen and /ideas showed funds, shares,
+bonds, the weekly cap, draft label and manual list in Telegram. No weekly slots reset.
+The final packaged probe used the 2026-12-16 close with synthetic eligibility. Of 41
+TQBR funds, 15 reached description checks and five passed the probe limit. Only one
+of those five had a positive fixed commission. No live scheduled run observed.
 
 On 2026-12-17 after migration 031 both /ideas screen and /ideas returned the new bond
 section, disabled ratings notice, weekly cap, draft label, shares and manual list in Telegram.

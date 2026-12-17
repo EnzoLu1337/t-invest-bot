@@ -139,3 +139,8 @@ paths:
 - InstrumentsService.Bonds(BASE) includes foreign nominal issues quoted in RUB and
   TQCB government issuers (verified 2026-12-17). Check nominal.currency, sector and
   ISS security type. Match OFZ by ticker, which differs from the rating ISIN.
+- Etfs(BASE) on 2026-12-17 included 41 buyable RUB TQBR listings plus SPBRU and
+  ZPIF_OTC. Only six TQBR listings had positive fixed_commission. Treat zero as
+  unknown and compare only within that field. Contract 1.51 does not document its unit.
+  Do not equate it with AssetEtf.total_expense. GOLD and OBLG had focus_type=equity
+  despite different MOEX names. Do not infer holdings or allocation from focus_type.

@@ -4,7 +4,6 @@ import java.math.BigDecimal
 import java.time.LocalDate
 import ru.enzolu.invest.domain.instrument.Instrument
 import ru.enzolu.invest.domain.instrument.InstrumentUid
-import ru.enzolu.invest.domain.market.SecurityInfo
 
 data class BondListing(val instrument: Instrument, val forIis: Boolean)
 
@@ -38,8 +37,4 @@ data class BondScreen(val week: LocalDate, val asOf: LocalDate, val need: BondNe
 interface BondScreens {
     fun find(week: LocalDate): BondScreen?
     fun save(screen: BondScreen): Boolean
-}
-
-fun interface BondDescriptions {
-    fun bondInfo(ticker: String, isin: String): SecurityInfo?
 }

@@ -8,6 +8,7 @@ import ru.enzolu.invest.broker.tinvest.TinvestBonds
 import ru.enzolu.invest.broker.tinvest.TinvestBroker
 import ru.enzolu.invest.broker.tinvest.TinvestChannels
 import ru.enzolu.invest.broker.tinvest.TinvestFundamentals
+import ru.enzolu.invest.broker.tinvest.TinvestFunds
 import ru.enzolu.invest.domain.port.BrokerPort
 
 @Configuration(proxyBeanMethods = false)
@@ -23,6 +24,9 @@ class BrokerConfig {
 
     @Bean
     fun fundamentalsSource(tinvestChannel: ManagedChannel): TinvestFundamentals = TinvestFundamentals(tinvestChannel)
+
+    @Bean
+    fun fundCatalogue(tinvestChannel: ManagedChannel) = TinvestFunds(tinvestChannel)
 
     @Bean
     fun bondCatalogue(tinvestChannel: ManagedChannel, clock: Clock) = TinvestBonds(tinvestChannel, clock)

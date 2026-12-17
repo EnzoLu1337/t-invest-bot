@@ -11,6 +11,9 @@ import ru.enzolu.invest.digest.analysis.MarketCalendar
 import ru.enzolu.invest.digest.analysis.PolicyView
 import ru.enzolu.invest.digest.analysis.PortfolioStates
 import ru.enzolu.invest.digest.analysis.BondScreener
+import ru.enzolu.invest.digest.analysis.FundScreener
+import ru.enzolu.invest.domain.port.FundCandidate
+import ru.enzolu.invest.domain.port.FundScreens
 import ru.enzolu.invest.domain.market.BondSchedule
 import ru.enzolu.invest.domain.port.BondCandidate
 import ru.enzolu.invest.domain.port.BondScreens
@@ -49,6 +52,8 @@ class ShareIdeas(
     private val bonds: BondScreens,
     private val bondScreen: BondScreener,
     private val schedules: (Collection<String>) -> List<BondSchedule>,
+    private val funds: FundScreens,
+    private val fundScreen: FundScreener,
 ) {
     private val running = AtomicBoolean()
     @Volatile private var retryAfter = Instant.MIN
@@ -108,13 +113,22 @@ class ShareIdeas(
             item.uid.value !in blocked && item.ticker !in blocked && item.isin !in blocked &&
                 bondIdeas.allowed(item, overrides[item.ticker] ?: overrides[item.isin], cached)
 
+        val fundIdeas = FundIdeas(policy, state, main.account.brokerType == BrokerAccountType.IIS)
+        val allowedFund: (FundCandidate) -> Boolean = { item ->
+            val listing = item.listing
+            listing.uid.value !in blocked && listing.ticker !in blocked && listing.isin !in blocked &&
+                fundIdeas.allowed(item, (overrides[listing.ticker] ?: overrides[listing.isin])?.tags)
+        }
+        val savedFunds = funds.find(week)
         val saved = history.find(week)
         val fixed = bonds.find(week)
         val budget = universe.maxNewCandidatesPerWeek
-        val available = budget - saved?.candidates.orEmpty().size - fixed?.candidates.orEmpty().size
+        val available = budget - saved?.candidates.orEmpty().size - fixed?.candidates.orEmpty().size - savedFunds?.candidates.orEmpty().size
         val shareItems = if (need == null) emptyList() else saved?.candidates.orEmpty().filter(eligible).take(minOf(5, budget))
         val bondItems = if (bondNeed == null) emptyList() else fixed?.candidates.orEmpty()
             .filter { allowedBond(it, true) }.take(minOf(5, budget) - shareItems.size)
+        val fundItems = if (fundIdeas.need == null) emptyList() else savedFunds?.candidates.orEmpty()
+            .filter(allowedFund).take(minOf(5, budget) - shareItems.size - bondItems.size)
         val prefix = buildString {
             append(header)
             if (universe.shares == "MOEXBMI") {
@@ -122,12 +136,14 @@ class ShareIdeas(
                 if (need != null && saved != null) append("\n" + render(saved, shareItems))
             }
             if (universe.bonds.isNotEmpty()) append("\n\n" + bondIdeas.render(bondNeed, fixed, bondItems))
-            if (shareItems.isNotEmpty() || bondItems.isNotEmpty())
+            if (universe.funds) append("\n\n" + fundIdeas.render(savedFunds, fundItems))
+            if (shareItems.isNotEmpty() || bondItems.isNotEmpty() || fundItems.isNotEmpty())
                 append("\n\nДля изучения. Перед сделкой нужна отдельная проверка /check.")
         }
         val wantShares = need != null && saved == null
         val wantBonds = bondNeed != null && fixed == null && bondIdeas.enabled
-        if (!wantShares && !wantBonds) return prefix
+        val wantFunds = fundIdeas.need != null && savedFunds == null
+        if (!wantShares && !wantBonds && !wantFunds) return prefix
         if (available <= 0) return "$prefix\nНедельный лимит кандидатов исчерпан."
         if (running.get()) return "$prefix\nОтбор запущен. Результат появится в /ideas."
         if (now < retryAfter) return "$prefix\nНе удалось завершить отбор. Повтор возможен через час."
@@ -139,18 +155,30 @@ class ShareIdeas(
                     // Count saved slots, including candidates no longer visible after policy changes.
                     val prior = history.find(week)
                     val previousBonds = bonds.find(week)
-                    var left = budget - prior?.candidates.orEmpty().size - previousBonds?.candidates.orEmpty().size
+                    val previousFunds = funds.find(week)
+                    var left = budget - prior?.candidates.orEmpty().size - previousBonds?.candidates.orEmpty().size -
+                        previousFunds?.candidates.orEmpty().size
+                    val pendingBonds = wantBonds && previousBonds == null
+                    val pendingFunds = wantFunds && previousFunds == null
                     if (left > 0 && need != null && prior == null) {
-                        val slots = if (wantBonds && previousBonds == null) left - left / 2 else left
+                        val buckets = 1 + listOf(pendingBonds, pendingFunds).count { it }
+                        val slots = 1 + (left - 1) / buckets
                         val result = screen.select(week, previous, need, policy.limits.liquidity.sharesMinAvgDailyValueRub,
                             slots, eligible)
                         if (!history.save(result)) return@execute
                         left -= result.candidates.size
                     }
-                    if (left > 0 && wantBonds && previousBonds == null) {
+                    if (left > 0 && pendingBonds) {
+                        val slots = if (pendingFunds) left - left / 2 else left
                         val result = bondScreen.select(week, previous, bondNeed, universe.bonds, policy.strategic.horizonYears,
-                            policy.limits.liquidity.bondsMinAvgDailyValueRub, left) { allowedBond(it, false) }
-                        bonds.save(result)
+                            policy.limits.liquidity.bondsMinAvgDailyValueRub, slots) { allowedBond(it, false) }
+                        if (!bonds.save(result)) return@execute
+                        left -= result.candidates.size
+                    }
+                    if (left > 0 && pendingFunds) {
+                        val result = fundScreen.select(week, previous, fundIdeas.need,
+                            policy.limits.liquidity.sharesMinAvgDailyValueRub, left, allowedFund)
+                        funds.save(result)
                     }
                 } catch (e: InterruptedException) {
                     Thread.currentThread().interrupt()

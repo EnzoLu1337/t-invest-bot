@@ -381,8 +381,8 @@ class MoexIssClientTest {
         expect(url, reply)
         expect(url, reply.replace("HASDEFAULT", "OTHER"))
         expect(url, reply)
-        client.bondInfo("SU26212RMFS9", "RU0000000011") shouldBe null
-        client.bondInfo("SU26212RMFS9", "RU000A0JTK38") shouldBe null
-        client.bondInfo("SU26212RMFS9", "RU000A0JTK38")?.securityType shouldBe "ofz_bond"
+        client.listingInfo("SU26212RMFS9", "RU0000000011") shouldBe null
+        client.listingInfo("SU26212RMFS9", "RU000A0JTK38") shouldBe null
+        client.listingInfo("SU26212RMFS9", "RU000A0JTK38")?.securityType shouldBe "ofz_bond"
     }
 }
