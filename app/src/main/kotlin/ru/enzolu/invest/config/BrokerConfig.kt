@@ -6,6 +6,8 @@ import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import ru.enzolu.invest.broker.tinvest.TinvestBroker
 import ru.enzolu.invest.broker.tinvest.TinvestChannels
+import ru.enzolu.invest.broker.tinvest.TinvestFundamentals
+import ru.enzolu.invest.domain.port.FundamentalsSource
 import ru.enzolu.invest.domain.port.BrokerPort
 
 @Configuration(proxyBeanMethods = false)
@@ -18,6 +20,9 @@ class BrokerConfig {
     @Bean(destroyMethod = "shutdownNow")
     fun tinvestChannel(properties: TinvestProperties): ManagedChannel =
         TinvestChannels.create(properties.target, properties.token)
+
+    @Bean
+    fun fundamentalsSource(tinvestChannel: ManagedChannel): FundamentalsSource = TinvestFundamentals(tinvestChannel)
 
     @Bean
     fun broker(tinvestChannel: ManagedChannel, clock: Clock): BrokerPort = TinvestBroker(tinvestChannel, clock)

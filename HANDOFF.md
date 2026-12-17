@@ -41,7 +41,18 @@ The owner approved combining the period financial report with stage 6.1.5 daily 
   daily to fill gaps in the current week. INVEST_FINANCIALS_CRON=- disables scheduling. /news changes
   and its button share the synchronized refresh and one-hour in-memory failure backoff. Event reviews
   use stored new-period or revision signals only. See .claude/rules/market-data.md for thresholds.
-  This covers the six public adapters only. GetAssetFundamentals and wider universe screening remain open.
+  Keep this public command independent of broker data.
+- FundamentalsMonitor and migration 029 add separate weekly broker snapshots for held and watched
+  TQBR listings. FinancialReviewJob runs both monitors independently on the same worker. The private
+  /news fundamentals command and button fill missing samples with one hour of in-memory backoff.
+  TinvestFundamentals filters BASE shares by exact UID, board, RUB and common/preferred subtype.
+  Shares and batches of up to 100 asset UIDs share a 15 second deadline. See .claude/rules/tinvest.md.
+  Compare rolling revenue, net income, EBITDA and FCF to the previous available observation only
+  with the same listing, asset and currency. Require at least 20% of the absolute prior amount.
+  Price-sensitive P/E is context only. A partial nonempty snapshot counts for the week. Both event
+  reviews read saved changes only. Screening beyond holdings and watches remains open.
+  A packaged read-only probe on 2026-12-17 matched six fixed public examples with P/E and four
+  complete sets of TTM amounts. No inference of reporting dates or market-wide coverage.
 - The six private financials buttons on `/news` read public issuer data on demand after callback acknowledgement. The individual reports remain independent of the weekly cache. No broker, portfolio, calendar or model calls for these actions. Use the fixed HTTPS indexes and construct only canonical report URLs. Do not follow arbitrary page links. Unsupported or incomplete data yields a source link, never silent substitution of an older period. See .claude/rules/market-data.md.
 - `/news financials PHOR` uses the latest completed interactive annual report from 2025 onward. Require the exact three-year table and validate the unadjusted annual multiple against debt and EBITDA. A matching annual event suggests the latest report separately. `/news financials MGNT` reads five consecutive completed years from the rolling table and validates annual revenue growth.
 - `/news financials YDEX [YYYYQn]` uses the default or requested year index from 2025 onward. Offer published quarters only, rechecking membership on each action. Preserve explicit year/quarter callbacks. Check the reporting period, publication date in Moscow, summary scope, adjusted debt components and the issuer's four-quarter leverage. For Q4, check the multiple against annual adjusted EBITDA. Accept a 0.1 billion RUB debt difference only with the explicit annual rounding note and disclose it.
@@ -52,7 +63,7 @@ The owner approved combining the period financial report with stage 6.1.5 daily 
 
 ## Last verification and local environment
 
-On 2026-12-17 the full run passed: 1060 JVM tests and 23 browser tests, zero skips. An earlier run failed the corporate migration rollback and snapshot cutoff tests. JUnit timestamps were ahead of the XML file modification times. The full rerun passed unchanged. Cause unresolved. Integration and packaged startup tests use disposable PostgreSQL. With Colima running on this Mac, dependencies cached and browser dependencies installed:
+On 2026-12-17 the full run passed: 1070 JVM tests and 23 browser tests, zero skips. An earlier run failed the corporate migration rollback and snapshot cutoff tests. JUnit timestamps were ahead of the XML file modification times. The full rerun passed unchanged. Cause unresolved. Integration and packaged startup tests use disposable PostgreSQL. With Colima running on this Mac, dependencies cached and browser dependencies installed:
 
 ```sh
 export DOCKER_HOST="unix://$HOME/.colima/default/docker.sock"
@@ -62,7 +73,12 @@ git diff --check && ./gradlew --offline :app:bootJar --console=plain && \
   npm --offline --prefix ratings-browser test
 ```
 
-Run sequentially. Never rebuild module jars concurrently with `:app:test`. The final packaged libraries matched the verified module jars. The local `app` alone was updated; PostgreSQL and `ratings-browser` were not restarted. Last check: healthy, zero restarts, JAR SHA-256 `df6aecd31d59361ab2e33a1270aa274a9215d30ac433002e26c4ad5de4ab62a5`, rollback image `invest-bot:pre-weekly-4ee3c889f763`. Recheck before relying on this snapshot.
+Run sequentially. Never rebuild module jars concurrently with `:app:test`. The final packaged libraries matched the verified module jars. The local `app` alone was updated; PostgreSQL and `ratings-browser` were not restarted. Last check: healthy, zero restarts, JAR SHA-256 `2e1d9524dc147d5d1e825a4adfb6115ca479cdccca39000d8d29120a3120221e`, rollback image `invest-bot:pre-fundamentals-448a8e31e6cb`. Recheck before relying on this snapshot.
+
+On 2026-12-17 the updated local Telegram bot returned the initial weekly TTM snapshot with
+coverage and P/E via /news fundamentals and the new button on /news. /news events produced
+no spurious broker changes. The default cron was configured. No live scheduled run was observed.
+Week rollover and positive signals used synthetic data.
 
 On 2026-12-17 the packaged weekly monitor obtained all six public reports. The updated Docker app
 returned all six baseline observations and issuer links through /news changes and again via the

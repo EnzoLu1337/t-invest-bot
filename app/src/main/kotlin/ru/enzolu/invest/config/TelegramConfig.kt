@@ -30,6 +30,9 @@ import ru.enzolu.invest.digest.collect.MarketStore
 import ru.enzolu.invest.domain.port.IssueRatingHistory
 import ru.enzolu.invest.domain.port.FinancialObservations
 import ru.enzolu.invest.digest.analysis.FinancialMonitor
+import ru.enzolu.invest.digest.analysis.FundamentalsMonitor
+import ru.enzolu.invest.domain.port.FundamentalsHistory
+import ru.enzolu.invest.domain.port.FundamentalsSource
 import ru.enzolu.invest.schedule.FinancialReviewJob
 import ru.enzolu.invest.domain.port.CorporateEventsRepository
 import ru.enzolu.invest.digest.collect.PortfolioSync
@@ -62,13 +65,20 @@ class TelegramConfig {
         FinancialMonitor(pages, history, clock)
 
     @Bean
-    fun financialReviewJob(monitor: FinancialMonitor) = FinancialReviewJob(monitor)
+    fun fundamentalsMonitor(source: FundamentalsSource, history: FundamentalsHistory, clock: Clock) =
+        FundamentalsMonitor(source, history, clock)
+
+    @Bean
+    fun financialReviewJob(monitor: FinancialMonitor, fundamentals: FundamentalsMonitor,
+        sync: PortfolioSync, watchlist: Watchlist) = FinancialReviewJob(monitor) {
+        fundamentals.refresh(sync.latestStored(), watchlist.entries())
+    }
 
     @Bean
     fun commandRouter(sync: PortfolioSync, analysis: PortfolioAnalysis, report: PortfolioReport,
         renderer: PortfolioRenderer, overview: MarketOverview, marketRenderer: MarketRenderer,
         checkService: CheckService, checkRenderer: CheckRenderer, clock: Clock,
-        monitor: FinancialMonitor, events: CbrEvents, info: SecurityInfoRepository,
+        fundamentals: FundamentalsMonitor, monitor: FinancialMonitor, events: CbrEvents, info: SecurityInfoRepository,
         market: MarketStore, ratings: IssueRatingHistory, checks: CorporateEventsRepository,
         route: OmniRouteProperties, news: NewsSource, pages: ResearchPages, watchlist: Watchlist, broker: BrokerPort,
         digest: ObjectProvider<DigestCommand>, corporate: ObjectProvider<CorporateCommand>,
@@ -88,7 +98,7 @@ class TelegramConfig {
         checkService::suggestions,
         ResearchCommand(
             sync::latestStored, WatchCommand(watchlist, broker::watchInstrument),
-            monitor = monitor, cbr = events, clock = clock, moves = analysis::priceMoves, pages = pages, source = news,
+            fundamentals = fundamentals, monitor = monitor, cbr = events, clock = clock, moves = analysis::priceMoves, pages = pages, source = news,
             events = ResearchEvents(market.bondSchedules::findBySecids,
                 if (corporate.getIfAvailable() != null) checks::history else null, market, ratings),
             keySearch = if (route.enabled) {

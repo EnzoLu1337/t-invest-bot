@@ -7,7 +7,7 @@ import org.springframework.scheduling.annotation.Scheduled
 import ru.enzolu.invest.digest.analysis.FinancialMonitor
 
 /** Daily catch-up for missing weekly observations, isolated from the collection scheduler. */
-class FinancialReviewJob(private val monitor: FinancialMonitor) : DisposableBean {
+class FinancialReviewJob(private val monitor: FinancialMonitor, private val refreshBroker: () -> Int) : DisposableBean {
     private val log = LoggerFactory.getLogger(javaClass)
     private val worker = Executors.newSingleThreadExecutor(Thread.ofPlatform().daemon().name("financial-review").factory())
 
@@ -18,6 +18,12 @@ class FinancialReviewJob(private val monitor: FinancialMonitor) : DisposableBean
                 log.info("Weekly public financials: {} missing issuers", monitor.refresh())
             } catch (e: Exception) {
                 log.warn("Weekly public financials failed: {}", e.javaClass.simpleName)
+            }
+            if (Thread.currentThread().isInterrupted) return@execute
+            try {
+                log.info("Weekly broker fundamentals: {} missing listings", refreshBroker())
+            } catch (e: Exception) {
+                log.warn("Weekly broker fundamentals failed: {}", e.javaClass.simpleName)
             }
         }
     }

@@ -10,6 +10,7 @@ import ru.enzolu.invest.digest.analysis.EvidenceRecord
 import ru.enzolu.invest.digest.analysis.Verification
 import ru.enzolu.invest.digest.analysis.EventScan
 import ru.enzolu.invest.digest.analysis.FinancialMonitor
+import ru.enzolu.invest.digest.analysis.FundamentalsMonitor
 import ru.enzolu.invest.digest.analysis.PriceScan
 import ru.enzolu.invest.digest.analysis.ResearchEvent
 import ru.enzolu.invest.digest.analysis.ResearchEvents
@@ -53,6 +54,7 @@ class ResearchCommand(
     keySearch: KeyRateSearch? = null,
     private val events: ResearchEvents? = null,
     private val monitor: FinancialMonitor? = null,
+    private val fundamentals: FundamentalsMonitor? = null,
     private val source: NewsSource,
 ) {
     private val time = DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm").withZone(MOSCOW)
@@ -126,8 +128,18 @@ class ResearchCommand(
 
     fun news(): String = report().html
 
-    val canResearchEvents get() = moves != null || events != null || monitor != null
+    val canResearchEvents get() = moves != null || events != null || monitor != null || canReadFundamentals
     val canMonitor get() = monitor != null
+
+    val canReadFundamentals get() = fundamentals != null
+
+    fun fundamentals(): String {
+        val service = requireNotNull(fundamentals)
+        val accounts = stored()
+        val watched = watch?.entries().orEmpty()
+        service.refresh(accounts, watched)
+        return fundamentalsSummary(service.stored(accounts, watched, clock.instant()))
+    }
 
     fun financialChanges(): String {
         val service = requireNotNull(monitor)
@@ -135,10 +147,18 @@ class ResearchCommand(
         return financialSummary(service.stored(clock.instant()))
     }
 
-    private fun savedChanges(now: Instant) = try {
-        monitor?.eventSummary(now).orEmpty()
-    } catch (_: Exception) {
-        "Проверка финансовых отчётов недоступна."
+    private fun savedChanges(now: Instant, accounts: List<AccountSync>, watched: List<Watched>): String {
+        val issuers = try {
+            monitor?.eventSummary(now).orEmpty()
+        } catch (_: Exception) {
+            "Проверка финансовых отчётов недоступна."
+        }
+        val broker = try {
+            fundamentals?.let { fundamentalEvents(it.stored(accounts, watched, now)) }.orEmpty()
+        } catch (_: Exception) {
+            "Проверка показателей брокера недоступна."
+        }
+        return listOf(issuers, broker).filter { it.isNotEmpty() }.joinToString("\n\n")
     }
 
     private fun cbrPage(now: Instant): NewsPage? = try { cbr?.events(now) } catch (_: Exception) { null }
@@ -152,7 +172,7 @@ class ResearchCommand(
         val scan = try { moves?.invoke(accounts, now) } catch (_: RuntimeException) { null }
         val watched = watch?.entries().orEmpty()
         val plan = eventPlan(accounts, now, scan, watched)
-        val changes = savedChanges(now)
+        val changes = savedChanges(now, accounts, watched)
         if (plan.events.isEmpty()) return eventNews(plan, events?.sharesEnabled == true, false, emptyMap(), now, pages, changes = changes, verify = ::detail)
         val codes = securities(accounts, watched)
         val page = try { source.headlines() } catch (_: Exception) { null }
@@ -277,7 +297,7 @@ class ResearchCommand(
         val eventReview = if (plan == null) null else {
             val offered = selected.associateWith { exact.getValue(it) }
             val partial = page == null || page.partial
-            val changes = savedChanges(now)
+            val changes = savedChanges(now, syncs, watched)
             lazy { eventNews(plan, this.events?.sharesEnabled == true, partial, offered, now, pages, cbrReview, changes, ::verify) }
         }
         return NewsReport(html, selected, review, eventReview)

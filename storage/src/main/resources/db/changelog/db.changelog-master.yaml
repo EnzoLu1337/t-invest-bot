@@ -55,3 +55,5 @@ databaseChangeLog:
       file: db/changelog/changes/027-watchlist.sql
   - include:
       file: db/changelog/changes/028-financial-observation.sql
+  - include:
+      file: db/changelog/changes/029-fundamentals.sql

@@ -44,5 +44,8 @@ Reference checked 2026-12-14 at https://core.telegram.org/bots/api (documentatio
   stored financial changes only. Keep the weekly refresh on its own worker, also accessible through
   the private /news changes command or its acknowledged button. No portfolio, model or broker reads
   for this refresh.
+- /news fundamentals and its acknowledged private button use the separate broker monitor. Use
+  stored positions and watches only. Both event paths use the existing selection at report time
+  and read saved broker changes without starting a collection. Never forward TTM figures to a model.
 - Docker health checks do not prove Telegram connectivity. When polling fails, compare unauthenticated
   HTTPS requests to the root of api.telegram.org from the host and app. Never use a token in diagnostics.

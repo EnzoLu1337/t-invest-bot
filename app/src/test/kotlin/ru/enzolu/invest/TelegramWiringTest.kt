@@ -20,6 +20,12 @@ import ru.enzolu.invest.storage.PostgresTestcontainer
 import ru.enzolu.invest.telegram.CommandRouter
 import ru.enzolu.invest.telegram.TelegramPoller
 import ru.enzolu.invest.digest.run.DigestRunner
+import ru.enzolu.invest.domain.instrument.InstrumentUid
+import ru.enzolu.invest.domain.port.AssetFigures
+import ru.enzolu.invest.domain.port.FundamentalsSource
+import ru.enzolu.invest.domain.port.Ttm
+import ru.enzolu.invest.domain.port.Watched
+import ru.enzolu.invest.domain.port.Watchlist
 import ru.enzolu.invest.domain.port.DigestSender
 import ru.enzolu.invest.domain.port.ResearchPages
 import ru.enzolu.invest.domain.port.Headline
@@ -52,8 +58,33 @@ class TelegramWiringTest @Autowired constructor(private val context: Application
     @TestConfiguration(proxyBeanMethods = false)
     class OptionalDigestPorts {
         @Bean @Primary fun fakeCalendar(): TradingCalendar = TradingCalendar { MarketSession.Unknown }
+        @Bean @Primary fun fakeFundamentals() = TestFundamentals()
         @Bean @Primary fun fakeResearch() = TestPages()
         @Bean @Primary fun fakeSender(): FakeSender = FakeSender()
+    }
+
+    class TestFundamentals : FundamentalsSource {
+        var requests = 0
+        override fun load(uids: Set<InstrumentUid>): Map<InstrumentUid, AssetFigures> {
+            requests++
+            return uids.associateWith { AssetFigures("test", mapOf(Ttm.PROFIT to Money.of("1", CurrencyCode.RUB)), null) }
+        }
+    }
+
+    @Test
+    @org.springframework.transaction.annotation.Transactional
+    fun `weekly broker snapshots require private command or acknowledged button and reuse storage`() {
+        val router = context.getBean(CommandRouter::class.java)
+        val source = context.getBean(TestFundamentals::class.java)
+        context.getBean(Watchlist::class.java).add(Watched(InstrumentUid("test-share"), "TEST", "TQBR", null))
+        router.message(1, "/news fundamentals", false)!!.html shouldContain "Неизвестная команда"
+        router.handle("/help") shouldContain "/news fundamentals"
+        val open = requireNotNull(router.callback("query", "news:fundamentals"))
+        source.requests shouldBe 0
+        val html = open()!!.html
+        html shouldContain "TEST"
+        router.handle("/news fundamentals") shouldBe html
+        source.requests shouldBe 1
     }
 
     class TestPages : ResearchPages {

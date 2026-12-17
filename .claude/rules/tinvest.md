@@ -127,3 +127,11 @@ paths:
 - A historical operation UID can return NOT_FOUND while GetInstrumentBy via FIGI and position UID
   returns a different UID matching FIGI, position UID, asset UID and kind. This does not prove a
   dated conversion or the original trading board. Never use that response as the historical row.
+- Contract 1.51 GetAssetFundamentals takes up to 100 asset UIDs per request. Match each response
+  by asset_uid. Revenue, EBITDA, net income and free cash flow are trailing twelve month (TTM)
+  doubles without presence flags. Zero cannot establish a reported zero. Fiscal period dates
+  do not establish publication time. Keep these snapshots separate from issuer statements.
+- Live public check (2026-12-17): Shares with INSTRUMENT_STATUS_BASE resolved SBER, SBERP,
+  X5, PHOR, GAZP and YDEX on TQBR to six distinct asset UIDs. GetAssetFundamentals returned
+  all six in RUB, none with fiscal_period_end_date. Two had zero for both EBITDA and FCF.
+  Do not assume one asset UID per issuer or complete coverage.
