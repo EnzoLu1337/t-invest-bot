@@ -227,6 +227,39 @@ class CommandRouterTest {
     }
 
     @Test
+    fun `event research is private and skips all public requests without local triggers`() {
+        var scans = 0
+        var feeds = 0
+        val research = ResearchCommand({ emptyList() }, moves = { _, _ ->
+            scans++
+            PriceScan(LocalDate.parse("2026-12-02"), 0, 0, emptyList())
+        }) {
+            feeds++
+            NewsPage(emptyList(), false)
+        }
+        val bot = CommandRouter(portfolio, MarketCommand({ emptyMarket }, MarketRenderer()), check, research = research)
+        bot.message(1, "/news events", false)!!.html shouldContain "Неизвестная команда"
+        bot.handle("/help") shouldContain "/news events"
+        bot.message(1, "/help", false)!!.html shouldNotContain "/news events"
+        bot.handle("/news events SBER") shouldContain "/news events"
+        scans shouldBe 0
+        val empty = bot.handle("/news events")
+        empty shouldContain "Нет событий для поиска"
+        empty shouldContain "Календарь акций отключён"
+        scans shouldBe 1
+        feeds shouldBe 0
+        fun eventButton() = (bot.message(2, "/news")!!.markup as Markup.Inline).rows.flatten().single { it.data.startsWith("events:") }
+        val button = eventButton()
+        val action = bot.callback("q", button.data)!!
+        scans shouldBe 2
+        action()!!.html shouldContain "Нет событий для поиска"
+        scans shouldBe 2
+        feeds shouldBe 1
+        eventButton()
+        bot.callback("old", button.data) shouldBe null
+    }
+
+    @Test
     fun `movement review uses only offered exact same-day matches once per report with a two-article budget`() {
         val now = Instant.parse("2026-12-01T22:00:00Z")
         val share = Instrument(InstrumentUid("one"), "f", "SBER", "TQBR", "RU0009029540",
@@ -258,7 +291,8 @@ class CommandRouterTest {
         val research = ResearchCommand({ listOf(sync) }, moves = { _, _ -> scan }, source = source)
         val bot = CommandRouter(portfolio, MarketCommand({ emptyMarket }, MarketRenderer()), check, research = research)
         fun buttons() = (bot.message(1, "Какие новости?")!!.markup as Markup.Inline).rows.flatten()
-        val key = buttons().single { it.data.startsWith("moves:") }.data
+        val first = buttons()
+        val key = first.single { it.data.startsWith("moves:") }.data
         val run = bot.callback("q", key)!!
         articles.size shouldBe 0
         val reply = run()!!.html
@@ -267,6 +301,11 @@ class CommandRouterTest {
         reply shouldContain "Сообщение &lt;биржи&gt;"
         reply shouldNotContain "private"
         bot.callback("repeat", key)!!.invoke()!!.html shouldBe reply
+        val events = first.single { it.data.startsWith("events:") }.data
+        val related = bot.callback("events", events)!!.invoke()!!.html
+        related shouldContain "движение цены"
+        related shouldContain "Сообщение &lt;биржи&gt;"
+        bot.callback("again", events)!!.invoke()!!.html shouldBe related
         articles shouldBe listOf(1, 3)
         feeds shouldBe 1
         buttons().none { it.data.startsWith("moves:") } shouldBe true

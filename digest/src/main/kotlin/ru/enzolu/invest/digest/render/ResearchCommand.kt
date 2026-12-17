@@ -8,7 +8,11 @@ import ru.enzolu.invest.digest.analysis.ClaimVerifier
 import ru.enzolu.invest.digest.analysis.EvidenceCollector
 import ru.enzolu.invest.digest.analysis.EvidenceRecord
 import ru.enzolu.invest.digest.analysis.Verification
+import ru.enzolu.invest.digest.analysis.EventScan
 import ru.enzolu.invest.digest.analysis.PriceScan
+import ru.enzolu.invest.digest.analysis.ResearchEvent
+import ru.enzolu.invest.digest.analysis.ResearchEvents
+import ru.enzolu.invest.digest.analysis.Topic
 import ru.enzolu.invest.domain.port.ResearchPages
 import ru.enzolu.invest.domain.port.KeyRateSearch
 import ru.enzolu.invest.digest.analysis.IssuerMentions
@@ -30,6 +34,7 @@ data class NewsReport(
     val html: String,
     val items: List<Headline> = emptyList(),
     val movementReview: Lazy<String>? = null,
+    val eventReview: Lazy<String>? = null,
 )
 
 class ResearchCommand(
@@ -41,6 +46,7 @@ class ResearchCommand(
     private val moves: ((List<AccountSync>, Instant) -> PriceScan)? = null,
     private val pages: ResearchPages? = null,
     keySearch: KeyRateSearch? = null,
+    private val events: ResearchEvents? = null,
     private val source: NewsSource,
 ) {
     private val time = DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm").withZone(MOSCOW)
@@ -91,6 +97,33 @@ class ResearchCommand(
     fun rates(): String = pages?.let { compareRates(it, clock) } ?: "Сверка курсов недоступна."
 
     fun news(): String = report().html
+
+    val canResearchEvents get() = moves != null || events != null
+
+    fun events(): String {
+        val now = clock.instant()
+        val accounts = stored()
+        val scan = try { moves?.invoke(accounts, now) } catch (_: RuntimeException) { null }
+        val plan = eventPlan(accounts, now, scan)
+        if (plan.events.isEmpty()) return eventNews(plan, events?.sharesEnabled == true, false, emptyMap(), now, ::detail)
+        val codes = securities(accounts)
+        val page = try { source.headlines() } catch (_: Exception) { null }
+        val headlines = page?.items.orEmpty().associateWith { item ->
+            token.findAll(item.title).mapNotNull { codes[it.value]?.singleOrNull()?.uid }.toSet()
+        }
+        return eventNews(plan, events?.sharesEnabled == true, page == null || page.partial, headlines, now) { detail(it, codes) }
+    }
+
+    private fun eventPlan(accounts: List<AccountSync>, now: Instant, scan: PriceScan?): EventScan {
+        val schedule = events?.scan(accounts, now)
+        val triggers = buildList {
+            addAll(schedule?.events.orEmpty())
+            if (scan != null) scan.moves.forEach { add(ResearchEvent(it.uid, it.ticker, scan.date, Topic.MOVE)) }
+        }
+        val partial = schedule?.incomplete == true || (moves != null && scan == null) ||
+            (scan != null && scan.checked < scan.total)
+        return EventScan(triggers, partial)
+    }
 
     fun report(): NewsReport {
         val page = try { source.headlines() } catch (_: Exception) { null }
@@ -175,16 +208,24 @@ class ResearchCommand(
         val targets = scan?.moves.orEmpty().asSequence().mapNotNull { move ->
             matches.firstOrNull { it.publishedAt.moscowDate() == scan?.date && move.uid in exact.getValue(it) }
         }.distinctBy { it.id }.take(2).toList()
+        val verified = mutableMapOf<Headline, String>()
+        fun verify(item: Headline) = verified.getOrPut(item) { detail(item, codes) }
         val review = if (targets.isEmpty()) null else lazy {
             buildString {
                 append("<b>Публикации за день движения</b>\nПричина движения не установлена.")
                 for (item in targets) {
                     append("\n\nТекст ${selected.indexOf(item) + 1}\n")
-                    append(detail(item))
+                    append(verify(item))
                 }
             }
         }
-        return NewsReport(html, selected, review)
+        val eventReview = if (!canResearchEvents) null else {
+            val plan = eventPlan(syncs, now, scan)
+            val offered = selected.associateWith { exact.getValue(it) }
+            val partial = page == null || page.partial
+            lazy { eventNews(plan, this.events?.sharesEnabled == true, partial, offered, now, ::verify) }
+        }
+        return NewsReport(html, selected, review, eventReview)
     }
 
     private fun movementSummary(scan: PriceScan?): String = buildString {
@@ -205,7 +246,9 @@ class ResearchCommand(
         }
     }
 
-    fun detail(item: Headline): String {
+    fun detail(item: Headline): String = detail(item, null)
+
+    private fun detail(item: Headline, codes: Map<String, List<Security>>?): String {
         val publication = try {
             source.article(item)
         } catch (_: Exception) {
@@ -241,7 +284,7 @@ class ResearchCommand(
             } else {
                 if (pages != null) append(if (web == null) "\nСверено только с ISS." else
                     "\nЦитата совпадает с сайтом Мосбиржи. Издатель один.")
-                append("\n\n${eventSummary(publication.quote, publication.fetchedAt.moscowDate())}")
+                append("\n\n${eventSummary(publication.quote, publication.fetchedAt.moscowDate(), codes)}")
                 appendEvidenceStatus(evidence, differs)
             }
             append("\nСверено ${time.format(publication.fetchedAt)} МСК.")
@@ -280,7 +323,7 @@ class ResearchCommand(
         }.groupBy({ it.first }, { it.second })
     }
 
-    private fun eventSummary(quote: String, today: LocalDate): String {
+    private fun eventSummary(quote: String, today: LocalDate, codes: Map<String, List<Security>>?): String {
         val event = PublicationEvents.from(quote) ?: return "Дата события не установлена."
         val timing = when {
             event.starts > today -> "впереди"
@@ -295,7 +338,7 @@ class ResearchCommand(
             PublicationKind.RISK_PARAMETERS -> "Изменение риск-параметров"
         }
         val relevance = event.code?.let { code ->
-            val matches = securities()[code].orEmpty()
+            val matches = (codes ?: securities())[code].orEmpty()
             when (val security = matches.singleOrNull()) {
                 null -> if (matches.isEmpty()) "Совпадений в снимках и наблюдении нет." else "Код неоднозначен."
                 else -> if (security.held) "В портфеле · ${safeText(security.ticker)} (по снимку)"

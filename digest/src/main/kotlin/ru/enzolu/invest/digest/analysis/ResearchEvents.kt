@@ -1,0 +1,90 @@
+package ru.enzolu.invest.digest.analysis
+
+import java.time.Instant
+import java.time.LocalDate
+import ru.enzolu.invest.analytics.corporate.EventHistory
+import ru.enzolu.invest.analytics.corporate.RevisionKind
+import ru.enzolu.invest.digest.collect.AccountSync
+import ru.enzolu.invest.digest.collect.MarketDataSync
+import ru.enzolu.invest.domain.instrument.Instrument
+import ru.enzolu.invest.domain.instrument.InstrumentType
+import ru.enzolu.invest.domain.instrument.InstrumentUid
+import ru.enzolu.invest.domain.market.BondSchedule
+import ru.enzolu.invest.domain.market.CorporateCheck
+import ru.enzolu.invest.domain.market.CorporateKey
+import ru.enzolu.invest.domain.market.CorporateKind
+import ru.enzolu.invest.domain.market.MoexMarket
+import ru.enzolu.invest.domain.market.supportsShareCalendar
+import ru.enzolu.invest.domain.time.moscowDate
+
+internal enum class Topic { DIVIDEND, REPORT, OFFER, MATURITY, AMORTIZATION, MOVE }
+internal data class ResearchEvent(val uid: InstrumentUid, val ticker: String, val date: LocalDate, val topic: Topic)
+internal data class EventScan(val events: List<ResearchEvent>, val incomplete: Boolean)
+
+/** Only read saved schedules. The caller supplies the same snapshot used for headline identity. */
+class ResearchEvents(
+    private val schedules: (Collection<String>) -> List<BondSchedule>,
+    private val history: ((Set<CorporateKey>, Instant) -> Map<CorporateKey, List<CorporateCheck>>)? = null,
+) {
+    internal val sharesEnabled get() = history != null
+
+    internal fun scan(accounts: List<AccountSync>, now: Instant): EventScan {
+        val today = now.moscowDate()
+        val held = accounts.flatMap { sync ->
+            sync.snapshot.positions.filter { it.quantity.signum() > 0 }.mapNotNull { sync.instruments[it.instrumentUid] }
+        }.distinctBy { it.uid }
+        val events = mutableSetOf<ResearchEvent>()
+        var incomplete = false
+        val bonds = held.filter { it.type == InstrumentType.BOND && MarketDataSync.seriesOf(it)?.market == MoexMarket.BONDS }
+            .groupBy { it.ticker }
+        if (bonds.isNotEmpty()) {
+            val rows = try { schedules(bonds.keys).groupBy { it.secid } } catch (_: RuntimeException) { emptyMap() }
+            for ((code, issues) in bonds) {
+                val bond = issues.singleOrNull()
+                val schedule = rows[code]?.singleOrNull()
+                if (bond == null || schedule == null || schedule.fetchedAt > now ||
+                    schedule.fetchedAt <= now.minus(MarketDataSync.REFERENCE_MAX_AGE)) {
+                    incomplete = true
+                    continue
+                }
+                fun add(date: LocalDate, topic: Topic) {
+                    if (date in today..today.plusDays(14)) events += bond.event(date, topic)
+                }
+                schedule.offers.forEach { add(it.date, Topic.OFFER) }
+                schedule.amortizations.filter { it.value.signum() > 0 }.forEach {
+                    add(it.date, if (it.maturity) Topic.MATURITY else Topic.AMORTIZATION)
+                }
+            }
+        }
+        val shares = held.filter { it.supportsShareCalendar() }.associateBy { it.uid }
+        if (history != null && shares.isNotEmpty()) {
+            val keys = shares.keys.flatMap { uid -> CorporateKind.entries.map { CorporateKey(uid, it) } }.toSet()
+            val checks = try { history.invoke(keys, now) } catch (_: RuntimeException) { emptyMap() }
+            val from = MarketCalendar.previousTradingDay(today)
+            val through = generateSequence(today, MarketCalendar::nextTradingDay).elementAt(3)
+            for (key in keys) {
+                val series = EventHistory.of(checks[key].orEmpty().filter { it.key == key }, now)
+                val share = shares.getValue(key.uid)
+                if (!series.fresh(today) || series.ambiguous.isNotEmpty()) incomplete = true
+                when (key.kind) {
+                    CorporateKind.REPORT -> {
+                        if (!series.fresh(from) || !series.fresh(through)) incomplete = true
+                        series.active.filter { it.day in from..through }.forEach { events += share.event(it.day, Topic.REPORT) }
+                    }
+                    CorporateKind.DIVIDEND -> series.changes.groupBy { it.day }.forEach { (day, revisions) ->
+                        val last = revisions.last()
+                        if (last.kind in setOf(RevisionKind.NEW, RevisionKind.CHANGED, RevisionKind.CANCELLED) &&
+                            last.detected.moscowDate() in today.minusDays(2)..today &&
+                            series.fresh(day) && day !in series.ambiguous &&
+                            (last.kind == RevisionKind.CANCELLED || series.active.any { it.day == day })) {
+                            events += share.event(last.detected.moscowDate(), Topic.DIVIDEND)
+                        }
+                    }
+                }
+            }
+        }
+        return EventScan(events.sortedWith(compareBy({ it.date }, { it.topic }, { it.ticker })), incomplete)
+    }
+
+    private fun Instrument.event(date: LocalDate, topic: Topic) = ResearchEvent(uid, ticker, date, topic)
+}

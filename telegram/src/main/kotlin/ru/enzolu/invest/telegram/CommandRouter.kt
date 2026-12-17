@@ -19,10 +19,11 @@ class CommandRouter(
     suggestions: () -> List<CheckSuggestion> = { emptyList() },
     private val research: ResearchCommand? = null,
 ) : TelegramHandler {
-    private val navigation = Navigation(digest != null, corporate != null, research != null, research?.watch != null)
+    private val navigation = Navigation(digest != null, corporate != null, research != null,
+        research?.watch != null, research?.canResearchEvents == true)
     private val dialog = CheckDialog(check, clock, suggestions)
     private var publications = emptyMap<String, Headline>()
-    private var movementReviews = emptyMap<String, Lazy<String>>()
+    private var reviews = emptyMap<String, Lazy<String>>()
     override val commands = navigation.commands
     override val checking: Boolean get() = dialog.active
 
@@ -67,7 +68,7 @@ class CommandRouter(
             return { dispatch(Action.NEWS, "keyrate", queryId = queryId) }
         if (data == "news:rates" && research?.canCompareRates == true)
             return { dispatch(Action.NEWS, "rates", queryId = queryId) }
-        movementReviews[data]?.let { review ->
+        reviews[data]?.let { review ->
             return {
                 dialog.clear()
                 Reply(review.value, navigation.related(Action.NEWS))
@@ -129,15 +130,27 @@ class CommandRouter(
             Action.UNWATCH -> return Reply(checkNotNull(research?.watch).unwatch(args))
             Action.NEWS -> {
                 val command = checkNotNull(research)
+                if (args == "events" && command.canResearchEvents) return Reply(command.events(), navigation.related(action))
                 if (args == "keyrate") return Reply(command.keyRate(), navigation.related(action))
                 if (args == "rates" && command.canCompareRates) return Reply(command.rates(), navigation.related(action))
-                if (args.isNotBlank()) return Reply("Мосбиржа и Банк России · /news")
+                if (args.isNotBlank()) return Reply("Мосбиржа и Банк России · /news" +
+                    if (command.canResearchEvents) "\nПо событиям в портфеле · /news events" else "")
                 val report = command.report()
                 publications = report.items.associateBy { "news:${it.id}:${it.publishedAt.epochSecond}" }
-                movementReviews = report.movementReview?.let { mapOf("moves:${UUID.randomUUID()}" to it) }.orEmpty()
+                val reviewButtons = mutableListOf<Button>()
+                reviews = buildMap {
+                    fun offer(prefix: String, label: String, review: Lazy<String>?) {
+                        if (review == null) return
+                        val key = "$prefix:${UUID.randomUUID()}"
+                        put(key, review)
+                        reviewButtons += Button(label, key)
+                    }
+                    offer("events", "По событиям", report.eventReview)
+                    offer("moves", "Сверить за день движения", report.movementReview)
+                }
                 val buttons = publications.keys.mapIndexed { index, key -> Button("Текст ${index + 1}", key) }
                 val actions = buildList {
-                    movementReviews.keys.singleOrNull()?.let { add(Button("Сверить за день движения", it)) }
+                    addAll(reviewButtons)
                     if (command.canCompareRates) add(Button("Сверить курсы", "news:rates"))
                     if (command.canSearchRate) add(Button("Ставка ЦБ · ИИ", "news:keyrate"))
                 }.chunked(2)

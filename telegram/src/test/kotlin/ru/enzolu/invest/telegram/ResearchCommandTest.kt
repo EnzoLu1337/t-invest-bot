@@ -10,6 +10,17 @@ import java.time.LocalDate
 import org.junit.jupiter.api.Test
 import ru.enzolu.invest.analytics.consistency.ConsistencyReport
 import ru.enzolu.invest.digest.collect.AccountSync
+import ru.enzolu.invest.digest.analysis.ResearchEvents
+import ru.enzolu.invest.domain.instrument.ShareType
+import ru.enzolu.invest.domain.market.Amortization
+import ru.enzolu.invest.domain.market.BondSchedule
+import ru.enzolu.invest.domain.market.CorporateCheck
+import ru.enzolu.invest.domain.market.CorporateKey
+import ru.enzolu.invest.domain.market.CorporateKind
+import ru.enzolu.invest.domain.market.DividendRow
+import ru.enzolu.invest.domain.market.EventWindow
+import ru.enzolu.invest.domain.market.Offer
+import ru.enzolu.invest.domain.market.ReportRow
 import ru.enzolu.invest.digest.analysis.PriceMove
 import ru.enzolu.invest.digest.analysis.PriceScan
 import ru.enzolu.invest.domain.money.Ratio
@@ -55,6 +66,140 @@ class ResearchCommandTest {
 
     private fun restriction(day: String, code: String = "SBER") =
         "Для ценной бумаги $code Банк с торгового дня $day в ходе Основной торговой сессии применяется следующее ограничение: +10%."
+
+    private val fixed = java.time.Clock.fixed(now, java.time.ZoneOffset.UTC)
+    private val bond = share.copy(uid = InstrumentUid("bond"), ticker = "BOND1", isin = null,
+        type = InstrumentType.BOND, classCode = "TQCB", nominal = rub)
+    private val today = LocalDate.parse("2026-12-02")
+
+    @Test
+    fun `event scan uses fresh unique bond schedules and skips feeds when no event qualifies`() {
+        var schedule = BondSchedule("BOND1", CurrencyCode.RUB, emptyList(),
+            listOf(Amortization(today.plusDays(15), 100.toBigDecimal(), true)),
+            listOf(Offer(today.plusDays(14), null, null)), now)
+        var requests = 0
+        val command = ResearchCommand({ listOf(account(bond), account(bond)) }, clock = fixed,
+            events = ResearchEvents({ keys -> keys.toSet() shouldBe setOf("BOND1"); listOf(schedule) })) {
+            requests++
+            NewsPage(emptyList(), false)
+        }
+        val html = command.events()
+        html shouldContain "BOND1"
+        html shouldContain "оферта"
+        html shouldContain "16.12.2026"
+        html shouldNotContain "17.12.2026"
+        html.split("оферта").size shouldBe 2
+        for (at in listOf(now.minusSeconds(7 * 86400), now.plusSeconds(1))) {
+            schedule = schedule.copy(fetchedAt = at)
+            command.events() shouldContain "Нет событий для поиска"
+        }
+        requests shouldBe 1
+    }
+
+    @Test
+    fun `event review verifies only two distinct recent on-topic articles even across refresh failures`() {
+        val stock = share.copy(shareType = ShareType.COMMON)
+        val report = CorporateKey(stock.uid, CorporateKind.REPORT)
+        val dividend = CorporateKey(stock.uid, CorporateKind.DIVIDEND)
+        val window = EventWindow(today.minusDays(14), today.plusDays(90))
+        fun row(days: Long) = ReportRow(today.plusDays(days).atStartOfDay(java.time.ZoneOffset.UTC).toInstant(), 2026, 3, "Quarter")
+        val payout = DividendRow(row(10).at, rub)
+        val history = mapOf(
+            report to listOf(CorporateCheck(report, window, now, now, listOf(row(-2), row(-1), row(5), row(6)))),
+            dividend to listOf(CorporateCheck(dividend, window, now.minusSeconds(3600), now.minusSeconds(3600), listOf(payout)),
+                CorporateCheck(dividend, window, now, now, listOf(payout.copy(amount = Money.of("120", CurrencyCode.RUB))))),
+        )
+        val fetches = mutableListOf<Int>()
+        var feeds = 0
+        val source = object : NewsSource {
+            override fun headlines(): NewsPage {
+                feeds++
+                return NewsPage(listOf(Headline(1, "SBER общее собрание", now), Headline(2, "SBERX дивиденды", now),
+                    Headline(3, "SBER дивиденды", now.minusSeconds(3 * 86400)), Headline(4, "SBER дивиденды", now),
+                    Headline(5, "SBER отчётность", now), Headline(6, "BOND1 оферта", now)), false)
+            }
+            override fun article(expected: Headline): Publication {
+                fetches += expected.id
+                if (fetches.size == 1) error("private")
+                return Publication("<текст>", now)
+            }
+        }
+        val schedule = BondSchedule("BOND1", CurrencyCode.RUB, emptyList(), emptyList(),
+            listOf(Offer(today.plusDays(1), null, null)), now)
+        val command = ResearchCommand({ listOf(account(stock), account(bond)) }, clock = fixed, source = source,
+            events = ResearchEvents({ listOf(schedule) }, { keys, at ->
+                keys shouldBe history.keys
+                at shouldBe now
+                history
+            }))
+        val result = command.events()
+        feeds shouldBe 1
+        fetches.toSet().size shouldBe 2
+        fetches.size shouldBe 2
+        fetches shouldBe listOf(5, 6)
+        result shouldContain "изменение дивидендов"
+        result shouldContain "01.12.2026"
+        result shouldContain "07.12.2026"
+        result shouldNotContain "30.11.2026"
+        result shouldNotContain "08.12.2026"
+        result shouldContain "Не удалось сверить"
+        result shouldContain "&lt;текст&gt;"
+        result shouldNotContain "private"
+        result shouldNotContain "общее собрание"
+        result shouldNotContain "SBERX"
+    }
+
+    @Test
+    fun `review keeps snapshot identity for restrictions and excludes future and ambiguous titles`() {
+        var reads = 0
+        val schedule = BondSchedule("BOND1", CurrencyCode.RUB, emptyList(),
+            listOf(Amortization(today, 100.toBigDecimal(), true)), emptyList(), now)
+        val source = object : NewsSource {
+            override fun headlines() = NewsPage(listOf(Headline(1, "BOND1 погашение", now.plusSeconds(5)),
+                Headline(2, "BOND1 погашение", now)), false)
+            override fun article(expected: Headline): Publication {
+                expected.id shouldBe 2
+                return Publication(restriction("02.12.2026", "BOND1"), now)
+            }
+        }
+        val command = ResearchCommand({
+            if (++reads == 1) listOf(account(bond)) else listOf(account(bond), account(share.copy(ticker = "BOND1")))
+        }, clock = fixed, source = source, events = ResearchEvents({ listOf(schedule) }))
+        val review = command.report().eventReview!!.value
+        review shouldContain "В портфеле · BOND1"
+        reads shouldBe 1
+        command.events() shouldContain "совпадений нет"
+    }
+
+    @Test
+    fun `failed feed preserves amortization without claiming a completed search`() {
+        val schedule = BondSchedule("BOND1", CurrencyCode.RUB, emptyList(),
+            listOf(Amortization(today, 10.toBigDecimal(), false)), emptyList(), now)
+        val command = ResearchCommand({ listOf(account(bond)) }, clock = fixed,
+            events = ResearchEvents({ listOf(schedule) })) { error("private") }
+        val result = command.events()
+        result shouldContain "амортизация"
+        result shouldContain "Лента Мосбиржи недоступна"
+        result shouldNotContain "совпадений нет"
+        result shouldNotContain "private"
+    }
+
+    @Test
+    fun `stale reports and unconfirmed dividend changes do not trigger research`() {
+        val stock = share.copy(shareType = ShareType.COMMON)
+        val window = EventWindow(today.minusDays(1), today.plusDays(10))
+        val at = today.atStartOfDay(java.time.ZoneOffset.UTC).toInstant()
+        val old = now.minusSeconds(36 * 3600)
+        val command = ResearchCommand({ listOf(account(stock)) }, clock = fixed,
+            events = ResearchEvents({ error("no bonds") }, { keys, _ -> keys.associateWith { key ->
+                when (key.kind) {
+                    CorporateKind.REPORT -> listOf(CorporateCheck(key, window, old, old, listOf(ReportRow(at, 2026, 2, "Quarter"))))
+                    CorporateKind.DIVIDEND -> listOf(CorporateCheck(key, window, old, old, listOf(DividendRow(at, rub))),
+                        CorporateCheck(key, window, now, now, emptyList()))
+                }
+            } })) { error("no feeds") }
+        command.events() shouldContain "Нет событий для поиска"
+    }
 
     @Test
     fun `moves promote same session headlines without assigning causality or promoting old mentions`() {

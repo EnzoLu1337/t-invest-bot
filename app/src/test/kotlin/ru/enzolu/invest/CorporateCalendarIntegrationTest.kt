@@ -60,6 +60,7 @@ import ru.enzolu.invest.domain.market.CorporateCheck
 import ru.enzolu.invest.domain.market.CorporateKey
 import ru.enzolu.invest.domain.market.CorporateKind
 import ru.enzolu.invest.domain.market.Coupon
+import ru.enzolu.invest.domain.market.Offer
 import ru.enzolu.invest.domain.market.DailyBar
 import ru.enzolu.invest.domain.market.EventWindow
 import ru.enzolu.invest.domain.market.KeyRate
@@ -80,6 +81,8 @@ import ru.enzolu.invest.domain.port.DigestRunStore
 import ru.enzolu.invest.domain.port.InstrumentRepository
 import ru.enzolu.invest.domain.port.KeyRateRepository
 import ru.enzolu.invest.domain.port.MarketBarRepository
+import ru.enzolu.invest.domain.port.NewsPage
+import ru.enzolu.invest.domain.port.NewsSource
 import ru.enzolu.invest.domain.port.OperationRepository
 import ru.enzolu.invest.domain.port.PortfolioSnapshotRepository
 import ru.enzolu.invest.domain.port.TradingCalendar
@@ -281,6 +284,14 @@ class CorporateCalendarIntegrationTest @Autowired constructor(
               and not jsonb_exists(archive -> 'factSheet', 'corporate')
         """.trimIndent()).param("day", TODAY).query(Long::class.java).single() shouldBe 1L
 
+        schedules.upsert(BondSchedule("CORPBOND", CurrencyCode.RUB, emptyList(), emptyList(),
+            listOf(Offer(TODAY.plusDays(2), null, null)), NOW))
+        val events = router.handle("/news events")
+        events shouldContain "CORPBOND · оферта 10.12.2026"
+        events shouldContain "Проверка неполная"
+        events shouldNotContain "Календарь акций отключён"
+        events shouldNotContain "synthetic private failure"
+        transport.bodies.size shouldBe 3
         source.calls shouldBe callsAfterRefresh
         broker.calls.get() shouldBe 0
         moex.calls shouldBe 0
@@ -491,6 +502,7 @@ class CorporateCalendarIntegrationTest @Autowired constructor(
     @TestConfiguration(proxyBeanMethods = false)
     class Fakes {
         @Bean @Primary fun corporateTestSource() = FakeCorporateSource()
+        @Bean @Primary fun corporateTestNews() = NewsSource { NewsPage(emptyList(), false) }
         @Bean @Primary fun corporateTestClock(): Clock = Clock.fixed(NOW, MOSCOW)
         @Bean @Primary fun corporateTestSender() = FakeSender()
         @Bean @Primary fun corporateTestTelegram() = IdleTelegramApi()

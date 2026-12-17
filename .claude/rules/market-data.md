@@ -146,6 +146,18 @@ Facts verified against the live services on 2026-11-01. Re-verify before relying
 - Rank same-Moscow-date headline matches only by unambiguous UID. A headline may follow the close.
   Publication time alone establishes neither event time nor cause.
 
+## On-demand /news events
+
+- Read saved holdings only. Use fresh MOEX bond schedules (under seven days, never future) for
+  offers and positive amortization or maturity through Moscow today + 14 inclusive. Ordinary coupon
+  dates do not prove resets. For eligible shares use EventHistory only when the calendar is enabled.
+  Include active reports from the previous through the third next trading day and fresh unambiguous
+  dividend additions, changes or confirmed cancellations detected in the last three Moscow dates.
+- Reuse PriceScan for moves. Require an unambiguous code and matching session date for moves,
+  or a matching topic and publication within the last three Moscow dates for scheduled events.
+  Reject future headlines. Skip the feed when no trigger qualifies. Use at most one public MOEX page,
+  five event rows and two distinct article checks per review, including failures. No model or broker.
+
 ## Public evidence in /news
 
 - Keep research on fixed HTTPS endpoints without redirects or portfolio parameters. Bound each HTML body
