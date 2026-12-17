@@ -32,6 +32,9 @@ import ru.enzolu.invest.domain.money.Money
 import ru.enzolu.invest.domain.port.Watchlist
 import ru.enzolu.invest.domain.port.Watched
 import ru.enzolu.invest.domain.port.DividendIssuer
+import ru.enzolu.invest.domain.port.ListedStatement
+import ru.enzolu.invest.domain.port.ReportIssuer
+import ru.enzolu.invest.domain.port.StatementKind
 import ru.enzolu.invest.domain.port.ResearchPages
 import ru.enzolu.invest.domain.port.RateSource
 import ru.enzolu.invest.domain.port.FetchedPage
@@ -179,6 +182,88 @@ class ResearchCommandTest {
         return ResearchCommand({ listOf(account(stock)) }, clock = fixed, pages = pages, events = events) {
             error("feed unavailable")
         }
+    }
+
+    @Test
+    fun `Lukoil ordinary share resolves by both ticker and ISIN`() {
+        val stock = x5.copy(ticker = "LKOH", isin = "RU0009024277")
+        val reply = dividendReview(stock) { mapOf(record to Money.of("204", CurrencyCode.RUB)) }.events()
+        reply shouldContain "https://lukoil.ru/InvestorAndShareholderCenter/Securities/Dividends"
+        reply shouldContain "Сумма на акцию совпала"
+    }
+
+    private val scheduled = ReportRow(Instant.parse("2026-12-02T00:00:00Z"), 2026, 3, "PERIOD_TYPE_QUARTER")
+
+    private fun reportReview(stock: Instrument, rows: List<ReportRow>, pages: ResearchPages): ResearchCommand {
+        val window = EventWindow(today.minusDays(14), today.plusDays(90))
+        val events = ResearchEvents({ emptyList() }, { keys, _ -> keys.associateWith { key ->
+            listOf(CorporateCheck(key, window, now, now, if (key.kind == CorporateKind.REPORT) rows else emptyList()))
+        } })
+        return ResearchCommand({ listOf(account(stock)) }, clock = fixed, pages = pages, events = events) {
+            error("feed unavailable")
+        }
+    }
+
+    @Test
+    fun `financial calendar keeps period and date and points to the issuer even without a verified listing`() {
+        val pages = object : ResearchPages {
+            override fun rates(source: RateSource) = null
+            override fun mirror(item: Headline) = null
+        }
+        val reply = reportReview(x5, listOf(scheduled), pages).events()
+        reply shouldContain "отчёт по графику 02.12.2026"
+        reply shouldContain "3 кв. 2026"
+        reply shouldContain "https://www.x5.ru/ru/investors/financial-statements/"
+        reply shouldContain "Публикация не подтверждена"
+    }
+
+    @Test
+    fun `statement matches date and cumulative end month without inferring accounting standard`() {
+        val calls = mutableListOf<ReportIssuer>()
+        val pages = object : ResearchPages {
+            override fun rates(source: RateSource) = null
+            override fun mirror(item: Headline) = null
+            override fun statements(issuer: ReportIssuer): List<ListedStatement> {
+                calls += issuer
+                return listOf(ListedStatement(2026, 9, today, StatementKind.RAS),
+                    ListedStatement(2026, 6, today, StatementKind.IFRS),
+                    ListedStatement(2025, 9, today, StatementKind.IFRS),
+                    ListedStatement(2026, 9, today.plusDays(1), StatementKind.IFRS))
+            }
+        }
+        val tomorrow = scheduled.copy(at = scheduled.at.plusSeconds(86400))
+        val review = reportReview(x5, listOf(scheduled, tomorrow), pages).report().eventReview!!
+        calls.size shouldBe 0
+        review.value shouldContain "РСБУ за 9 мес. 2026"
+        review.value shouldContain "03.12.2026"
+        review.value shouldContain "Публикация не подтверждена"
+        review.value shouldNotContain "МСФО"
+        calls shouldBe listOf(ReportIssuer.X5)
+        reportReview(x5.copy(isin = "RU000A0JRKT8"), listOf(scheduled), pages).events() shouldNotContain "РСБУ"
+        reportReview(x5, listOf(scheduled.copy(period = "PERIOD_TYPE_UNSPECIFIED")), pages).events() shouldNotContain "РСБУ"
+        calls.size shouldBe 1
+    }
+
+    @Test
+    fun `dated statement requires exact day and failed reads are cached without disclosing details`() {
+        val stock = x5.copy(ticker = "PHOR", isin = "RU000A0JRKT8")
+        var count = 0
+        val pages = object : ResearchPages {
+            override fun rates(source: RateSource) = null
+            override fun mirror(item: Headline) = null
+            override fun statements(issuer: ReportIssuer): List<ListedStatement> {
+                count++
+                if (count == 1) throw java.io.IOException("private failure")
+                return listOf(ListedStatement(2026, 9, today.minusDays(1), StatementKind.CONSOLIDATED))
+            }
+        }
+        val reply = reportReview(stock, listOf(scheduled, scheduled.copy(at = scheduled.at.minusSeconds(86400))), pages).events()
+        reply shouldContain "https://www.phosagro.ru/investors/reports_and_results/"
+        reply shouldContain "Публикация не подтверждена"
+        reply shouldNotContain "private failure"
+        count shouldBe 1
+        reportReview(stock, listOf(scheduled), pages).events() shouldContain "Публикация не подтверждена"
+        count shouldBe 2
     }
 
     @Test

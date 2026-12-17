@@ -13,6 +13,9 @@ import org.springframework.web.client.RestClient
 import ru.enzolu.invest.domain.money.CurrencyCode
 import ru.enzolu.invest.domain.money.Money
 import ru.enzolu.invest.domain.port.DividendIssuer
+import ru.enzolu.invest.domain.port.ListedStatement
+import ru.enzolu.invest.domain.port.ReportIssuer
+import ru.enzolu.invest.domain.port.StatementKind
 import ru.enzolu.invest.domain.port.Headline
 import ru.enzolu.invest.domain.port.MarketSeries
 import ru.enzolu.invest.domain.port.MarketValues
@@ -168,6 +171,59 @@ class ResearchPagesTest {
         client.issuerDividends(DividendIssuer.PHOR) shouldBe
             mapOf(LocalDate.parse("2025-10-01") to Money.of("273", CurrencyCode.RUB))
         repeat(invalid.size) { client.issuerDividends(DividendIssuer.PHOR) shouldBe emptyMap() }
+        server.verify()
+    }
+
+    @Test
+    fun `Lukoil reads individual declarations across tables and excludes totals and duplicates`() {
+        val table = """<table class="ms-rteTable-default"><tbody><tr><th>Год выплаты</th><th>По результатам</th>
+            <th>Дивиденд на 1 акцию,<br />руб.</th><th>Размер объявленных дивидендов, руб.</th>
+            <th>Дата, на которую определяются лица, имеющие право на получение дивидендов</th></tr>
+            <tr><td>2026*</td><td>девяти месяцев 2026 года</td><td>535</td><td>370 683 182 670</td>
+            <td>9&#160;декабря 2026&#160;года</td></tr>
+            <tr><td>Всего</td><td></td><td>535</td><td></td><td>8 декабря 2026 года</td></tr></tbody></table>"""
+        val second = table.replace("9&#160;", "4&#160;").replace("декабря", "мая").replace("535", "278")
+        val url = "https://lukoil.ru/InvestorAndShareholderCenter/Securities/Dividends"
+        for (page in listOf(table + second, table + table, table.replace("1 акцию", "1 ГДР")))
+            server.expect(requestTo(url)).andRespond(withSuccess().body(page))
+        client.issuerDividends(DividendIssuer.LKOH) shouldBe mapOf(
+            LocalDate.parse("2026-12-09") to Money.of("535", CurrencyCode.RUB),
+            LocalDate.parse("2026-05-04") to Money.of("278", CurrencyCode.RUB))
+        repeat(2) { client.issuerDividends(DividendIssuer.LKOH) shouldBe emptyMap() }
+        server.verify()
+    }
+
+    @Test
+    fun `X5 assigns standard only from the adjacent statement section and verifies date period and issuer`() {
+        val html = """<h2>РСБУ</h2><section class="table-with-fin-result"><div class="table-with-fin-result__desktop">
+            <table><thead><tr><td>Название</td><td>Дата</td><td>Документ</td></tr></thead><tbody>
+            <tr><td>Бухгалтерская отчетность ПАО «Корпоративный центр ИКС 5» за&nbsp;9 месяцев 2026 г.</td>
+            <td>29.10.2026</td><td><a href="https://www.x5.ru/wp-content/uploads/2026/report.pdf">Скачать</a></td></tr>
+            </tbody></table></div></section>"""
+        for (body in listOf(html, html.replace("РСБУ", "МСФО"), html.replace("ИКС 5", "Другое"),
+            html.replace("29.10", "29.09"), html.replace("29.10", "31.11"), html.replace("www.x5.ru", "evil.invalid"),
+            html.replace("29.10", "30.12"))) {
+            server.expect(requestTo("https://www.x5.ru/ru/investors/financial-statements/")).andRespond(withSuccess().body(body))
+        }
+        client.statements(ReportIssuer.X5) shouldBe listOf(ListedStatement(2026, 9, LocalDate.parse("2026-10-29"), StatementKind.RAS))
+        repeat(6) { client.statements(ReportIssuer.X5) shouldBe emptyList() }
+        server.verify()
+    }
+
+    @Test
+    fun `PhosAgro reads only the financial tab of the matching year and quarter`() {
+        val html = """<template v-slot:body=""><template v-slot:content=""><z-tabs-content id="fin-quarter-3_quartal-2026">
+            <z-filelist-item icon="pdf" date="23.10.2026"><z-link href="https://cdn.phosagro.ru/upload/iblock/60d/doc.pdf">
+            Консолидированная промежуточная сокращенная финансовая отчетность за девять месяцев, закончившихся 30 сентября 2026 года
+            </z-link></z-filelist-item></z-tabs-content></template></template>"""
+        for (body in listOf(html, html.replace("fin-quarter", "financial-quarter"), html.replace("3_quartal", "2_quartal"), html.replace("fin-quarter", "other"),
+            html.replace("девять", "шесть"), html.replace("cdn.phosagro.ru", "evil.invalid"), html.replace("icon=", "hidden icon=")))
+            server.expect(requestTo("https://www.phosagro.ru/investors/reports_and_results/")).andRespond(withSuccess().body(body))
+        repeat(2) {
+            client.statements(ReportIssuer.PHOR) shouldBe listOf(
+                ListedStatement(2026, 9, LocalDate.parse("2026-10-23"), StatementKind.CONSOLIDATED))
+        }
+        repeat(5) { client.statements(ReportIssuer.PHOR) shouldBe emptyList() }
         server.verify()
     }
 }

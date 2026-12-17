@@ -16,12 +16,14 @@ import ru.enzolu.invest.domain.port.FetchedPage
 import ru.enzolu.invest.domain.port.Headline
 import ru.enzolu.invest.domain.port.KEY_DECISION
 import ru.enzolu.invest.domain.port.KEY_TABLE
+import ru.enzolu.invest.domain.port.ListedStatement
 import ru.enzolu.invest.domain.port.MarketSeries
 import ru.enzolu.invest.domain.port.MarketValues
 import ru.enzolu.invest.domain.port.MarketWindow
 import ru.enzolu.invest.domain.port.RateRow
 import ru.enzolu.invest.domain.port.RateSource
 import ru.enzolu.invest.domain.port.RateTable
+import ru.enzolu.invest.domain.port.ReportIssuer
 import ru.enzolu.invest.domain.port.ResearchPages
 import ru.enzolu.invest.domain.time.MOSCOW
 import ru.enzolu.invest.domain.time.moscowDate
@@ -45,16 +47,22 @@ class PublicResearchPages(
             response.body.readNBytes(2_000_001).also { require(it.size <= 2_000_000) }
         }
 
-    private fun RestClient.fetch(url: String, encoding: String = "UTF-8"): Document {
+    private fun RestClient.fetch(url: String, encoding: String = "UTF-8", reportTabs: Boolean = false): Document {
         val bytes = bytes(url)
         val html = charset(encoding).newDecoder().decode(java.nio.ByteBuffer.wrap(bytes)).toString()
         return Jsoup.parse(html).apply {
-            select("script,style,noscript,template,iframe,svg,form,[hidden],[aria-hidden=true]").remove()
+            select("script,style,noscript,iframe,svg,form,[hidden],[aria-hidden=true]").remove()
+            // PhosAgro publishes its financial tabs in Vue content slots.
+            if (reportTabs) select("template").filterNot { it.hasAttr("v-slot:content") || it.hasAttr("v-slot:body") }.forEach { it.remove() }
+            else select("template").remove()
         }
     }
 
     override fun issuerDividends(issuer: DividendIssuer): Map<LocalDate, Money> =
         dividendTable(issuer, rest.fetch(issuer.url))
+
+    override fun statements(issuer: ReportIssuer): List<ListedStatement> =
+        statementIndex(issuer, rest.fetch(issuer.url, reportTabs = issuer == ReportIssuer.PHOR), clock.instant().moscowDate())
 
     override fun keyDecision(): FetchedPage? {
         val lead = rest.fetch(KEY_DECISION).select("p").map { it.text() }

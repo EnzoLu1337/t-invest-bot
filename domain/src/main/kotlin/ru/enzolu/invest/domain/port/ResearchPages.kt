@@ -18,6 +18,19 @@ data class RateTable(val page: FetchedPage, val date: LocalDate, val rows: List<
 enum class DividendIssuer(val ticker: String, val isin: String, val url: String) {
     X5("X5", "RU000A108X38", "https://www.x5.ru/ru/investors/dividends/"),
     PHOR("PHOR", "RU000A0JRKT8", "https://www.phosagro.ru/investors/dividends/"),
+    LKOH("LKOH", "RU0009024277", "https://lukoil.ru/InvestorAndShareholderCenter/Securities/Dividends"),
+}
+
+enum class ReportIssuer(val issuer: DividendIssuer, val url: String) {
+    X5(DividendIssuer.X5, "https://www.x5.ru/ru/investors/financial-statements/"),
+    PHOR(DividendIssuer.PHOR, "https://www.phosagro.ru/investors/reports_and_results/"),
+}
+
+enum class StatementKind { IFRS, RAS, CONSOLIDATED }
+
+/** Cumulative financial statement listed by its issuer. No inference about the broker's reporting standard. */
+data class ListedStatement(val year: Int, val months: Int, val date: LocalDate, val kind: StatementKind) {
+    init { require(months in setOf(3, 6, 9, 12)) }
 }
 
 enum class MarketSeries { IMOEX, RGBI, USD, KEY_RATE }
@@ -43,6 +56,8 @@ data class MarketValues(val previous: BigDecimal, val current: BigDecimal)
 interface ResearchPages {
     /** Unique record dates and RUB amounts per ordinary share. Missing rows carry no evidence. */
     fun issuerDividends(issuer: DividendIssuer): Map<LocalDate, Money> = emptyMap()
+
+    fun statements(issuer: ReportIssuer): List<ListedStatement> = emptyList()
 
     /** Return both exact, adjacent observations in the requested series or no evidence. */
     fun observations(window: MarketWindow): MarketValues? = null

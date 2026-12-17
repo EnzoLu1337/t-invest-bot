@@ -12,6 +12,8 @@ import ru.enzolu.invest.domain.port.DividendIssuer
 
 private val x5Date = DateTimeFormatter.ofPattern("d MMMM uuuu 'г.'", Locale.forLanguageTag("ru"))
     .withResolverStyle(ResolverStyle.STRICT)
+private val lukoilDate = DateTimeFormatter.ofPattern("d MMMM uuuu 'года'", Locale.forLanguageTag("ru"))
+    .withResolverStyle(ResolverStyle.STRICT)
 private val phorDate = DateTimeFormatter.ofPattern("dd.MM.uuuu").withResolverStyle(ResolverStyle.STRICT)
 private val amount = Regex("""[0-9]{1,9}([,.][0-9]{1,9})?""")
 
@@ -31,6 +33,17 @@ internal fun dividendTable(issuer: DividendIssuer, doc: Document): Map<LocalDate
     }
 
     when (issuer) {
+        DividendIssuer.LKOH -> for (table in doc.select("table.ms-rteTable-default")) {
+            val headers = table.select("th").eachText()
+            if (headers.size != 5 || headers[2] != "Дивиденд на 1 акцию, руб." ||
+                headers[4] != "Дата, на которую определяются лица, имеющие право на получение дивидендов") continue
+            for (row in table.select("tbody > tr")) {
+                val cells = row.children()
+                if (cells.size != 5 || cells.any { it.tagName() != "td" } ||
+                    !cells[0].text().matches(Regex("""20[0-9]{2}[*]*"""))) continue
+                add(cells[4].text(), lukoilDate, cells[2].text())
+            }
+        }
         DividendIssuer.X5 -> {
             val table = doc.select("table").singleOrNull {
                 val headers = it.select("thead th").map { cell -> cell.text() }

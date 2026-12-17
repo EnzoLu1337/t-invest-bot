@@ -8,6 +8,7 @@ import ru.enzolu.invest.digest.collect.AccountSync
 import ru.enzolu.invest.digest.collect.MarketDataSync
 import ru.enzolu.invest.digest.collect.MarketStore
 import ru.enzolu.invest.domain.port.DividendIssuer
+import ru.enzolu.invest.domain.port.ReportIssuer
 import ru.enzolu.invest.domain.port.IssueRatingHistory
 import ru.enzolu.invest.domain.port.Watched
 import ru.enzolu.invest.domain.instrument.Instrument
@@ -19,6 +20,7 @@ import ru.enzolu.invest.domain.market.CorporateCheck
 import ru.enzolu.invest.domain.market.CorporateKey
 import ru.enzolu.invest.domain.market.CorporateKind
 import ru.enzolu.invest.domain.market.DividendRow
+import ru.enzolu.invest.domain.market.ReportRow
 import ru.enzolu.invest.domain.market.MoexMarket
 import ru.enzolu.invest.domain.market.supportsShareCalendar
 import ru.enzolu.invest.domain.money.CurrencyCode
@@ -28,6 +30,20 @@ import ru.enzolu.invest.domain.time.moscowDate
 internal enum class Topic(val weight: Int) {
     WITHDRAWAL(10), DOWNGRADE(9), KEY_RATE(8), MOVE(7), UPGRADE(6),
     DIVIDEND(5), REPORT(5), OFFER(5), MATURITY(5), AMORTIZATION(5), USD(4), IMOEX(4), RGBI(4)
+}
+
+internal data class ScheduledReport(
+    val year: Int,
+    val number: Int,
+    val period: String,
+    val issuer: ReportIssuer?,
+) : EventEvidence {
+    val endMonth: Int? get() = when (period) {
+        "PERIOD_TYPE_QUARTER" -> number.takeIf { it in 1..4 }?.times(3)
+        "PERIOD_TYPE_SEMIANNUAL" -> number.takeIf { it in 1..2 }?.times(6)
+        "PERIOD_TYPE_ANNUAL" -> 12
+        else -> null
+    }
 }
 
 internal data class DividendChange(
@@ -93,11 +109,19 @@ class ResearchEvents(
             for (key in keys) {
                 val series = EventHistory.of(checks[key].orEmpty().filter { it.key == key }, now)
                 val share = shares.getValue(key.uid)
+                val issuer = DividendIssuer.entries.singleOrNull {
+                    share.shareType == ShareType.COMMON && share.ticker == it.ticker && share.isin == it.isin
+                }
                 if (!series.fresh(today) || series.ambiguous.isNotEmpty()) incomplete = true
                 when (key.kind) {
                     CorporateKind.REPORT -> {
                         if (!series.fresh(from) || !series.fresh(through)) incomplete = true
-                        series.active.filter { it.day in from..through }.forEach { events += share.event(it.day, Topic.REPORT) }
+                        val source = ReportIssuer.entries.singleOrNull { it.issuer == issuer }
+                        for (row in series.active.filterIsInstance<ReportRow>()) {
+                            if (row.day !in from..through) continue
+                            val report = ScheduledReport(row.year, row.number, row.period, source)
+                            events += ResearchEvent(share.uid, share.ticker, row.day, Topic.REPORT, report)
+                        }
                     }
                     CorporateKind.DIVIDEND -> series.changes.groupBy { it.day }.forEach { (day, revisions) ->
                         val last = revisions.last()
@@ -106,9 +130,6 @@ class ResearchEvents(
                             series.fresh(day) && day !in series.ambiguous &&
                             (last.kind == RevisionKind.CANCELLED || series.active.any { it.day == day })) {
                             val row = series.active.singleOrNull { it.day == day } as? DividendRow
-                            val issuer = DividendIssuer.entries.singleOrNull {
-                                share.shareType == ShareType.COMMON && share.ticker == it.ticker && share.isin == it.isin
-                            }
                             val amount = row?.takeIf { it.type.isBlank() || it.type == "Regular Cash" }?.amount
                                 ?.takeIf { it.currency == CurrencyCode.RUB && it.amount.signum() > 0 }
                             val change = DividendChange(day, last.kind == RevisionKind.CANCELLED, issuer, amount)

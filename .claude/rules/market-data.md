@@ -66,8 +66,8 @@ Facts verified against the live services on 2026-11-01. Re-verify before relying
 
 ## Corporate events and news
 
-- For issuer dividend checks in /news events require ordinary TQBR shares with exact ticker and ISIN. ISS confirmed X5 RU000A108X38
-  and PHOR RU000A0JRKT8 on 2026-12-17. Check active positive RUB per-share amounts for blank or Regular Cash
+- For issuer dividend checks in /news events require ordinary TQBR shares with exact ticker and ISIN. ISS confirmed X5 RU000A108X38,
+  PHOR RU000A0JRKT8 and LKOH RU0009024277 on 2026-12-17. Check active positive RUB per-share amounts for blank or Regular Cash
   types against unique issuer record dates. Keep detection day separate. Skip cancellations and never use
   missing rows as proof. Read each fixed public page once per review, including failures, without parameters.
   Do not include broker, portfolio or calendar fields in requests.
@@ -80,6 +80,16 @@ Facts verified against the live services on 2026-11-01. Re-verify before relying
   share, 5 has record date (zero-based). The separate tax-agent table differs. First row on 2026-12-17
   was H1 2025. Missing recent rows do not rule out later events. The site's
   robots.txt disallows query strings and PDFs, among other paths.
+- `https://lukoil.ru/InvestorAndShareholderCenter/Securities/Dividends` has several tables.
+  Match the record date and RUB per share, excluding total rows. The www host redirects.
+- For /news events financial statements use the fixed X5 financial-statements index and PHOR
+  reports_and_results index. Do not fetch PDFs. Bind X5 desktop rows to the adjacent IFRS or RAS
+  heading and the issuer name. PHOR uses Vue v-slot:body and v-slot:content, with fin-quarter or
+  financial-quarter IDs. Permit those slots only on this page. Require agreement with the title.
+  Report only listings with the exact nonfuture calendar date, year and period end month.
+  Show cumulative months separately from the broker period. A Q3 event and nine-month document
+  can share an end date. That does not identify the broker's standard or establish earnings figures.
+  Read each issuer index at most once per review, including failures.
 - `https://www.cbr.ru/development/RSS/` lists public RSS XML: `/rss/RssNews` (site updates), `/rss/RssPress`
   (press releases) and `/rss/eventrss` (events and commentary). Items sampled had `guid`, `link` and `pubDate`.
   Distinguish publication time from event date. Cite the original page; see `https://www.cbr.ru/about/`

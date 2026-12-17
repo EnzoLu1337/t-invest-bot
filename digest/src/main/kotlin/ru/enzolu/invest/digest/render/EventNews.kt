@@ -7,14 +7,18 @@ import ru.enzolu.invest.digest.analysis.EventScan
 import ru.enzolu.invest.digest.analysis.MarketChange
 import ru.enzolu.invest.digest.analysis.RegistryChange
 import ru.enzolu.invest.digest.analysis.ResearchEvent
+import ru.enzolu.invest.digest.analysis.ScheduledReport
 import ru.enzolu.invest.digest.analysis.Topic
 import ru.enzolu.invest.domain.instrument.InstrumentUid
 import ru.enzolu.invest.domain.money.Money
 import ru.enzolu.invest.domain.port.DividendIssuer
 import ru.enzolu.invest.domain.port.Headline
+import ru.enzolu.invest.domain.port.ListedStatement
 import ru.enzolu.invest.domain.port.MarketSeries
 import ru.enzolu.invest.domain.port.MarketValues
+import ru.enzolu.invest.domain.port.ReportIssuer
 import ru.enzolu.invest.domain.port.ResearchPages
+import ru.enzolu.invest.domain.port.StatementKind
 import ru.enzolu.invest.domain.time.moscowDate
 
 private const val ARTICLE_LIMIT = 2
@@ -49,7 +53,7 @@ private fun ResearchEvent.description(): String {
             fact.current?.let { append(" → ${safeText(it)}") }
             append(" · реестр ЦБ, справочно")
         }
-        null -> "$name · ${topic.label()}"
+        is ScheduledReport, null -> "$name · ${topic.label()}"
     }
 }
 
@@ -106,6 +110,37 @@ private class DividendReview(private val pages: ResearchPages?) {
     }
 }
 
+private class ReportReview(private val pages: ResearchPages?, private val today: LocalDate) {
+    private val cache = mutableMapOf<ReportIssuer, List<ListedStatement>>()
+
+    fun describe(report: ScheduledReport, day: LocalDate): String {
+        val month = report.endMonth ?: return "Период не указан"
+        if (report.year !in 1900..2100) return "Год не указан"
+        val period = when (report.period) {
+            "PERIOD_TYPE_QUARTER" -> "${report.number} кв. ${report.year}"
+            "PERIOD_TYPE_SEMIANNUAL" -> "${report.number}-е полугодие ${report.year}"
+            else -> "${report.year} год"
+        }
+        val issuer = report.issuer ?: return period
+        val link = "<a href=\"${issuer.url}\">Отчётность эмитента</a>"
+        if (day > today) return "$period · $link · Публикация не подтверждена"
+        val rows = cache.getOrPut(issuer) {
+            try { pages?.statements(issuer).orEmpty() } catch (_: Exception) { emptyList() }
+        }
+        // A cumulative statement can end in the scheduled quarter without being a quarterly report.
+        val matches = rows.filter { it.year == report.year && it.months == month && it.date == day }
+        if (matches.isEmpty()) return "$period · $link · Публикация не подтверждена"
+        val kinds = matches.map { it.kind }.distinct().joinToString(" и ") {
+            when (it) {
+                StatementKind.IFRS -> "МСФО"
+                StatementKind.RAS -> "РСБУ"
+                StatementKind.CONSOLIDATED -> "консолидированная отчётность"
+            }
+        }
+        return "$period · $link\nНа эту дату у эмитента $kinds за $month мес. ${report.year}"
+    }
+}
+
 /** Search the fetched page locally. A failed verification still consumes one article slot. */
 internal fun eventNews(
     plan: EventScan,
@@ -145,11 +180,13 @@ internal fun eventNews(
         append("<b>События портфеля и рынка</b>")
         append(limitations)
         val dividends = DividendReview(pages)
+        val reports = ReportReview(pages, now.moscowDate())
         var checks = 0
         for (event in shown) {
             append("\n${event.description()} ${RuFormat.date(event.date)}")
             val index = selected.indexOf(candidates[event])
             if (index >= 0) append(" · публикация ${index + 1}")
+            if (event.evidence is ScheduledReport) append("\n${reports.describe(event.evidence, event.date)}")
             if (event.evidence is DividendChange) append("\n${dividends.compare(event.evidence)}")
             if (event.evidence is MarketChange && pages != null) {
                 append("\n")
