@@ -27,6 +27,8 @@ import ru.enzolu.invest.domain.port.RateSource
 import ru.enzolu.invest.domain.port.RateTable
 import ru.enzolu.invest.domain.port.ReportIssuer
 import ru.enzolu.invest.domain.port.ResearchPages
+import ru.enzolu.invest.domain.port.YandexFigures
+import ru.enzolu.invest.domain.port.YandexRelease
 import ru.enzolu.invest.domain.time.MOSCOW
 import ru.enzolu.invest.domain.time.moscowDate
 import ru.enzolu.invest.marketdata.cbr.parseCbrXml
@@ -62,6 +64,9 @@ class PublicResearchPages(
 
     override fun issuerDividends(issuer: DividendIssuer): Map<LocalDate, Money> =
         dividendTable(issuer, rest.fetch(issuer.url))
+
+    override fun yandexFigures(release: YandexRelease): YandexFigures? =
+        yandexFigures(rest.fetch(release.url), release)
 
     override fun annualFigures(report: AnnualReport): List<AnnualFigures> = when (report) {
         AnnualReport.PHOR_2025 -> phorAnnualFigures(rest.fetch(report.url))

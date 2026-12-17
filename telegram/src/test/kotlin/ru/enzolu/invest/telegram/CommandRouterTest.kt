@@ -28,6 +28,9 @@ import ru.enzolu.invest.digest.render.PortfolioRenderer
 import ru.enzolu.invest.digest.render.PortfolioReport
 import ru.enzolu.invest.domain.digest.DeliveryFailure
 import ru.enzolu.invest.domain.port.BrokerException
+import ru.enzolu.invest.domain.port.GroupResults
+import ru.enzolu.invest.domain.port.YandexFigures
+import ru.enzolu.invest.domain.port.YandexRelease
 import ru.enzolu.invest.domain.port.AnnualFigures
 import ru.enzolu.invest.domain.port.AnnualReport
 import ru.enzolu.invest.domain.port.ResearchPages
@@ -140,6 +143,65 @@ class CommandRouterTest {
         bot.handle("/news financials X5") shouldContain "/news financials PHOR"
         bot.handle("/news financials PHOR") shouldContain "Показатели не удалось проверить"
         liveCalls shouldBe 0
+    }
+
+    @Test
+    fun `quarter requests require private chat and exact supported period without account or feed reads`() {
+        val pages = object : ResearchPages {
+            override fun rates(source: RateSource) = null
+            override fun mirror(item: Headline) = null
+        }
+        val command = ResearchCommand({ error("no accounts") }, pages = pages) { error("no news") }
+        val bot = CommandRouter(portfolio, MarketCommand({ emptyMarket }, MarketRenderer()), check, research = command)
+        bot.message(1, "/news financials YDEX", false)!!.html shouldContain "Неизвестная команда"
+        bot.handle("/news financials YDEX") shouldContain "Показатели не удалось проверить"
+        bot.handle("/news financials YDEX 2026Q1") shouldContain "year=2026&amp;report=q1"
+        bot.handle("/news financials YDEX 2026Q4") shouldContain "/news financials YDEX"
+        liveCalls shouldBe 0
+    }
+
+    @Test
+    fun `Yandex buttons defer one request each and keep adjusted debt separate from quarterly income`() {
+        val calls = mutableListOf<YandexRelease>()
+        val pages = object : ResearchPages {
+            override fun rates(source: RateSource) = null
+            override fun mirror(item: Headline) = null
+            override fun yandexFigures(release: YandexRelease): YandexFigures {
+                calls += release
+                if (release == YandexRelease.Q2) error("private")
+                fun rub(amount: String) = Money.of(amount, CurrencyCode.RUB)
+                val quarter = GroupResults(rub("10000000000"), rub("2200000000"), rub("3400000000"))
+                val cumulative = if (release == YandexRelease.Q1) null else quarter.copy(revenue = rub("30100000000"))
+                return YandexFigures(quarter, cumulative, rub("1600000000"), "0.005".toBigDecimal())
+            }
+        }
+        val command = ResearchCommand({ emptyList() }, pages = pages) { NewsPage(emptyList(), false) }
+        val bot = CommandRouter(portfolio, MarketCommand({ emptyMarket }, MarketRenderer()), check, research = command)
+        val rows = (bot.message(1, "/news")!!.markup as Markup.Inline).rows
+        val open = bot.callback("q", rows.flatten().single { it.data == "news:YDEX:2026Q3" }.data)!!
+        bot.callback("q", "news:YDEX:2026Q4") shouldBe null
+        bot.handle("/news financials YDEX 2026Q1 extra")
+        bot.message(1, "/news financials YDEX", false)
+        calls.size shouldBe 0
+        val reply = open()!!
+        reply.html shouldContain "III квартал 2026"
+        reply.html shouldContain "Выручка 10,0"
+        reply.html shouldContain "9 месяцев 2026"
+        reply.html shouldContain "Выручка 30,1"
+        reply.html shouldContain "Чистая прибыль 2,2"
+        reply.html shouldContain "Скорректированная EBITDA 3,4"
+        reply.html shouldContain "Скорректированный чистый долг 1,6"
+        reply.html shouldContain "0,005×"
+        val periods = (reply.markup as Markup.Inline).rows.flatten()
+        val first = bot.callback("q", periods.single { it.data == "news:YDEX:2026Q1" }.data)!!
+        calls shouldBe listOf(YandexRelease.Q3)
+        val q1 = first()!!.html
+        q1 shouldContain "31.03.2026"
+        q1 shouldNotContain "месяцев 2026"
+        val q2 = bot.handle("/news financials YDEX 2026Q2")
+        q2 shouldContain "Показатели не удалось проверить"
+        q2 shouldNotContain "private"
+        calls shouldBe listOf(YandexRelease.Q3, YandexRelease.Q1, YandexRelease.Q2)
     }
 
     @Test

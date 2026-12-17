@@ -40,6 +40,24 @@ data class AnnualFigures(
     val netDebtToEbitda: BigDecimal,
 )
 
+enum class YandexRelease(val numeral: String, val date: LocalDate) {
+    Q1("I", LocalDate.of(2026, 3, 31)),
+    Q2("II", LocalDate.of(2026, 6, 30)),
+    Q3("III", LocalDate.of(2026, 9, 30));
+
+    val code get() = "${date.year}$name"
+    val url get() = "https://ir.yandex.ru/financial-releases?year=${date.year}&report=${name.lowercase()}"
+}
+
+data class GroupResults(val revenue: Money, val profit: Money, val adjustedEbitda: Money)
+
+data class YandexFigures(
+    val quarter: GroupResults,
+    val cumulative: GroupResults?,
+    val adjustedNetDebt: Money,
+    val adjustedLeverage: BigDecimal,
+)
+
 enum class StatementKind { IFRS, RAS, CONSOLIDATED }
 
 /** Cumulative financial statement listed by its issuer. No inference about the broker's reporting standard. */
@@ -70,6 +88,8 @@ data class MarketValues(val previous: BigDecimal, val current: BigDecimal)
 interface ResearchPages {
     /** Unique record dates and RUB amounts per ordinary share. Missing rows carry no evidence. */
     fun issuerDividends(issuer: DividendIssuer): Map<LocalDate, Money> = emptyMap()
+
+    fun yandexFigures(release: YandexRelease): YandexFigures? = null
 
     fun annualFigures(report: AnnualReport): List<AnnualFigures> = emptyList()
 

@@ -5,6 +5,7 @@ import java.util.UUID
 import ru.enzolu.invest.digest.render.ResearchCommand
 import ru.enzolu.invest.digest.check.CheckSuggestion
 import ru.enzolu.invest.domain.port.Headline
+import ru.enzolu.invest.domain.port.YandexRelease
 import ru.enzolu.invest.telegram.api.Button
 import ru.enzolu.invest.telegram.api.Markup
 
@@ -66,6 +67,11 @@ class CommandRouter(
         if (queryId.isBlank() || data.toByteArray().size !in 1..64) return null
         if (data == "news:keyrate" && research?.canSearchRate == true)
             return { dispatch(Action.NEWS, "keyrate", queryId = queryId) }
+        if (research?.canReadFinancials == true) {
+            YandexRelease.entries.singleOrNull { data == "news:YDEX:${it.code}" }?.let {
+                return { dispatch(Action.NEWS, "financials YDEX ${it.code}", queryId = queryId) }
+            }
+        }
         if (data == "news:financials:PHOR" && research?.canReadFinancials == true)
             return { dispatch(Action.NEWS, "financials PHOR", queryId = queryId) }
         if (data == "news:rates" && research?.canCompareRates == true)
@@ -137,9 +143,20 @@ class CommandRouter(
                 if (args == "rates" && command.canCompareRates) return Reply(command.rates(), navigation.related(action))
                 if (args.equals("financials PHOR", ignoreCase = true) && command.canReadFinancials)
                     return Reply(command.financials(), navigation.related(action))
+                if (command.canReadFinancials) {
+                    val release = if (args.equals("financials YDEX", ignoreCase = true)) YandexRelease.Q3
+                        else YandexRelease.entries.singleOrNull { args.equals("financials YDEX ${it.code}", ignoreCase = true) }
+                    if (release != null) {
+                        val buttons = YandexRelease.entries.filterNot { it == release }.map {
+                            Button("${it.numeral} кв. ${it.date.year}", "news:YDEX:${it.code}")
+                        }
+                        return Reply(command.yandexFinancials(release),
+                            Markup.Inline(listOf(buttons) + navigation.related(action).rows))
+                    }
+                }
                 if (args.isNotBlank()) return Reply("Мосбиржа и Банк России · /news" +
                     (if (command.canResearchEvents) "\nПо событиям в портфеле · /news events" else "") +
-                    (if (command.canReadFinancials) "\nГодовые показатели · /news financials PHOR" else ""))
+                    (if (command.canReadFinancials) "\nГодовые показатели · /news financials PHOR\nКвартальные показатели · /news financials YDEX" else ""))
                 val report = command.report()
                 publications = report.items.associateBy { "news:${it.id}:${it.publishedAt.epochSecond}" }
                 val reviewButtons = mutableListOf<Button>()
@@ -157,7 +174,10 @@ class CommandRouter(
                 val actions = buildList {
                     addAll(reviewButtons)
                     if (command.canCompareRates) add(Button("Сверить курсы", "news:rates"))
-                    if (command.canReadFinancials) add(Button("ФосАгро · 2023–2025", "news:financials:PHOR"))
+                    if (command.canReadFinancials) {
+                        add(Button("ФосАгро · 2023–2025", "news:financials:PHOR"))
+                        add(Button("Яндекс · III кв. 2026", "news:YDEX:2026Q3"))
+                    }
                     if (command.canSearchRate) add(Button("Ставка ЦБ · ИИ", "news:keyrate"))
                 }.chunked(2)
                 return Reply(report.html, Markup.Inline(buttons.chunked(3) + actions + navigation.related(action).rows))

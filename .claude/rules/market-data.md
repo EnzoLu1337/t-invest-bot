@@ -95,6 +95,13 @@ Facts verified against the live services on 2026-11-01. Re-verify before relying
   The duplicate content thead is aria-hidden. A second header dates debt balances at each December 31.
   Match exact unadjusted rows in millions of RUB and the 12-month net debt / EBITDA multiple.
   The last column is a percentage change. Keep historical annual figures separate from quarterly events.
+- Yandex IR publishes HTML at `https://ir.yandex.ru/financial-releases?year=2026&report=q3`
+  and the corresponding q1 and q2 links. Q1 repeats revenue and net income in two tables.
+  Use the standalone summary with units and an explicit change column.
+  Q2 and Q3 place the group block above segments in a single table. Validate period headers and
+  year order before reading quarterly and cumulative billions of RUB. Keep adjusted EBITDA and
+  adjusted net debt distinct from unadjusted profit. The published leverage denominator spans four
+  quarters. Reconcile debt plus the specified leases less cash and deposits at the same quarter end.
 - `https://www.cbr.ru/development/RSS/` lists public RSS XML: `/rss/RssNews` (site updates), `/rss/RssPress`
   (press releases) and `/rss/eventrss` (events and commentary). Items sampled had `guid`, `link` and `pubDate`.
   Distinguish publication time from event date. Cite the original page; see `https://www.cbr.ru/about/`
