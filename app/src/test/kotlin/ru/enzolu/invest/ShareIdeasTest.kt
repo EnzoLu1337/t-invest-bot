@@ -12,6 +12,12 @@ import org.junit.jupiter.api.Test
 import ru.enzolu.invest.analytics.consistency.ConsistencyReport
 import ru.enzolu.invest.analytics.policy.PortfolioState
 import ru.enzolu.invest.analytics.portfolio.InstrumentActions
+import ru.enzolu.invest.domain.port.BoardQuote
+import ru.enzolu.invest.domain.port.CandidateReview
+import ru.enzolu.invest.domain.port.CandidateReviews
+import ru.enzolu.invest.domain.port.Exclusion
+import ru.enzolu.invest.domain.market.MoexMarket
+import ru.enzolu.invest.digest.analysis.CandidateResearch
 import ru.enzolu.invest.digest.analysis.PolicyView
 import ru.enzolu.invest.digest.analysis.ShareScreener
 import ru.enzolu.invest.digest.collect.AccountSync
@@ -132,6 +138,24 @@ class ShareIdeasTest {
         generateSequence(end, ru.enzolu.invest.digest.analysis.MarketCalendar::previousTradingDay)
             .take(20).map { DailyBar(code, "TQBR", it, 1.toBigDecimal(), QuoteUnit.CURRENCY, 50000000.toBigDecimal()) }.toList()
     })
+    private val reviews = mutableListOf<CandidateReview>()
+    private val feeds = mutableListOf<MoexMarket>()
+    private var failedMarket: MoexMarket? = null
+    private var nominal = "SUR"
+    private var shareDay = LocalDate.parse("2026-12-16")
+    private val research = CandidateResearch(object : CandidateReviews {
+        override fun current(day: LocalDate) = reviews.toList()
+        override fun save(review: CandidateReview) = reviews.add(review)
+    }, { market ->
+        feeds.add(market)
+        check(market != failedMarket) { "private-error" }
+        val date = LocalDate.parse("2026-12-16")
+        if (market == MoexMarket.SHARES) {
+            listOf(BoardQuote("TQBR", "ABC", "ABC", shareDay, 25.toBigDecimal(), 10, 1, "SUR")) +
+                (1..6).map { BoardQuote("TQBR", "FUND$it", "isin$it", date, 3.toBigDecimal(), 1, 2, "SUR") }
+        } else listOf(BoardQuote("TQOB", issue.ticker, requireNotNull(issue.isin), date, 95.toBigDecimal(),
+            1, 1, "SUR", date.plusYears(3), nominal))
+    }, clock)
     private val service = service(screener(false))
     private fun service(bondScreen: BondScreener) = ShareIdeas({ listOf(StoredAccount(account, sync)) }, { watched }, { view }, repo,
         ShareScreener({ requests++; check(!fail) { "private-error" }; setOf("ABC", "DEF", "GHI") }, { codes ->
@@ -144,7 +168,7 @@ class ShareIdeasTest {
         bondRepo, bondScreen, { codes -> codes.map { code ->
             BondSchedule(code, CurrencyCode.RUB, emptyList(), listOf(Amortization(
                 snapshot.tradingDate.plusDays(maturity), 100.toBigDecimal(), true)), emptyList(), now)
-        } }, fundRepo, fundScreen)
+        } }, fundRepo, fundScreen, research)
 
     @Test fun `only explicit refresh schedules work and weekly list is rechecked on read`() {
         service.report(false) shouldContain "нет отбора"
@@ -315,5 +339,84 @@ class ShareIdeasTest {
         fundRequests shouldBe 1
         requests shouldBe 0
         boards shouldBe 0
+    }
+
+    @Test fun `stored picks get a separate exchange review even after the weekly budget is spent`() {
+        service.report(true)
+        jobs.single().run()
+        feeds.size shouldBe 2
+        reviews.size shouldBe 5
+        reviews.clear()
+        feeds.clear()
+        val pending = service.report(false)
+        pending shouldContain "Сверка с Мосбиржей"
+        pending shouldContain "нет данных"
+        feeds.size shouldBe 0
+        repeat(2) { service.report(true) shouldContain "Сверка запущена" }
+        jobs.removeLast().run()
+        val report = service.report(true)
+        report shouldContain "лот 10"
+        report shouldContain "95% номинала"
+        report shouldContain "FUND3"
+        feeds.toSet() shouldBe setOf(MoexMarket.SHARES, MoexMarket.BONDS)
+        feeds.size shouldBe 2
+        reviews.size shouldBe 5
+        jobs.size shouldBe 1
+        requests shouldBe 1
+    }
+
+    @Test fun `one failed feed keeps the other evidence and backs off without a rejection`() {
+        failedMarket = MoexMarket.SHARES
+        service.report(true)
+        jobs.single().run()
+        val report = service.report(true)
+        report shouldContain "через час"
+        report shouldNotContain "private-error"
+        report shouldContain "95% номинала"
+        reviews.single().reason shouldBe null
+        jobs.size shouldBe 1
+    }
+
+    @Test fun `stale quotes and mismatched identities remain unknown`() {
+        shareDay = shareDay.minusDays(1)
+        service.report(true)
+        jobs.single().run()
+        reviews.none { it.uid.value == "ABC" } shouldBe true
+        val share = requireNotNull(stored)
+        stored = share.copy(candidates = share.candidates.map { it.copy(isin = "different") })
+        shareDay = shareDay.plusDays(1)
+        service(screener(false)).report(true)
+        jobs.last().run()
+        reviews.none { it.uid.value == "ABC" } shouldBe true
+        reviews.none { it.reason != null } shouldBe true
+    }
+
+    @Test fun `foreign nominal is rejected with a cooldown and never refills the spent slot`() {
+        nominal = "USD"
+        service.report(true)
+        jobs.single().run()
+        val rejected = reviews.single { it.reason != null }
+        rejected.reason shouldBe Exclusion.NON_RUB_NOMINAL
+        rejected.cooldownUntil shouldBe snapshot.tradingDate.plusDays(60)
+        val report = service.report(true)
+        report shouldContain "номинал USD"
+        report shouldNotContain "95% номинала"
+        jobs.size shouldBe 1
+        bonds = null
+        service.report(true)
+        jobs.last().run()
+        requireNotNull(bonds).candidates.size shouldBe 0
+    }
+
+    @Test fun `a foreign settlement currency blocks a new UID for the same issue without changing manual watches`() {
+        val check = CandidateReview(InstrumentUid("another"), now,
+            BoardQuote("TQBR", "OTHER", "ABC", shareDay, 25.toBigDecimal(), 10, 1, "USD"),
+            Exclusion.NON_RUB_SETTLEMENT, snapshot.tradingDate.plusDays(60))
+        reviews.add(check)
+        service.report(true)
+        jobs.single().run()
+        requireNotNull(stored).candidates.size shouldBe 0
+        watched.size shouldBe 0
+        service.report(false) shouldNotContain "ABC"
     }
 }

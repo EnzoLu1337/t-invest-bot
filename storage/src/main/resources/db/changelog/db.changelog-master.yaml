@@ -63,3 +63,5 @@ databaseChangeLog:
       file: db/changelog/changes/031-bond-screen.sql
   - include:
       file: db/changelog/changes/032-fund-screen.sql
+  - include:
+      file: db/changelog/changes/033-candidate-review.sql

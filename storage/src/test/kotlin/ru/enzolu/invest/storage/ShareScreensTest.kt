@@ -1,7 +1,12 @@
 package ru.enzolu.invest.storage
 
 import io.kotest.matchers.shouldBe
+import java.time.Instant
 import java.time.LocalDate
+import ru.enzolu.invest.domain.port.BoardQuote
+import ru.enzolu.invest.domain.port.CandidateReview
+import ru.enzolu.invest.domain.port.CandidateReviews
+import ru.enzolu.invest.domain.port.Exclusion
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
@@ -26,7 +31,7 @@ import ru.enzolu.invest.domain.port.ShareNeed
 @Import(PostgresTestcontainer::class)
 @Transactional
 class ShareScreensTest @Autowired constructor(private val history: ShareScreens, private val bonds: BondScreens,
-    private val funds: FundScreens) {
+    private val funds: FundScreens, private val reviews: CandidateReviews) {
     @Test fun `one immutable weekly selection including the exact score breakdown`() {
         val week = LocalDate.parse("2026-12-14")
         val item = ScreenCandidate(InstrumentUid("a"), "ABC", "isin", "sector", "123", false,
@@ -66,5 +71,22 @@ class ShareScreensTest @Autowired constructor(private val history: ShareScreens,
         val empty = row.copy(week = week.plusWeeks(1), candidates = emptyList(), medianFee = null)
         funds.save(empty) shouldBe true
         funds.find(empty.week) shouldBe empty
+    }
+
+    @Test fun `one immutable observation per Moscow day and active exclusions survive week boundaries`() {
+        val day = LocalDate.parse("2026-12-17")
+        val at = Instant.parse("2026-12-16T21:00:00Z")
+        val quote = BoardQuote("TQCB", "TEST", "RU0000000011", day.minusDays(1), "99.25".toBigDecimal(),
+            1, 2, "SUR", day.plusYears(3), "USD")
+        val row = CandidateReview(InstrumentUid("bond"), at, quote, Exclusion.NON_RUB_NOMINAL, day.plusDays(60))
+        val share = CandidateReview(InstrumentUid("share"), at, quote.copy(board = "TQBR", ticker = "SBER",
+            isin = "RU0009029540", maturity = null, faceUnit = null), null, null)
+        reviews.save(row) shouldBe true
+        reviews.save(row.copy(reason = null, cooldownUntil = null)) shouldBe false
+        reviews.save(share) shouldBe true
+        reviews.current(day.minusDays(1)) shouldBe emptyList()
+        reviews.current(day).toSet() shouldBe setOf(row, share)
+        reviews.current(day.plusDays(59)) shouldBe listOf(row)
+        reviews.current(day.plusDays(60)) shouldBe emptyList()
     }
 }

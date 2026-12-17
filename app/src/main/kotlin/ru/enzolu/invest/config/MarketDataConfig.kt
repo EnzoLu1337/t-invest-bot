@@ -9,6 +9,7 @@ import org.springframework.http.client.JdkClientHttpRequestFactory
 import org.springframework.web.client.RestClient
 import ru.enzolu.invest.broker.tinvest.TinvestTls
 import ru.enzolu.invest.marketdata.cbr.CbrClient
+import ru.enzolu.invest.marketdata.moex.MoexCandidateBoard
 import ru.enzolu.invest.marketdata.moex.MoexIssClient
 import ru.enzolu.invest.marketdata.moex.PublicResearchPages
 
@@ -20,6 +21,11 @@ class MarketDataConfig {
         marketDataRestClientBuilder(readTimeout = Duration.ofSeconds(10)),
         marketDataRestClientBuilder(moexHttpClient(), Duration.ofSeconds(10)),
         clock,
+    )
+
+    @Bean
+    fun candidateBoard(properties: MarketProperties) = MoexCandidateBoard(
+        marketDataRestClientBuilder(moexHttpClient(), Duration.ofSeconds(10)), properties.moexBaseUrl,
     )
 
     @Bean

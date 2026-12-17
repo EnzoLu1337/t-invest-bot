@@ -385,4 +385,36 @@ class MoexIssClientTest {
         client.listingInfo("SU26212RMFS9", "RU000A0JTK38") shouldBe null
         client.listingInfo("SU26212RMFS9", "RU000A0JTK38")?.securityType shouldBe "ofz_bond"
     }
+
+    @Test fun `daily candidate data uses fixed public feeds and discards duplicate codes and inactive rows`() {
+        val fields = "SECID,BOARDID,ISIN,STATUS,PREVDATE,PREVPRICE,LOTSIZE,LISTLEVEL,CURRENCYID"
+        val path = "$base/iss/engines/stock/markets/"
+        val query = "/securities.json?iss.meta=off&iss.only=securities&securities.columns=$fields"
+        val columns = fields.split(",").joinToString(",") { "\"" + it + "\"" }
+        val row = """["SBER","TQBR","RU0009029540","A","2026-12-16",276.58,10,1,"SUR"]"""
+        val same = row.replace("SBER", "DUP")
+        expect(path + "shares/boards/TQBR" + query, """
+            {"securities":{"columns":[$columns],"data":[$row,$same,${same.replace("10,1","1,1")},
+            ${row.replace("SBER","ABC").replace("\"A\"","\"N\"")}]}}
+        """.trimIndent())
+        expect(path + "bonds" + query + ",MATDATE,FACEUNIT", """
+            {"securities":{"columns":[$columns,"MATDATE","FACEUNIT"],"data":[
+            ["SU26212RMFS9","TQOB","RU000A0JTK38","A","2026-12-16",93.41,1,1,"SUR","2028-01-19","USD"]]}}
+        """.trimIndent())
+        val source = MoexCandidateBoard(builder, base)
+        val share = source.rows(MoexMarket.SHARES).single()
+        share.ticker shouldBe "SBER"
+        share.price shouldBe "276.58".toBigDecimal()
+        share.lot shouldBe 10
+        val bond = source.rows(MoexMarket.BONDS).single()
+        bond.faceUnit shouldBe "USD"
+        bond.maturity shouldBe LocalDate.parse("2028-01-19")
+    }
+
+    @Test fun `daily source rejects an oversized page even with valid json`() {
+        expect("$base/iss/engines/stock/markets/shares/boards/TQBR/securities.json?iss.meta=off&iss.only=securities" +
+            "&securities.columns=SECID,BOARDID,ISIN,STATUS,PREVDATE,PREVPRICE,LOTSIZE,LISTLEVEL,CURRENCYID",
+            " ".repeat(2_000_001) + """{"securities":{"columns":[],"data":[]}}""")
+        shouldThrow<IllegalArgumentException> { MoexCandidateBoard(builder, base).rows(MoexMarket.SHARES) }
+    }
 }

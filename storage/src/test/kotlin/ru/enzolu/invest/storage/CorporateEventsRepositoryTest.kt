@@ -277,6 +277,16 @@ class CorporateEventsRepositoryTest @Autowired constructor(
                         .query(Boolean::class.java).single()
                     fun funds() = schemaJdbc.sql("select to_regclass('fund_screen') is not null")
                         .query(Boolean::class.java).single()
+                    fun reviews() = schemaJdbc.sql("select to_regclass('candidate_review') is not null")
+                        .query(Boolean::class.java).single()
+                    // Liquibase 5 sorts by DATEEXECUTED before ORDEREXECUTED. Give this disposable
+                    // schema one timestamp so rollback follows actual application order even on VM clock jumps.
+                    schemaJdbc.sql("update $schema.databasechangelog set dateexecuted = timestamp '2026-01-01 00:00:00'")
+                        .update()
+                    connection.commit()
+                    reviews() shouldBe true
+                    liquibase.rollback(1, Contexts(), LabelExpression())
+                    reviews() shouldBe false
                     funds() shouldBe true
                     liquibase.rollback(1, Contexts(), LabelExpression())
                     funds() shouldBe false
@@ -316,6 +326,7 @@ class CorporateEventsRepositoryTest @Autowired constructor(
                     liquibase.update(Contexts(), LabelExpression())
                     migrationState(schemaJdbc, schema) shouldBe listOf(true, true, true, true)
                     evidenceColumns() shouldBe 4L
+                    reviews() shouldBe true
                     funds() shouldBe true
                     bonds() shouldBe true
                     screens() shouldBe true

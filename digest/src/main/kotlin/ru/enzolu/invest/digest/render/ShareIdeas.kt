@@ -7,6 +7,11 @@ import java.util.concurrent.atomic.AtomicBoolean
 import ru.enzolu.invest.analytics.policy.PolicyCheck
 import ru.enzolu.invest.analytics.policy.PortfolioState
 import ru.enzolu.invest.analytics.profile.FactorTags
+import ru.enzolu.invest.digest.analysis.CandidateResearch
+import ru.enzolu.invest.digest.analysis.ReviewState
+import ru.enzolu.invest.digest.analysis.ReviewTarget
+import ru.enzolu.invest.digest.analysis.targets
+import ru.enzolu.invest.domain.port.Exclusion
 import ru.enzolu.invest.digest.analysis.MarketCalendar
 import ru.enzolu.invest.digest.analysis.PolicyView
 import ru.enzolu.invest.digest.analysis.PortfolioStates
@@ -54,9 +59,12 @@ class ShareIdeas(
     private val schedules: (Collection<String>) -> List<BondSchedule>,
     private val funds: FundScreens,
     private val fundScreen: FundScreener,
+    private val research: CandidateResearch,
 ) {
     private val running = AtomicBoolean()
     @Volatile private var retryAfter = Instant.MIN
+
+    @Volatile private var reviewRetryAfter = Instant.MIN
 
     fun report(start: Boolean): String {
         val now = clock.instant()
@@ -105,18 +113,22 @@ class ShareIdeas(
             for (entry in watch()) { add(entry.uid.value); add(entry.ticker.uppercase()); entry.isin?.let(::add) }
             addAll(universe.exclude.map { it.uppercase() })
         }
+        val checked = research.current(now)
         val eligible: (ScreenCandidate) -> Boolean = {
             it.uid.value !in blocked && it.ticker !in blocked && it.isin !in blocked &&
+                !checked.excluded(it.uid, it.isin) &&
                 allowed(it, policy, state, overrides[it.ticker] ?: overrides[it.isin])
         }
         fun allowedBond(item: BondCandidate, cached: Boolean) =
             item.uid.value !in blocked && item.ticker !in blocked && item.isin !in blocked &&
+                !checked.excluded(item.uid, item.isin) &&
                 bondIdeas.allowed(item, overrides[item.ticker] ?: overrides[item.isin], cached)
 
         val fundIdeas = FundIdeas(policy, state, main.account.brokerType == BrokerAccountType.IIS)
         val allowedFund: (FundCandidate) -> Boolean = { item ->
             val listing = item.listing
             listing.uid.value !in blocked && listing.ticker !in blocked && listing.isin !in blocked &&
+                !checked.excluded(listing.uid, listing.isin) &&
                 fundIdeas.allowed(item, (overrides[listing.ticker] ?: overrides[listing.isin])?.tags)
         }
         val savedFunds = funds.find(week)
@@ -129,6 +141,11 @@ class ShareIdeas(
             .filter { allowedBond(it, true) }.take(minOf(5, budget) - shareItems.size)
         val fundItems = if (fundIdeas.need == null) emptyList() else savedFunds?.candidates.orEmpty()
             .filter(allowedFund).take(minOf(5, budget) - shareItems.size - bondItems.size)
+        val selected = targets(saved, fixed, savedFunds)
+        val visible = targets(saved?.copy(candidates = shareItems), fixed?.copy(candidates = bondItems),
+            savedFunds?.copy(candidates = fundItems))
+        val rejected = selected.filter { it.uid.value !in blocked && it.isin !in blocked && it.ticker !in blocked &&
+            checked.match(it)?.reason != null }
         val prefix = buildString {
             append(header)
             if (universe.shares == "MOEXBMI") {
@@ -137,59 +154,114 @@ class ShareIdeas(
             }
             if (universe.bonds.isNotEmpty()) append("\n\n" + bondIdeas.render(bondNeed, fixed, bondItems))
             if (universe.funds) append("\n\n" + fundIdeas.render(savedFunds, fundItems))
-            if (shareItems.isNotEmpty() || bondItems.isNotEmpty() || fundItems.isNotEmpty())
+            append(reviewSummary(checked, visible, rejected))
+            if (visible.isNotEmpty())
                 append("\n\nДля изучения. Перед сделкой нужна отдельная проверка /check.")
         }
         val wantShares = need != null && saved == null
         val wantBonds = bondNeed != null && fixed == null && bondIdeas.enabled
         val wantFunds = fundIdeas.need != null && savedFunds == null
-        if (!wantShares && !wantBonds && !wantFunds) return prefix
-        if (available <= 0) return "$prefix\nНедельный лимит кандидатов исчерпан."
-        if (running.get()) return "$prefix\nОтбор запущен. Результат появится в /ideas."
-        if (now < retryAfter) return "$prefix\nНе удалось завершить отбор. Повтор возможен через час."
-        if (!MarketCalendar.isTradingDay(day)) return "$prefix\nБлижайший отбор в торговый день."
-        if (!start) return "$prefix\nПо части бумаг за неделю ещё нет отбора."
-        if (running.compareAndSet(false, true)) {
+        val wantScreen = wantShares || wantBonds || wantFunds
+        val canScreen = wantScreen && available > 0
+        val wantReview = checked.missing(selected).isNotEmpty()
+        val message = buildString {
+            append(prefix)
+            if (wantScreen && available <= 0) append("\nНедельный лимит кандидатов исчерпан.")
+            if (canScreen && now < retryAfter) append("\nНе удалось завершить отбор. Повтор возможен через час.")
+            if (wantReview && now < reviewRetryAfter) append("\nСверка неполная. Повтор возможен через час.")
+        }
+        val select = canScreen && now >= retryAfter
+        val review = wantReview && now >= reviewRetryAfter
+        if (!select && !review) return message
+        if (!MarketCalendar.isTradingDay(day)) return "$message\nБлижайшая проверка в торговый день."
+        if (!start && !running.get()) return if (select) "$message\nПо части бумаг за неделю ещё нет отбора."
+            else "$message\nЗапустить сверку можно через /ideas screen."
+        fun selectWeekly() {
+            // Count saved slots, including candidates no longer visible after policy changes.
+            val prior = history.find(week)
+            val previousBonds = bonds.find(week)
+            val previousFunds = funds.find(week)
+            var left = budget - prior?.candidates.orEmpty().size - previousBonds?.candidates.orEmpty().size -
+                previousFunds?.candidates.orEmpty().size
+            val pendingBonds = wantBonds && previousBonds == null
+            val pendingFunds = wantFunds && previousFunds == null
+            if (left > 0 && need != null && prior == null) {
+                val buckets = 1 + listOf(pendingBonds, pendingFunds).count { it }
+                val slots = 1 + (left - 1) / buckets
+                val result = screen.select(week, previous, need, policy.limits.liquidity.sharesMinAvgDailyValueRub,
+                    slots, eligible)
+                if (!history.save(result)) return
+                left -= result.candidates.size
+            }
+            if (left > 0 && pendingBonds) {
+                val slots = if (pendingFunds) left - left / 2 else left
+                val result = bondScreen.select(week, previous, bondNeed, universe.bonds, policy.strategic.horizonYears,
+                    policy.limits.liquidity.bondsMinAvgDailyValueRub, slots) { allowedBond(it, false) }
+                if (!bonds.save(result)) return
+                left -= result.candidates.size
+            }
+            if (left > 0 && pendingFunds) {
+                val result = fundScreen.select(week, previous, fundIdeas.need,
+                    policy.limits.liquidity.sharesMinAvgDailyValueRub, left, allowedFund)
+                funds.save(result)
+            }
+        }
+        if (start && running.compareAndSet(false, true)) {
             worker.execute {
                 try {
-                    // Count saved slots, including candidates no longer visible after policy changes.
-                    val prior = history.find(week)
-                    val previousBonds = bonds.find(week)
-                    val previousFunds = funds.find(week)
-                    var left = budget - prior?.candidates.orEmpty().size - previousBonds?.candidates.orEmpty().size -
-                        previousFunds?.candidates.orEmpty().size
-                    val pendingBonds = wantBonds && previousBonds == null
-                    val pendingFunds = wantFunds && previousFunds == null
-                    if (left > 0 && need != null && prior == null) {
-                        val buckets = 1 + listOf(pendingBonds, pendingFunds).count { it }
-                        val slots = 1 + (left - 1) / buckets
-                        val result = screen.select(week, previous, need, policy.limits.liquidity.sharesMinAvgDailyValueRub,
-                            slots, eligible)
-                        if (!history.save(result)) return@execute
-                        left -= result.candidates.size
+                    if (select) {
+                        try {
+                            selectWeekly()
+                        } catch (e: InterruptedException) {
+                            throw e
+                        } catch (_: Exception) {
+                            retryAfter = clock.instant().plusSeconds(3600)
+                        }
                     }
-                    if (left > 0 && pendingBonds) {
-                        val slots = if (pendingFunds) left - left / 2 else left
-                        val result = bondScreen.select(week, previous, bondNeed, universe.bonds, policy.strategic.horizonYears,
-                            policy.limits.liquidity.bondsMinAvgDailyValueRub, slots) { allowedBond(it, false) }
-                        if (!bonds.save(result)) return@execute
-                        left -= result.candidates.size
-                    }
-                    if (left > 0 && pendingFunds) {
-                        val result = fundScreen.select(week, previous, fundIdeas.need,
-                            policy.limits.liquidity.sharesMinAvgDailyValueRub, left, allowedFund)
-                        funds.save(result)
+                    if (!Thread.currentThread().isInterrupted && clock.instant() >= reviewRetryAfter) {
+                        val items = targets(history.find(week), bonds.find(week), funds.find(week))
+                        if (!research.refresh(day, items, universe.candidateCooldownDays))
+                            reviewRetryAfter = clock.instant().plusSeconds(3600)
                     }
                 } catch (e: InterruptedException) {
                     Thread.currentThread().interrupt()
                 } catch (_: Exception) {
-                    retryAfter = clock.instant().plusSeconds(3600)
+                    reviewRetryAfter = clock.instant().plusSeconds(3600)
                 } finally {
                     running.set(false)
                 }
             }
         }
-        return "$prefix\nОтбор запущен. Результат появится в /ideas."
+        val action = if (select) "Отбор запущен" else "Сверка запущена"
+        return "$message\n$action. Результат появится в /ideas."
+    }
+
+    private fun reviewSummary(state: ReviewState, visible: List<ReviewTarget>, rejected: List<ReviewTarget>) = buildString {
+        if (visible.isEmpty() && rejected.isEmpty()) return@buildString
+        append("\n\n<b>Сверка с Мосбиржей</b> · ${RuFormat.date(state.day)}")
+        if (visible.isNotEmpty()) append("\nЦена за ${RuFormat.date(state.previous)} · лот · уровень листинга")
+        for (item in visible + rejected.take(5)) {
+            append("\n${safeText(item.ticker)} · ")
+            val row = state.match(item)
+            if (row == null) {
+                append("нет данных")
+                continue
+            }
+            val quote = row.quote
+            val exclusion = row.reason
+            if (exclusion != null) {
+                val reason = when (exclusion) {
+                    Exclusion.NON_RUB_NOMINAL -> "номинал ${quote.faceUnit}"
+                    Exclusion.NON_RUB_SETTLEMENT -> "расчёты в ${quote.currency}"
+                    Exclusion.MATURED -> "наступило погашение"
+                }
+                append("исключена до ${RuFormat.date(requireNotNull(row.cooldownUntil))} · ${safeText(reason)}")
+            } else {
+                val unit = if (item.board == "TQBR") " ₽" else "% номинала"
+                val scale = quote.price.stripTrailingZeros().scale().coerceIn(0, 9)
+                append("${RuFormat.number(quote.price, scale)}$unit · лот ${quote.lot} · уровень ${quote.level}")
+            }
+        }
     }
 
     private fun allowed(item: ScreenCandidate, policy: InvestmentPolicy, state: PortfolioState,

@@ -53,8 +53,14 @@ The owner approved combining the period financial report with stage 6.1.5 daily 
   Check up to 100 histories and 15 descriptions. FundIdeas rechecks policy, factor exposure,
   qualification, IIS and exclusions. ShareIdeas divides remaining slots across needed classes
   in share, bond, fund order. Existing weeks keep their saved slots. See docs/policy.md.
-  Pending beyond these screens: candidate research, rejection
-  cooldown, promotion to a thesis and digest integration. No automated trade recommendations.
+  CandidateResearch (migration 033) checks saved weekly candidates on trading days even when
+  no slots remain. /ideas screen and FinancialReviewJob share the same background run.
+  /ideas reads stored facts only. MoexCandidateBoard loads at most two fixed public pages
+  with a 10 s read timeout and a 2 MB cap per page. Match locally, keep the selective
+  retry independent of screen failures and apply active exclusions by UID or ISIN.
+  See docs/policy.md for rejection reasons. No new model inputs or trade recommendations.
+  Still pending are broader issuer and news research, the model decision, thesis promotion
+  and digest integration. A successful board match alone cannot authorize BUY.
 - Stage 6.3 evidence checks: ClaimVerifier implements quote and numeric evidence checks, source tiers, publisher grouping, contested metrics and Moscow freshness. /news rates and its inline button compare CBR and Finmarket daily USD, EUR and CNY tables on demand. MOEX details compare the ISS excerpt with the same publisher's public article. See .claude/rules/market-data.md. Claims are transient and outside the digest and trading paths.
 - `digest/analysis/EvidenceCollector.kt` handles fetched HTML with jsoup and structured publication metadata. MOEX article details use its separate plain-text path for ISS and website excerpts. The numeric comparison requires a recognized metric, matching subject, effective date and unit. Generic percentages stay outside comparison groups.
 - The private movement-review button reuses exact same-day MOEX matches from the latest news report, following the local move ranking. It checks up to two distinct articles and their mirrors on demand, with no model or new feed requests. The rendered result lasts until the next report or restart. The button does not establish price causality.
@@ -89,7 +95,10 @@ The owner approved combining the period financial report with stage 6.1.5 daily 
 
 ## Last verification and local environment
 
-On 2026-12-17 the full run passed: 1105 JVM tests and 23 browser tests, zero skips. An earlier run failed the corporate migration rollback and snapshot cutoff tests. JUnit timestamps were ahead of the XML file modification times. The full rerun passed unchanged. Cause unresolved. Integration and packaged startup tests use disposable PostgreSQL. With Colima running on this Mac, dependencies cached and browser dependencies installed:
+On 2026-12-17 the full run passed: 1113 JVM tests and 23 browser tests, zero skips.
+The first full run rolled back 029 before 033. The disposable schema now gives migrations
+the same timestamp to order by execution sequence. See .claude/rules/liquibase.md.
+An older intermittent snapshot cutoff failure remains unexplained. Integration and packaged startup tests use disposable PostgreSQL. With Colima running on this Mac, dependencies cached and browser dependencies installed:
 
 ```sh
 export DOCKER_HOST="unix://$HOME/.colima/default/docker.sock"
@@ -99,7 +108,14 @@ git diff --check && ./gradlew --offline :app:bootJar --console=plain && \
   npm --offline --prefix ratings-browser test
 ```
 
-Run sequentially. Never rebuild module jars concurrently with `:app:test`. The final packaged libraries matched the verified module jars. The local `app` alone was updated; PostgreSQL and `ratings-browser` were not restarted. Last check: healthy, zero restarts, JAR SHA-256 `aa4d99db1ca00543d4eb176c0736c5423ccaa0521907edb100fc7166910fd63d`, rollback image `invest-bot:pre-funds-9570522c3aa1`. Recheck before relying on this snapshot.
+Run sequentially. Never rebuild module jars concurrently with `:app:test`. The final packaged libraries matched the verified module jars. The local `app` alone was updated; PostgreSQL and `ratings-browser` were not restarted. Last check: healthy, zero restarts, JAR SHA-256 `20c636c0b0f5d892b34dfd0e0cc7853c69058d836624fcfaa61331c87e83ab86`, rollback image `invest-bot:pre-review-6b77e2214ad0`. Recheck before relying on this snapshot.
+
+On 2026-12-17 the packaged adapter read 499 public TQBR rows and 2613 bond rows after filters.
+SBER, GOLD and SU26212RMFS9 matched the previous session. No broker or personal inputs.
+Migration 033 applied locally. Telegram polling recovered from intermittent TLS failures.
+The owner chat confirmed /ideas screen started verification at the weekly cap. An early
+/ideas returned pending rows. A later /ideas showed five quotes, lots and listing levels,
+no missing rows and the same cap. No live scheduled tick or live exclusion observed.
 
 On 2026-12-17 after migration 032 both /ideas screen and /ideas showed funds, shares,
 bonds, the weekly cap, draft label and manual list in Telegram. No weekly slots reset.

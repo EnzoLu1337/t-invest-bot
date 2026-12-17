@@ -62,3 +62,8 @@
   PolicyCheck. Rank the public TQBR catalogue before private exclusions. Use factor tags
   from FactorTags.forFund unless overridden. Do not assign fund holdings to direct issuers.
   A total absence of valid 20-session windows must not consume the weekly fund screen.
+- CandidateResearch runs independently of free weekly slots. Keep /ideas offline. Save at most
+  one exact match per instrument and Moscow day. Require the previous trading date and matching
+  bond maturity. A missing, conflicting, stale or inactive row gives no verdict. Keep cooldowns
+  separate from immutable selections and manual watches. Check both UID and ISIN on selection
+  and display. Candidate review failures must not defer weekly selection or vice versa.
