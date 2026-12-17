@@ -19,6 +19,8 @@ import ru.enzolu.invest.domain.port.Headline
 import ru.enzolu.invest.domain.port.KEY_DECISION
 import ru.enzolu.invest.domain.port.KEY_TABLE
 import ru.enzolu.invest.domain.port.ListedStatement
+import ru.enzolu.invest.domain.port.MAGNIT_FIGURES
+import ru.enzolu.invest.domain.port.MagnitYear
 import ru.enzolu.invest.domain.port.MarketSeries
 import ru.enzolu.invest.domain.port.MarketValues
 import ru.enzolu.invest.domain.port.MarketWindow
@@ -64,6 +66,8 @@ class PublicResearchPages(
 
     override fun issuerDividends(issuer: DividendIssuer): Map<LocalDate, Money> =
         dividendTable(issuer, rest.fetch(issuer.url))
+
+    override fun magnitFigures(): List<MagnitYear> = magnitFigures(rest.fetch(MAGNIT_FIGURES))
 
     override fun yandexFigures(release: YandexRelease): YandexFigures? =
         yandexFigures(rest.fetch(release.url), release)

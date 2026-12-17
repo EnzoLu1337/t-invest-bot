@@ -95,6 +95,10 @@ Facts verified against the live services on 2026-11-01. Re-verify before relying
   The duplicate content thead is aria-hidden. A second header dates debt balances at each December 31.
   Match exact unadjusted rows in millions of RUB and the 12-month net debt / EBITDA multiple.
   The last column is a percentage change. Keep historical annual figures separate from quarterly events.
+- Magnit publishes annual 2021–2025 data at `https://www.magnit.com/ru/shareholders-and-investors/key-figures/`.
+  Select the z-table after «Финансовые показатели», verify :columns and each zero-based cell index.
+  Revenue and capex are rounded billions of RUB. EBITDA and net income are margins in percent.
+  Do not infer absolute profits or debt from rounded margins or the leverage multiple.
 - Yandex IR publishes HTML at `https://ir.yandex.ru/financial-releases?year=2026&report=q3`
   and the corresponding q1 and q2 links. Q1 repeats revenue and net income in two tables.
   Use the standalone summary with units and an explicit change column.

@@ -5,6 +5,7 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import ru.enzolu.invest.domain.money.Money
+import ru.enzolu.invest.domain.money.Ratio
 
 enum class RateSource(val url: String) {
     CBR("https://www.cbr.ru/currency_base/daily/"),
@@ -56,6 +57,20 @@ data class YandexFigures(
     val cumulative: GroupResults?,
     val adjustedNetDebt: Money,
     val adjustedLeverage: BigDecimal,
+    val priorQuarter: GroupResults? = null,
+    val priorCumulative: GroupResults? = null,
+)
+
+const val MAGNIT_FIGURES = "https://www.magnit.com/ru/shareholders-and-investors/key-figures/"
+val magnitYears = 2021..2025
+
+data class MagnitYear(
+    val year: Int,
+    val revenue: Money,
+    val ebitdaMargin: Ratio,
+    val netMargin: Ratio,
+    val capex: Money,
+    val leverage: BigDecimal,
 )
 
 enum class StatementKind { IFRS, RAS, CONSOLIDATED }
@@ -88,6 +103,8 @@ data class MarketValues(val previous: BigDecimal, val current: BigDecimal)
 interface ResearchPages {
     /** Unique record dates and RUB amounts per ordinary share. Missing rows carry no evidence. */
     fun issuerDividends(issuer: DividendIssuer): Map<LocalDate, Money> = emptyMap()
+
+    fun magnitFigures(): List<MagnitYear> = emptyList()
 
     fun yandexFigures(release: YandexRelease): YandexFigures? = null
 

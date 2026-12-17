@@ -63,6 +63,8 @@ class YandexFiguresTest {
         server.expect(requestTo("https://ir.yandex.ru/financial-releases?year=2026&report=q1")).andRespond(withSuccess().body(first))
         val data = checkNotNull(client.yandexFigures(YandexRelease.Q1))
         data.quarter.profit shouldBe Money.of("28900000000", CurrencyCode.RUB)
+        data.priorQuarter?.profit shouldBe Money.of("-10800000000", CurrencyCode.RUB)
+        data.priorCumulative shouldBe null
         data.cumulative shouldBe null
         server.verify()
     }
@@ -76,8 +78,22 @@ class YandexFiguresTest {
         data.quarter.adjustedEbitda shouldBe Money.of("87800000000", CurrencyCode.RUB)
         data.cumulative?.revenue shouldBe Money.of("1169600000000", CurrencyCode.RUB)
         data.cumulative?.profit shouldBe Money.of("135900000000", CurrencyCode.RUB)
+        data.priorQuarter?.revenue shouldBe Money.of("366100000000", CurrencyCode.RUB)
+        data.priorQuarter?.profit shouldBe Money.of("34600000000", CurrencyCode.RUB)
+        data.priorCumulative?.revenue shouldBe Money.of("1005100000000", CurrencyCode.RUB)
+        data.priorCumulative?.adjustedEbitda shouldBe Money.of("193000000000", CurrencyCode.RUB)
         data.adjustedNetDebt shouldBe Money.of("1600000000", CurrencyCode.RUB)
         data.adjustedLeverage shouldBe "0.005".toBigDecimal()
+        server.verify()
+    }
+
+    @Test
+    fun `missing prior profit suppresses only that period comparison and never substitutes zero`() {
+        server.expect(requestTo(third.url)).andRespond(withSuccess().body(release.replace("34,6", "н/д")))
+        val data = checkNotNull(client.yandexFigures(third))
+        data.quarter.profit shouldBe Money.of("42500000000", CurrencyCode.RUB)
+        data.priorQuarter shouldBe null
+        data.priorCumulative?.profit shouldBe Money.of("40100000000", CurrencyCode.RUB)
         server.verify()
     }
 

@@ -13,9 +13,6 @@ import ru.enzolu.invest.digest.analysis.PriceScan
 import ru.enzolu.invest.digest.analysis.ResearchEvent
 import ru.enzolu.invest.digest.analysis.ResearchEvents
 import ru.enzolu.invest.digest.analysis.Topic
-import ru.enzolu.invest.domain.money.Money
-import ru.enzolu.invest.domain.port.AnnualReport
-import ru.enzolu.invest.domain.port.GroupResults
 import ru.enzolu.invest.domain.port.YandexRelease
 import ru.enzolu.invest.domain.port.ResearchPages
 import ru.enzolu.invest.domain.port.KeyRateSearch
@@ -103,51 +100,9 @@ class ResearchCommand(
 
     val canReadFinancials get() = pages != null
 
-    fun financials(): String {
-        val report = AnnualReport.PHOR_2025
-        val link = "<a href=\"${report.url}\">Годовой отчёт ФосАгро за 2025 год</a>"
-        val rows = try { pages?.annualFigures(report).orEmpty() } catch (_: Exception) { emptyList() }
-        if (rows.map { it.year } != report.years.toList()) return "Показатели не удалось проверить.\n$link"
-        fun millions(value: Money) = RuFormat.number(value.amount.movePointLeft(6), 1)
-        return buildString {
-            append("<b>ФосАгро · PHOR · 2023–2025</b>\nСуммы в млн ₽. Долг на 31 декабря.")
-            for (row in rows.asReversed()) {
-                append("\n\n<b>${row.year} год</b>")
-                append("\nВыручка ${millions(row.revenue)}")
-                append("\nЧистая прибыль ${millions(row.profit)}")
-                append("\nEBITDA ${millions(row.ebitda)}")
-                append("\nЧистый долг ${millions(row.netDebt)}")
-                append("\nЧистый долг / EBITDA за 12 мес. ${RuFormat.number(row.netDebtToEbitda, 1)}×")
-            }
-            append("\n\n$link")
-        }
-    }
-
-    fun yandexFinancials(release: YandexRelease): String {
-        val period = "${release.numeral} квартал ${release.date.year}"
-        val link = "<a href=\"${escapeHtml(release.url)}\">Отчёт Яндекса за $period</a>"
-        val data = try { pages?.yandexFigures(release) } catch (_: Exception) { null }
-            ?: return "Показатели не удалось проверить.\n$link"
-        fun billions(amount: Money) = RuFormat.number(amount.amount.movePointLeft(9), 1)
-        fun StringBuilder.results(value: GroupResults) {
-            append("\nВыручка ${billions(value.revenue)}")
-            append("\nЧистая прибыль ${billions(value.profit)}")
-            append("\nСкорректированная EBITDA ${billions(value.adjustedEbitda)}")
-        }
-        return buildString {
-            append("<b>Яндекс · YDEX</b>\nСуммы в млрд ₽")
-            append("\n\n<b>$period</b>")
-            results(data.quarter)
-            data.cumulative?.let {
-                append("\n\n<b>${release.date.monthValue} месяцев ${release.date.year}</b>")
-                results(it)
-            }
-            append("\n\n<b>На ${RuFormat.date(release.date)}</b>")
-            append("\nСкорректированный чистый долг ${billions(data.adjustedNetDebt)}")
-            append("\nК скорректированной EBITDA за 4 квартала ${RuFormat.quantity(data.adjustedLeverage)}×")
-            append("\n\n$link")
-        }
-    }
+    fun financials(): String = phorReport(pages)
+    fun magnitFinancials(): String = magnitReport(pages)
+    fun yandexFinancials(release: YandexRelease): String = yandexReport(pages, release)
 
     fun news(): String = report().html
 

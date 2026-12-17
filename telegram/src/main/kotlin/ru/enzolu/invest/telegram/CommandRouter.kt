@@ -72,6 +72,8 @@ class CommandRouter(
                 return { dispatch(Action.NEWS, "financials YDEX ${it.code}", queryId = queryId) }
             }
         }
+        if (data == "news:financials:MGNT" && research?.canReadFinancials == true)
+            return { dispatch(Action.NEWS, "financials MGNT", queryId = queryId) }
         if (data == "news:financials:PHOR" && research?.canReadFinancials == true)
             return { dispatch(Action.NEWS, "financials PHOR", queryId = queryId) }
         if (data == "news:rates" && research?.canCompareRates == true)
@@ -141,6 +143,8 @@ class CommandRouter(
                 if (args == "events" && command.canResearchEvents) return Reply(command.events(), navigation.related(action))
                 if (args == "keyrate") return Reply(command.keyRate(), navigation.related(action))
                 if (args == "rates" && command.canCompareRates) return Reply(command.rates(), navigation.related(action))
+                if (args.equals("financials MGNT", ignoreCase = true) && command.canReadFinancials)
+                    return Reply(command.magnitFinancials(), navigation.related(action))
                 if (args.equals("financials PHOR", ignoreCase = true) && command.canReadFinancials)
                     return Reply(command.financials(), navigation.related(action))
                 if (command.canReadFinancials) {
@@ -156,7 +160,7 @@ class CommandRouter(
                 }
                 if (args.isNotBlank()) return Reply("Мосбиржа и Банк России · /news" +
                     (if (command.canResearchEvents) "\nПо событиям в портфеле · /news events" else "") +
-                    (if (command.canReadFinancials) "\nГодовые показатели · /news financials PHOR\nКвартальные показатели · /news financials YDEX" else ""))
+                    (if (command.canReadFinancials) "\nГодовые показатели · /news financials PHOR\nГодовые показатели · /news financials MGNT\nКвартальные показатели · /news financials YDEX" else ""))
                 val report = command.report()
                 publications = report.items.associateBy { "news:${it.id}:${it.publishedAt.epochSecond}" }
                 val reviewButtons = mutableListOf<Button>()
@@ -176,6 +180,7 @@ class CommandRouter(
                     if (command.canCompareRates) add(Button("Сверить курсы", "news:rates"))
                     if (command.canReadFinancials) {
                         add(Button("ФосАгро · 2023–2025", "news:financials:PHOR"))
+                        add(Button("Магнит · 2021–2025", "news:financials:MGNT"))
                         add(Button("Яндекс · III кв. 2026", "news:YDEX:2026Q3"))
                     }
                     if (command.canSearchRate) add(Button("Ставка ЦБ · ИИ", "news:keyrate"))

@@ -61,9 +61,12 @@ private fun groupRows(tables: List<Element>, release: YandexRelease, end: String
 }
 
 private fun List<List<String>>.results(column: Int): GroupResults? {
+    val profit = this[size - 2][column]
+    val income = if (profit.startsWith('(') && profit.endsWith(')'))
+        rub(profit.substring(1, profit.lastIndex))?.let { -it } else rub(profit)
     return GroupResults(
         rub(this[0][column]) ?: return null,
-        rub(this[size - 2][column]) ?: return null,
+        income ?: return null,
         rub(this[2][column]) ?: return null,
     )
 }
@@ -106,5 +109,6 @@ internal fun yandexFigures(doc: Document, release: YandexRelease): YandexFigures
     val quarter = rows.results(1) ?: return null
     val cumulative = if (release == YandexRelease.Q1) null else rows.results(4) ?: return null
     val (debt, cash) = adjustedDebt(tables, release, date) ?: return null
-    return YandexFigures(quarter, cumulative, debt, leverage(doc, date, cash) ?: return null)
+    return YandexFigures(quarter, cumulative, debt, leverage(doc, date, cash) ?: return null,
+        rows.results(2), if (cumulative != null) rows.results(5) else null)
 }

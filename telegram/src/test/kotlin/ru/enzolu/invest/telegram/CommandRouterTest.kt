@@ -28,6 +28,7 @@ import ru.enzolu.invest.digest.render.PortfolioRenderer
 import ru.enzolu.invest.digest.render.PortfolioReport
 import ru.enzolu.invest.domain.digest.DeliveryFailure
 import ru.enzolu.invest.domain.port.BrokerException
+import ru.enzolu.invest.domain.port.MagnitYear
 import ru.enzolu.invest.domain.port.GroupResults
 import ru.enzolu.invest.domain.port.YandexFigures
 import ru.enzolu.invest.domain.port.YandexRelease
@@ -172,7 +173,9 @@ class CommandRouterTest {
                 fun rub(amount: String) = Money.of(amount, CurrencyCode.RUB)
                 val quarter = GroupResults(rub("10000000000"), rub("2200000000"), rub("3400000000"))
                 val cumulative = if (release == YandexRelease.Q1) null else quarter.copy(revenue = rub("30100000000"))
-                return YandexFigures(quarter, cumulative, rub("1600000000"), "0.005".toBigDecimal())
+                val prior = GroupResults(rub("8000000000"), rub("-1000000000"), rub("0"))
+                return YandexFigures(quarter, cumulative, rub("1600000000"), "0.005".toBigDecimal(),
+                    prior, cumulative?.copy(revenue = rub("28000000000")))
             }
         }
         val command = ResearchCommand({ emptyList() }, pages = pages) { NewsPage(emptyList(), false) }
@@ -185,9 +188,12 @@ class CommandRouterTest {
         calls.size shouldBe 0
         val reply = open()!!
         reply.html shouldContain "III квартал 2026"
-        reply.html shouldContain "Выручка 10,0"
+        reply.html shouldContain "Выручка 10,0 · +25,0 %"
+        reply.html shouldContain "Чистая прибыль 2,2 · год назад -1,0"
+        reply.html shouldContain "Скорректированная EBITDA 3,4 · год назад 0,0"
+        reply.html.substringAfter("На 30.09.2026") shouldNotContain "%"
         reply.html shouldContain "9 месяцев 2026"
-        reply.html shouldContain "Выручка 30,1"
+        reply.html shouldContain "Выручка 30,1 · +7,5 %"
         reply.html shouldContain "Чистая прибыль 2,2"
         reply.html shouldContain "Скорректированная EBITDA 3,4"
         reply.html shouldContain "Скорректированный чистый долг 1,6"
@@ -205,6 +211,56 @@ class CommandRouterTest {
     }
 
     @Test
+    fun `Magnit financials are an explicit private action and hide unavailable figures`() {
+        val pages = object : ResearchPages {
+            override fun rates(source: RateSource) = null
+            override fun mirror(item: Headline) = null
+        }
+        val command = ResearchCommand({ error("no accounts") }, pages = pages) { error("no feed") }
+        val bot = CommandRouter(portfolio, MarketCommand({ emptyMarket }, MarketRenderer()), check, research = command)
+        bot.message(1, "/news financials MGNT", false)!!.html shouldContain "Неизвестная команда"
+        bot.handle("/news financials MGNT") shouldContain "Показатели не удалось проверить"
+        bot.handle("/news financials MGNT extra") shouldContain "/news financials MGNT"
+        liveCalls shouldBe 0
+    }
+
+    @Test
+    fun `Magnit button defers reads and compares margins in points and amounts in percent`() {
+        var calls = 0
+        val pages = object : ResearchPages {
+            override fun rates(source: RateSource) = null
+            override fun mirror(item: Headline) = null
+            override fun magnitFigures(): List<MagnitYear> {
+                calls++
+                if (calls > 2) error("private")
+                fun rub(value: String) = Money.of(value, CurrencyCode.RUB)
+                return (2021..2025).map { year ->
+                    MagnitYear(year, rub(if (year == 2025) "110000000000" else "100000000000"),
+                        Ratio.ofPercent("4.8"), Ratio.ofPercent(if (year == 2025) "-0.5" else "1.6"),
+                        rub("5000000000"), (if (year == 2025) "2.9" else "1.5").toBigDecimal())
+                }
+            }
+        }
+        val command = ResearchCommand({ emptyList() }, pages = pages) { NewsPage(emptyList(), false) }
+        val bot = CommandRouter(portfolio, MarketCommand({ emptyMarket }, MarketRenderer()), check, research = command)
+        val rows = (bot.message(1, "/news")!!.markup as Markup.Inline).rows
+        val show = bot.callback("q", rows.flatten().single { it.data == "news:financials:MGNT" }.data)!!
+        bot.message(1, "/news financials MGNT", false)
+        calls shouldBe 0
+        val text = show()!!.html
+        text shouldBe bot.handle("/news financials MGNT")
+        text shouldContain "Выручка 110 · +10,0 %"
+        text shouldContain "Маржа чистой прибыли -0,5 % · -2,10 п.п."
+        text shouldContain "Чистый долг / EBITDA 2,9× · +1,4×"
+        text shouldContain "https://www.magnit.com/ru/shareholders-and-investors/key-figures/"
+        text shouldNotContain "Чистая прибыль "
+        val unavailable = bot.handle("/news financials MGNT")
+        unavailable shouldContain "Показатели не удалось проверить"
+        unavailable shouldNotContain "private"
+        calls shouldBe 3
+    }
+
+    @Test
     fun `annual button defers reads until acknowledgement and reports historical years with source`() {
         var calls = 0
         val pages = object : ResearchPages {
@@ -216,7 +272,7 @@ class CommandRouterTest {
                 if (calls > 2) error("private")
                 fun rub(amount: String) = Money.of(amount, CurrencyCode.RUB)
                 return report.years.map {
-                    AnnualFigures(it, rub("1245600000"), rub("45200000"), rub("100000000"),
+                    AnnualFigures(it, rub("1245600000"), rub(if (it == 2025) "45200000" else "40000000"), rub("100000000"),
                         rub("180000000"), "1.8".toBigDecimal())
                 }
             }
@@ -236,7 +292,8 @@ class CommandRouterTest {
         reply shouldContain "2025"
         reply shouldContain "2023"
         reply.replace('\u00a0', ' ') shouldContain "1 245,6"
-        reply shouldContain "45,2"
+        reply shouldContain "Чистая прибыль 45,2 · +13,0 %"
+        reply.substringAfter("2023 год").substringBefore("Годовой отчёт") shouldNotContain "%"
         reply shouldContain "1,8×"
         reply shouldContain "млн ₽"
         val failed = bot.handle("/news financials PHOR")
