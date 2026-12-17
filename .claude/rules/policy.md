@@ -67,3 +67,8 @@
   bond maturity. A missing, conflicting, stale or inactive row gives no verdict. Keep cooldowns
   separate from immutable selections and manual watches. Check both UID and ISIN on selection
   and display. Candidate review failures must not defer weekly selection or vice versa.
+- CandidateDecisions computes transient /ideas research outcomes from the same CandidateFacts
+  as the details. Keep these separate from digest-watch-v3, which permits at most three
+  watch entries and requires digest evidence. Only persisted exchange exclusions carry
+  cooldowns. Missing or contested data must never mutate watches or release weekly slots.
+  Recheck bond duration against the current policy horizon, since fitsHorizon is historical.

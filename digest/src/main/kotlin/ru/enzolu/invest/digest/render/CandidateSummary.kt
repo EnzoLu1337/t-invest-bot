@@ -2,6 +2,7 @@ package ru.enzolu.invest.digest.render
 
 import ru.enzolu.invest.digest.analysis.ArticleFinding
 import ru.enzolu.invest.digest.analysis.ArticleMetric
+import ru.enzolu.invest.digest.analysis.CandidateFacts
 import ru.enzolu.invest.digest.analysis.InsightState
 import ru.enzolu.invest.domain.port.ArticleSource
 import ru.enzolu.invest.digest.analysis.IssuerMentions
@@ -16,10 +17,9 @@ private fun Money.compact(): String =
     else "${RuFormat.number(amount.movePointLeft(6), 1)} млн ${currency.code}"
 
 internal fun InsightState.summary(items: List<ReviewTarget>, shares: Set<InstrumentUid>,
-    issuerIds: Map<String, String>) = buildString {
+    issuerIds: Map<String, String>, facts: List<CandidateFacts>) = buildString {
     if (items.isEmpty()) return@buildString
     val tickers = items.associate { it.uid to safeText(it.ticker) }
-    val facts = facts(items, shares)
     if (shares.isNotEmpty()) {
         append("\n\n<b>Финансы акций · Т-Инвестиции</b>")
         val snapshot = figures

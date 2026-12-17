@@ -74,8 +74,14 @@ The owner approved combining the period financial report with stage 6.1.5 daily 
   TQBR matches to the six issuer reports. It displays the issuer's published prior year
   alongside the current reporting period, regardless of broker TTM availability. Reuse
   the scheduled monitor and /news changes. Never infer a common reporting period from
-  retrieval dates. Cross-publisher checks of identical metrics, broader research,
-  decisions, thesis promotion and digest integration are pending.
+  retrieval dates.
+- CandidateDecisions adds offline Watch, Defer and Excluded outcomes to the start of /ideas.
+  ShareIdeas reuses the same CandidateFacts for reasons and details, and rechecks the
+  current horizon. These results are transient. Only existing exchange exclusions
+  carry cooldowns. No new migration, calls, recommendation records or manual watch edits.
+  See docs/policy.md for the criteria. Cross-publisher checks of identical metrics,
+  broader research, model decisions, pro-forma validation for recommendations, thesis
+  promotion and digest integration are pending.
 - Stage 6.3 evidence checks: ClaimVerifier implements quote and numeric evidence checks, source tiers, publisher grouping, contested metrics and Moscow freshness. /news rates and its inline button compare CBR and Finmarket daily USD, EUR and CNY tables on demand. MOEX details compare the ISS excerpt with the same publisher's public article. See .claude/rules/market-data.md. Claims are transient and outside the digest and trading paths.
 - `digest/analysis/EvidenceCollector.kt` handles fetched HTML with jsoup and structured publication metadata. MOEX article details use its separate plain-text path for ISS and website excerpts. The numeric comparison requires a recognized metric, matching subject, effective date and unit. Generic percentages stay outside comparison groups.
 - The private movement-review button reuses exact same-day MOEX matches from the latest news report, following the local move ranking. It checks up to two distinct articles and their mirrors on demand, with no model or new feed requests. The rendered result lasts until the next report or restart. The button does not establish price causality.
@@ -110,7 +116,7 @@ The owner approved combining the period financial report with stage 6.1.5 daily 
 
 ## Last verification and local environment
 
-On 2026-12-17 the full run passed: 1134 JVM tests and 23 browser tests, zero skips.
+On 2026-12-17 the full run passed: 1141 JVM tests and 23 browser tests, zero skips.
 An earlier full run rolled back 029 before 033. The disposable schema now gives migrations
 the same timestamp to order by execution sequence. See .claude/rules/liquibase.md.
 An older intermittent snapshot cutoff failure remains unexplained. Integration and packaged startup tests use disposable PostgreSQL. With Colima running on this Mac, dependencies cached and browser dependencies installed:
@@ -123,7 +129,11 @@ git diff --check && ./gradlew --offline :app:bootJar --console=plain && \
   npm --offline --prefix ratings-browser test
 ```
 
-Run sequentially. Never rebuild module jars concurrently with `:app:test`. The final packaged libraries matched the verified module jars. The local `app` alone was updated; PostgreSQL and `ratings-browser` were not restarted. Last check: healthy, zero restarts, JAR SHA-256 `2ebbb5a3a7720100fc0613a88ee9f1fdf7a1479aa63831c2d671d32f064f8648`, rollback image `invest-bot:pre-issuer-reports-5fb9026b565e`. Recheck before relying on this snapshot.
+Run sequentially. Never rebuild module jars concurrently with `:app:test`. The final packaged libraries matched the verified module jars. The local `app` alone was updated; PostgreSQL and `ratings-browser` were not restarted. Last check: healthy, zero restarts, JAR SHA-256 `648f1111310dcac8c3fb6ebd04fc617deaff0ca447e44845a25373c93470203c`, rollback image `invest-bot:pre-decisions-2ebbb5a3a772`. Recheck before relying on this snapshot.
+
+On 2026-12-17 the owner chat returned all five candidate outcomes with reasons,
+news and the manual list for a single /ideas command after intermittent polling TLS
+failures. Bond, fund, conflict and exclusion cases used synthetic data.
 
 On 2026-12-17 a packaged probe read all six issuer reports and rendered 24 prior-year
 comparisons with source links using synthetic candidate UIDs and public TQBR identities.

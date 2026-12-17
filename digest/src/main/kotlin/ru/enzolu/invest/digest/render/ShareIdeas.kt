@@ -12,7 +12,8 @@ import ru.enzolu.invest.digest.analysis.CandidateResearch
 import ru.enzolu.invest.digest.analysis.ReviewState
 import ru.enzolu.invest.digest.analysis.ReviewTarget
 import ru.enzolu.invest.digest.analysis.targets
-import ru.enzolu.invest.domain.port.Exclusion
+import ru.enzolu.invest.digest.analysis.CandidateDecision
+import ru.enzolu.invest.digest.analysis.CandidateDecisions
 import ru.enzolu.invest.digest.analysis.MarketCalendar
 import ru.enzolu.invest.digest.analysis.PolicyView
 import ru.enzolu.invest.digest.analysis.PortfolioStates
@@ -149,18 +150,34 @@ class ShareIdeas(
         val rejected = selected.filter { it.uid.value !in blocked && it.isin !in blocked && it.ticker !in blocked &&
             checked.match(it)?.reason != null }
         val context = insights.current(now, visible.isNotEmpty(), shareItems.isNotEmpty())
+        val shareIds = shareItems.map { it.uid }.toSet()
+        val facts = context.facts(visible, shareIds)
+        val decisions = CandidateDecisions(checked, context.news, policy.strategic.horizonYears,
+            shareItems, bondItems, fundItems)
         val prefix = buildString {
             append(header)
+            if (visible.isNotEmpty() || rejected.isNotEmpty()) {
+                append("\n\n<b>Разбор кандидатов</b>")
+                for ((item, fact) in visible.zip(facts)) {
+                    val decision = decisions.evaluate(item, fact)
+                    append("\n${safeText(item.ticker)} · ${decision.description()}")
+                }
+                for (item in rejected.take(5)) {
+                    val decision = CandidateDecision.Excluded(requireNotNull(checked.match(item)))
+                    append("\n${safeText(item.ticker)} · ${decision.description()}")
+                }
+                append("\nПо правилам отбора. Ручной список не меняется.")
+            }
             if (universe.shares == "MOEXBMI") {
                 append("\n\n<b>Акции · MOEXBMI</b> · $reason")
                 if (need != null && saved != null) append("\n" + render(saved, shareItems))
             }
             if (universe.bonds.isNotEmpty()) append("\n\n" + bondIdeas.render(bondNeed, fixed, bondItems))
             if (universe.funds) append("\n\n" + fundIdeas.render(savedFunds, fundItems))
-            append(reviewSummary(checked, visible, rejected))
+            append(reviewSummary(checked, visible))
             val issuerIds = shareItems.associate { it.ticker to it.issuer } +
                 bondItems.filterNot { it.government }.associate { it.ticker to it.issuer }
-            append(context.summary(visible, shareItems.map { it.uid }.toSet(), issuerIds))
+            append(context.summary(visible, shareIds, issuerIds, facts))
             if (visible.isNotEmpty())
                 append("\n\nДля изучения. Перед сделкой нужна отдельная проверка /check.")
         }
@@ -250,11 +267,11 @@ class ShareIdeas(
         return "$message\n$action. Результат появится в /ideas."
     }
 
-    private fun reviewSummary(state: ReviewState, visible: List<ReviewTarget>, rejected: List<ReviewTarget>) = buildString {
-        if (visible.isEmpty() && rejected.isEmpty()) return@buildString
+    private fun reviewSummary(state: ReviewState, visible: List<ReviewTarget>) = buildString {
+        if (visible.isEmpty()) return@buildString
         append("\n\n<b>Сверка с Мосбиржей</b> · ${RuFormat.date(state.day)}")
-        if (visible.isNotEmpty()) append("\nЦена за ${RuFormat.date(state.previous)} · лот · уровень листинга")
-        for (item in visible + rejected.take(5)) {
+        append("\nЦена за ${RuFormat.date(state.previous)} · лот · уровень листинга")
+        for (item in visible) {
             append("\n${safeText(item.ticker)} · ")
             val row = state.match(item)
             if (row == null) {
@@ -262,19 +279,9 @@ class ShareIdeas(
                 continue
             }
             val quote = row.quote
-            val exclusion = row.reason
-            if (exclusion != null) {
-                val reason = when (exclusion) {
-                    Exclusion.NON_RUB_NOMINAL -> "номинал ${quote.faceUnit}"
-                    Exclusion.NON_RUB_SETTLEMENT -> "расчёты в ${quote.currency}"
-                    Exclusion.MATURED -> "наступило погашение"
-                }
-                append("исключена до ${RuFormat.date(requireNotNull(row.cooldownUntil))} · ${safeText(reason)}")
-            } else {
-                val unit = if (item.board == "TQBR") " ₽" else "% номинала"
-                val scale = quote.price.stripTrailingZeros().scale().coerceIn(0, 9)
-                append("${RuFormat.number(quote.price, scale)}$unit · лот ${quote.lot} · уровень ${quote.level}")
-            }
+            val unit = if (item.board == "TQBR") " ₽" else "% номинала"
+            val scale = quote.price.stripTrailingZeros().scale().coerceIn(0, 9)
+            append("${RuFormat.number(quote.price, scale)}$unit · лот ${quote.lot} · уровень ${quote.level}")
         }
     }
 

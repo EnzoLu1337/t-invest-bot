@@ -688,4 +688,121 @@ class ShareIdeasTest {
         partial shouldContain "Публикации Мосбиржи"
         partial shouldNotContain "private-error"
     }
+
+    private fun decisions() = service.report(false).substringBefore("<b>Акции · MOEXBMI</b>")
+
+    @Test fun `offline decisions cover each visible class once without mutating watches or scheduling work`() {
+        service.report(true)
+        jobs.single().run()
+        val result = decisions()
+        result shouldContain "<b>Разбор кандидатов</b>"
+        result shouldContain "ABC · Отложить · отрицательный свободный поток за 12 месяцев"
+        result shouldContain "${issue.ticker} · Наблюдать · доходность выше кривой ОФЗ"
+        result shouldContain "FUND3 · Отложить · неизвестна комиссия фонда"
+        result.lines().count { " · Отложить · " in it || " · Наблюдать · " in it } shouldBe 5
+        result shouldNotContain "купить"
+        watched.size shouldBe 0
+        decisions() shouldBe result
+        jobs.size shouldBe 1
+        feeds.size shouldBe 2
+        financialCalls shouldBe 1
+        newsCalls shouldBe 1
+    }
+
+    private fun profit(value: Money) {
+        val batch = requireNotNull(weekly)
+        weekly = batch.copy(rows = batch.rows.map { it.copy(figures = it.figures.copy(amounts = mapOf(Ttm.PROFIT to value))) })
+    }
+
+    @Test fun `a fresh positive profit supports observation and losses or missing evidence only defer`() {
+        service.report(true)
+        jobs.single().run()
+        profit(cash)
+        decisions() shouldContain "ABC · Наблюдать · P/E ниже медианы сектора, за 12 месяцев есть прибыль"
+        profit(-cash)
+        decisions() shouldContain "ABC · Отложить · убыток за 12 месяцев"
+        weekly = null
+        decisions() shouldContain "ABC · Отложить · у брокера нет данных о прибыли за 12 месяцев"
+        reviews.removeIf { it.uid.value == "ABC" }
+        decisions() shouldContain "ABC · Отложить · нет актуальной сверки с биржей"
+        reviews.none { it.reason != null } shouldBe true
+        jobs.size shouldBe 1
+    }
+
+    @Test fun `conflict blocks only the matching instrument and missing news cannot imply clearance`() {
+        mirrorText = restriction.replace("+10%", "+11%")
+        service.report(true)
+        jobs.single().run()
+        profit(cash)
+        val conflict = decisions()
+        conflict shouldContain "ABC · Отложить · расходятся числа в публикациях Мосбиржи"
+        conflict shouldContain "${issue.ticker} · Наблюдать"
+        conflict shouldNotContain "+10%"
+        conflict shouldNotContain "+11%"
+        news = requireNotNull(news).copy(page = NewsPage(emptyList(), true))
+        decisions() shouldContain "ABC · Отложить · лента Мосбиржи неполная"
+        news = null
+        decisions() shouldContain "ABC · Отложить · нет свежей ленты Мосбиржи"
+        reviews.none { it.reason != null } shouldBe true
+    }
+
+    @Test fun `rejections appear once above the details and cannot also receive an observation`() {
+        nominal = "USD"
+        service.report(true)
+        jobs.single().run()
+        val first = decisions()
+        first shouldContain "${issue.ticker} · Исключить до 15.02.2027 · номинал USD"
+        first shouldNotContain "${issue.ticker} · Наблюдать"
+        service.report(false).lines().count { "номинал USD" in it } shouldBe 1
+        watched.add(Watched(issue.uid, issue.ticker, issue.classCode, issue.isin))
+        decisions() shouldNotContain issue.ticker
+    }
+
+    @Test fun `current policy horizon and known fund fees are rechecked with the same weekly slots`() {
+        service.report(true)
+        jobs.single().run()
+        val batch = requireNotNull(funds)
+        funds = batch.copy(candidates = batch.candidates.map {
+            it.copy(listing = it.listing.copy(fee = 1.toBigDecimal()), lowerFee = true)
+        }, medianFee = 2.toBigDecimal())
+        decisions() shouldContain "FUND3 · Наблюдать · комиссия ниже медианы"
+        view = view.copy(load = PolicyLoad.Loaded(policy.copy(strategic = policy.strategic.copy(horizonYears = 1))))
+        decisions() shouldContain "${issue.ticker} · Отложить · дюрация длиннее горизонта"
+        view = view.copy(load = PolicyLoad.Loaded(policy))
+        val debt = requireNotNull(bonds)
+        bonds = debt.copy(candidates = debt.candidates.map { it.copy(benchmark = it.yieldPercent) })
+        decisions() shouldContain "${issue.ticker} · Отложить · доходность не выше кривой ОФЗ"
+        jobs.size shouldBe 1
+    }
+
+    @Test fun `a loss in the issuer period warrants review even if rolling broker profit is positive`() {
+        service.report(true)
+        jobs.single().run()
+        val company = Issuer.YDEX
+        replaceShare(company.name, company.isin)
+        val index = reviews.indexOfFirst { it.uid.value == "ABC" }
+        val row = reviews[index]
+        reviews[index] = row.copy(quote = row.quote.copy(ticker = company.name, isin = company.isin))
+        weekly = WeeklyFigures(now, listOf(CompanyFigures(row.uid, company.name, company.isin,
+            AssetFigures("a", mapOf(Ttm.PROFIT to cash), null))))
+        issuerRows = listOf(FinancialObservation(company, now, LocalDate.parse("2026-09-30"),
+            mapOf(Indicator.PROFIT to FinancialReading((-1).toBigDecimal(), null))))
+        decisions() shouldContain "YDEX · Отложить · убыток в отчёте компании"
+        reportReads shouldBe 1
+        reviews.none { it.reason != null } shouldBe true
+    }
+
+    @Test fun `ambiguous UIDs across weekly screens never transfer reasons to another instrument`() {
+        service.report(true)
+        jobs.single().run()
+        profit(cash)
+        val batch = requireNotNull(funds)
+        funds = batch.copy(candidates = batch.candidates.map {
+            if (it.listing.ticker != "FUND3") it else it.copy(listing = it.listing.copy(uid = InstrumentUid("ABC")))
+        })
+        val result = decisions()
+        result shouldContain "ABC · Отложить · неоднозначный идентификатор"
+        result shouldContain "FUND3 · Отложить · неоднозначный идентификатор"
+        result shouldContain "${issue.ticker} · Наблюдать"
+    }
 }
