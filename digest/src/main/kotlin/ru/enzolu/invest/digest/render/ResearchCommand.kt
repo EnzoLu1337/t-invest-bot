@@ -102,6 +102,9 @@ class ResearchCommand(
     val canReadFinancials get() = pages != null
 
     fun financials(): String = phorReport(pages)
+    fun polyusFinancials(): String = polyusReport(pages)
+    fun nornickelFinancials(): String = nornickelReport(pages)
+    fun rusHydroFinancials(): String = rusHydroReport(pages)
     fun magnitFinancials(): String = magnitReport(pages)
     fun completedRelease(code: String): YandexRelease? =
         YandexRelease.parse(code)?.takeIf { it.date < clock.instant().moscowDate() }

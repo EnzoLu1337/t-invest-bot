@@ -29,6 +29,8 @@ import ru.enzolu.invest.digest.render.PortfolioReport
 import ru.enzolu.invest.domain.digest.DeliveryFailure
 import ru.enzolu.invest.domain.port.BrokerException
 import ru.enzolu.invest.domain.port.MagnitYear
+import ru.enzolu.invest.domain.port.PolyusYear
+import ru.enzolu.invest.domain.port.RusHydroYear
 import ru.enzolu.invest.domain.port.GroupResults
 import ru.enzolu.invest.domain.port.YandexFigures
 import ru.enzolu.invest.domain.port.YandexRelease
@@ -142,7 +144,66 @@ class CommandRouterTest {
         val bot = CommandRouter(portfolio, MarketCommand({ emptyMarket }, MarketRenderer()), check, research = command)
         bot.message(1, "/news financials PHOR", false)!!.html shouldContain "Неизвестная команда"
         bot.handle("/news financials X5") shouldContain "/news financials PHOR"
+        for (ticker in listOf("PLZL", "GMKN", "HYDR")) {
+            bot.message(1, "/news financials $ticker", false)!!.html shouldContain "Неизвестная команда"
+            bot.handle("/news financials $ticker") shouldContain "Показатели не удалось проверить"
+            bot.handle("/news financials $ticker extra") shouldContain "/news financials $ticker"
+            bot.callback("q", "news:financials:$ticker:other") shouldBe null
+        }
         bot.handle("/news financials PHOR") shouldContain "Показатели не удалось проверить"
+        liveCalls shouldBe 0
+    }
+
+    @Test
+    fun `issuer actions defer reads and describe changes in original units without account refresh`() {
+        val calls = mutableListOf<String>()
+        val pages = object : ResearchPages {
+            override fun rates(source: RateSource) = null
+            override fun mirror(item: Headline) = null
+            fun usd(value: String) = Money.of(value, CurrencyCode.USD)
+            override fun polyusFigures(): List<PolyusYear> {
+                calls += "PLZL"
+                return (2023..2025).map {
+                    PolyusYear(it, usd("100000000"), 5000 - it, usd(if (it == 2025) "120" else "100"))
+                }
+            }
+            override fun nornickelFigures(): List<AnnualFigures> {
+                calls += "GMKN"
+                return (2024..2025).map {
+                    AnnualFigures(it, usd("200000000"), usd("10000000"), usd("50000000"),
+                        usd(if (it == 2025) "50000000" else "100000000"), (2026 - it).toBigDecimal())
+                }
+            }
+            override fun rusHydroFigures(): List<RusHydroYear> {
+                calls += "HYDR"
+                return (2023..2025).map {
+                    RusHydroYear(it, Money.of("2000000000", CurrencyCode.RUB), Ratio.ofPercent("20"),
+                        Money.of(if (it == 2025) "1000000000" else "-1000000000", CurrencyCode.RUB),
+                        Ratio.ofPercent(if (it == 2025) "10" else "-10"))
+                }
+            }
+        }
+        val command = ResearchCommand({ emptyList() }, pages = pages) { NewsPage(emptyList(), false) }
+        val bot = CommandRouter(portfolio, MarketCommand({ emptyMarket }, MarketRenderer()), check, research = command)
+        val rows = (bot.message(1, "/news")!!.markup as Markup.Inline).rows.flatten()
+        val issuers = listOf("PLZL", "GMKN", "HYDR")
+        val actions = issuers.map { ticker ->
+            bot.callback("q", rows.single { it.data == "news:financials:$ticker" }.data)!!
+        }
+        calls.size shouldBe 0
+        val replies = actions.map { it()!!.html }
+        calls shouldBe issuers
+        replies[0] shouldContain "Производство золота снизилось."
+        replies[0] shouldContain "Затраты на унцию выросли."
+        replies[0] shouldContain "120 · +20,0 %"
+        replies[1] shouldContain "млн долл. США"
+        replies[1] shouldContain "Долговая нагрузка снизилась."
+        replies[1] shouldNotContain "₽"
+        replies[2] shouldContain "Убыток сменился прибылью."
+        replies[2] shouldContain "1,0 · год назад -1,0"
+        replies[2] shouldContain "+20,00 п.п."
+        issuers.forEachIndexed { i, ticker -> bot.handle("/news financials $ticker") shouldBe replies[i] }
+        calls shouldBe issuers + issuers
         liveCalls shouldBe 0
     }
 
@@ -198,6 +259,8 @@ class CommandRouterTest {
         reply.html shouldContain "III квартал 2026"
         reply.html shouldContain "Выручка 10,0 · +25,0 %"
         reply.html shouldContain "Чистая прибыль 2,2 · год назад -1,0"
+        reply.html.substringBefore("9 месяцев 2026") shouldContain "Убыток сменился прибылью."
+        reply.html.substringAfter("9 месяцев 2026") shouldContain "Чистая прибыль не изменилась."
         reply.html shouldContain "Скорректированная EBITDA 3,4 · год назад 0,0"
         reply.html.substringAfter("На 30.09.2026") shouldNotContain "%"
         reply.html shouldContain "9 месяцев 2026"
@@ -311,6 +374,9 @@ class CommandRouterTest {
         val text = show()!!.html
         text shouldBe bot.handle("/news financials MGNT")
         text shouldContain "2022–2026"
+        text shouldContain "Выручка выросла."
+        text shouldContain "Чистая маржа стала отрицательной."
+        text shouldContain "Долговая нагрузка выросла."
         text shouldContain "Выручка 110 · +10,0 %"
         text shouldContain "Маржа чистой прибыли -0,5 % · -2,10 п.п."
         text shouldContain "Чистый долг / EBITDA 2,9× · +1,4×"
@@ -356,6 +422,8 @@ class CommandRouterTest {
         reply shouldContain "2023"
         reply.replace('\u00a0', ' ') shouldContain "1 245,6"
         reply shouldContain "Чистая прибыль 45,2 · +13,0 %"
+        reply shouldContain "Чистая прибыль выросла."
+        reply shouldContain "Долговая нагрузка не изменилась."
         reply.substringAfter("2023 год").substringBefore("Годовой отчёт") shouldNotContain "%"
         reply shouldContain "1,8×"
         reply shouldContain "млн ₽"

@@ -35,7 +35,7 @@ data class AnnualReport(val year: Int) {
     val url get() = "https://ar$year.phosagro.ru/perfomance-review/financial-performance/"
 }
 
-/** Unadjusted annual amounts in RUB and the issuer's year-end leverage multiple. */
+/** Unadjusted annual amounts in the reporting currency and the issuer's year-end leverage multiple. */
 data class AnnualFigures(
     val year: Int,
     val revenue: Money,
@@ -87,6 +87,20 @@ data class MagnitYear(
     val leverage: BigDecimal,
 )
 
+const val POLYUS_FIGURES = "https://www.polyus.com/ru/investors/"
+const val NORNICKEL_2025 = "https://ar2025.nornickel.ru/business-overview/financial-overview/"
+const val RUSHYDRO_2025 = "https://ar2025.rushydro.ru/results/economics-and-finance.html"
+
+data class PolyusYear(val year: Int, val revenue: Money, val goldThousandOunces: Int, val tccPerOunce: Money)
+
+data class RusHydroYear(
+    val year: Int,
+    val ebitda: Money,
+    val ebitdaMargin: Ratio,
+    val profit: Money,
+    val netMargin: Ratio,
+)
+
 enum class StatementKind { IFRS, RAS, CONSOLIDATED }
 
 /** Cumulative financial statement listed by its issuer. No inference about the broker's reporting standard. */
@@ -117,6 +131,10 @@ data class MarketValues(val previous: BigDecimal, val current: BigDecimal)
 interface ResearchPages {
     /** Unique record dates and RUB amounts per ordinary share. Missing rows carry no evidence. */
     fun issuerDividends(issuer: DividendIssuer): Map<LocalDate, Money> = emptyMap()
+
+    fun polyusFigures(): List<PolyusYear> = emptyList()
+    fun nornickelFigures(): List<AnnualFigures> = emptyList()
+    fun rusHydroFigures(): List<RusHydroYear> = emptyList()
 
     fun magnitFigures(): List<MagnitYear> = emptyList()
 

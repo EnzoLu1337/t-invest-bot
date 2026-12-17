@@ -98,6 +98,17 @@ Facts verified against the live services on 2026-11-01. Re-verify before relying
   The duplicate content thead is aria-hidden. A second header dates debt balances at each December 31.
   Match exact unadjusted rows in millions of RUB and the 12-month net debt / EBITDA multiple.
   The last column is a percentage change. Keep historical annual figures separate from quarterly events.
+- Polyus `https://www.polyus.com/ru/investors/` embeds annual chart JSON in data-chart on
+  text-four-charts__chart cards. Use the same three consecutive completed years for USD millions,
+  thousand ounces of gold produced and TCC in USD/oz. The dashboard also has empty canvas placeholders.
+  Never equate production with sales or TCC with AISC.
+- The Nornickel 2025 financial overview at `https://ar2025.nornickel.ru/business-overview/financial-overview/`
+  needs the trailing slash. Its key metrics figure uses millions of USD, 2024 then 2025, followed by
+  change. Exclude tooltip notes from metric names. Check net debt / 12M EBITDA to one decimal.
+- The RusHydro 2025 report at `https://ar2025.rushydro.ru/results/economics-and-finance.html`
+  lists 2023–2025 EBITDA and net profit/loss in RUB billions with separate percentage margins in
+  «Показатели прибыли». The last column is relative change, including a loss-to-profit reversal.
+  Keep adjusted profit attributable to shareholders separate from the group result.
 - Magnit publishes annual 2021–2025 data at `https://www.magnit.com/ru/shareholders-and-investors/key-figures/`.
   Use consecutive completed years from the z-table after «Финансовые показатели», verify :columns and each zero-based cell index.
   Revenue and capex are rounded billions of RUB. EBITDA and net income are margins in percent.

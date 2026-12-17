@@ -24,7 +24,10 @@ import ru.enzolu.invest.domain.port.MagnitYear
 import ru.enzolu.invest.domain.port.MarketSeries
 import ru.enzolu.invest.domain.port.MarketValues
 import ru.enzolu.invest.domain.port.MarketWindow
+import ru.enzolu.invest.domain.port.NORNICKEL_2025
 import ru.enzolu.invest.domain.port.PHOR_REPORTS
+import ru.enzolu.invest.domain.port.POLYUS_FIGURES
+import ru.enzolu.invest.domain.port.RUSHYDRO_2025
 import ru.enzolu.invest.domain.port.RateRow
 import ru.enzolu.invest.domain.port.RateSource
 import ru.enzolu.invest.domain.port.RateTable
@@ -73,6 +76,12 @@ class PublicResearchPages(
 
     override fun issuerDividends(issuer: DividendIssuer): Map<LocalDate, Money> =
         dividendTable(issuer, rest.fetch(issuer.url))
+
+    override fun polyusFigures() = polyusFigures(rest.fetch(POLYUS_FIGURES), clock.instant().moscowDate().year)
+
+    override fun nornickelFigures() = nornickelFigures(rest.fetch(NORNICKEL_2025))
+
+    override fun rusHydroFigures() = rusHydroFigures(rest.fetch(RUSHYDRO_2025))
 
     override fun magnitFigures(): List<MagnitYear> =
         magnitFigures(rest.fetch(MAGNIT_FIGURES), clock.instant().moscowDate().year)
