@@ -2,6 +2,7 @@ package ru.enzolu.invest.digest.render
 
 import java.time.Instant
 import java.time.LocalDate
+import java.time.format.DateTimeFormatter
 import ru.enzolu.invest.digest.analysis.DividendChange
 import ru.enzolu.invest.digest.analysis.EventScan
 import ru.enzolu.invest.digest.analysis.MarketChange
@@ -19,6 +20,7 @@ import ru.enzolu.invest.domain.port.MarketValues
 import ru.enzolu.invest.domain.port.ReportIssuer
 import ru.enzolu.invest.domain.port.ResearchPages
 import ru.enzolu.invest.domain.port.StatementKind
+import ru.enzolu.invest.domain.time.MOSCOW
 import ru.enzolu.invest.domain.time.moscowDate
 
 private const val ARTICLE_LIMIT = 2
@@ -143,26 +145,19 @@ private class ReportReview(private val pages: ResearchPages?, private val today:
     }
 }
 
-/** Search the fetched page locally. A failed verification still consumes one article slot. */
-internal fun eventNews(
+private val publicationTime = DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm").withZone(MOSCOW)
+
+internal fun cbrLink(item: Headline) =
+    "${publicationTime.format(item.publishedAt)} МСК · <a href=\"https://www.cbr.ru/press/event/?id=${item.id}\">${escapeHtml(item.title)}</a>"
+
+private fun matchTitles(
     plan: EventScan,
-    sharesEnabled: Boolean,
-    feedIncomplete: Boolean,
     headlines: Map<Headline, Set<InstrumentUid>>,
     now: Instant,
-    pages: ResearchPages? = null,
-    verify: (Headline) -> String,
-): String {
-    val triggers = plan.events
-    val limitations = buildString {
-        if (!sharesEnabled) append("\nКалендарь акций отключён.")
-        if (plan.incomplete) append("\nПроверка неполная. Часть данных недоступна.")
-        if (plan.missing.isNotEmpty()) append("\nНет сопоставимых данных · " + plan.missing.joinToString { it.label() })
-    }
-    if (triggers.isEmpty()) return "Нет событий для поиска по сохранённым данным." + limitations
+): Map<ResearchEvent, Headline?> {
     val recent = now.moscowDate().minusDays(2)..now.moscowDate()
     val ordered = headlines.keys.filter { it.publishedAt <= now }.sortedByDescending { it.publishedAt }
-    val candidates = triggers.associateWith { event ->
+    return plan.events.associateWith { event ->
         ordered.firstOrNull { item ->
             val day = item.publishedAt.moscowDate()
             val exact = event.uid != null && event.uid in headlines.getValue(item)
@@ -174,9 +169,66 @@ internal fun eventNews(
             }
         }
     }
-    val ranked = triggers.sortedWith(compareByDescending<ResearchEvent> { it.score }.thenBy { candidates[it] == null })
+}
+
+internal class CbrReview(
+    plan: EventScan,
+    headlines: Map<Headline, Set<InstrumentUid>>,
+    now: Instant,
+    val incomplete: Boolean,
+    limitToOffered: Boolean = false,
+) {
+    val matches: Map<ResearchEvent, Headline?>
+    val available = headlines.isNotEmpty()
+    val offered: List<Headline>
+
+    init {
+        val all = matchTitles(plan, headlines, now)
+        if (limitToOffered) {
+            val ranked = plan.events.sortedByDescending { it.score }
+            val first = ranked.distinctBy { it.uid ?: it.topic }
+            val preferred = (first + ranked).mapNotNull { all[it] }
+            offered = (preferred + headlines.keys).distinctBy { it.id }.take(LIMIT)
+            matches = all.filterValues { it in offered }
+        } else {
+            offered = emptyList()
+            matches = all
+        }
+    }
+
+    fun linksFor(events: List<ResearchEvent>) =
+        events.mapNotNull { matches[it] }.distinctBy { it.id }.take(LIMIT)
+
+    companion object {
+        const val LIMIT = 3
+    }
+}
+
+/** Search the fetched page locally. A failed verification still consumes one article slot. */
+internal fun eventNews(
+    plan: EventScan,
+    sharesEnabled: Boolean,
+    feedIncomplete: Boolean,
+    headlines: Map<Headline, Set<InstrumentUid>>,
+    now: Instant,
+    pages: ResearchPages? = null,
+    cbr: CbrReview? = null,
+    verify: (Headline) -> String,
+): String {
+    val triggers = plan.events
+    val limitations = buildString {
+        if (!sharesEnabled) append("\nКалендарь акций отключён.")
+        if (plan.incomplete) append("\nПроверка неполная. Часть данных недоступна.")
+        if (plan.missing.isNotEmpty()) append("\nНет сопоставимых данных · " + plan.missing.joinToString { it.label() })
+    }
+    if (triggers.isEmpty()) return "Нет событий для поиска по сохранённым данным." + limitations
+    val candidates = matchTitles(plan, headlines, now)
+    val ranked = triggers.sortedWith(compareByDescending<ResearchEvent> { it.score }.thenBy {
+        candidates[it] == null && cbr?.matches?.get(it) == null
+    })
     val first = ranked.distinctBy { it.uid ?: it.topic }
     val shown = (first + ranked).distinct().take(EVENT_LIMIT)
+    val links = cbr?.linksFor(shown).orEmpty()
     val selected = shown.mapNotNull { candidates[it] }.distinctBy { it.id }.take(ARTICLE_LIMIT)
     return buildString {
         append("<b>События портфеля и рынка</b>")
@@ -188,6 +240,8 @@ internal fun eventNews(
             append("\n${event.description()} ${RuFormat.date(event.date)}")
             val index = selected.indexOf(candidates[event])
             if (index >= 0) append(" · публикация ${index + 1}")
+            val link = links.indexOf(cbr?.matches?.get(event))
+            if (link >= 0) append(" · ЦБ ${link + 1}")
             if (event.evidence is ScheduledReport) append("\n${reports.describe(event.evidence, event.date)}")
             if (event.evidence is DividendChange) append("\n${dividends.compare(event.evidence)}")
             if (event.evidence is MarketChange && pages != null) {
@@ -198,8 +252,12 @@ internal fun eventNews(
         }
         if (shown.size < triggers.size) append("\nЕщё событий: ${triggers.size - shown.size}.")
         if (feedIncomplete) append("\nЛента Мосбиржи недоступна или неполна.")
-        if (selected.isNotEmpty()) append("\nСовпадение заголовка не подтверждает событие или причину движения цены.")
-        else if (!feedIncomplete || ordered.isNotEmpty()) append("\nВ доступных заголовках совпадений нет.")
+        if (cbr?.incomplete == true) append("\nЛента Банка России недоступна или неполна.")
+        if (selected.isNotEmpty() || links.isNotEmpty()) append("\nСовпадение заголовка не подтверждает событие или причину движения цены.")
+        else if (!feedIncomplete || headlines.isNotEmpty() || cbr?.available == true) append("\nВ доступных заголовках совпадений нет.")
+        links.forEachIndexed { index, item ->
+            append("\n<b>ЦБ ${index + 1}</b> · ${cbrLink(item)}")
+        }
         selected.forEachIndexed { index, item ->
             append("\n\n<b>Публикация ${index + 1}</b>\n")
             append(verify(item))

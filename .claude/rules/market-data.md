@@ -228,8 +228,10 @@ Facts verified against the live services on 2026-11-01. Re-verify before relying
   instruments or macro topics before filling extra slots. Reuse PriceScan for moves.
   Require an unambiguous code and matching session date for moves,
   or a matching topic and publication within the last three Moscow dates for scheduled events.
-  Reject future headlines. Skip the feed when no trigger qualifies. Use at most one public MOEX page,
-  five event rows and two distinct article checks per review, including failures. No model or broker.
+  Reject future headlines. Skip both feeds without triggers. Otherwise /news events reads one MOEX page
+  and one CBR event RSS feed. Apply identical local matching rules to each publisher separately.
+  Show up to five events, two distinct MOEX article checks including failures and three distinct
+  CBR links. Never pass CBR IDs to MOEX article or mirror lookups. No model or broker.
 - Allow two additional direct macro lookups in display order, failures included. Compare both exact
   saved values and dates, independent of title matches. The event button defers reads until first use.
   ISS history on SNDX returns SECID,BOARDID,TRADEDATE,CLOSE for both IMOEX and RGBI in one bounded GET.

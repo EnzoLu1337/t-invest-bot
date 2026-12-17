@@ -15,6 +15,7 @@ import ru.enzolu.invest.domain.market.KeyRate
 import ru.enzolu.invest.domain.market.OfficialFx
 import ru.enzolu.invest.domain.market.QuoteUnit
 import ru.enzolu.invest.domain.money.CurrencyCode
+import ru.enzolu.invest.domain.port.CbrEvents
 import ru.enzolu.invest.domain.port.Headline
 import ru.enzolu.invest.domain.port.KeyRateSearch
 import ru.enzolu.invest.domain.port.MarketSeries
@@ -65,6 +66,112 @@ class MarketEventsTest {
     }
     private val command = ResearchCommand({ emptyList() }, clock = Clock.fixed(now, ZoneOffset.UTC),
         events = ResearchEvents({ emptyList() }, market = store), source = source, pages = pages, keySearch = search)
+
+    private fun withCbr(feed: CbrEvents, moex: NewsSource = source) = ResearchCommand(
+        { emptyList() }, clock = Clock.fixed(now, ZoneOffset.UTC), cbr = feed,
+        events = ResearchEvents({ emptyList() }, market = store), source = moex, pages = pages, keySearch = search)
+
+    @Test
+    fun `CBR and MOEX articles with equal ids stay independent and the button reuses ranked titles`() {
+        store.keyRates.saveAll(listOf(KeyRate(day.minusDays(1), 17.toBigDecimal()), KeyRate(day, 16.toBigDecimal())))
+        var calls = 0
+        val bot = withCbr(CbrEvents {
+            calls++
+            it shouldBe now
+            NewsPage(listOf(Headline(1, "Обзор", now), Headline(2, "Объявление", now),
+                Headline(3, "Данные", now), Headline(5, "Ключевая ставка & <Банк>", now.minusSeconds(60))), false)
+        })
+        val result = bot.events()
+        result shouldContain "публикация 1"
+        result shouldContain "ЦБ 1"
+        result shouldContain "08.12.2026 19:04 МСК"
+        result shouldContain "https://www.cbr.ru/press/event/?id=5"
+        result shouldContain "Ключевая ставка &amp; &lt;Банк&gt;"
+        result shouldContain "Совпадение заголовка"
+        articles shouldBe listOf(5)
+        val report = bot.report()
+        report.html shouldContain "Ключевая ставка &amp; &lt;Банк&gt;"
+        report.items.map { it.id } shouldBe listOf(1, 2, 3)
+        val review = report.eventReview!!
+        val saved = review.value
+        saved shouldContain "https://www.cbr.ru/press/event/?id=5"
+        saved shouldNotContain "совпадений нет"
+        saved shouldNotContain "Публикация 1"
+        review.value shouldBe saved
+        calls shouldBe 2
+        feeds shouldBe 2
+        articles shouldBe listOf(5)
+        modelCalls shouldBe 0
+    }
+
+    @Test
+    fun `CBR survives MOEX outage and rejects wrong dates false topics and future titles`() {
+        store.fxRates.saveAll(listOf(OfficialFx(day.minusDays(3), CurrencyCode.USD, 100.toBigDecimal()),
+            OfficialFx(day, CurrencyCode.USD, 103.toBigDecimal())))
+        val result = withCbr(CbrEvents {
+            NewsPage(listOf(Headline(1, "Доллар США", now.plusSeconds(1)),
+                Headline(2, "Доллар США", Instant.parse("2026-12-07T20:59:59Z")),
+                Headline(3, "USD/RUBB", now),
+                Headline(4, "USD/RUB", Instant.parse("2026-12-07T21:00:00Z"))), true)
+        }, NewsSource { error("private") }).events()
+        result shouldContain "Лента Мосбиржи недоступна"
+        result shouldContain "Лента Банка России недоступна или неполна"
+        result shouldContain "https://www.cbr.ru/press/event/?id=4"
+        result.split("press/event/").size shouldBe 2
+        result shouldContain "Значения совпали"
+        result shouldNotContain "private"
+        result shouldNotContain "совпадений нет"
+    }
+
+    @Test
+    fun `no CBR read without events and CBR failure does not consume any MOEX checks`() {
+        var attempts = 0
+        val bot = withCbr(CbrEvents { attempts++; error("private") })
+        bot.events() shouldContain "Нет событий"
+        attempts shouldBe 0
+        store.bars.saveAll(listOf(bar("IMOEX", -1, "100"), bar("IMOEX", 0, "103"),
+            bar("RGBI", -1, "100"), bar("RGBI", 0, "98")))
+        val result = bot.events()
+        result shouldContain "Лента Банка России недоступна"
+        result shouldNotContain "private"
+        attempts shouldBe 1
+        articles.toSet() shouldBe setOf(3, 4)
+    }
+
+    @Test
+    fun `CBR link budget prioritizes key rate and counts a shared title only once`() {
+        store.bars.saveAll(listOf(bar("IMOEX", -1, "100"), bar("IMOEX", 0, "103"),
+            bar("RGBI", -1, "100"), bar("RGBI", 0, "98")))
+        store.keyRates.saveAll(listOf(KeyRate(day.minusDays(1), 17.toBigDecimal()), KeyRate(day, 16.toBigDecimal())))
+        store.fxRates.saveAll(listOf(OfficialFx(day.minusDays(3), CurrencyCode.USD, 100.toBigDecimal()),
+            OfficialFx(day, CurrencyCode.USD, 103.toBigDecimal())))
+        fun review(vararg titles: String) = withCbr(CbrEvents {
+            NewsPage(titles.mapIndexed { i, t -> Headline(i + 1, t, now) }, false)
+        }).events()
+        val result = review("USD/RUB", "RGBI", "IMOEX", "Ключевая ставка")
+        result.split("press/event/").size shouldBe 4
+        result.substringAfter("<b>ЦБ 1</b>").substringBefore("<b>ЦБ 2</b>") shouldContain "press/event/?id=4"
+        val shared = review("Ключевая ставка и USD/RUB")
+        shared.split("press/event/").size shouldBe 2
+        shared.split("ЦБ 1").size shouldBe 4
+    }
+
+    @Test
+    fun `event button cannot expand the three CBR titles displayed by news`() {
+        store.bars.saveAll(listOf(bar("IMOEX", -1, "100"), bar("IMOEX", 0, "103"),
+            bar("RGBI", -1, "100"), bar("RGBI", 0, "98")))
+        store.keyRates.saveAll(listOf(KeyRate(day.minusDays(1), 17.toBigDecimal()), KeyRate(day, 16.toBigDecimal())))
+        store.fxRates.saveAll(listOf(OfficialFx(day.minusDays(3), CurrencyCode.USD, 100.toBigDecimal()),
+            OfficialFx(day, CurrencyCode.USD, 103.toBigDecimal())))
+        val report = withCbr(CbrEvents {
+            NewsPage(listOf("RGBI", "IMOEX", "USD/RUB", "Ключевая ставка")
+                .mapIndexed { i, t -> Headline(i + 1, t, now) }, false)
+        }).report()
+        val review = report.eventReview!!.value
+        fun ids(text: String) = Regex("""press/event/\?id=(\d+)""").findAll(text).map { it.groupValues[1] }.toSet()
+        ids(report.html).size shouldBe 3
+        ids(review) shouldBe ids(report.html)
+    }
 
     private fun bar(code: String, offset: Long, value: String, unit: QuoteUnit = QuoteUnit.POINTS) =
         DailyBar(code, "SNDX", day.plusDays(offset), value.toBigDecimal(), unit, null)

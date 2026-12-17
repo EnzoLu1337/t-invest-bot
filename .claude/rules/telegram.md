@@ -37,7 +37,9 @@ Reference checked 2026-12-14 at https://core.telegram.org/bots/api (documentatio
   Dividend questions use saved data only. Keep the refresh callback exclusive to explicit dividend actions.
   Route news questions through the same dispatch as `/news` to replace the offered article IDs and buttons together.
   Bind event and movement reviews to the latest report with opaque callbacks. Keep the saved code map
-  and offered MOEX titles fixed. Share article checks between reviews and defer them until acknowledgement.
+  and offered titles from both feeds fixed. Rank CBR links by matching event priority before general
+  mentions. Keep CBR links outside the numbered MOEX buttons. Share MOEX article checks between
+  reviews and defer them until acknowledgement.
   Only the explicit `/news events` command starts a separate event scan.
 - Docker health checks do not prove Telegram connectivity. When polling fails, compare unauthenticated
   HTTPS requests to the root of api.telegram.org from the host and app. Never use a token in diagnostics.

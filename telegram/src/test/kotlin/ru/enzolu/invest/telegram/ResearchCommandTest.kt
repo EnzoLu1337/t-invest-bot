@@ -398,6 +398,30 @@ class ResearchCommandTest {
     }
 
     @Test
+    fun `CBR event links require unique codes and use the original movement snapshot`() {
+        var reads = 0
+        var feeds = 0
+        val scan = PriceScan(today, 1, 1, listOf(PriceMove(share.uid, "SBER", "TQBR", Ratio.ofPercent("4"))))
+        val command = ResearchCommand({
+            if (++reads == 1) listOf(account(share)) else listOf(account(share), account(bond.copy(ticker = "SBER")))
+        }, clock = fixed, moves = { _, _ -> scan }, cbr = CbrEvents {
+            feeds++
+            NewsPage(listOf(Headline(1, "SBERP", now), Headline(2, "SBER", now.minusSeconds(86400)),
+                Headline(3, "SBER", now.minusSeconds(5))), false)
+        }) { NewsPage(emptyList(), false) }
+        val report = command.report()
+        report.items shouldBe emptyList()
+        report.movementReview shouldBe null
+        val review = report.eventReview!!.value
+        review shouldContain "press/event/?id=3"
+        review shouldNotContain "press/event/?id=2"
+        reads shouldBe 1
+        feeds shouldBe 1
+        command.events() shouldContain "совпадений нет"
+        feeds shouldBe 2
+    }
+
+    @Test
     fun `failed local scan keeps both feeds available without exposing exceptions`() {
         val events = CbrEvents { NewsPage(listOf(Headline(1, "Обзор", now)), false) }
         val command = ResearchCommand({ listOf(account(share)) }, cbr = events, moves = { _, _ -> error("private") }) {

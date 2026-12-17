@@ -29,6 +29,7 @@ import ru.enzolu.invest.domain.port.CbrEvents
 import ru.enzolu.invest.domain.market.validIsin
 import ru.enzolu.invest.domain.port.Headline
 import ru.enzolu.invest.domain.port.Watched
+import ru.enzolu.invest.domain.port.NewsPage
 import ru.enzolu.invest.domain.port.NewsSource
 import ru.enzolu.invest.domain.time.MOSCOW
 import ru.enzolu.invest.domain.time.moscowDate
@@ -125,19 +126,28 @@ class ResearchCommand(
 
     val canResearchEvents get() = moves != null || events != null
 
+    private fun cbrPage(now: Instant): NewsPage? = try { cbr?.events(now) } catch (_: Exception) { null }
+
+    private fun codesIn(item: Headline, codes: Map<String, List<Security>>) =
+        token.findAll(item.title).mapNotNull { codes[it.value]?.singleOrNull()?.uid }.toSet()
+
     fun events(): String {
         val now = clock.instant()
         val accounts = stored()
         val scan = try { moves?.invoke(accounts, now) } catch (_: RuntimeException) { null }
         val watched = watch?.entries().orEmpty()
         val plan = eventPlan(accounts, now, scan, watched)
-        if (plan.events.isEmpty()) return eventNews(plan, events?.sharesEnabled == true, false, emptyMap(), now, pages, ::detail)
+        if (plan.events.isEmpty()) return eventNews(plan, events?.sharesEnabled == true, false, emptyMap(), now, pages, verify = ::detail)
         val codes = securities(accounts, watched)
         val page = try { source.headlines() } catch (_: Exception) { null }
-        val headlines = page?.items.orEmpty().associateWith { item ->
-            token.findAll(item.title).mapNotNull { codes[it.value]?.singleOrNull()?.uid }.toSet()
+        val headlines = page?.items.orEmpty().associateWith { codesIn(it, codes) }
+        val central = cbr?.let {
+            val feed = cbrPage(now)
+            CbrReview(plan, feed?.items.orEmpty().associateWith { codesIn(it, codes) }, now, feed == null || feed.partial)
         }
-        return eventNews(plan, events?.sharesEnabled == true, page == null || page.partial, headlines, now, pages) { detail(it, codes) }
+        return eventNews(plan, events?.sharesEnabled == true, page == null || page.partial, headlines, now, pages, central) {
+            detail(it, codes)
+        }
     }
 
     private fun eventPlan(accounts: List<AccountSync>, now: Instant, scan: PriceScan?, watched: List<Watched>): EventScan {
@@ -154,7 +164,7 @@ class ResearchCommand(
     fun report(): NewsReport {
         val page = try { source.headlines() } catch (_: Exception) { null }
         val now = clock.instant()
-        val events = try { cbr?.events(now) } catch (_: Exception) { null }
+        val events = cbrPage(now)
         val syncs = stored()
         val scan = try { moves?.invoke(syncs, now) } catch (_: Exception) { null }
         val moving = scan?.moves.orEmpty().map { it.uid }.toSet()
@@ -166,9 +176,7 @@ class ResearchCommand(
         }.toSet()
         val names = IssuerMentions(if (held.isEmpty()) emptyMap() else issuers(held))
         val candidates = (page?.items.orEmpty() + events?.items.orEmpty()).distinct()
-        val exact = candidates.associateWith { item ->
-            token.findAll(item.title).mapNotNull { uid(it.value) }.toSet()
-        }
+        val exact = candidates.associateWith { codesIn(it, codes) }
         val mentions = candidates.associateWith { names.inTitle(it.title) }
         fun priority(item: Headline): Int {
             val ids = exact.getValue(item)
@@ -195,6 +203,13 @@ class ResearchCommand(
         val (related, other) = page?.items.orEmpty().sortedBy(::priority).partition { priority(it) < 2 }
         val matches = related.take(4)
         val selected = matches + other.take(3)
+        val plan = if (canResearchEvents) eventPlan(syncs, now, scan, watched) else null
+        val central = events?.items.orEmpty().sortedBy(::priority)
+        val cbrReview = if (cbr == null || plan == null) null else CbrReview(
+            plan, central.associateWith { exact.getValue(it) }, now,
+            incomplete = events == null || events.partial, limitToOffered = true,
+        )
+        val offeredCbr = cbrReview?.offered ?: central.take(CbrReview.LIMIT)
         val html = buildString {
             if (moves != null) {
                 append(movementSummary(scan))
@@ -223,10 +238,7 @@ class ResearchCommand(
                     events.items.isEmpty() -> append(if (events.partial) "\nНет проверенных записей." else "\nЛента пуста.")
                     else -> {
                         if (events.partial) append("\nПропущена часть записей.")
-                        for (item in events.items.sortedBy(::priority).take(3)) {
-                            append("\n${time.format(item.publishedAt)} МСК · ")
-                            append("<a href=\"https://www.cbr.ru/press/event/?id=${item.id}\">${escapeHtml(item.title)}</a>${match(item)}")
-                        }
+                        for (item in offeredCbr) append("\n${cbrLink(item)}${match(item)}")
                     }
                 }
             }
@@ -246,11 +258,10 @@ class ResearchCommand(
                 }
             }
         }
-        val eventReview = if (!canResearchEvents) null else {
-            val plan = eventPlan(syncs, now, scan, watched)
+        val eventReview = if (plan == null) null else {
             val offered = selected.associateWith { exact.getValue(it) }
             val partial = page == null || page.partial
-            lazy { eventNews(plan, this.events?.sharesEnabled == true, partial, offered, now, pages, ::verify) }
+            lazy { eventNews(plan, this.events?.sharesEnabled == true, partial, offered, now, pages, cbrReview, ::verify) }
         }
         return NewsReport(html, selected, review, eventReview)
     }
