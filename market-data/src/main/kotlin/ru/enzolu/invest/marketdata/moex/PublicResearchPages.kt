@@ -11,6 +11,8 @@ import org.jsoup.nodes.Document
 import org.springframework.web.client.RestClient
 import org.w3c.dom.Element
 import ru.enzolu.invest.domain.money.Money
+import ru.enzolu.invest.domain.port.AnnualFigures
+import ru.enzolu.invest.domain.port.AnnualReport
 import ru.enzolu.invest.domain.port.DividendIssuer
 import ru.enzolu.invest.domain.port.FetchedPage
 import ru.enzolu.invest.domain.port.Headline
@@ -60,6 +62,10 @@ class PublicResearchPages(
 
     override fun issuerDividends(issuer: DividendIssuer): Map<LocalDate, Money> =
         dividendTable(issuer, rest.fetch(issuer.url))
+
+    override fun annualFigures(report: AnnualReport): List<AnnualFigures> = when (report) {
+        AnnualReport.PHOR_2025 -> phorAnnualFigures(rest.fetch(report.url))
+    }
 
     override fun statements(issuer: ReportIssuer): List<ListedStatement> =
         statementIndex(issuer, rest.fetch(issuer.url, reportTabs = issuer == ReportIssuer.PHOR), clock.instant().moscowDate())

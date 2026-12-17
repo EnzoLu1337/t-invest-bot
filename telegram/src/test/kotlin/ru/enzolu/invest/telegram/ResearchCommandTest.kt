@@ -245,6 +245,22 @@ class ResearchCommandTest {
     }
 
     @Test
+    fun `only a matching annual listing points to the historical figures`() {
+        val stock = x5.copy(ticker = "PHOR", isin = "RU000A0JRKT8")
+        val pages = object : ResearchPages {
+            override fun rates(source: RateSource) = null
+            override fun mirror(item: Headline) = null
+            override fun statements(issuer: ReportIssuer) = listOf(ListedStatement(2025, 12, today, StatementKind.CONSOLIDATED))
+        }
+        val row = scheduled.copy(year = 2025, period = "PERIOD_TYPE_ANNUAL", number = 1)
+        reportReview(stock, listOf(row), pages).events() shouldContain "/news financials PHOR"
+        reportReview(stock, listOf(row.copy(year = 2026)), pages).events() shouldNotContain "/news financials"
+        reportReview(stock, listOf(row.copy(period = "PERIOD_TYPE_QUARTER", number = 4)), pages)
+            .events() shouldNotContain "/news financials"
+        reportReview(x5, listOf(row), pages).events() shouldNotContain "/news financials"
+    }
+
+    @Test
     fun `dated statement requires exact day and failed reads are cached without disclosing details`() {
         val stock = x5.copy(ticker = "PHOR", isin = "RU000A0JRKT8")
         var count = 0

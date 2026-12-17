@@ -66,6 +66,8 @@ class CommandRouter(
         if (queryId.isBlank() || data.toByteArray().size !in 1..64) return null
         if (data == "news:keyrate" && research?.canSearchRate == true)
             return { dispatch(Action.NEWS, "keyrate", queryId = queryId) }
+        if (data == "news:financials:PHOR" && research?.canReadFinancials == true)
+            return { dispatch(Action.NEWS, "financials PHOR", queryId = queryId) }
         if (data == "news:rates" && research?.canCompareRates == true)
             return { dispatch(Action.NEWS, "rates", queryId = queryId) }
         reviews[data]?.let { review ->
@@ -133,8 +135,11 @@ class CommandRouter(
                 if (args == "events" && command.canResearchEvents) return Reply(command.events(), navigation.related(action))
                 if (args == "keyrate") return Reply(command.keyRate(), navigation.related(action))
                 if (args == "rates" && command.canCompareRates) return Reply(command.rates(), navigation.related(action))
+                if (args.equals("financials PHOR", ignoreCase = true) && command.canReadFinancials)
+                    return Reply(command.financials(), navigation.related(action))
                 if (args.isNotBlank()) return Reply("Мосбиржа и Банк России · /news" +
-                    if (command.canResearchEvents) "\nПо событиям в портфеле · /news events" else "")
+                    (if (command.canResearchEvents) "\nПо событиям в портфеле · /news events" else "") +
+                    (if (command.canReadFinancials) "\nГодовые показатели · /news financials PHOR" else ""))
                 val report = command.report()
                 publications = report.items.associateBy { "news:${it.id}:${it.publishedAt.epochSecond}" }
                 val reviewButtons = mutableListOf<Button>()
@@ -152,6 +157,7 @@ class CommandRouter(
                 val actions = buildList {
                     addAll(reviewButtons)
                     if (command.canCompareRates) add(Button("Сверить курсы", "news:rates"))
+                    if (command.canReadFinancials) add(Button("ФосАгро · 2023–2025", "news:financials:PHOR"))
                     if (command.canSearchRate) add(Button("Ставка ЦБ · ИИ", "news:keyrate"))
                 }.chunked(2)
                 return Reply(report.html, Markup.Inline(buttons.chunked(3) + actions + navigation.related(action).rows))

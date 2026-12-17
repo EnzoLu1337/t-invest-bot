@@ -12,6 +12,7 @@ import org.springframework.test.web.client.response.MockRestResponseCreators.wit
 import org.springframework.web.client.RestClient
 import ru.enzolu.invest.domain.money.CurrencyCode
 import ru.enzolu.invest.domain.money.Money
+import ru.enzolu.invest.domain.port.AnnualReport
 import ru.enzolu.invest.domain.port.DividendIssuer
 import ru.enzolu.invest.domain.port.ListedStatement
 import ru.enzolu.invest.domain.port.ReportIssuer
@@ -29,6 +30,58 @@ class ResearchPagesTest {
     private val moexBuilder = RestClient.builder()
     private val moexServer = MockRestServiceServer.bindTo(moexBuilder).build()
     private val client = PublicResearchPages(builder, moexBuilder, Clock.fixed(now, ZoneOffset.UTC))
+
+    private val phor = AnnualReport.PHOR_2025
+    private val annual = """
+        <h2>Основные финансовые показатели</h2><figure class="b-table">
+        <div class="b-table__sticky-head"><table><thead><tr>
+        <th>Показатель</th><th>2023</th><th>2024</th><th>2025</th><th>Изменение 2025 к 2024, %</th>
+        </tr></thead></table></div>
+        <div class="b-table__content"><table><thead aria-hidden="true"><tr><th>2025</th></tr></thead><tbody>
+        <tr><td>Выручка, млн руб.</td><td>440 304,0</td><td>507 689,0</td><td><strong>573&nbsp;628,0</strong></td><td>13,0</td></tr>
+        <tr><td>EBITDA, млн руб.</td><td>183 038,0</td><td>177 005,0</td><td>176 317,0</td><td>(0,4)</td></tr>
+        <tr><td>Чистая прибыль, млн руб.</td><td>86 141,0</td><td>84 469,0</td><td>114 243,0</td><td>35,2</td></tr>
+        <tr><td>Чистая прибыль скорректированная, млн руб.</td><td>104 105,0</td><td>100 372,0</td><td>102 904,0</td><td>2,5</td></tr>
+        <tr><th></th><th>31.12.2023</th><th>31.12.2024</th><th>31.12.2025</th><th>Изменение 2025 к 2024, %</th></tr>
+        <tr><td>Чистый долг, млн руб.</td><td>223 207,0</td><td>325 356,0</td><td>320 468,0</td><td>(1,5)</td></tr>
+        <tr><td>Чистый долг / EBITDA скорректированная, за 12 месяцев, коэф.</td><td>1,3</td><td>1,9</td><td>1,6</td><td>(15,7)</td></tr>
+        <tr><td>Чистый долг&nbsp;/ EBITDA за 12 месяцев, коэф.</td><td>1,2</td><td>1,8</td><td>1,8</td><td>(1,1)</td></tr>
+        </tbody></table></div></figure>
+    """.trimIndent()
+
+    @Test
+    fun `annual figures use matching headings and unadjusted rows in millions with a separate multiple`() {
+        server.expect(requestTo("https://ar2025.phosagro.ru/perfomance-review/financial-performance/")).andRespond(withSuccess().body(annual))
+        val rows = client.annualFigures(phor)
+        rows.map { it.year } shouldBe listOf(2023, 2024, 2025)
+        rows.first().netDebtToEbitda shouldBe "1.2".toBigDecimal()
+        rows.last().apply {
+            revenue shouldBe Money.of("573628000000", CurrencyCode.RUB)
+            profit shouldBe Money.of("114243000000", CurrencyCode.RUB)
+            netDebt shouldBe Money.of("320468000000", CurrencyCode.RUB)
+            ebitda shouldBe Money.of("176317000000", CurrencyCode.RUB)
+            netDebtToEbitda shouldBe "1.8".toBigDecimal()
+        }
+        server.verify()
+    }
+
+    @Test
+    fun `reject ambiguous shifted inconsistent or incomplete annual tables`() {
+        val invalid = listOf(
+            annual + annual, annual.replace("2024</th>", "2023</th>"),
+            annual.replace("31.12.2025", "30.09.2025"), annual.replace("Выручка, млн", "Выручка, млрд"),
+            annual.replace("Чистая прибыль скорректированная", "Чистая прибыль"),
+            annual.replace("573&nbsp;628,0", "57 36 28,0"), annual.replace("114 243,0", "нет данных"),
+            annual.replace("<td>507 689,0</td>", ""), annual.replace("1,8", "1,6"),
+            annual.replace("Чистый долг&nbsp;/ EBITDA за", "Чистый долг / EBITDA скорректированная, за"),
+            annual.replace("</tbody>", "<tr><td>Выручка, млн руб.</td><td>1,0</td><td>2,0</td><td>3,0</td><td>50,0</td></tr></tbody>"),
+            annual.replace("320 468,0", "320 468,0%"), annual.replace("176 317,0", "0,0"),
+        )
+        invalid.forEach { server.expect(requestTo(phor.url)).andRespond(withSuccess().body(it)) }
+        invalid.forEach { client.annualFigures(phor) shouldBe emptyList() }
+        server.verify()
+    }
+
     @Test
     fun `two table layouts use evidence date currency nominal and precise rate`() {
         val cbr = """<h2>Центральный банк Российской Федерации установил с 16.12.2026 следующие курсы иностранных валют к рублю</h2>

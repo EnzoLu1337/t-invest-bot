@@ -26,6 +26,20 @@ enum class ReportIssuer(val issuer: DividendIssuer, val url: String) {
     PHOR(DividendIssuer.PHOR, "https://www.phosagro.ru/investors/reports_and_results/"),
 }
 
+enum class AnnualReport(val issuer: ReportIssuer, val years: IntRange, val url: String) {
+    PHOR_2025(ReportIssuer.PHOR, 2023..2025, "https://ar2025.phosagro.ru/perfomance-review/financial-performance/"),
+}
+
+/** Unadjusted annual amounts in RUB and the issuer's year-end leverage multiple. */
+data class AnnualFigures(
+    val year: Int,
+    val revenue: Money,
+    val profit: Money,
+    val ebitda: Money,
+    val netDebt: Money,
+    val netDebtToEbitda: BigDecimal,
+)
+
 enum class StatementKind { IFRS, RAS, CONSOLIDATED }
 
 /** Cumulative financial statement listed by its issuer. No inference about the broker's reporting standard. */
@@ -56,6 +70,8 @@ data class MarketValues(val previous: BigDecimal, val current: BigDecimal)
 interface ResearchPages {
     /** Unique record dates and RUB amounts per ordinary share. Missing rows carry no evidence. */
     fun issuerDividends(issuer: DividendIssuer): Map<LocalDate, Money> = emptyMap()
+
+    fun annualFigures(report: AnnualReport): List<AnnualFigures> = emptyList()
 
     fun statements(issuer: ReportIssuer): List<ListedStatement> = emptyList()
 

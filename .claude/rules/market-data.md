@@ -90,6 +90,11 @@ Facts verified against the live services on 2026-11-01. Re-verify before relying
   Show cumulative months separately from the broker period. A Q3 event and nine-month document
   can share an end date. That does not identify the broker's standard or establish earnings figures.
   Read each issuer index at most once per review, including failures.
+- PHOR's 2025 annual report uses the literal path `https://ar2025.phosagro.ru/perfomance-review/financial-performance/`.
+  In «Основные финансовые показатели» the visible sticky header identifies 2023, 2024 and 2025.
+  The duplicate content thead is aria-hidden. A second header dates debt balances at each December 31.
+  Match exact unadjusted rows in millions of RUB and the 12-month net debt / EBITDA multiple.
+  The last column is a percentage change. Keep historical annual figures separate from quarterly events.
 - `https://www.cbr.ru/development/RSS/` lists public RSS XML: `/rss/RssNews` (site updates), `/rss/RssPress`
   (press releases) and `/rss/eventrss` (events and commentary). Items sampled had `guid`, `link` and `pubDate`.
   Distinguish publication time from event date. Cite the original page; see `https://www.cbr.ru/about/`

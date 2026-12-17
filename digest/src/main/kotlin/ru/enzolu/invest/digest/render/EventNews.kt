@@ -11,6 +11,7 @@ import ru.enzolu.invest.digest.analysis.ScheduledReport
 import ru.enzolu.invest.digest.analysis.Topic
 import ru.enzolu.invest.domain.instrument.InstrumentUid
 import ru.enzolu.invest.domain.money.Money
+import ru.enzolu.invest.domain.port.AnnualReport
 import ru.enzolu.invest.domain.port.DividendIssuer
 import ru.enzolu.invest.domain.port.Headline
 import ru.enzolu.invest.domain.port.ListedStatement
@@ -137,7 +138,10 @@ private class ReportReview(private val pages: ResearchPages?, private val today:
                 StatementKind.CONSOLIDATED -> "консолидированная отчётность"
             }
         }
-        return "$period · $link\nНа эту дату у эмитента $kinds за $month мес. ${report.year}"
+        val annual = AnnualReport.PHOR_2025
+        val hint = if (issuer == annual.issuer && report.period == "PERIOD_TYPE_ANNUAL" && report.year in annual.years)
+            "\nГодовые показатели · /news financials PHOR" else ""
+        return "$period · $link\nНа эту дату у эмитента $kinds за $month мес. ${report.year}$hint"
     }
 }
 

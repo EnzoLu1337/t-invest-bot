@@ -28,6 +28,8 @@ import ru.enzolu.invest.digest.render.PortfolioRenderer
 import ru.enzolu.invest.digest.render.PortfolioReport
 import ru.enzolu.invest.domain.digest.DeliveryFailure
 import ru.enzolu.invest.domain.port.BrokerException
+import ru.enzolu.invest.domain.port.AnnualFigures
+import ru.enzolu.invest.domain.port.AnnualReport
 import ru.enzolu.invest.domain.port.ResearchPages
 import ru.enzolu.invest.domain.port.RateSource
 import ru.enzolu.invest.domain.port.RateTable
@@ -123,6 +125,62 @@ class CommandRouterTest {
         direct shouldContain "15.12.2026"
         direct shouldContain "Прямая проверка"
         direct shouldNotContain "99,00"
+        liveCalls shouldBe 0
+    }
+
+    @Test
+    fun `annual figures are private explicit and fail closed without reading accounts or news`() {
+        val pages = object : ResearchPages {
+            override fun rates(source: RateSource) = null
+            override fun mirror(item: Headline) = null
+        }
+        val command = ResearchCommand({ error("no accounts") }, pages = pages) { error("no news") }
+        val bot = CommandRouter(portfolio, MarketCommand({ emptyMarket }, MarketRenderer()), check, research = command)
+        bot.message(1, "/news financials PHOR", false)!!.html shouldContain "Неизвестная команда"
+        bot.handle("/news financials X5") shouldContain "/news financials PHOR"
+        bot.handle("/news financials PHOR") shouldContain "Показатели не удалось проверить"
+        liveCalls shouldBe 0
+    }
+
+    @Test
+    fun `annual button defers reads until acknowledgement and reports historical years with source`() {
+        var calls = 0
+        val pages = object : ResearchPages {
+            override fun rates(source: RateSource) = null
+            override fun mirror(item: Headline) = null
+            override fun annualFigures(report: AnnualReport): List<AnnualFigures> {
+                calls++
+                report shouldBe AnnualReport.PHOR_2025
+                if (calls > 2) error("private")
+                fun rub(amount: String) = Money.of(amount, CurrencyCode.RUB)
+                return report.years.map {
+                    AnnualFigures(it, rub("1245600000"), rub("45200000"), rub("100000000"),
+                        rub("180000000"), "1.8".toBigDecimal())
+                }
+            }
+        }
+        val command = ResearchCommand({ emptyList() }, pages = pages) { NewsPage(emptyList(), false) }
+        val bot = CommandRouter(portfolio, MarketCommand({ emptyMarket }, MarketRenderer()), check, research = command)
+        val rows = (bot.message(1, "/news")!!.markup as Markup.Inline).rows
+        val verify = bot.callback("q", rows.flatten().single { it.data == "news:financials:PHOR" }.data)!!
+        bot.callback("q", "news:financials:X5") shouldBe null
+        bot.message(1, "/news financials PHOR", false)
+        bot.handle("/news financials PHOR extra")
+        calls shouldBe 0
+        val reply = verify()!!.html
+        calls shouldBe 1
+        reply shouldBe bot.handle("/news financials PHOR")
+        reply shouldContain AnnualReport.PHOR_2025.url
+        reply shouldContain "2025"
+        reply shouldContain "2023"
+        reply.replace('\u00a0', ' ') shouldContain "1 245,6"
+        reply shouldContain "45,2"
+        reply shouldContain "1,8×"
+        reply shouldContain "млн ₽"
+        val failed = bot.handle("/news financials PHOR")
+        failed shouldContain "Показатели не удалось проверить"
+        failed shouldNotContain "private"
+        calls shouldBe 3
         liveCalls shouldBe 0
     }
 
