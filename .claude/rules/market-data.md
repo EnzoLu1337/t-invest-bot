@@ -111,6 +111,10 @@ Facts verified against the live services on 2026-11-01. Re-verify before relying
   successive quarters or re-emit unchanged results as events. The screening defaults are inclusive
   at 20% of absolute nonzero base, 2 percentage points of margin or 0.5x leverage. Also flag sign
   changes involving profit or net margin, including zero. These are descriptive filters only.
+- Candidate issuer reports require exact TQBR ticker and ISIN. The public TQBR table on
+  2026-12-17 confirmed MGNT RU000A0JKQU8, PHOR RU000A0JRKT8, YDEX RU000A107T19,
+  PLZL RU000A0JNAA8, GMKN RU0007288411 and HYDR RU000A0JPKH7. Use the existing weekly
+  observation locally. Broker TTM has no confirmed period end for comparison with these reports.
 - For private /news financials, derive risks and improvements only from verified like-for-like
   periods in the displayed report. Keep Yandex quarter and cumulative results independent.
   Compare net debt separately from leverage. Lower debt, leverage and TCC are improvements.

@@ -8,9 +8,13 @@ import java.time.temporal.TemporalAdjusters
 import ru.enzolu.invest.domain.money.CurrencyCode
 import ru.enzolu.invest.domain.time.moscowDate
 
-enum class Issuer(val currency: CurrencyCode) {
-    MGNT(CurrencyCode.RUB), PHOR(CurrencyCode.RUB), YDEX(CurrencyCode.RUB),
-    PLZL(CurrencyCode.USD), GMKN(CurrencyCode.USD), HYDR(CurrencyCode.RUB)
+enum class Issuer(val currency: CurrencyCode, val isin: String) {
+    MGNT(CurrencyCode.RUB, "RU000A0JKQU8"),
+    PHOR(CurrencyCode.RUB, DividendIssuer.PHOR.isin),
+    YDEX(CurrencyCode.RUB, "RU000A107T19"),
+    PLZL(CurrencyCode.USD, "RU000A0JNAA8"),
+    GMKN(CurrencyCode.USD, "RU0007288411"),
+    HYDR(CurrencyCode.RUB, "RU000A0JPKH7")
 }
 
 enum class Indicator {

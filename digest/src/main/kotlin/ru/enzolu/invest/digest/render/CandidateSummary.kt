@@ -47,6 +47,31 @@ internal fun InsightState.summary(items: List<ReviewTarget>, shares: Set<Instrum
             }
         }
     }
+    if (shares.isNotEmpty()) {
+        val covered = facts.filter { it.issuer != null }
+        append("\n\n")
+        when {
+            covered.isEmpty() -> append("<b>Отчёты компаний</b> · Нет совпадений по тикеру и ISIN.")
+            reportsUnavailable -> append("Отчёты компаний недоступны.")
+            else -> {
+                append("<b>Отчёты компаний</b> · проверено за неделю ${covered.count { it.report != null }} из ${shares.size}")
+                append("\nСтрелка показывает изменение год к году.")
+                for (fact in covered) {
+                    val report = fact.report
+                    if (report == null) {
+                        append("\n${fact.issuer} · нет проверки за неделю")
+                        continue
+                    }
+                    append("\n${report.reportLink()} · проверено ${RuFormat.date(report.checkedAt.moscowDate())}")
+                    for ((metric, reading) in report.figures.toSortedMap()) {
+                        append("\n${metric.label()} ")
+                        reading.prior?.let { append("${metric.format(it, report.issuer)} → ") }
+                        append(metric.format(reading.value, report.issuer))
+                    }
+                }
+            }
+        }
+    }
     append("\n\n<b>Публикации Мосбиржи</b>")
     val feed = news
     if (feed == null) append(" · нет сводки за сегодня")

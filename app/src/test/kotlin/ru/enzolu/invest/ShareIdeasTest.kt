@@ -20,6 +20,10 @@ import ru.enzolu.invest.domain.market.MoexMarket
 import ru.enzolu.invest.domain.port.CandidateFeeds
 import ru.enzolu.invest.domain.port.CandidateExcerpt
 import ru.enzolu.invest.domain.port.FetchedPage
+import ru.enzolu.invest.domain.port.FinancialObservation
+import ru.enzolu.invest.domain.port.FinancialReading
+import ru.enzolu.invest.domain.port.Indicator
+import ru.enzolu.invest.domain.port.Issuer
 import ru.enzolu.invest.domain.port.CompanyFigures
 import ru.enzolu.invest.domain.port.DailyHeadlines
 import ru.enzolu.invest.domain.port.WeeklyFigures
@@ -182,6 +186,9 @@ class ShareIdeasTest {
     private val excerpts = mutableListOf<CandidateExcerpt>()
     private var mirrorText: String? = restriction
     private val mirrors = mutableListOf<Int>()
+    private var reportReads = 0
+    private var issuerRows = listOf<FinancialObservation>()
+    private var reportsUnavailable = false
     private val insights = CandidateInsights(object : CandidateFeeds {
         override fun save(excerpt: CandidateExcerpt) = excerpts.add(excerpt)
         override fun excerpts(at: Instant) = excerpts.toList()
@@ -210,7 +217,11 @@ class ShareIdeasTest {
         check(!failData) { "private-error" }
         listOf(CompanyFigures(InstrumentUid("ABC"), "ABC", "ABC", AssetFigures("a",
             mapOf(Ttm.REVENUE to cash, Ttm.FCF to -cash), null)))
-    }, clock) { item ->
+    }, clock, {
+        reportReads++
+        check(!reportsUnavailable) { "private-error" }
+        issuerRows.groupBy { it.issuer }
+    }) { item ->
         mirrors.add(item.id)
         mirrorText?.let { FetchedPage("https://www.moex.com/n${item.id}", it, now) }
     }
@@ -615,5 +626,66 @@ class ShareIdeasTest {
         jobs.size shouldBe 1
         articles shouldBe listOf(105, 101)
         mirrors shouldBe listOf(101)
+    }
+
+    @Test fun `ideas distinguish missing issuer coverage from broker coverage`() {
+        service.report(true)
+        jobs.single().run()
+        val report = service.report(false)
+        report shouldContain "Отчёты компаний"
+        report shouldContain "Нет совпадений по тикеру и ISIN"
+        report shouldContain "Финансы акций"
+        jobs.size shouldBe 1
+    }
+
+    private fun replaceShare(ticker: String, isin: String) {
+        val batch = requireNotNull(stored)
+        stored = batch.copy(candidates = listOf(batch.candidates.first().copy(ticker = ticker, isin = isin)))
+    }
+
+    @Test fun `official quarterly results remain separate from broker TTM and show the original period link`() {
+        service.report(true)
+        jobs.single().run()
+        replaceShare("YDEX", "RU000A107T19")
+        weekly = null
+        issuerRows = listOf(FinancialObservation(Issuer.YDEX, now, LocalDate.parse("2026-09-30"),
+            mapOf(Indicator.ADJUSTED_EBITDA to FinancialReading(12000000.toBigDecimal(), 10000000.toBigDecimal()),
+                Indicator.PROFIT to FinancialReading((-5000000).toBigDecimal(), null))))
+        val report = service.report(false)
+        report shouldContain "нет сводки за неделю"
+        report shouldContain "YDEX · III кв. 2026"
+        report shouldContain "https://ir.yandex.ru/financial-releases?year=2026&amp;report=q3"
+        report shouldContain "Скорректированная EBITDA 10 млн ₽ → 12 млн ₽"
+        report shouldContain "Чистая прибыль -5 млн ₽"
+        report shouldNotContain "расхождение"
+        reportReads shouldBe 1
+        jobs.size shouldBe 1
+    }
+
+    @Test fun `issuer statements require exact identity and a current weekly check with no stale fallback`() {
+        service.report(true)
+        jobs.single().run()
+        val annual = FinancialObservation(Issuer.GMKN, now, LocalDate.parse("2025-12-31"),
+            mapOf(Indicator.LEVERAGE to FinancialReading("1.8".toBigDecimal(), null),
+                Indicator.NET_DEBT to FinancialReading(16000000.toBigDecimal(), 12000000.toBigDecimal())))
+        issuerRows = listOf(annual)
+        replaceShare("GMKN", "RU000A0JPKH7")
+        service.report(false) shouldNotContain "Чистый долг"
+        reportReads shouldBe 0
+        replaceShare("GMKN", "RU0007288411")
+        val report = service.report(false)
+        report shouldContain "GMKN · 2025 год"
+        report shouldContain "Чистый долг 12 млн $ → 16 млн $"
+        report shouldContain "Чистый долг / EBITDA 1,8×"
+        for (invalid in listOf(now.minusSeconds(7 * 86400), now.plusSeconds(1))) {
+            issuerRows = listOf(annual.copy(checkedAt = invalid))
+            service.report(false) shouldContain "GMKN · нет проверки за неделю"
+            service.report(false) shouldNotContain "Чистый долг"
+        }
+        reportsUnavailable = true
+        val partial = service.report(false)
+        partial shouldContain "Отчёты компаний недоступны"
+        partial shouldContain "Публикации Мосбиржи"
+        partial shouldNotContain "private-error"
     }
 }

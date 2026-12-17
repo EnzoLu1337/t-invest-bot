@@ -15,6 +15,7 @@ import ru.enzolu.invest.domain.port.CandidateFeeds
 import ru.enzolu.invest.domain.port.DailyHeadlines
 import ru.enzolu.invest.domain.port.FinancialObservation
 import ru.enzolu.invest.domain.port.Headline
+import ru.enzolu.invest.domain.port.Issuer
 import ru.enzolu.invest.domain.port.NewsSource
 import ru.enzolu.invest.domain.port.PublicShareFigures
 import ru.enzolu.invest.domain.port.Ttm
@@ -27,12 +28,14 @@ internal val securityToken = Regex("""[\p{L}\p{N}_]+(?:[.-][\p{L}\p{N}_]+)*@?"""
 internal data class CandidateFacts(
     val uid: InstrumentUid, val figures: AssetFigures?, val checkedAt: Instant?, val negative: Set<Ttm>,
     val publicationIds: List<Int>, val findings: Map<Int, ArticleFinding>,
+    val issuer: Issuer?, val report: FinancialObservation?,
 )
 
 internal class InsightState(
     val news: DailyHeadlines?, val figures: WeeklyFigures?, private val at: Instant,
     private val excerpts: List<CandidateExcerpt>, feedDue: Boolean, feedDelayed: Boolean,
     retry: Map<Int, Instant>,
+    private val reports: (Instant) -> Map<Issuer, List<FinancialObservation>>,
 ) {
     val recent = news?.let { feed ->
         val first = feed.checkedAt.moscowDate().minusDays(2)
@@ -48,6 +51,21 @@ internal class InsightState(
     val due = feedDue || pending.isNotEmpty()
     val delayed = feedDelayed || pending.size < missing.size
 
+    private val currentReports by lazy {
+        try {
+            reports(at).mapValues { (issuer, rows) ->
+                rows.singleOrNull { it.issuer == issuer && it.checkedAt <= at && it.week == FinancialObservation.weekOf(at) }
+            }
+        } catch (e: InterruptedException) {
+            Thread.currentThread().interrupt()
+            throw e
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    val reportsUnavailable get() = currentReports == null
+
     fun facts(items: List<ReviewTarget>, shares: Set<InstrumentUid>): List<CandidateFacts> {
         val codes = items.flatMap { item ->
             listOfNotNull(item.ticker.takeIf { it.length >= 3 }, item.isin.takeIf(::validIsin))
@@ -60,11 +78,15 @@ internal class InsightState(
             for (uid in matched) mentions.getOrPut(uid) { mutableListOf() }.add(row.id)
         }
         return items.map { item ->
+            val issuer = if (item.uid in shares && item.board == "TQBR") Issuer.entries.singleOrNull {
+                it.name == item.ticker && it.isin == item.isin
+            } else null
             val company = if (item.uid in shares) figures?.rows?.singleOrNull { it.uid == item.uid } else null
             val data = company?.takeIf { it.ticker == item.ticker && it.isin == item.isin }?.figures
             val negative = data?.amounts.orEmpty().filterValues { it.isNegative() }.keys
             CandidateFacts(item.uid, data, figures?.checkedAt?.takeIf { data != null }, negative,
-                mentions[item.uid].orEmpty().distinct(), verified.filterValues { it.uid == item.uid })
+                mentions[item.uid].orEmpty().distinct(), verified.filterValues { it.uid == item.uid },
+                issuer, issuer?.let { currentReports?.get(it) })
         }
     }
 }
@@ -74,6 +96,7 @@ class CandidateInsights(
     private val headlines: NewsSource,
     private val broker: PublicShareFigures,
     private val clock: Clock,
+    private val reports: (Instant) -> Map<Issuer, List<FinancialObservation>>,
     private val mirror: (Headline) -> FetchedPage?,
 ) {
     private val retry = ConcurrentHashMap<Int, Instant>()
@@ -87,7 +110,7 @@ class CandidateInsights(
         val needData = shares && figures == null
         val excerpts = if (news == null) emptyList() else store.excerpts(at)
         return InsightState(news, figures, at, excerpts, needNews && at >= newsAfter || needData && at >= figuresAfter,
-            needNews && at < newsAfter || needData && at < figuresAfter, retry)
+            needNews && at < newsAfter || needData && at < figuresAfter, retry, reports)
     }
 
     internal fun refresh(day: LocalDate, shares: Boolean) {

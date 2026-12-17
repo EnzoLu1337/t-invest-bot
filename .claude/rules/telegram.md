@@ -48,4 +48,7 @@ Reference checked 2026-12-14 at https://core.telegram.org/bots/api (documentatio
   stored positions and watches only. Both event paths use the existing selection at report time
   and read saved broker changes without starting a collection. Never forward TTM figures to a model.
 - Docker health checks do not prove Telegram connectivity. When polling fails, compare unauthenticated
-  HTTPS requests to the root of api.telegram.org from the host and app. Never use a token in diagnostics.
+  HTTPS requests to the root of api.telegram.org from the host and app. Compare the same
+  address family. On 2026-12-17 host IPv6 returned 302 while host and Docker IPv4 had
+  intermittent TLS EOF. A successful root request alone does not establish polling or delivery.
+  Distinguish polling failures from reply failures. Never use a token in diagnostics.

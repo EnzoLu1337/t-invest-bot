@@ -8,6 +8,7 @@ import ru.enzolu.invest.digest.analysis.UpdateKind
 import ru.enzolu.invest.domain.money.CurrencyCode
 import ru.enzolu.invest.domain.money.Ratio
 import ru.enzolu.invest.domain.port.AnnualReport
+import ru.enzolu.invest.domain.port.FinancialObservation
 import ru.enzolu.invest.domain.port.Indicator
 import ru.enzolu.invest.domain.port.Issuer
 import ru.enzolu.invest.domain.port.MAGNIT_FIGURES
@@ -17,7 +18,7 @@ import ru.enzolu.invest.domain.port.RUSHYDRO_2025
 import ru.enzolu.invest.domain.port.YandexRelease
 import ru.enzolu.invest.domain.time.moscowDate
 
-private fun Indicator.label() = when (this) {
+internal fun Indicator.label() = when (this) {
     Indicator.REVENUE -> "Выручка"
     Indicator.PROFIT -> "Чистая прибыль"
     Indicator.EBITDA -> "EBITDA"
@@ -30,7 +31,7 @@ private fun Indicator.label() = when (this) {
     Indicator.TCC_PER_OZ -> "Затраты на унцию"
 }
 
-private fun Indicator.format(value: BigDecimal, issuer: Issuer) = when (this) {
+internal fun Indicator.format(value: BigDecimal, issuer: Issuer) = when (this) {
     Indicator.EBITDA_MARGIN, Indicator.NET_MARGIN -> RuFormat.percent(Ratio(value))
     Indicator.LEVERAGE -> RuFormat.quantity(value) + "×"
     Indicator.GOLD_THOUSAND_OZ -> RuFormat.quantity(value) + " тыс. унций"
@@ -38,10 +39,10 @@ private fun Indicator.format(value: BigDecimal, issuer: Issuer) = when (this) {
     else -> RuFormat.quantity(value.movePointLeft(6)) + if (issuer.currency == CurrencyCode.RUB) " млн ₽" else " млн $"
 }
 
-private fun FinancialUpdate.title(): String {
-    val end = current.period
-    val release = if (current.issuer == Issuer.YDEX) YandexRelease(end.year, end.monthValue / 3) else null
-    val source = when (current.issuer) {
+internal fun FinancialObservation.reportLink(): String {
+    val end = period
+    val release = if (issuer == Issuer.YDEX) YandexRelease(end.year, end.monthValue / 3) else null
+    val source = when (issuer) {
         Issuer.MGNT -> MAGNIT_FIGURES
         Issuer.PLZL -> POLYUS_FIGURES
         Issuer.PHOR -> AnnualReport(end.year).url
@@ -50,13 +51,17 @@ private fun FinancialUpdate.title(): String {
         Issuer.HYDR -> RUSHYDRO_2025
     }
     val period = if (release != null) "${release.numeral} кв. ${end.year}" else "${end.year} год"
+    return "<a href=\"${escapeHtml(source)}\">${issuer} · $period</a>"
+}
+
+private fun FinancialUpdate.title(): String {
     val status = when (kind) {
         UpdateKind.FIRST -> "Первая проверка"
         UpdateKind.NEW_PERIOD -> "Новый период"
         UpdateKind.REVISION -> "Пересмотр"
         UpdateKind.UNCHANGED -> "Без новых изменений"
     }
-    return "<a href=\"${escapeHtml(source)}\">${current.issuer} · $period</a> · $status"
+    return "${current.reportLink()} · $status"
 }
 
 internal fun financialSummary(updates: Map<Issuer, FinancialUpdate>) = buildString {
