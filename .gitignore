@@ -46,6 +46,7 @@ bin/
 .DS_Store
 ### Secrets ###
 .env
+/docker-compose.override.yml
 
 ### Local instrument evidence ###
 /config/instrument-actions.yaml

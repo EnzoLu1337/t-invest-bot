@@ -43,13 +43,14 @@ import tools.jackson.databind.DeserializationFeature
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.json.JsonMapper
 
-/** Private one-attempt OpenAI-compatible transport for the digest decision call. */
+/** Private one-attempt OpenAI-compatible transport for structured model requests. */
 internal class OmniRouteChatModel(
     private val baseUrl: URI,
     private val apiKey: String,
     private val timeoutMillis: Long,
     builder: OkHttpClient.Builder,
     private val schemaName: String = DIGEST_PROMPT_VERSION.replace('-', '_'),
+    private val reasoningEffort: String? = null,
 ) : ChatModel {
     private val endpoint = "${baseUrl.toString().trimEnd('/')}/chat/completions"
     // A canceled DNS lookup may still occupy a dispatcher worker. Bound outstanding calls as well as caller wait.
@@ -92,6 +93,7 @@ internal class OmniRouteChatModel(
             val model = options.model ?: throw OmniRouteCallException()
             val requestBody = buildJsonObject {
                 put("model", model)
+                reasoningEffort?.let { put("reasoning_effort", it) }
                 put("stream", false)
                 putJsonArray("messages") {
                     messages.forEach { (role, content) ->

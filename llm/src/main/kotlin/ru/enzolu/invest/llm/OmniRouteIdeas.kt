@@ -22,10 +22,15 @@ import ru.enzolu.invest.domain.port.IdeaSupport
 import ru.enzolu.invest.domain.port.IdeaThesis
 
 /** One bounded request. No identifiers, personal data, untrusted text or free-form output. */
-class OmniRouteIdeas(baseUrl: URI, apiKey: String, model: String) : IdeaAdvisor {
+class OmniRouteIdeas(
+    baseUrl: URI, apiKey: String, model: String, reasoningEffort: String = "",
+) : IdeaAdvisor {
     private class Options : DefaultStructuredOutputChatOptions.Builder<Options>()
     private val chat = OmniRouteChatModel(validateBaseUrl(baseUrl), apiKey.also { require(it.isNotBlank()) },
-        120_000L, OkHttpClient.Builder(), "ideas_v1")
+        120_000L, OkHttpClient.Builder(), "ideas_v1",
+        reasoningEffort = reasoningEffort.takeIf(String::isNotBlank)?.also {
+            require(it in setOf("low", "medium", "high")) { "Invalid reasoning effort" }
+        })
     private val options = Options().model(model.also { require(it.isNotBlank()) }).outputSchema(schema()).build()
 
     override fun review(candidates: List<IdeaCase>): List<IdeaThesis>? {

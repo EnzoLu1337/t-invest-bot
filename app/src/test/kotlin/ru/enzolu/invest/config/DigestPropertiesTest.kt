@@ -9,6 +9,18 @@ class DigestPropertiesTest {
     fun `digest flags default disabled`() {
         DailyDigestProperties().automaticEnabled shouldBe false
         OmniRouteProperties().enabled shouldBe false
+        OmniRouteProperties().ideasEnabled shouldBe false
+    }
+
+    @Test
+    fun `ideas can select a separate model without changing digest or exposing identifiers`() {
+        val defaults = OmniRouteProperties(model = "digest")
+        defaults.effectiveIdeasModel shouldBe "digest"
+        defaults.ideasReasoningEffort shouldBe ""
+        val route = defaults.copy(ideasModel = "other-route", ideasReasoningEffort = "high")
+        route.effectiveIdeasModel shouldBe "other-route"
+        route.model shouldBe "digest"
+        route.toString() shouldNotContain "other-route"
     }
 
     @Test

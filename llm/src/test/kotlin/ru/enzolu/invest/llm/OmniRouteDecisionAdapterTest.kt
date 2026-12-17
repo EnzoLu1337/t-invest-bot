@@ -129,6 +129,7 @@ class OmniRouteDecisionAdapterTest {
         request.noCache shouldBe "true"
         request.body.jsonObject.getValue("model").jsonPrimitive.content shouldBe "synthetic-model"
         request.body.jsonObject.getValue("stream").jsonPrimitive.content shouldBe "false"
+        request.body.jsonObject.containsKey("reasoning_effort") shouldBe false
         val format = request.body.jsonObject.getValue("response_format").jsonObject
         format.getValue("type").jsonPrimitive.content shouldBe "json_schema"
         val schema = format.getValue("json_schema").jsonObject
@@ -579,7 +580,7 @@ class OmniRouteDecisionAdapterTest {
     @Test fun `idea requests carry only fixed signals and decode a separate strict contract`() {
         val content = """{"ideas":[{"ref":"I1","action":"WATCH","support":"TTM_PROFIT","risk":"EARNINGS_CYCLE"}]}"""
         val endpoint = server { reply(it, 200, envelope(content)) }
-        val advisor = OmniRouteIdeas(endpoint.baseUri, "test-key", "test-model")
+        val advisor = OmniRouteIdeas(endpoint.baseUri, "test-key", "test-model", reasoningEffort = "high")
         val item = IdeaCase(IdeaKind.SHARE, setOf(IdeaSupport.TTM_PROFIT), setOf(IdeaRisk.EARNINGS_CYCLE))
         advisor.review(listOf(item)) shouldBe listOf(
             IdeaThesis("I1", IdeaAction.WATCH, IdeaSupport.TTM_PROFIT, IdeaRisk.EARNINGS_CYCLE))
@@ -588,6 +589,8 @@ class OmniRouteDecisionAdapterTest {
         val request = endpoint.captured.single()
         request.noCache shouldBe "true"
         val body = request.body.jsonObject
+        body.getValue("model").jsonPrimitive.content shouldBe "test-model"
+        body["reasoning_effort"] shouldBe JsonPrimitive("high")
         val input = body.getValue("messages").jsonArray.last().jsonObject.getValue("content").jsonPrimitive.content
         Json.parseToJsonElement(input) shouldBe Json.parseToJsonElement(
             """[{"ref":"I1","kind":"SHARE","supports":["TTM_PROFIT"],"risks":["EARNINGS_CYCLE"]}]""")
@@ -600,5 +603,14 @@ class OmniRouteDecisionAdapterTest {
             OmniRouteIdeas(broken.baseUri, "test-key", "test-model").review(listOf(item)) shouldBe null
             broken.captured.size shouldBe 1
         }
+    }
+
+    @Test fun `idea effort is opt-in and invalid options never reach transport`() {
+        val endpoint = server { reply(it, 503, "failed") }
+        val item = IdeaCase(IdeaKind.FUND, setOf(IdeaSupport.LIQUIDITY), setOf(IdeaRisk.TRACKING))
+        OmniRouteIdeas(endpoint.baseUri, "key", "model").review(listOf(item)) shouldBe null
+        endpoint.captured.single().body.jsonObject.containsKey("reasoning_effort") shouldBe false
+        shouldThrow<IllegalArgumentException> { OmniRouteIdeas(endpoint.baseUri, "key", "model", "unknown") }
+        endpoint.captured.size shouldBe 1
     }
 }

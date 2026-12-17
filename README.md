@@ -284,8 +284,11 @@
 ### Тезисы по кандидатам
 
 `/ideas ai` доступна в личном чате. По умолчанию анализ выключен. Для включения задайте
-`IDEAS_OMNIROUTE_ENABLED=true`, `OMNIROUTE_URL`, `OMNIROUTE_KEY` и `OMNIROUTE_DIGEST_MODEL`
-и пересоздайте контейнер `app`. Флаг `DIGEST_OMNIROUTE_ENABLED` для этого не нужен.
+`IDEAS_OMNIROUTE_ENABLED=true`, `OMNIROUTE_URL`, `OMNIROUTE_KEY` и `OMNIROUTE_IDEAS_MODEL`.
+Если модель для идей не задана, бот берёт `OMNIROUTE_DIGEST_MODEL`.
+Для моделей с поддержкой `reasoning_effort` можно задать `OMNIROUTE_IDEAS_REASONING_EFFORT`
+(`low`, `medium` или `high`). При пустом значении бот пропускает это поле.
+Пересоздайте контейнер `app`. Флаг `DIGEST_OMNIROUTE_ENABLED` для этого не нужен.
 
 1. Введите `/ideas ai`. Бот сверит текущие ограничения и возьмёт до пяти бумаг со статусом «Наблюдать».
 2. Через пару минут повторите `/ideas ai`. Бот покажет приоритет изучения, довод, риск и что проверить.

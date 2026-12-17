@@ -29,6 +29,9 @@
   Older `PROVIDER_FAILED` records also cover non-2xx responses and rejected completion envelopes; do not
   infer a timeout from that code.
 - /ideas ai requires separate IDEAS_OMNIROUTE_ENABLED opt-in and an explicit private command.
+  OMNIROUTE_IDEAS_MODEL overrides the digest model for ideas only. An empty
+  OMNIROUTE_IDEAS_REASONING_EFFORT omits reasoning_effort. Keep both options out of
+  digest and key-rate calls. Verify new settings with synthetic signals before activation.
   Keep scheduled reviews, /ideas and /ideas screen offline from the model. Only send ordinal
   refs and enum signals for locally eligible Watch cases. Never send text, identities,
   financial amounts, watchlists or policy. Validate the entire permutation and per-ref evidence

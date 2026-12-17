@@ -128,7 +128,7 @@ class TelegramConfig {
         CandidateResearch(reviews, board, clock), insights,
         if (route.ideasEnabled) {
             try {
-                OmniRouteIdeas(URI(route.baseUrl), route.apiKey, route.model)
+                OmniRouteIdeas(URI(route.baseUrl), route.apiKey, route.effectiveIdeasModel, route.ideasReasoningEffort)
             } catch (_: Exception) {
                 throw IllegalArgumentException("OmniRoute ideas configuration is invalid")
             }

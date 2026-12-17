@@ -44,6 +44,8 @@ invest:
     omniroute:
       enabled: ${DIGEST_OMNIROUTE_ENABLED:false}
       ideas-enabled: ${IDEAS_OMNIROUTE_ENABLED:false}
+      ideas-model: ${OMNIROUTE_IDEAS_MODEL:}
+      ideas-reasoning-effort: ${OMNIROUTE_IDEAS_REASONING_EFFORT:}
       base-url: ${OMNIROUTE_URL:}
       api-key: ${OMNIROUTE_KEY:}
       model: ${OMNIROUTE_DIGEST_MODEL:}

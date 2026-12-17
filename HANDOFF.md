@@ -123,7 +123,7 @@ The owner approved combining the period financial report with stage 6.1.5 daily 
 
 ## Last verification and local environment
 
-On 2026-12-17 the full run passed: 1145 JVM tests and 23 browser tests, zero skips.
+On 2026-12-17 the full run passed: 1147 JVM tests and 23 browser tests, zero skips.
 An earlier full run rolled back 029 before 033. The disposable schema now gives migrations
 the same timestamp to order by execution sequence. See .claude/rules/liquibase.md.
 An older intermittent snapshot cutoff failure remains unexplained. Integration and packaged startup tests use disposable PostgreSQL. With Colima running on this Mac, dependencies cached and browser dependencies installed:
@@ -136,7 +136,7 @@ git diff --check && ./gradlew --offline :app:bootJar --console=plain && \
   npm --offline --prefix ratings-browser test
 ```
 
-Run sequentially. Never rebuild module jars concurrently with `:app:test`. The final packaged libraries matched the verified module jars. The local `app` alone was updated; PostgreSQL and `ratings-browser` were not restarted. Last check: healthy, zero restarts, JAR SHA-256 `94020a9e7ccb4cc9e5bc601d9f9ecbe3e4eed51f11153c88791b13446be51cad`, rollback image `invest-bot:pre-ideas-ai-648f1111310d`. Recheck before relying on this snapshot.
+Run sequentially. Never rebuild module jars concurrently with `:app:test`. The final packaged libraries matched the verified module jars. The local `app` alone was updated; PostgreSQL and `ratings-browser` were not restarted. Last check: healthy, zero restarts, JAR SHA-256 `702a866ce391620a4cc731923e8f4a723b3169caec7a90495ad8cdf0a92726bd`, rollback image `invest-bot:pre-ideas-effort-94020a9e7ccb`. Recheck before relying on this snapshot.
 
 On 2026-12-17 the ideas_v1 adapter passed loopback tests including strict output
 and rejected actions. A synthetic five-case probe using the packaged client in a
