@@ -10,6 +10,7 @@ import ru.enzolu.invest.digest.analysis.MarketCalendar
 import ru.enzolu.invest.domain.instrument.Instrument
 import ru.enzolu.invest.domain.instrument.InstrumentType
 import ru.enzolu.invest.domain.market.DailyBar
+import ru.enzolu.invest.domain.market.GCurvePoint
 import ru.enzolu.invest.domain.market.MoexMarket
 import ru.enzolu.invest.domain.operation.OperationState
 import ru.enzolu.invest.domain.operation.OperationType
@@ -112,7 +113,7 @@ class MarketDataSync(
         val curveDates = store.gCurve.latestDates(BACKFILL_DAYS.toInt() + 1).filter { it <= today }.toSet()
         val recent = daysFrom(curveDates.maxOrNull(), today, RECENT_DAYS)
         recent.filter(MarketCalendar::isTradingDay).forEach { day ->
-            attempt(warnings) { store.gCurve.saveAll(moex.gCurve(day).filter { it.date == day }) }
+            attempt(warnings) { store.gCurve.saveAll(curvePoints(day)) }
         }
         daysFrom(store.fxRates.latestDate(), today, RECENT_DAYS)
             .forEach { day -> attempt(warnings) { store.fxRates.saveAll(cbr.fxRates(day)) } }
@@ -205,9 +206,18 @@ class MarketDataSync(
         val cursor = lastCurveGapAttempt
         val (later, earlier) = gaps.partition { cursor == null || it > cursor }
         (later + earlier).take(CURVE_REPAIR_BATCH).forEach { day ->
-            attempt(warnings) { store.gCurve.saveAll(moex.gCurve(day).filter { it.date == day }) }
+            attempt(warnings) { store.gCurve.saveAll(curvePoints(day)) }
             lastCurveGapAttempt = day
         }
+    }
+
+    private fun curvePoints(day: LocalDate): List<GCurvePoint> {
+        val points = moex.gCurve(day).filter { it.date == day }
+        val duplicate = points.groupingBy { it.tenorYears }.eachCount().entries.firstOrNull { it.value > 1 }?.key
+        if (duplicate != null) {
+            throw MarketDataException("MOEX ISS G-curve returned duplicate tenor ${duplicate.stripTrailingZeros().toPlainString()} for $day")
+        }
+        return points
     }
 
 

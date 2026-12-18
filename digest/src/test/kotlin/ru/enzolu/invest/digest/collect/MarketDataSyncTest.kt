@@ -555,6 +555,26 @@ class MarketDataSyncTest {
     }
 
     @Test
+    fun `duplicate G-curve tenors are rejected instead of choosing an arbitrary yield`() {
+        val source = object : MoexPort by moex {
+            override fun gCurve(date: LocalDate): List<GCurvePoint> {
+                if (date == LocalDate.parse("2026-10-30")) {
+                    return listOf(
+                        GCurvePoint(date, BigDecimal.ONE, BigDecimal("14")),
+                        GCurvePoint(date, BigDecimal.ONE, BigDecimal("15")),
+                    )
+                }
+                return moex.gCurve(date)
+            }
+        }
+
+        val report = MarketDataSync(source, cbr, store, accounts, snapshots, instruments, clock, InMemoryOperations()).sync()
+
+        report.warnings shouldContain "MOEX ISS G-curve returned duplicate tenor 1 for 2026-10-30"
+        store.gCurve.findOn(date("2026-10-30")) shouldBe emptyList()
+    }
+
+    @Test
     fun `recent curves include working Saturday and skip additional sessions`() {
         val fixed = java.time.Clock.fixed(Instant.parse("2027-02-24T16:05:00Z"), java.time.ZoneOffset.UTC)
         MarketDataSync(moex, cbr, store, accounts, snapshots, instruments, fixed, InMemoryOperations()).sync()

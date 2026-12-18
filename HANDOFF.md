@@ -151,6 +151,16 @@ git diff --check && ./gradlew --offline :app:bootJar --console=plain && \
 
 Run sequentially. Never rebuild module jars concurrently with `:app:test`. The final packaged libraries matched the verified module jars. On 2026-12-18 the local `app` image was rebuilt and the app container restarted; PostgreSQL and `ratings-browser` stayed running. Health returned `UP`. JAR SHA-256 is `a3448ac1ac356a297e2c377e8285e31b080c3efafdf679832959a0327467ebfc`. Recheck before relying on this snapshot.
 
+On 2026-12-18 market history synchronization now rejects a response containing duplicate
+rows for one instrument, board and date instead of persisting an arbitrary row. G-curve
+synchronization applies the same fail-closed rule to duplicate tenors for one date. The
+regression tests cover both paths. The complete verification passed with 1156 JVM tests and
+23 browser tests, with zero skips. The local app image was rebuilt and restarted after the
+change. `/actuator/health` returned `UP`; PostgreSQL and ratings-browser remained healthy.
+The packaged app JAR SHA-256 is `a14205b33b9362893422be1d952295b5014a0c52d26e9d081b513e6ad1305356`.
+After the restart, the owner chat `/market` smoke check returned the market report,
+including the OFZ G-curve section. No broker write, push or remote deployment was performed.
+
 On 2026-12-18 the source-only bond replay hardening passed the full build and test
 run. A repayment without an explicit quantity now stays incomplete instead of being
 treated as full closure. The packaged source build hash was `d8784208d328cfd42ad3d8bbf96007a7ef393c926ba19e4f3795e503b55c711c`.
