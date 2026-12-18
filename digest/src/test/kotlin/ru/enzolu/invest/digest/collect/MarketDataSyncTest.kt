@@ -252,6 +252,27 @@ class MarketDataSyncTest {
     }
 
     @Test
+    fun `duplicate history rows are rejected instead of choosing an arbitrary close`() {
+        hold()
+        val source = object : MoexPort by moex {
+            override fun history(market: MoexMarket, board: String, secid: String, from: LocalDate, till: LocalDate): List<DailyBar> {
+                if (secid == "SBER") {
+                    return listOf(
+                        DailyBar(secid, board, till, BigDecimal("10"), market.unit, null),
+                        DailyBar(secid, board, till, BigDecimal("11"), market.unit, null),
+                    )
+                }
+                return moex.history(market, board, secid, from, till)
+            }
+        }
+
+        val report = MarketDataSync(source, cbr, store, accounts, snapshots, instruments, clock, InMemoryOperations()).sync()
+
+        report.warnings shouldContain "MOEX ISS history returned duplicate SBER/TQBR row for 2026-10-30"
+        store.bars.findRange("SBER", "TQBR", date("2026-10-30"), date("2026-10-30")) shouldBe emptyList()
+    }
+
+    @Test
     fun `unpublished and failed closes cannot block other dates or create synthetic bars`() {
         hold()
         val first = date("2026-10-19")

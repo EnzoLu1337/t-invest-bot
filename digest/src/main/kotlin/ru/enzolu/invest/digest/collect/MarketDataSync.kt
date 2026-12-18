@@ -9,6 +9,7 @@ import org.slf4j.LoggerFactory
 import ru.enzolu.invest.digest.analysis.MarketCalendar
 import ru.enzolu.invest.domain.instrument.Instrument
 import ru.enzolu.invest.domain.instrument.InstrumentType
+import ru.enzolu.invest.domain.market.DailyBar
 import ru.enzolu.invest.domain.market.MoexMarket
 import ru.enzolu.invest.domain.operation.OperationState
 import ru.enzolu.invest.domain.operation.OperationType
@@ -178,8 +179,7 @@ class MarketDataSync(
         (later + earlier).take(BAR_REPAIR_BATCH).forEach { gap ->
             val (day, series) = gap
             attempt(warnings) {
-                val bars = moex.history(series.market, series.board, series.secid, day, gap.through)
-                    .filter { it.date in gap.missing && it.board == series.board && it.secid == series.secid && it.unit == series.market.unit }
+                val bars = historyBars(series, day, gap.through).filter { it.date in gap.missing }
                 store.bars.saveAll(bars)
                 saved += bars.size
             }
@@ -214,14 +214,23 @@ class MarketDataSync(
     /** Bars from the latest stored date (re-fetched: a corrected close replaces the stored one) or a backfill. */
     private fun syncBars(series: MarketSeries, today: LocalDate, latest: LocalDate? = store.bars.latestDate(series.secid, series.board)): Int {
         val from = latest ?: today.minusDays(BACKFILL_DAYS)
-        val bars = moex.history(series.market, series.board, series.secid, from, today).filter {
-            it.date in from..today &&
+        val bars = historyBars(series, from, today)
+        store.bars.saveAll(bars)
+        return bars.size
+    }
+
+    private fun historyBars(series: MarketSeries, from: LocalDate, till: LocalDate): List<DailyBar> {
+        val bars = moex.history(series.market, series.board, series.secid, from, till).filter {
+            it.date in from..till &&
                 it.board == series.board &&
                 it.secid == series.secid &&
                 it.unit == series.market.unit
         }
-        store.bars.saveAll(bars)
-        return bars.size
+        val duplicate = bars.groupingBy { it.date }.eachCount().entries.firstOrNull { it.value > 1 }?.key
+        if (duplicate != null) {
+            throw MarketDataException("MOEX ISS history returned duplicate ${series.secid}/${series.board} row for $duplicate")
+        }
+        return bars
     }
 
     /** Catalogue entries of the positions in the latest stored snapshot of every active account. */
