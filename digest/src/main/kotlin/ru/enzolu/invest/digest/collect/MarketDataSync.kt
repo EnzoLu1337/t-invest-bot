@@ -205,7 +205,12 @@ class MarketDataSync(
     /** Bars from the latest stored date (re-fetched: a corrected close replaces the stored one) or a backfill. */
     private fun syncBars(series: MarketSeries, today: LocalDate, latest: LocalDate? = store.bars.latestDate(series.secid, series.board)): Int {
         val from = latest ?: today.minusDays(BACKFILL_DAYS)
-        val bars = moex.history(series.market, series.board, series.secid, from, today)
+        val bars = moex.history(series.market, series.board, series.secid, from, today).filter {
+            it.date in from..today &&
+                it.board == series.board &&
+                it.secid == series.secid &&
+                it.unit == series.market.unit
+        }
         store.bars.saveAll(bars)
         return bars.size
     }

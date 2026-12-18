@@ -21,6 +21,7 @@ import ru.enzolu.invest.domain.market.GCurvePoint
 import ru.enzolu.invest.domain.market.KeyRate
 import ru.enzolu.invest.domain.market.MoexMarket
 import ru.enzolu.invest.domain.market.OfficialFx
+import ru.enzolu.invest.domain.market.QuoteUnit
 import ru.enzolu.invest.domain.market.SecurityInfo
 import ru.enzolu.invest.domain.money.CurrencyCode
 import ru.enzolu.invest.domain.money.Money
@@ -469,6 +470,32 @@ class MarketDataSyncTest {
         moex.historyCalls shouldContain HistoryCall("TQBR", "SBER", date("2025-09-25"), date("2026-10-30"))
         moex.infoCalls shouldContain "SBER"
         report.savedBars shouldBe 1
+    }
+
+    @Test
+    fun `regular series sync keeps only bars matching requested series and range`() {
+        val held = instrument(SBER, "SBER", "TQBR", InstrumentType.SHARE)
+        val source = object : MoexPort by moex {
+            override fun history(market: MoexMarket, board: String, secid: String, from: LocalDate, till: LocalDate): List<DailyBar> =
+                listOf(
+                    DailyBar(secid, board, till, BigDecimal.ONE, market.unit, null),
+                    DailyBar("OTHER", board, till, BigDecimal.ONE, market.unit, null),
+                    DailyBar(secid, "TQTF", till, BigDecimal.ONE, market.unit, null),
+                    DailyBar(secid, board, from.minusDays(1), BigDecimal.ONE, market.unit, null),
+                    DailyBar(secid, board, till.plusDays(1), BigDecimal.ONE, market.unit, null),
+                    DailyBar(secid, board, till, BigDecimal.ONE, QuoteUnit.POINTS, null),
+                )
+        }
+
+        val collector = MarketDataSync(source, cbr, store, accounts, snapshots, instruments, clock, InMemoryOperations())
+        val report = collector.syncInstrument(held)
+
+        report.savedBars shouldBe 1
+        store.bars.findRange("SBER", "TQBR", date("2026-10-30"), date("2026-10-30")) shouldContainExactly listOf(
+            DailyBar("SBER", "TQBR", date("2026-10-30"), BigDecimal.ONE, QuoteUnit.CURRENCY, null),
+        )
+        store.bars.findRange("OTHER", "TQBR", date("2025-01-01"), date("2027-01-01")) shouldBe emptyList()
+        store.bars.findRange("SBER", "TQTF", date("2025-01-01"), date("2027-01-01")) shouldBe emptyList()
     }
 
     @Test
