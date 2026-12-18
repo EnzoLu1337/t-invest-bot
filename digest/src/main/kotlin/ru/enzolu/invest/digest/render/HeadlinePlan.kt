@@ -1,0 +1,109 @@
+package ru.enzolu.invest.digest.render
+
+import java.time.Instant
+import ru.enzolu.invest.digest.analysis.EventScan
+import ru.enzolu.invest.digest.analysis.RegistryChange
+import ru.enzolu.invest.digest.analysis.ResearchEvent
+import ru.enzolu.invest.digest.analysis.Topic
+import ru.enzolu.invest.domain.instrument.InstrumentUid
+import ru.enzolu.invest.domain.port.Headline
+import ru.enzolu.invest.domain.time.moscowDate
+
+private val rating = Regex("""(?iuU)\bрейтинг\p{L}*""")
+private val terms = mapOf(
+    Topic.DOWNGRADE to rating, Topic.UPGRADE to rating, Topic.WITHDRAWAL to rating,
+    Topic.KEY_RATE to Regex("""(?iuU)\bключев\p{L}* ставк\p{L}*\b"""),
+    Topic.USD to Regex("""(?iuU)\b(?:USD[/ ]?RUB|доллар\p{L}* США)\b"""),
+    Topic.IMOEX to Regex("""(?iuU)\b(?:IMOEX|индекс\p{L}* (?:Мосбиржи|Московской биржи))\b"""),
+    Topic.RGBI to Regex("""(?iuU)\bRGBI\b"""),
+    Topic.DIVIDEND to Regex("""(?iuU)\bдивиденд\p{L}*"""),
+    Topic.REPORT to Regex("""(?iuU)\b(?:отч[её]т\p{L}*|МСФО|РСБУ|финансов\p{L}* результат\p{L}*)\b"""),
+    Topic.OFFER to Regex("""(?iuU)\b(?:оферт\p{L}*|выкуп\p{L}*)"""),
+    Topic.MATURITY to Regex("""(?iuU)\bпогашени\p{L}*"""),
+    Topic.AMORTIZATION to Regex("""(?iuU)\bамортизаци\p{L}*"""),
+)
+
+internal fun matchTitles(
+    plan: EventScan,
+    headlines: Map<Headline, Set<InstrumentUid>>,
+    now: Instant,
+): Map<ResearchEvent, Headline?> {
+    val recent = now.moscowDate().minusDays(2)..now.moscowDate()
+    val ordered = headlines.keys.filter { it.publishedAt <= now }.sortedByDescending { it.publishedAt }
+    return plan.events.associateWith { event ->
+        ordered.firstOrNull { item ->
+            val day = item.publishedAt.moscowDate()
+            val exact = event.uid != null && event.uid in headlines.getValue(item)
+            when {
+                event.uid == null -> day == event.date && terms.getValue(event.topic).containsMatchIn(item.title)
+                event.topic == Topic.MOVE -> exact && day == event.date
+                event.evidence is RegistryChange -> exact && day >= event.date && day in recent && rating.containsMatchIn(item.title)
+                else -> exact && day in recent && terms.getValue(event.topic).containsMatchIn(item.title)
+            }
+        }
+    }
+}
+
+internal fun EventScan.priorities(matched: (ResearchEvent) -> Boolean): List<ResearchEvent> {
+    val ranked = events.sortedWith(compareByDescending<ResearchEvent> { it.score }.thenByDescending(matched))
+    return (ranked.distinctBy { it.uid ?: it.topic } + ranked).distinct()
+}
+
+private val marketTopics = mapOf(
+    "Санкции" to Regex("""(?iuU)\bсанкци(?:я|и|й|ю|ей|ями|ям|ях|онн\p{L}*)\b"""),
+    "Геополитика" to Regex("""(?iuU)\bгеополитик\p{L}*\b|\bгеополитическ\p{L}*\b"""),
+    "Бюджет" to Regex("""(?iuU)\b(?:федеральн\p{L}* бюджет\p{L}*|бюджет\p{L}* (?:РФ|России)|бюджетн\p{L}* правил\p{L}*)\b"""),
+    "Рынок" to Regex("""(?iuU)\b(?:фондов\p{L}* рын\p{L}*|рын(?:ок|к[аеу]|ком) (?:акций|облигаций|ценных бумаг)|финансов\p{L}* стабильност\p{L}*)\b"""),
+)
+
+/** Rank the two feeds together, keeping article IDs and verification scoped to each publisher. */
+internal class HeadlinePlan(
+    scan: EventScan,
+    moex: Map<Headline, Set<InstrumentUid>>,
+    cbr: Map<Headline, Set<InstrumentUid>>,
+    now: Instant,
+) {
+    private val moexMatches = matchTitles(scan, moex, now)
+    val cbrMatches = matchTitles(scan, cbr, now)
+    private val ranked = scan.priorities { moexMatches[it] != null || cbrMatches[it] != null }
+    private val cutoff = now.moscowDate().minusDays(2)
+    private val topics = (moex.keys + cbr.keys).filter {
+        it.publishedAt <= now && it.publishedAt.moscowDate() >= cutoff
+    }.mapNotNull { item ->
+        marketTopics.entries.firstOrNull { it.value.containsMatchIn(item.title) }?.let { item to it.key }
+    }.toMap()
+
+    fun label(item: Headline) = topics[item]?.let { " · $it" }.orEmpty()
+
+    fun summary(items: List<Headline>): String {
+        val count = items.count { it in topics }
+        return if (count == 0) "Обзор рынка · в подборке нет заголовков по макротемам за три дня."
+        else "Обзор рынка · заголовков по макротемам за три дня в подборке: $count."
+    }
+
+    fun exchange(items: List<Headline>, limit: Int) = select(items, moexMatches, limit)
+
+    fun central(items: List<Headline>) = select(items, cbrMatches, CbrReview.LIMIT)
+
+    private fun select(items: List<Headline>, matches: Map<ResearchEvent, Headline?>, limit: Int): List<Headline> {
+        val available = items.toSet()
+        val preferred = ranked.mapNotNull { matches[it] }.filter { it in available }
+        val market = items.filter { it in topics }.sortedByDescending { it.publishedAt }.distinctBy { topics[it] }
+        return (preferred + market + items).distinctBy { it.id }.take(limit)
+    }
+}
+
+/** Reserve article slots before either callback runs. Failures never release a slot. */
+internal class ArticlePlan(
+    scan: EventScan,
+    val matches: Map<ResearchEvent, Headline?>,
+    cbr: CbrReview?,
+) {
+    val shown = scan.priorities { matches[it] != null || cbr?.matches?.get(it) != null }.take(EVENT_LIMIT)
+    val selected = shown.mapNotNull { matches[it] }.distinctBy { it.id }.take(ARTICLE_LIMIT)
+
+    private companion object {
+        const val EVENT_LIMIT = 5
+        const val ARTICLE_LIMIT = 2
+    }
+}

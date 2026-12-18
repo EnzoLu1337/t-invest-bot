@@ -91,16 +91,16 @@ class MarketEventsTest {
         articles shouldBe listOf(5)
         val report = bot.report()
         report.html shouldContain "Ключевая ставка &amp; &lt;Банк&gt;"
-        report.items.map { it.id } shouldBe listOf(1, 2, 3)
+        report.items.map { it.id } shouldBe listOf(5, 1, 2)
         val review = report.eventReview!!
         val saved = review.value
         saved shouldContain "https://www.cbr.ru/press/event/?id=5"
         saved shouldNotContain "совпадений нет"
-        saved shouldNotContain "Публикация 1"
+        saved shouldContain "Публикация 1"
         review.value shouldBe saved
         calls shouldBe 2
         feeds shouldBe 2
-        articles shouldBe listOf(5)
+        articles shouldBe listOf(5, 5)
         modelCalls shouldBe 0
     }
 
@@ -233,7 +233,7 @@ class MarketEventsTest {
         requests.size shouldBe 4
         modelCalls shouldBe 0
         feeds shouldBe 2
-        articles.drop(2).toSet() shouldBe setOf(2, 3)
+        articles.drop(2) shouldBe listOf(5, 2)
     }
 
     @Test

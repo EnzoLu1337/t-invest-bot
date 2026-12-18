@@ -180,7 +180,8 @@ class ResearchCommand(
         val headlines = page?.items.orEmpty().associateWith { codesIn(it, codes) }
         val central = cbr?.let {
             val feed = cbrPage(now)
-            CbrReview(plan, feed?.items.orEmpty().associateWith { codesIn(it, codes) }, now, feed == null || feed.partial)
+            val titles = feed?.items.orEmpty().associateWith { codesIn(it, codes) }
+            CbrReview(matchTitles(plan, titles, now), titles.isNotEmpty(), feed == null || feed.partial)
         }
         return eventNews(plan, events?.sharesEnabled == true, page == null || page.partial, headlines, now, pages, central, changes) {
             detail(it, codes)
@@ -228,6 +229,20 @@ class ResearchCommand(
                 else -> 2
             }
         }
+        val plan = if (canResearchEvents) eventPlan(syncs, now, scan, watched) else null
+        val exchange = page?.items.orEmpty().sortedBy(::priority)
+        val central = events?.items.orEmpty().sortedBy(::priority)
+        val selection = HeadlinePlan(
+            plan ?: EventScan(emptyList(), false), exchange.associateWith { exact.getValue(it) },
+            central.associateWith { exact.getValue(it) }, now,
+        )
+        val (related, other) = exchange.partition { priority(it) < 2 }
+        val matches = selection.exchange(related, 4)
+        val selected = matches + selection.exchange(other, 3)
+        val offeredCbr = selection.central(central)
+        val cbrReview = if (cbr == null || plan == null) null else CbrReview(
+            selection.cbrMatches.filterValues { it in offeredCbr }, central.isNotEmpty(), events == null || events.partial,
+        )
         fun match(item: Headline): String {
             val rank = priority(item)
             val label = when (rank) {
@@ -235,21 +250,15 @@ class ResearchCommand(
                 -1, 1 -> " · По названию · " + mentions.getValue(item).joinToString(limit = 3, truncated = "…") { safeText(it) }
                 else -> ""
             }
-            return if (rank < 0) "$label · За день движения" else label
+            return (if (rank < 0) "$label · За день движения" else label) + selection.label(item)
         }
-        val (related, other) = page?.items.orEmpty().sortedBy(::priority).partition { priority(it) < 2 }
-        val matches = related.take(4)
-        val selected = matches + other.take(3)
-        val plan = if (canResearchEvents) eventPlan(syncs, now, scan, watched) else null
-        val central = events?.items.orEmpty().sortedBy(::priority)
-        val cbrReview = if (cbr == null || plan == null) null else CbrReview(
-            plan, central.associateWith { exact.getValue(it) }, now,
-            incomplete = events == null || events.partial, limitToOffered = true,
-        )
-        val offeredCbr = cbrReview?.offered ?: central.take(CbrReview.LIMIT)
         val html = buildString {
             if (moves != null) {
                 append(movementSummary(scan))
+                append("\n\n")
+            }
+            if (selected.isNotEmpty() || offeredCbr.isNotEmpty()) {
+                append(selection.summary(selected + offeredCbr))
                 append("\n\n")
             }
             when {
@@ -280,12 +289,13 @@ class ResearchCommand(
                 }
             }
         }
-        // Use the existing move ranking and only articles offered in this response.
-        val targets = scan?.moves.orEmpty().asSequence().mapNotNull { move ->
-            matches.firstOrNull { it.publishedAt.moscowDate() == scan?.date && move.uid in exact.getValue(it) }
-        }.distinctBy { it.id }.take(2).toList()
-        val verified = mutableMapOf<Headline, String>()
-        fun verify(item: Headline) = verified.getOrPut(item) { detail(item, codes) }
+        val offered = selected.associateWith { exact.getValue(it) }
+        val articles = plan?.let { ArticlePlan(it, matchTitles(it, offered, now), cbrReview) }
+        val checks = articles?.selected.orEmpty().associateWith { lazy { detail(it, codes) } }
+        fun verify(item: Headline) = checks.getValue(item).value
+        val targets = scan?.moves.orEmpty().mapNotNull { move ->
+            checks.keys.firstOrNull { it.publishedAt.moscowDate() == scan?.date && move.uid in exact.getValue(it) }
+        }.distinct()
         val review = if (targets.isEmpty()) null else lazy {
             buildString {
                 append("<b>Публикации за день движения</b>\nПричина движения не установлена.")
@@ -295,11 +305,10 @@ class ResearchCommand(
                 }
             }
         }
-        val eventReview = if (plan == null) null else {
-            val offered = selected.associateWith { exact.getValue(it) }
+        val eventReview = if (plan == null || articles == null) null else {
             val partial = page == null || page.partial
             val changes = savedChanges(now, syncs, watched)
-            lazy { eventNews(plan, this.events?.sharesEnabled == true, partial, offered, now, pages, cbrReview, changes, ::verify) }
+            lazy { eventNews(plan, this.events?.sharesEnabled == true, partial, offered, now, pages, cbrReview, changes, articles, ::verify) }
         }
         return NewsReport(html, selected, review, eventReview)
     }

@@ -251,6 +251,12 @@ Facts verified against the live services on 2026-11-01. Re-verify before relying
   Ignore titles preceding the release. The reader does not trigger a refresh or spend agency queries.
 - Rank by Topic weight, doubled for portfolio and market events relative to watches. Prefer distinct
   instruments or macro topics before filling extra slots. Reuse PriceScan for moves.
+  In /news use HeadlinePlan for both publishers. Rank event matches before broad market
+  mentions within each display group. Promote one headline per macro theme from the current
+  and previous two Moscow dates, excluding future items. A theme is a title match only.
+  Reserve at most two distinct ISS articles per report across movement and event reviews,
+  using the five displayed events and only offered titles. Share lazy results including failures.
+  Manual numbered article requests are independent.
   Require an unambiguous code and matching session date for moves,
   or a matching topic and publication within the last three Moscow dates for scheduled events.
   Reject future headlines. Skip both feeds without triggers. Otherwise /news events reads one MOEX page

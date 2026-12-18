@@ -23,23 +23,7 @@ import ru.enzolu.invest.domain.port.StatementKind
 import ru.enzolu.invest.domain.time.MOSCOW
 import ru.enzolu.invest.domain.time.moscowDate
 
-private const val ARTICLE_LIMIT = 2
 private const val PRIMARY_LIMIT = 2
-private const val EVENT_LIMIT = 5
-
-private val rating = Regex("""(?iuU)\bрейтинг\p{L}*""")
-private val terms = mapOf(
-    Topic.DOWNGRADE to rating, Topic.UPGRADE to rating, Topic.WITHDRAWAL to rating,
-    Topic.KEY_RATE to Regex("""(?iuU)\bключев\p{L}* ставк\p{L}*\b"""),
-    Topic.USD to Regex("""(?iuU)\b(?:USD[/ ]?RUB|доллар\p{L}* США)\b"""),
-    Topic.IMOEX to Regex("""(?iuU)\b(?:IMOEX|индекс\p{L}* (?:Мосбиржи|Московской биржи))\b"""),
-    Topic.RGBI to Regex("""(?iuU)\bRGBI\b"""),
-    Topic.DIVIDEND to Regex("""(?iuU)\bдивиденд\p{L}*"""),
-    Topic.REPORT to Regex("""(?iuU)\b(?:отч[её]т\p{L}*|МСФО|РСБУ|финансов\p{L}* результат\p{L}*)\b"""),
-    Topic.OFFER to Regex("""(?iuU)\b(?:оферт\p{L}*|выкуп\p{L}*)"""),
-    Topic.MATURITY to Regex("""(?iuU)\bпогашени\p{L}*"""),
-    Topic.AMORTIZATION to Regex("""(?iuU)\bамортизаци\p{L}*"""),
-)
 
 private fun ResearchEvent.description(): String {
     val name = safeText(ticker)
@@ -150,52 +134,11 @@ private val publicationTime = DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm").wi
 internal fun cbrLink(item: Headline) =
     "${publicationTime.format(item.publishedAt)} МСК · <a href=\"https://www.cbr.ru/press/event/?id=${item.id}\">${escapeHtml(item.title)}</a>"
 
-private fun matchTitles(
-    plan: EventScan,
-    headlines: Map<Headline, Set<InstrumentUid>>,
-    now: Instant,
-): Map<ResearchEvent, Headline?> {
-    val recent = now.moscowDate().minusDays(2)..now.moscowDate()
-    val ordered = headlines.keys.filter { it.publishedAt <= now }.sortedByDescending { it.publishedAt }
-    return plan.events.associateWith { event ->
-        ordered.firstOrNull { item ->
-            val day = item.publishedAt.moscowDate()
-            val exact = event.uid != null && event.uid in headlines.getValue(item)
-            when {
-                event.uid == null -> day == event.date && terms.getValue(event.topic).containsMatchIn(item.title)
-                event.topic == Topic.MOVE -> exact && day == event.date
-                event.evidence is RegistryChange -> exact && day >= event.date && day in recent && rating.containsMatchIn(item.title)
-                else -> exact && day in recent && terms.getValue(event.topic).containsMatchIn(item.title)
-            }
-        }
-    }
-}
-
 internal class CbrReview(
-    plan: EventScan,
-    headlines: Map<Headline, Set<InstrumentUid>>,
-    now: Instant,
+    val matches: Map<ResearchEvent, Headline?>,
+    val available: Boolean,
     val incomplete: Boolean,
-    limitToOffered: Boolean = false,
 ) {
-    val matches: Map<ResearchEvent, Headline?>
-    val available = headlines.isNotEmpty()
-    val offered: List<Headline>
-
-    init {
-        val all = matchTitles(plan, headlines, now)
-        if (limitToOffered) {
-            val ranked = plan.events.sortedByDescending { it.score }
-            val first = ranked.distinctBy { it.uid ?: it.topic }
-            val preferred = (first + ranked).mapNotNull { all[it] }
-            offered = (preferred + headlines.keys).distinctBy { it.id }.take(LIMIT)
-            matches = all.filterValues { it in offered }
-        } else {
-            offered = emptyList()
-            matches = all
-        }
-    }
-
     fun linksFor(events: List<ResearchEvent>) =
         events.mapNotNull { matches[it] }.distinctBy { it.id }.take(LIMIT)
 
@@ -214,6 +157,7 @@ internal fun eventNews(
     pages: ResearchPages? = null,
     cbr: CbrReview? = null,
     changes: String = "",
+    articles: ArticlePlan = ArticlePlan(plan, matchTitles(plan, headlines, now), cbr),
     verify: (Headline) -> String,
 ): String {
     val triggers = plan.events
@@ -223,14 +167,9 @@ internal fun eventNews(
         if (plan.missing.isNotEmpty()) append("\nНет сопоставимых данных · " + plan.missing.joinToString { it.label() })
     }
     if (triggers.isEmpty()) return changes.ifEmpty { "Нет событий для поиска по сохранённым данным." } + limitations
-    val candidates = matchTitles(plan, headlines, now)
-    val ranked = triggers.sortedWith(compareByDescending<ResearchEvent> { it.score }.thenBy {
-        candidates[it] == null && cbr?.matches?.get(it) == null
-    })
-    val first = ranked.distinctBy { it.uid ?: it.topic }
-    val shown = (first + ranked).distinct().take(EVENT_LIMIT)
+    val shown = articles.shown
     val links = cbr?.linksFor(shown).orEmpty()
-    val selected = shown.mapNotNull { candidates[it] }.distinctBy { it.id }.take(ARTICLE_LIMIT)
+    val selected = articles.selected
     return buildString {
         append("<b>События портфеля и рынка</b>")
         append(limitations)
@@ -240,7 +179,7 @@ internal fun eventNews(
         var checks = 0
         for (event in shown) {
             append("\n${event.description()} ${RuFormat.date(event.date)}")
-            val index = selected.indexOf(candidates[event])
+            val index = selected.indexOf(articles.matches[event])
             if (index >= 0) append(" · публикация ${index + 1}")
             val link = links.indexOf(cbr?.matches?.get(event))
             if (link >= 0) append(" · ЦБ ${link + 1}")

@@ -19,6 +19,9 @@ import ru.enzolu.invest.domain.market.CorporateKey
 import ru.enzolu.invest.domain.market.CorporateKind
 import ru.enzolu.invest.domain.market.DividendRow
 import ru.enzolu.invest.domain.market.EventWindow
+import ru.enzolu.invest.domain.market.IssueRating
+import ru.enzolu.invest.domain.market.RatingCheck
+import ru.enzolu.invest.domain.port.IssueRatingHistory
 import ru.enzolu.invest.domain.market.Offer
 import ru.enzolu.invest.domain.market.ReportRow
 import ru.enzolu.invest.digest.analysis.PriceMove
@@ -379,6 +382,92 @@ class ResearchCommandTest {
                 }
             } })) { error("no feeds") }
         command.events() shouldContain "Нет событий для поиска"
+    }
+
+    @Test
+    fun `news promotes recent market topics without a portfolio or extra calls`() {
+        var reads = 0
+        val filler = (1..3).map { Headline(it, "Объявление $it", now) }
+        val command = ResearchCommand({ emptyList() }, clock = fixed, cbr = CbrEvents {
+            reads++
+            NewsPage(filler + Headline(4, "Геополитические риски", now), false)
+        }) {
+            reads++
+            NewsPage(filler + listOf(
+                Headline(4, "Санкции <рынок>", now.minusSeconds(3600)),
+                Headline(5, "Рынок акций", now.plusSeconds(1)),
+                Headline(6, "Федеральный бюджет", Instant.parse("2026-11-29T20:59:59Z")),
+                Headline(7, "Бюджетный комитет эмитента", now),
+                Headline(8, "Антисанкционный фонд", now),
+                Headline(9, "Федеральный бюджет", Instant.parse("2026-11-29T21:00:00Z")),
+            ), false)
+        }
+        val report = command.report()
+        report.items.map { it.id } shouldBe listOf(4, 9, 1)
+        report.html shouldContain "Санкции &lt;рынок&gt;</a> · Санкции"
+        report.html shouldContain "Федеральный бюджет</a> · Бюджет"
+        report.html shouldContain "Геополитические риски</a> · Геополитика"
+        report.html shouldContain "Обзор рынка"
+        reads shouldBe 2
+    }
+
+    @Test
+    fun `event titles outrank generic issuer mentions in both feeds and keep the original snapshot`() {
+        val filler = (1..4).map { Headline(it, "BOND1 сообщение $it", now) }
+        val page = NewsPage(filler + Headline(5, "BOND1 оферта", now), false)
+        val schedule = BondSchedule("BOND1", CurrencyCode.RUB, emptyList(), emptyList(),
+            listOf(Offer(today.plusDays(1), null, null)), now)
+        val articles = mutableListOf<Int>()
+        val command = ResearchCommand({ listOf(account(bond)) }, clock = fixed,
+            events = ResearchEvents({ listOf(schedule) }), cbr = CbrEvents { page },
+            source = object : NewsSource {
+                override fun headlines() = page
+                override fun article(expected: Headline): Publication {
+                    articles += expected.id
+                    return Publication("Сообщение", now)
+                }
+            })
+        val report = command.report()
+        report.items.map { it.id } shouldBe listOf(5, 1, 2, 3)
+        articles.size shouldBe 0
+        val review = report.eventReview!!.value
+        review shouldContain "press/event/?id=5"
+        review shouldContain "публикация 1"
+        articles shouldBe listOf(5)
+    }
+
+    @Test
+    fun `both review buttons share two article slots in priority order even on failure`() {
+        val isin = "RU0009029540"
+        val stocks = listOf(share.copy(isin = null), share.copy(uid = InstrumentUid("two"), ticker = "BBBB", isin = null))
+        val scan = PriceScan(today, 2, 2, stocks.map { PriceMove(it.uid, it.ticker, "TQBR", Ratio.ofPercent("4")) })
+        val prior = IssueRating("НКР", "A+.ru", today.minusDays(7), "TBND", "NW")
+        val ratings = IssueRatingHistory { _, _ -> mapOf(isin to listOf(
+            RatingCheck(isin, now, listOf(prior.copy(grade = "A.ru", action = "DG", published = today))),
+            RatingCheck(isin, now.minusSeconds(86400), listOf(prior)),
+        )) }
+        val articles = mutableListOf<Int>()
+        val command = ResearchCommand({ (stocks + bond.copy(isin = isin)).map(::account) }, clock = fixed,
+            moves = { _, _ -> scan }, events = ResearchEvents({ emptyList() }, ratings = ratings),
+            source = object : NewsSource {
+                override fun headlines() = NewsPage(listOf(Headline(1, "SBER", now), Headline(2, "BBBB", now),
+                    Headline(3, "Рейтинг BOND1", now)), false)
+                override fun article(expected: Headline): Publication? {
+                    articles += expected.id
+                    return null
+                }
+            })
+        for (movementFirst in listOf(true, false)) {
+            articles.clear()
+            val report = command.report()
+            val movement = requireNotNull(report.movementReview)
+            val events = requireNotNull(report.eventReview)
+            articles.size shouldBe 0
+            if (movementFirst) movement.value
+            events.value shouldContain "понижение рейтинга"
+            movement.value shouldContain "Не удалось сверить"
+            articles.sorted() shouldBe listOf(1, 3)
+        }
     }
 
     @Test
