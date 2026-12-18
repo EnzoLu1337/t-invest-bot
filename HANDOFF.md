@@ -8,6 +8,7 @@ The owner approved combining the period financial report with stage 6.1.5 daily 
 
 ## What changed
 
+- On 2026-12-18 G-curve collection now persists only points dated to the requested MOEX session, both in regular refresh and gap repair. A mismatched publication date is discarded instead of contaminating another session. A focused regression test covers the response. Full local verification passed with 1153 JVM tests (0 failures, 0 errors, 0 skipped) and 23 ratings-browser tests. The app image was rebuilt and restarted locally; `/actuator/health` returned `UP`. No push, remote deployment or broker write was performed.
 - On 2026-12-18 `MarketDataSync` now rejects MOEX security-info and bond-schedule responses whose `secid` differs from the request. The collector records a warning and leaves storage unchanged for that response. A focused regression test covers both reference-data paths. Full local verification passed with 1152 JVM tests (0 failures, 0 errors, 0 skipped) and 23 ratings-browser tests. The app image was rebuilt and restarted locally; `/actuator/health` returned `UP`. No push, remote deployment or broker write was performed.
 - On 2026-12-18 `MarketDataSync.syncBars` now validates every MOEX history row before persistence. It keeps only rows matching the requested `secid`, board, quote unit and inclusive request dates, so an unrelated or out-of-range response cannot contaminate the market-bar series. A focused regression test covers mismatched identity, unit and dates. Full local verification passed with 1151 JVM tests (0 failures, 0 errors, 0 skipped) and 23 ratings-browser tests. The app image was rebuilt and restarted locally; `/actuator/health` returned `UP`. No push, remote deployment or broker write was performed.
 - Last committed foundations: `4bd7442` (account FIFO, verified unit changes, split-aware returns) and `651cd76` (historical dividend ownership). Design references: `docs/superpowers/specs/2026-12-14-plan-6-1-3-instrument-history-design.md` and `docs/superpowers/specs/2026-12-14-plan-6-1-4-dividend-ownership-design.md`. They predate the current report changes. Stage 1 scope: `docs/superpowers/specs/2026-10-29-invest-bot-digest-design.md`.
@@ -125,7 +126,7 @@ The owner approved combining the period financial report with stage 6.1.5 daily 
 
 ## Last verification and local environment
 
-On 2026-12-18 the full run passed: 1152 JVM tests and 23 browser tests, zero skips.
+On 2026-12-18 the full run passed: 1153 JVM tests and 23 browser tests, zero skips.
 An earlier full run rolled back 029 before 033. The disposable schema now gives migrations
 the same timestamp to order by execution sequence. See .claude/rules/liquibase.md.
 An older intermittent snapshot cutoff failure remains unexplained. Integration and packaged startup tests use disposable PostgreSQL. With Colima running on this Mac, dependencies cached and browser dependencies installed:
@@ -138,7 +139,7 @@ git diff --check && ./gradlew --offline :app:bootJar --console=plain && \
   npm --offline --prefix ratings-browser test
 ```
 
-Run sequentially. Never rebuild module jars concurrently with `:app:test`. The final packaged libraries matched the verified module jars. On 2026-12-18 the local `app` image was rebuilt and the app container restarted; PostgreSQL and `ratings-browser` stayed running. Health returned `UP`. JAR SHA-256 is `1d17c27278b758c4f5974e8c5808af8473d1c4ae3eaa4e97872a7ef0887061e3`. Recheck before relying on this snapshot.
+Run sequentially. Never rebuild module jars concurrently with `:app:test`. The final packaged libraries matched the verified module jars. On 2026-12-18 the local `app` image was rebuilt and the app container restarted; PostgreSQL and `ratings-browser` stayed running. Health returned `UP`. JAR SHA-256 is `44fe44aa4aa7aaef5321ca27dfb1925f82d613fe29c2c1a51d674333953d6c27`. Recheck before relying on this snapshot.
 
 On 2026-12-18 the source-only bond replay hardening passed the full build and test
 run. A repayment without an explicit quantity now stays incomplete instead of being

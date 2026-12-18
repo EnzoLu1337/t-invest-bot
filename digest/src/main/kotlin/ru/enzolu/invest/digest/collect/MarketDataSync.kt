@@ -110,7 +110,9 @@ class MarketDataSync(
 
         val curveDates = store.gCurve.latestDates(BACKFILL_DAYS.toInt() + 1).filter { it <= today }.toSet()
         val recent = daysFrom(curveDates.maxOrNull(), today, RECENT_DAYS)
-        recent.filter(MarketCalendar::isTradingDay).forEach { day -> attempt(warnings) { store.gCurve.saveAll(moex.gCurve(day)) } }
+        recent.filter(MarketCalendar::isTradingDay).forEach { day ->
+            attempt(warnings) { store.gCurve.saveAll(moex.gCurve(day).filter { it.date == day }) }
+        }
         daysFrom(store.fxRates.latestDate(), today, RECENT_DAYS)
             .forEach { day -> attempt(warnings) { store.fxRates.saveAll(cbr.fxRates(day)) } }
         attempt(warnings) {
@@ -203,7 +205,7 @@ class MarketDataSync(
         val cursor = lastCurveGapAttempt
         val (later, earlier) = gaps.partition { cursor == null || it > cursor }
         (later + earlier).take(CURVE_REPAIR_BATCH).forEach { day ->
-            attempt(warnings) { store.gCurve.saveAll(moex.gCurve(day)) }
+            attempt(warnings) { store.gCurve.saveAll(moex.gCurve(day).filter { it.date == day }) }
             lastCurveGapAttempt = day
         }
     }

@@ -521,6 +521,19 @@ class MarketDataSyncTest {
     }
 
     @Test
+    fun `G-curve sync keeps only points for requested session`() {
+        val wrongDate = date("2020-01-01")
+        val source = object : MoexPort by moex {
+            override fun gCurve(date: LocalDate): List<GCurvePoint> =
+                listOf(GCurvePoint(wrongDate, BigDecimal.ONE, BigDecimal("14")))
+        }
+
+        MarketDataSync(source, cbr, store, accounts, snapshots, instruments, clock, InMemoryOperations()).sync()
+
+        store.gCurve.findOn(wrongDate) shouldBe emptyList()
+    }
+
+    @Test
     fun `recent curves include working Saturday and skip additional sessions`() {
         val fixed = java.time.Clock.fixed(Instant.parse("2027-02-24T16:05:00Z"), java.time.ZoneOffset.UTC)
         MarketDataSync(moex, cbr, store, accounts, snapshots, instruments, fixed, InMemoryOperations()).sync()
