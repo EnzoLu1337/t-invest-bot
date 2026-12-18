@@ -89,7 +89,13 @@ class MarketDataSync(
         }.map { (_, series) -> series.secid }.toSet()
         val freshSchedules = store.bondSchedules.findBySecids(bondSecids)
             .filter { it.fetchedAt > staleBefore }.map { it.secid }.toSet()
-        (bondSecids - freshSchedules).forEach { secid -> attempt(warnings) { store.bondSchedules.upsert(moex.bondSchedule(secid)) } }
+        (bondSecids - freshSchedules).forEach { secid ->
+            attempt(warnings) {
+                val schedule = moex.bondSchedule(secid)
+                if (schedule.secid != secid) throw MarketDataException("MOEX ISS bond schedule returned ${schedule.secid} for $secid")
+                store.bondSchedules.upsert(schedule)
+            }
+        }
 
         val infoSecids = heldSeries.map { (_, series) -> series.secid }.toSet()
         val freshInfos = store.securityInfo.findBySecids(infoSecids)
@@ -97,6 +103,7 @@ class MarketDataSync(
         (infoSecids - freshInfos).forEach { secid ->
             attempt(warnings) {
                 val info = moex.securityInfo(secid) ?: throw MarketDataException("MOEX ISS has no description of $secid")
+                if (info.secid != secid) throw MarketDataException("MOEX ISS security info returned ${info.secid} for $secid")
                 store.securityInfo.upsert(info)
             }
         }
@@ -271,13 +278,18 @@ class MarketDataSync(
         if (knownInfo == null || knownInfo.fetchedAt <= staleBefore) {
             attempt(warnings) {
                 val info = moex.securityInfo(secid) ?: throw MarketDataException("MOEX ISS has no description of $secid")
+                if (info.secid != secid) throw MarketDataException("MOEX ISS security info returned ${info.secid} for $secid")
                 store.securityInfo.upsert(info)
             }
         }
         if (instrument.type == InstrumentType.BOND && series.market == MoexMarket.BONDS) {
             val knownSchedule = store.bondSchedules.findBySecids(listOf(secid)).singleOrNull()
             if (knownSchedule == null || knownSchedule.fetchedAt <= staleBefore) {
-                attempt(warnings) { store.bondSchedules.upsert(moex.bondSchedule(secid)) }
+                attempt(warnings) {
+                    val schedule = moex.bondSchedule(secid)
+                    if (schedule.secid != secid) throw MarketDataException("MOEX ISS bond schedule returned ${schedule.secid} for $secid")
+                    store.bondSchedules.upsert(schedule)
+                }
             }
         }
         MarketSyncReport(savedBars, warnings)

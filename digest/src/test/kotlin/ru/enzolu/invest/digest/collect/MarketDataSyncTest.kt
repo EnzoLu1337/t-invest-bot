@@ -499,6 +499,28 @@ class MarketDataSyncTest {
     }
 
     @Test
+    fun `instrument sync rejects reference data for another security`() {
+        val held = instrument(ofz, "SU26233RMFS5", "TQOB", InstrumentType.BOND)
+        val source = object : MoexPort by moex {
+            override fun securityInfo(secid: String): SecurityInfo =
+                SecurityInfo("OTHER", "1", null, null, false, false, Instant.parse("2026-10-30T16:05:00Z"))
+
+            override fun bondSchedule(secid: String): BondSchedule =
+                BondSchedule("OTHER", CurrencyCode.RUB, emptyList(), emptyList(), emptyList(), Instant.parse("2026-10-30T16:05:00Z"))
+        }
+
+        val collector = MarketDataSync(source, cbr, store, accounts, snapshots, instruments, clock, InMemoryOperations())
+        val report = collector.syncInstrument(held)
+
+        report.warnings shouldContainExactly listOf(
+            "MOEX ISS security info returned OTHER for SU26233RMFS5",
+            "MOEX ISS bond schedule returned OTHER for SU26233RMFS5",
+        )
+        store.securityInfo.findBySecids(listOf("OTHER")) shouldBe emptyList()
+        store.bondSchedules.findBySecids(listOf("OTHER")) shouldBe emptyList()
+    }
+
+    @Test
     fun `recent curves include working Saturday and skip additional sessions`() {
         val fixed = java.time.Clock.fixed(Instant.parse("2027-02-24T16:05:00Z"), java.time.ZoneOffset.UTC)
         MarketDataSync(moex, cbr, store, accounts, snapshots, instruments, fixed, InMemoryOperations()).sync()
