@@ -12,6 +12,8 @@ On 2026-12-18 the owner chat was checked through AyuGram against the local Docke
 
 During the first UI attempt, AyuGram's slash-command autocomplete submitted `/portfolio` before the command was re-sent using paste. That triggered one read-only broker sync. No trade or other broker write occurred. Future live checks should paste slash commands instead of confirming the autocomplete suggestion.
 
+After the catalogue-fallback change, the rebuilt local app passed a fresh AyuGram `/market` smoke check. The response contained the stored indices, CBR rates and G-curve. The check used a pasted command and did not request a broker refresh.
+
 ## What changed
 
 - On 2026-12-18 `PortfolioSync` now treats unexpected instrument-catalogue adapter exceptions as unresolved catalogue coverage instead of aborting the account sync. The stored snapshot and operations remain available for the read-only portfolio fallback, and the next sync can retry the lookup. A regression test covers a malformed non-broker exception. Full local verification passed with 1154 JVM tests (0 failures, 0 errors, 0 skipped) and 23 ratings-browser tests. The app image was rebuilt and restarted locally; `/actuator/health` returned `UP`. No push, remote deployment or broker write was performed.
