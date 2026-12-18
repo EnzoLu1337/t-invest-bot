@@ -279,6 +279,20 @@ class MoexIssClientTest {
         }
     }
 
+    @Test
+    fun `history page rejects fewer rows than its cursor promises`() {
+        expect(
+            historyUrl("shares", "TQBR", "SBER", "TRADEDATE,LEGALCLOSEPRICE,VALUE", 0),
+            """{"history": {"columns": ["TRADEDATE", "LEGALCLOSEPRICE", "VALUE"], "data": [
+              ["2026-10-28", 298.6, 7652910893.95]]},
+              "history.cursor": {"columns": ["INDEX", "TOTAL", "PAGESIZE"], "data": [[0, 2, 2]]}}""",
+        )
+
+        shouldThrow<MarketDataException> {
+            client.history(MoexMarket.SHARES, "TQBR", "SBER", date("2026-10-28"), date("2026-10-30"))
+        }
+    }
+
     private fun descriptionUrl(secid: String) =
         "$base/iss/securities/$secid.json?iss.meta=off&iss.only=description&description.columns=name,value"
 

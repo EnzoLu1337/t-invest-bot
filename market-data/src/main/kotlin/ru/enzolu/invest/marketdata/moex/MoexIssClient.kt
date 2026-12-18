@@ -133,6 +133,13 @@ class MoexIssClient(builder: RestClient.Builder, baseUrl: String, private val cl
                     market.path, board, secid, from, till, start,
                 )
                 val history = blocks.getValue("history")
+                val cursor = blocks.getValue("history.cursor")
+                val page = cursor.rows.single()
+                val index = cursor.int(page, "INDEX")!!
+                val pageSize = cursor.int(page, "PAGESIZE")!!
+                val total = cursor.int(page, "TOTAL")!!
+                require(index == start && pageSize > 0 && total >= start) { "Invalid ISS history cursor" }
+                require(history.rows.size == minOf(pageSize, total - start)) { "Invalid ISS history page size" }
                 history.rows.forEach { row ->
                     val close = history.decimal(row, closeColumn)
                     if (close != null && close.signum() > 0) {
@@ -150,12 +157,6 @@ class MoexIssClient(builder: RestClient.Builder, baseUrl: String, private val cl
                         )
                     }
                 }
-                val cursor = blocks.getValue("history.cursor")
-                val page = cursor.rows.single()
-                val index = cursor.int(page, "INDEX")!!
-                val pageSize = cursor.int(page, "PAGESIZE")!!
-                val total = cursor.int(page, "TOTAL")!!
-                require(index == start && pageSize > 0 && total >= 0) { "Invalid ISS history cursor" }
                 val next = Math.addExact(index, pageSize)
                 if (next >= total) break
                 start = next
