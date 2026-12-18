@@ -250,6 +250,23 @@ class PortfolioSyncTest {
     }
 
     @Test
+    fun `non broker catalogue failures keep the snapshot and mark the position unresolved`() {
+        val malformed = object : BrokerPort by broker {
+            override fun instrument(uid: InstrumentUid): ru.enzolu.invest.domain.instrument.Instrument? {
+                throw IllegalArgumentException("malformed broker payload")
+            }
+        }
+        val collector = PortfolioSync(malformed, accounts, instruments, snapshots, operations,
+            Clock.fixed(now, ZoneOffset.UTC))
+
+        val result = collector.syncAll().single()
+
+        snapshots.findLatest(1) shouldBe result.snapshot
+        result.instruments shouldBe emptyMap()
+        result.consistency.problems shouldContain UnresolvedInstrument(SBER)
+    }
+
+    @Test
     fun `fresh instruments are not fetched again`() {
         sync.syncAll()
         broker.instrumentRequests.clear()

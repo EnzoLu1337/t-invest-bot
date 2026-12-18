@@ -181,6 +181,11 @@ class PortfolioSync(
     } catch (e: BrokerException) {
         log.warn("Instrument {} not fetched: {}", uid, e.message)
         null
+    } catch (e: Exception) {
+        // A malformed adapter response must leave the stored snapshot usable. The command
+        // can report the unresolved position while the next sync retries catalogue lookup.
+        log.error("Instrument {} lookup failed with {}", uid, e.javaClass.simpleName, e)
+        null
     }
 
     private fun Account.persistedId(): Long = requireNotNull(id) { "Account $brokerAccountId is not persisted" }
