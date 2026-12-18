@@ -73,15 +73,19 @@ class FakeCbr : CbrPort {
     val fxCalls = mutableListOf<LocalDate>()
     val keyRateCalls = mutableListOf<Pair<LocalDate, LocalDate>>()
     var failKeyRate = false
+    var fxRatesResponse: ((LocalDate) -> List<OfficialFx>)? = null
+    var keyRatesResponse: ((LocalDate, LocalDate) -> List<KeyRate>)? = null
 
     override fun fxRates(date: LocalDate): List<OfficialFx> {
         fxCalls += date
+        fxRatesResponse?.let { return it(date) }
         return listOf(OfficialFx(date, CurrencyCode.USD, BigDecimal("80.6761")))
     }
 
     override fun keyRates(from: LocalDate, till: LocalDate): List<KeyRate> {
         keyRateCalls += from to till
         if (failKeyRate) throw MarketDataException("CBR key rate failed: timeout")
+        keyRatesResponse?.let { return it(from, till) }
         return listOf(KeyRate(till, BigDecimal("14")))
     }
 }
@@ -350,6 +354,36 @@ class MarketDataSyncTest {
         )
         store.bars.latestDate("SBER", "TQBR") shouldBe date("2026-10-30")
         store.fxRates.latestDate() shouldBe date("2026-10-30")
+    }
+
+    @Test
+    fun `duplicate CBR official rows are rejected instead of choosing an arbitrary rate`() {
+        cbr.fxRatesResponse = { day ->
+            listOf(
+                OfficialFx(day, CurrencyCode.USD, BigDecimal("80")),
+                OfficialFx(day, CurrencyCode.USD, BigDecimal("81")),
+            )
+        }
+
+        val report = sync.sync()
+
+        report.warnings shouldContain "CBR official rates returned duplicate USD for 2026-10-20"
+        store.fxRates.findRange(date("2026-10-20"), date("2026-10-30")) shouldBe emptyList()
+    }
+
+    @Test
+    fun `duplicate CBR key-rate dates are rejected instead of choosing an arbitrary rate`() {
+        cbr.keyRatesResponse = { _, till ->
+            listOf(
+                KeyRate(till, BigDecimal("14")),
+                KeyRate(till, BigDecimal("15")),
+            )
+        }
+
+        val report = sync.sync()
+
+        report.warnings shouldContain "CBR key rates returned duplicate date 2026-10-30"
+        store.keyRates.findRange(date("2025-09-25"), date("2026-10-30")) shouldBe emptyList()
     }
 
     @Test

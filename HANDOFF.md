@@ -16,6 +16,7 @@ After the catalogue-fallback change, the rebuilt local app passed a fresh AyuGra
 
 ## What changed
 
+- On 2026-12-18 CBR official FX responses now fail closed when they contain mixed or future dates or duplicate currency rows. CBR key-rate responses now reject dates outside the requested range and duplicate dates before persistence. Regression tests cover duplicate FX and key-rate rows. Full local verification passed with 1158 JVM tests (0 failures, 0 errors, 0 skipped) and 23 ratings-browser tests. The app image was rebuilt and restarted locally; `/actuator/health` returned `UP`. The packaged app JAR SHA-256 is `a176175a37069aabd86a135a61bde92be6350c5fbdfbf63c4bf7c09fe26322d4`. A fresh AyuGram AX inspection timed out after restart, so no new command was sent in this run; the previous `/market` smoke remained successful. No push, remote deployment or broker write was performed.
 - On 2026-12-18 `MarketDataSync` now rejects duplicate valid MOEX history rows for one security, board and trading date before persistence. The whole response becomes a warning, so an arbitrary row cannot overwrite another close. A regression test covers the normal sync path and the same validation is used by bounded gap repair. Full local verification passed with 1155 JVM tests (0 failures, 0 errors, 0 skipped) and 23 ratings-browser tests. The app image was rebuilt and restarted locally; `/actuator/health` returned `UP`. AyuGram `/market` returned the stored market overview after the restart. No push, remote deployment or broker write was performed.
 - On 2026-12-18 `PortfolioSync` now treats unexpected instrument-catalogue adapter exceptions as unresolved catalogue coverage instead of aborting the account sync. The stored snapshot and operations remain available for the read-only portfolio fallback, and the next sync can retry the lookup. A regression test covers a malformed non-broker exception. Full local verification passed with 1154 JVM tests (0 failures, 0 errors, 0 skipped) and 23 ratings-browser tests. The app image was rebuilt and restarted locally; `/actuator/health` returned `UP`. No push, remote deployment or broker write was performed.
 - On 2026-12-18 G-curve collection now persists only points dated to the requested MOEX session, both in regular refresh and gap repair. A mismatched publication date is discarded instead of contaminating another session. A focused regression test covers the response. Full local verification passed with 1153 JVM tests (0 failures, 0 errors, 0 skipped) and 23 ratings-browser tests. The app image was rebuilt and restarted locally; `/actuator/health` returned `UP`. No push, remote deployment or broker write was performed.
@@ -160,6 +161,13 @@ change. `/actuator/health` returned `UP`; PostgreSQL and ratings-browser remaine
 The packaged app JAR SHA-256 is `a14205b33b9362893422be1d952295b5014a0c52d26e9d081b513e6ad1305356`.
 After the restart, the owner chat `/market` smoke check returned the market report,
 including the OFZ G-curve section. No broker write, push or remote deployment was performed.
+
+On 2026-12-18 CBR response validation was added for official FX and key-rate persistence.
+The full run passed with 1158 JVM tests and 23 browser tests, with zero skips. The local
+app image was rebuilt and restarted; `/actuator/health` returned `UP`. The packaged app
+JAR SHA-256 is `a176175a37069aabd86a135a61bde92be6350c5fbdfbf63c4bf7c09fe26322d4`.
+A new AyuGram command was not sent because AX inspection timed out after restart. No broker
+write, push or remote deployment was performed.
 
 On 2026-12-18 the source-only bond replay hardening passed the full build and test
 run. A repayment without an explicit quantity now stays incomplete instead of being

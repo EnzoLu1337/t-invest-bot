@@ -11,7 +11,9 @@ import ru.enzolu.invest.domain.instrument.Instrument
 import ru.enzolu.invest.domain.instrument.InstrumentType
 import ru.enzolu.invest.domain.market.DailyBar
 import ru.enzolu.invest.domain.market.GCurvePoint
+import ru.enzolu.invest.domain.market.KeyRate
 import ru.enzolu.invest.domain.market.MoexMarket
+import ru.enzolu.invest.domain.market.OfficialFx
 import ru.enzolu.invest.domain.operation.OperationState
 import ru.enzolu.invest.domain.operation.OperationType
 import ru.enzolu.invest.domain.portfolio.AccountKind
@@ -116,10 +118,10 @@ class MarketDataSync(
             attempt(warnings) { store.gCurve.saveAll(curvePoints(day)) }
         }
         daysFrom(store.fxRates.latestDate(), today, RECENT_DAYS)
-            .forEach { day -> attempt(warnings) { store.fxRates.saveAll(cbr.fxRates(day)) } }
+            .forEach { day -> attempt(warnings) { store.fxRates.saveAll(officialRates(day)) } }
         attempt(warnings) {
             val from = store.keyRates.latestDate() ?: today.minusDays(BACKFILL_DAYS)
-            store.keyRates.saveAll(cbr.keyRates(from, today))
+            store.keyRates.saveAll(keyRates(from, today))
         }
 
         // Repair history only after current market and CBR data have been collected.
@@ -218,6 +220,35 @@ class MarketDataSync(
             throw MarketDataException("MOEX ISS G-curve returned duplicate tenor ${duplicate.stripTrailingZeros().toPlainString()} for $day")
         }
         return points
+    }
+
+    private fun officialRates(day: LocalDate): List<OfficialFx> {
+        val rates = cbr.fxRates(day)
+        val dates = rates.map { it.date }.distinct()
+        if (dates.size > 1) {
+            throw MarketDataException("CBR official rates returned mixed dates for $day")
+        }
+        if (rates.any { it.date > day }) {
+            throw MarketDataException("CBR official rates returned a future date for $day")
+        }
+        val duplicate = rates.groupingBy { it.date to it.currency }.eachCount().entries.firstOrNull { it.value > 1 }?.key
+        if (duplicate != null) {
+            throw MarketDataException("CBR official rates returned duplicate ${duplicate.second.code} for $day")
+        }
+        return rates
+    }
+
+    private fun keyRates(from: LocalDate, till: LocalDate): List<KeyRate> {
+        val rates = cbr.keyRates(from, till)
+        val outside = rates.firstOrNull { it.date !in from..till }
+        if (outside != null) {
+            throw MarketDataException("CBR key rates returned date ${outside.date} outside $from..$till")
+        }
+        val duplicate = rates.groupingBy { it.date }.eachCount().entries.firstOrNull { it.value > 1 }?.key
+        if (duplicate != null) {
+            throw MarketDataException("CBR key rates returned duplicate date $duplicate")
+        }
+        return rates
     }
 
 
