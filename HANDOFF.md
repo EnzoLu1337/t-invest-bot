@@ -6,6 +6,12 @@ Read `AGENTS.md` and `CLAUDE.md`. Check `git status --short --branch` and `git l
 
 The owner approved combining the period financial report with stage 6.1.5 daily reconstruction. The report is implemented and deployed locally. The owner authorized local testing in the bot chat. Review remaining coverage gaps below before making further changes. A manual check for the owner: `/income 01.12.2026 15.12.2026`, then «По бумагам» and a numbered ticker. Use only the authorized owner bot chat for live command checks. Do not request a new broker sync just to test.
 
+## Live Telegram verification
+
+On 2026-12-18 the owner chat was checked through AyuGram against the local Docker app. `/market` returned the market summary and `/news` returned the stored price-move and publication sections. The first `/income 01.12.2026 15.12.2026` attempt correctly showed that the command was unavailable while the default `CORPORATE_EVENTS_ENABLED=false` was active. A temporary Compose override enabled that feature, disabled all collection, corporate-event, financial and rating cron jobs, and disabled market sync on startup. With that local-only override, `/income 01.12.2026 15.12.2026` rendered the report, «По бумагам» opened a three-page list, and `1. TATN` opened the instrument detail page. The override was removed afterward, the app was recreated with the normal Compose configuration, and the container returned healthy. No remote deployment or broker write was performed.
+
+During the first UI attempt, AyuGram's slash-command autocomplete submitted `/portfolio` before the command was re-sent using paste. That triggered one read-only broker sync. No trade or other broker write occurred. Future live checks should paste slash commands instead of confirming the autocomplete suggestion.
+
 ## What changed
 
 - On 2026-12-18 G-curve collection now persists only points dated to the requested MOEX session, both in regular refresh and gap repair. A mismatched publication date is discarded instead of contaminating another session. A focused regression test covers the response. Full local verification passed with 1153 JVM tests (0 failures, 0 errors, 0 skipped) and 23 ratings-browser tests. The app image was rebuilt and restarted locally; `/actuator/health` returned `UP`. No push, remote deployment or broker write was performed.
