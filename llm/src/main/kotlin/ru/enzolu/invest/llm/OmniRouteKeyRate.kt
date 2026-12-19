@@ -13,6 +13,7 @@ import org.springframework.ai.chat.messages.SystemMessage
 import org.springframework.ai.chat.messages.UserMessage
 import org.springframework.ai.chat.prompt.Prompt
 import org.springframework.ai.model.tool.DefaultStructuredOutputChatOptions
+import ru.enzolu.invest.domain.port.INTERFAX_BUSINESS
 import ru.enzolu.invest.domain.port.KEY_TABLE
 import ru.enzolu.invest.domain.port.LlmTask
 import ru.enzolu.invest.domain.port.KeyRateSearch
@@ -30,8 +31,17 @@ class OmniRouteKeyRate(base: URI, private val key: String, private val model: St
         meter = meter, task = LlmTask.EXTRACTION)
     private class Options : DefaultStructuredOutputChatOptions.Builder<Options>()
 
-    override fun findTable(): Boolean = try {
-        val body = """{"query":"site:cbr.ru ключевая ставка Банк России","limit":3}"""
+    override fun findTable() = search("site:cbr.ru ключевая ставка Банк России")
+        ?.any { it.trimEnd('/').equals(KEY_TABLE.trimEnd('/'), true) } == true
+
+    fun findMacroArticles(): List<Int>? {
+        val urls = search("site:interfax.ru/business Россия санкции OR геополитика OR бюджет OR рынок акций") ?: return null
+        val article = Regex(Regex.escape(INTERFAX_BUSINESS) + "([1-9][0-9]{0,9})")
+        return urls.mapNotNull { article.matchEntire(it)?.groupValues?.get(1)?.toIntOrNull() }.distinct()
+    }
+
+    private fun search(query: String): List<String>? = try {
+        val body = """{"query":"$query","limit":3}"""
         val request = Request.Builder().url(url).header("Authorization", "Bearer $key")
             .post(body.toRequestBody("application/json".toMediaType())).build()
         meter.track(LlmTask.SEARCH, null) { measurement ->
@@ -42,12 +52,12 @@ class OmniRouteKeyRate(base: URI, private val key: String, private val model: St
                 check(bytes.size <= 512_000)
                 val results = DecisionJson.parseStrict(bytes.decodeToString(throwOnInvalidSequence = true))
                     .jsonObject.getValue("results").jsonArray
-                results.take(10).any { row ->
-                    row.jsonObject["url"]?.jsonPrimitive?.content?.trimEnd('/')?.equals(KEY_TABLE.trimEnd('/'), true) == true
+                results.take(10).mapNotNull { row ->
+                    row.jsonObject["url"]?.jsonPrimitive?.takeIf { it.isString }?.content
                 }
             }
         }
-    } catch (_: Exception) { false }
+    } catch (_: Exception) { null }
 
     override fun extract(text: String): RateExtraction? {
         if (text.isBlank() || text.length > 300) return null

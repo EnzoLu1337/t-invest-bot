@@ -318,7 +318,13 @@ Facts verified against the live services on 2026-11-01. Re-verify before relying
 - /news macro reads only KEY_TABLE, KEY_DECISION and the two RateSource tables. Keep
   decision and effective dates separate. Verify the parsed decision sentence locally.
   Never call KeyRateSearch from macro. Only /news keyrate and its explicit AI button may
-  pass a search adapter. Cache the macro button result with the originating news report.
+  pass a search adapter for the key rate. Cache the macro button result with the originating news report.
+- /news web uses one Interfax business index and up to two article pages. /news web search
+  may add one metered, fixed public search to the same query. Never fetch returned URLs.
+  Rebuild only canonical HTTPS business paths from positive decimal IDs. Match listing
+  headline and Moscow timestamp when present. Require the article canonical URL, dated
+  heading and a visible lead quote. One publisher is REPORTED only. Keep publication
+  time separate from event dates. Neither command needs holdings or a model call.
 
 - Keep research on fixed HTTPS endpoints without redirects or portfolio parameters. Bound each HTML body
   to 2 MB plus one overflow byte and use a 10 s read timeout. PublicResearchPages uses JDK default trust

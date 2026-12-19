@@ -17,7 +17,7 @@ Keep the [handoff](../../../HANDOFF.md) for runtime evidence and known data gaps
 | BOND_EVENT | ResearchEvents, ResearchCommandTest. Fresh schedules, offers, positive amortizations and maturities through day 14. | Need explicit reset and call evidence. Coupon dates alone are insufficient. |
 | RATING_CHANGE | RatingEventsTest covers held and watched issues, compatible grades and withdrawals. | Registry evidence is informational. Agency confirmation has separate rules. |
 | MACRO_MOVE | MarketEventsTest covers key rate, USD/RUB, RGBI and IMOEX with dated pairs. | Brent requires a reliable futures series and roll rule. |
-| MACRO_SCAN | HeadlinePlan, ResearchCommandTest, MarketEventsTest. Two public feeds, including quiet private digests with research enabled. | No general web query. |
+| MACRO_SCAN | HeadlinePlan, ResearchCommandTest, MarketEventsTest. Two public feeds, including quiet private digests with research enabled. MacroNewsTest, ResearchPagesTest and KeyRateSearchTest cover direct Interfax verification and optional fixed discovery via /news web search. | Manual search covers one publisher. No automatic provider search or independent corroboration. |
 | MACRO_CALENDAR | MarketCalendar covers trading dates. | Missing verified meeting, inflation and auction calendar and pending-release handling. |
 | POLICY_BREACH, DRAWDOWN | PolicyCheckTest, TwrTest and PortfolioAnalysisTest cover calculations. | No event routing from these signals. |
 | CANDIDATE | CandidateResearch, CandidateInsights, ShareIdeasTest. Separate screens, reviews, public excerpts and cooldowns. | No shared daily ranking with holding events or promotion to recommendations. |
@@ -29,7 +29,7 @@ and matching articles in priority order. Only the two leaders may request both. 
 EventQueryPlanTest and MarketEventsTest for duplicate, failure and tight page budgets.
 ResearchBudgetTest covers 10 queries, 30 pages, 10 extractions and 2 candidate queries.
 Private digest research allows zero extractions. CandidateInsights has a separate budget.
-KeyRateSearchTest covers a fixed public query and constrained extraction. ClaimVerifierTest
+KeyRateSearchTest covers fixed public queries and constrained key-rate extraction. ClaimVerifierTest
 and EvidenceCollectorTest cover local evidence. Migration 021 and IssueRatingRepositoryTest
 already enforce ten weekly agency confirmations through IssueRatingSync. ShareIdeas limits
 new candidates separately. FundScreener checks up to 15 public listing descriptions before

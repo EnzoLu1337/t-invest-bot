@@ -8,8 +8,11 @@ research caps, event ranking, daily OmniRoute accounting and holding rotation ex
 The weekly agency budget already exists in migration 021. Keep the candidate count
 separate. EventQueryPlan now covers fixed sources in /news, /news events and private
 digests. Keep the two-query allowance for the two highest ranked displayed events only.
-General web search remains limited to the explicit key-rate command. See the coverage map
-before extending profile budgets or adding new sources.
+/news web checks the Interfax business index and up to two articles without a provider.
+/news web search adds one metered OmniRoute search if enabled. Only canonical article
+IDs enter discovery. Never treat one publisher as independent confirmation. The private
+digest still uses the two existing feeds. See the coverage map before adding publishers
+or extending profile budgets.
 
 Migration 037 adds digest_headline_review. Rotation uses free slots in the same five-event
 plan, with no new feed requests in the digest. The history starts empty. A completed
@@ -27,6 +30,13 @@ Read `AGENTS.md` and `CLAUDE.md`. Check `git status --short --branch` and `git l
 The owner approved combining the period financial report with stage 6.1.5 daily reconstruction. The report is implemented and deployed locally. The owner authorized local testing in the bot chat. Review remaining coverage gaps below before making further changes. A manual check for the owner: `/income 01.12.2026 15.12.2026`, then «По бумагам» and a numbered ticker. Use only the authorized owner bot chat for live command checks. Do not request a new broker sync just to test.
 
 ## Live Telegram verification
+
+On 2026-12-19 Telegram Web /news web returned two timestamped Interfax articles
+(1137593 and 1137498) with quotes and the single-source notice. The optional
+/news web search route used a synthetic HTTP server and a fake ledger in tests.
+No live provider request was made for this check. All 1204 JVM tests including
+packaged startup and 23 ratings-browser tests passed without skips. The local
+app returned UP and the running JAR matched the build.
 
 On 2026-12-19 Telegram Web /news events returned the event section with rotation,
 incomplete data and no matching titles after the query planner update. Priority under

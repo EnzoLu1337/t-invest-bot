@@ -65,6 +65,7 @@ class ResearchCommand(
     private val fundamentals: FundamentalsMonitor? = null,
     val shareIdeas: ShareIdeas? = null,
     private val history: ResearchHistory? = null,
+    private val macroSearch: (() -> List<Int>?)? = null,
     private val source: NewsSource,
 ) {
     private val time = DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm").withZone(MOSCOW)
@@ -112,6 +113,13 @@ class ResearchCommand(
     val canCompareRates get() = pages != null
 
     fun rates(): String = pages?.let { compareRates(it, clock, ResearchBudget()) } ?: "Сверка курсов недоступна."
+
+    val canSearchMacro get() = pages != null && macroSearch != null
+
+    fun web(search: Boolean): String {
+        if (pages == null || search && macroSearch == null) return "Поиск новостей отключён."
+        return macroNews(pages, clock, if (search) macroSearch else null)
+    }
 
     fun macro(): String = macro(ResearchBudget())
 

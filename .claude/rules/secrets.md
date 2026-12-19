@@ -46,8 +46,8 @@
   refs and enum signals for locally eligible Watch cases. Never send text, identities,
   financial amounts, watchlists or policy. Validate the entire permutation and per-ref evidence
   before rendering local templates. Keep the one-attempt bound and suppress provider errors.
-- Manual /news keyrate uses the configured OmniRoute route only when enabled. Keep its fixed public
-  search independent of portfolio reads and automatic digests. The search endpoint accepted a query
+- Manual /news keyrate and /news web search use the configured OmniRoute route only when enabled.
+  Keep both fixed public searches independent of portfolio reads and automatic digests. The search endpoint accepted a query
   and returned results with URLs on 2026-12-16. Enforce caps locally because the supplied limit was
   exceeded. Never forward snippets, arbitrary URLs, Telegram input or personal data. Send only the
   validated CBR decision sentence to structured extraction. Check all fields against the fetched text.

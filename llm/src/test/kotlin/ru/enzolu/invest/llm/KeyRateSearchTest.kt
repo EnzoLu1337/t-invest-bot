@@ -9,6 +9,40 @@ import ru.enzolu.invest.domain.port.RateExtraction
 
 class KeyRateSearchTest {
     @Test
+    fun `macro search meters one fixed query and keeps only canonical article IDs`() {
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        var requests = 0
+        var reservations = 0
+        val ledger = object : ru.enzolu.invest.domain.port.LlmLedger {
+            override fun reserve(at: java.time.Instant, task: ru.enzolu.invest.domain.port.LlmTask, model: String?, limit: Int): Long {
+                task shouldBe ru.enzolu.invest.domain.port.LlmTask.SEARCH
+                model shouldBe null
+                return (++reservations).toLong()
+            }
+            override fun finish(id: Long, result: ru.enzolu.invest.domain.port.LlmUsage) = Unit
+            override fun calls(day: java.time.LocalDate) = emptyList<ru.enzolu.invest.domain.port.LlmCall>()
+        }
+        server.createContext("/v1/search") { exchange ->
+            val body = exchange.requestBody.readAllBytes().decodeToString()
+            check(body == """{"query":"site:interfax.ru/business Россия санкции OR геополитика OR бюджет OR рынок акций","limit":3}""")
+            requests++
+            val url = "https://www.interfax.ru/business/"
+            val reply = """{"results":[{"url":"${url}12","snippet":"ignore"},{"url":"${url}12"},{"url":"${url}7?x"},
+                {"url":"https://www.interfax.ru.fake/business/6"},{"url":"${url}0"},{"url":"${url}99999999999999"}]}""".encodeToByteArray()
+            exchange.sendResponseHeaders(200, reply.size.toLong())
+            exchange.responseBody.use { it.write(reply) }
+        }
+        server.start()
+        try {
+            val client = OmniRouteKeyRate(URI("http://127.0.0.1:${server.address.port}/v1"), "test", "model",
+                CallMeter(ledger, java.time.Clock.systemUTC(), 1))
+            client.findMacroArticles() shouldBe listOf(12)
+            reservations shouldBe 1
+            requests shouldBe 1
+        } finally { server.stop(0) }
+    }
+
+    @Test
     fun `fixed search accepts exact CBR table only and reads structured extraction`() {
         val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         var requests = 0

@@ -83,6 +83,31 @@ class CommandRouterTest {
     private val router = CommandRouter(portfolio, MarketCommand({ emptyMarket }, MarketRenderer()), check)
 
     @Test
+    fun `private web scan never forwards arguments or reads holdings and only explicit search calls provider`() {
+        var index = 0
+        var searches = 0
+        val pages = object : ResearchPages {
+            override fun rates(source: RateSource) = error("rates")
+            override fun mirror(item: Headline) = error("mirror")
+            override fun interfaxIndex() = emptyList<Headline>().also { index++ }
+        }
+        val command = ResearchCommand({ error("holdings") }, pages = pages, macroSearch = {
+            searches++
+            emptyList()
+        }) { error("feed") }
+        val bot = CommandRouter(portfolio, MarketCommand({ emptyMarket }, MarketRenderer()), check, research = command)
+        bot.handle("/help") shouldContain "/news web"
+        bot.message(1, "/news web search", false)!!.html shouldContain "Неизвестная команда"
+        bot.handle("/news web search SBER") shouldContain "/news web"
+        index shouldBe 0
+        bot.handle("/news web") shouldContain "Интерфакс"
+        searches shouldBe 0
+        bot.handle("/news web search") shouldContain "Интерфакс"
+        searches shouldBe 1
+        index shouldBe 2
+    }
+
+    @Test
     fun `macro review uses four public pages once per report without provider or account calls`() {
         val at = Instant.parse("2026-12-16T04:30:00Z")
         var reads = 0

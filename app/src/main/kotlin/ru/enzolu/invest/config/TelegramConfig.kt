@@ -152,21 +152,25 @@ class TelegramConfig {
         market: MarketStore, ratings: IssueRatingHistory, checks: CorporateEventsRepository,
         meter: CallMeter, route: OmniRouteProperties, news: NewsSource, pages: ResearchPages, watchlist: Watchlist, broker: BrokerPort,
         corporate: ObjectProvider<CorporateCommand>, history: ResearchHistory,
-    ) = ResearchCommand(
-        sync::latestStored, WatchCommand(watchlist, broker::watchInstrument),
-        shareIdeas = ideas, fundamentals = fundamentals, monitor = monitor, cbr = events, clock = clock, moves = analysis::priceMoves, pages = pages, source = news,
-        history = history,
-        events = ResearchEvents(market.bondSchedules::findBySecids,
-            if (corporate.getIfAvailable() != null) checks::history else null, market, ratings),
-        keySearch = if (route.enabled) {
+    ): ResearchCommand {
+        val search = if (route.enabled) {
             try {
                 OmniRouteKeyRate(URI(route.baseUrl), route.apiKey, route.model, meter)
             } catch (_: Exception) {
                 throw IllegalArgumentException("OmniRoute configuration is invalid")
             }
-        } else null,
-        issuers = { codes -> info.findBySecids(codes).associate { it.secid to it.emitterId } },
-    )
+        } else null
+        return ResearchCommand(
+            sync::latestStored, WatchCommand(watchlist, broker::watchInstrument),
+            shareIdeas = ideas, fundamentals = fundamentals, monitor = monitor, cbr = events, clock = clock, moves = analysis::priceMoves, pages = pages, source = news,
+            history = history,
+            events = ResearchEvents(market.bondSchedules::findBySecids,
+                if (corporate.getIfAvailable() != null) checks::history else null, market, ratings),
+            keySearch = search,
+            macroSearch = search?.let { it::findMacroArticles },
+            issuers = { codes -> info.findBySecids(codes).associate { it.secid to it.emitterId } },
+        )
+    }
 
     @Bean
     fun commandRouter(ledger: LlmLedger, route: OmniRouteProperties, research: ResearchCommand, sync: PortfolioSync, analysis: PortfolioAnalysis, report: PortfolioReport,

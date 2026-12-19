@@ -3,6 +3,8 @@ package ru.enzolu.invest.marketdata.moex
 import java.math.BigDecimal
 import java.time.Clock
 import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.OffsetDateTime
 import java.time.format.DateTimeFormatter
 import java.time.format.ResolverStyle
 import java.util.Locale
@@ -16,6 +18,8 @@ import ru.enzolu.invest.domain.port.AnnualReport
 import ru.enzolu.invest.domain.port.DividendIssuer
 import ru.enzolu.invest.domain.port.FetchedPage
 import ru.enzolu.invest.domain.port.Headline
+import ru.enzolu.invest.domain.port.INTERFAX_BUSINESS
+import ru.enzolu.invest.domain.port.InterfaxArticle
 import ru.enzolu.invest.domain.port.KEY_DECISION
 import ru.enzolu.invest.domain.port.KEY_TABLE
 import ru.enzolu.invest.domain.port.ListedStatement
@@ -72,6 +76,32 @@ class PublicResearchPages(
                 }
             }.forEach { it.remove() }
         }
+    }
+
+    override fun interfaxIndex(): List<Headline> {
+        val path = Regex("/business/([1-9][0-9]{0,9})")
+        val links = rest.fetch(INTERFAX_BUSINESS).select(".timeline a[href]:has(h3)")
+        require(links.isNotEmpty())
+        return links.mapNotNull { link ->
+            val id = path.matchEntire(link.attr("href"))?.groupValues?.get(1)?.toIntOrNull() ?: return@mapNotNull null
+            val title = link.select("h3").singleOrNull()?.text()?.takeIf { it.length in 1..200 } ?: return@mapNotNull null
+            val time = link.parent()?.select("time[datetime]")?.singleOrNull()?.attr("datetime") ?: return@mapNotNull null
+            val date = runCatching { LocalDateTime.parse(time).atZone(MOSCOW).toInstant() }.getOrNull() ?: return@mapNotNull null
+            Headline(id, title, date)
+        }.distinct()
+    }
+
+    override fun interfaxArticle(id: Int): InterfaxArticle? {
+        if (id <= 0) return null
+        val url = INTERFAX_BUSINESS + id
+        val doc = rest.fetch(url)
+        if (doc.select("link[rel=canonical]").singleOrNull()?.attr("href") != url) return null
+        val stamp = doc.select("meta[property=article:published_time]").singleOrNull()?.attr("content") ?: return null
+        val published = runCatching { OffsetDateTime.parse(stamp).toInstant() }.getOrNull() ?: return null
+        val article = doc.select("article[itemprop=articleBody]").singleOrNull() ?: return null
+        val title = article.select("h1[itemprop=headline]").singleOrNull()?.text()?.takeIf { it.length in 1..200 } ?: return null
+        val lead = article.selectFirst("p")?.text()?.takeIf { it.isNotBlank() } ?: return null
+        return InterfaxArticle(Headline(id, title, published), FetchedPage(url, lead, clock.instant()))
     }
 
     override fun issuerDividends(issuer: DividendIssuer): Map<LocalDate, Money> =

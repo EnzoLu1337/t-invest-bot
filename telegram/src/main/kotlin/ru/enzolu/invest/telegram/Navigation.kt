@@ -34,7 +34,7 @@ internal enum class Action(val label: String, val description: String) {
 class Navigation(digest: Boolean, corporate: Boolean, research: Boolean = false, watch: Boolean = false,
                  private val eventResearch: Boolean = false, private val financialMonitor: Boolean = false,
                  private val fundamentals: Boolean = false, private val macro: Boolean = false,
-                 cost: Boolean = false) {
+                 cost: Boolean = false, private val webSearch: Boolean = false) {
     private val destinations = mapOf(
         Action.PORTFOLIO_DETAILS to listOf(Action.PORTFOLIO, Action.INCOME, Action.DIVIDENDS),
         Action.PORTFOLIO to listOf(Action.PORTFOLIO_DETAILS, Action.INCOME, Action.DIVIDENDS, Action.CALENDAR, Action.DIGEST),
@@ -86,7 +86,8 @@ class Navigation(digest: Boolean, corporate: Boolean, research: Boolean = false,
         append("\n/portfolio full · подробный отчёт по сохранённым снимкам")
         if (interactive && fundamentals) append("\n/news fundamentals · показатели акций у брокера")
         if (interactive && financialMonitor) append("\n/news changes · существенные изменения в отчётах")
-        if (interactive && macro) append("\n/news macro · ставка ЦБ и сверка курсов без ИИ")
+        if (interactive && macro) append("\n/news macro · ставка ЦБ и сверка курсов без ИИ\n/news web · Интерфакс без ИИ")
+        if (interactive && webSearch) append("\n/news web search · поиск через OmniRoute")
         if (interactive && eventResearch) append("\n/news events · новости по событиям в портфеле")
         if (interactive && Action.POSITION in enabled) append("\nМожно спросить «Сколько у меня SBER?» или «Какая моя позиция по SBER TQBR?»")
         if (Action.INCOME in enabled) append("\nКалендарь и доходы используют сохранённые данные. /dividends при необходимости обновляет портфель.")

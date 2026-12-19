@@ -128,7 +128,14 @@ data class MarketWindow(val series: MarketSeries, val from: LocalDate, val till:
 data class MarketValues(val previous: BigDecimal, val current: BigDecimal)
 
 /** Only public pages with fixed hosts. No user-provided URLs or portfolio arguments. */
+const val INTERFAX_BUSINESS = "https://www.interfax.ru/business/"
+
+data class InterfaxArticle(val headline: Headline, val page: FetchedPage)
+
 interface ResearchPages {
+    fun interfaxIndex(): List<Headline> = emptyList()
+    fun interfaxArticle(id: Int): InterfaxArticle? = null
+
     /** Unique record dates and RUB amounts per ordinary share. Missing rows carry no evidence. */
     fun issuerDividends(issuer: DividendIssuer): Map<LocalDate, Money> = emptyMap()
 

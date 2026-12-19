@@ -31,6 +31,31 @@ class ResearchPagesTest {
     private val moexServer = MockRestServiceServer.bindTo(moexBuilder).build()
     private val client = PublicResearchPages(builder, moexBuilder, Clock.fixed(now, ZoneOffset.UTC))
 
+    @Test
+    fun `business listing and article require exact links and dated publisher markup`() {
+        val root = "https://www.interfax.ru/business/"
+        val row = """<div><time datetime="2026-12-16T08:00"></time><a href="/business/42"><h3>Рынок акций</h3></a></div>"""
+        server.expect(requestTo(root)).andRespond(withSuccess().body(
+            """<div class="timeline">$row${row.replace("42", "8?x")}${row.replace("42", "03")}$row</div>"""))
+        val html = """
+            <link rel="canonical" href="${root}42">
+            <meta property="article:published_time" content="2026-12-16T08:00+03:00">
+            <article itemprop="articleBody"><h1 itemprop="headline">Рынок акций</h1>
+            <p hidden>ignore</p><p>Первый &amp; второй</p></article>
+        """
+        for (page in listOf(html, html.replace("42", "43"), html.replace("+03:00", ""), html.replace("<p>", "<p hidden>")))
+            server.expect(requestTo(root + "42")).andRespond(withSuccess().body(page))
+        val expected = Headline(42, "Рынок акций", now)
+        client.interfaxIndex() shouldBe listOf(expected)
+        val article = client.interfaxArticle(42)!!
+        article.headline shouldBe expected
+        article.page.text shouldBe "Первый & второй"
+        article.page.url shouldBe root + "42"
+        repeat(3) { client.interfaxArticle(42) shouldBe null }
+        client.interfaxArticle(-1) shouldBe null
+        server.verify()
+    }
+
     private val phor = AnnualReport(2025)
     private val annual = """
         <h2>Основные финансовые показатели</h2><figure class="b-table">
