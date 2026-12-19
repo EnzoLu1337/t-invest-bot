@@ -19,6 +19,9 @@ dependencies {
 // Never inherit opt-in live lookups from a developer shell in Spring tests.
 tasks.test {
     environment("INVEST_FINANCIALS_CRON", "-")
+    environment("DIGEST_RESEARCH_ENABLED", "false")
+    environment("INVEST_DIGEST_RESEARCHENABLED", "false")
+    environment("INVEST_DIGEST_RESEARCH_ENABLED", "false")
     environment("IDEAS_OMNIROUTE_ENABLED", "false")
     environment("INVEST_DIGEST_OMNIROUTE_IDEASENABLED", "false")
     environment("INVEST_DIGEST_OMNIROUTE_IDEAS_ENABLED", "false")

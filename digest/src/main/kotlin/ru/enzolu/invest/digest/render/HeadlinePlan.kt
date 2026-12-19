@@ -56,6 +56,11 @@ private val marketTopics = mapOf(
     "Рынок" to Regex("""(?iuU)\b(?:фондов\p{L}* рын\p{L}*|рын(?:ок|к[аеу]|ком) (?:акций|облигаций|ценных бумаг)|финансов\p{L}* стабильност\p{L}*)\b"""),
 )
 
+internal fun Headline.marketTheme(now: Instant): String? {
+    if (publishedAt > now || publishedAt.moscowDate() < now.moscowDate().minusDays(2)) return null
+    return marketTopics.entries.firstOrNull { it.value.containsMatchIn(title) }?.key
+}
+
 /** Rank the two feeds together, keeping article IDs and verification scoped to each publisher. */
 internal class HeadlinePlan(
     scan: EventScan,
@@ -66,11 +71,8 @@ internal class HeadlinePlan(
     private val moexMatches = matchTitles(scan, moex, now)
     val cbrMatches = matchTitles(scan, cbr, now)
     private val ranked = scan.priorities { moexMatches[it] != null || cbrMatches[it] != null }
-    private val cutoff = now.moscowDate().minusDays(2)
-    private val topics = (moex.keys + cbr.keys).filter {
-        it.publishedAt <= now && it.publishedAt.moscowDate() >= cutoff
-    }.mapNotNull { item ->
-        marketTopics.entries.firstOrNull { it.value.containsMatchIn(item.title) }?.let { item to it.key }
+    private val topics = (moex.keys + cbr.keys).mapNotNull { item ->
+        item.marketTheme(now)?.let { item to it }
     }.toMap()
 
     fun label(item: Headline) = topics[item]?.let { " · $it" }.orEmpty()

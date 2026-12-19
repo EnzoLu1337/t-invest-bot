@@ -182,23 +182,57 @@ class ResearchCommand(
 
     fun events(): String {
         val now = clock.instant()
-        val accounts = stored()
+        return reviewEvents(stored(), now, digest = false)
+    }
+
+    /** Use only the admitted run's account snapshots. No refresh, model extraction or chat state. */
+    fun digest(accounts: List<AccountSync>, now: Instant): List<String> = try {
+        reviewEvents(accounts, now, digest = true).lines().filter { it.isNotBlank() }.also { lines ->
+            require(lines.all { it.length <= 4096 })
+        }
+    } catch (_: Exception) {
+        listOf("Обзор событий недоступен. Подробности в /news")
+    }
+
+    private fun reviewEvents(accounts: List<AccountSync>, now: Instant, digest: Boolean): String {
         val scan = try { moves?.invoke(accounts, now) } catch (_: RuntimeException) { null }
         val watched = watch?.entries().orEmpty()
         val plan = eventPlan(accounts, now, scan, watched)
         val changes = savedChanges(now, accounts, watched)
-        if (plan.events.isEmpty()) return eventNews(plan, events?.sharesEnabled == true, false, emptyMap(), now, pages, changes = changes, verify = ::detail)
+        if (!digest && plan.events.isEmpty()) {
+            return eventNews(plan, events?.sharesEnabled == true, false, emptyMap(), now, pages, changes = changes, verify = ::detail)
+        }
         val codes = securities(accounts, watched)
-        val budget = ResearchBudget()
+        val budget = ResearchBudget(maxExtractions = 0)
         val (page, feed) = feeds(budget.query(), now)
         val headlines = page?.items.orEmpty().associateWith { codesIn(it, codes) }
+        val titles = feed?.items.orEmpty().associateWith { codesIn(it, codes) }
         val central = cbr?.let {
-            val titles = feed?.items.orEmpty().associateWith { codesIn(it, codes) }
             CbrReview(matchTitles(plan, titles, now), titles.isNotEmpty(), feed == null || feed.partial)
         }
-        return eventNews(plan, events?.sharesEnabled == true, page == null || page.partial, headlines, now, pages, central, changes, budget = budget) {
-            detail(it, codes, budget)
+        val articles = ArticlePlan(plan, matchTitles(plan, headlines, now), central)
+        val review = eventNews(plan, events?.sharesEnabled == true, page == null || page.partial,
+            headlines, now, pages, central, changes, articles, budget) {
+            detail(it, codes, budget, compact = digest)
         }
+        if (!digest) return review
+        val linked = central?.linksFor(articles.shown).orEmpty()
+        val overview = marketOverview(headlines.keys - articles.selected.toSet(), titles.keys - linked.toSet(), now)
+        val heading = if (plan.events.isEmpty()) "<b>События портфеля и рынка</b>" else ""
+        return listOf(heading, review, overview).filter { it.isNotEmpty() }.joinToString("\n")
+    }
+
+    private fun marketOverview(exchange: Set<Headline>, central: Set<Headline>, now: Instant): String {
+        val candidates = (exchange.map { it to false } + central.map { it to true })
+            .sortedByDescending { it.first.publishedAt }
+        val themes = mutableSetOf<String>()
+        val links = candidates.asSequence().mapNotNull { (item, isCbr) ->
+            val theme = item.marketTheme(now) ?: return@mapNotNull null
+            if (!themes.add(theme)) return@mapNotNull null
+            val link = if (isCbr) cbrLink(item, compact = true) else article(item, compact = true)
+            "$theme · $link"
+        }.take(2).toList()
+        return if (links.isEmpty()) "" else links.joinToString("\n", prefix = "<b>Обзор рынка · заголовки за три дня</b>\n")
     }
 
     private fun eventPlan(accounts: List<AccountSync>, now: Instant, scan: PriceScan?, watched: List<Watched>): EventScan {
@@ -347,15 +381,18 @@ class ResearchCommand(
 
     fun detail(item: Headline): String = detail(item, null, ResearchBudget())
 
-    private fun detail(item: Headline, codes: Map<String, List<Security>>?, budget: ResearchBudget): String {
+    private fun detail(
+        item: Headline, codes: Map<String, List<Security>>?, budget: ResearchBudget, compact: Boolean = false,
+    ): String {
         val query = budget.query() ?: return "Лимит проверок публикаций исчерпан."
         val publication = try {
             query.page { source.article(item) }
         } catch (_: Exception) {
             null
         }
-        if (publication == null || publication.fetchedAt < item.publishedAt)
-            return "Не удалось сверить публикацию с Мосбиржей. Обновите /news"
+        if (publication == null || publication.fetchedAt < item.publishedAt || publication.fetchedAt > clock.instant()) {
+            return (if (compact) article(item, compact = true) + "\n" else "") + "Не удалось сверить публикацию с Мосбиржей. Обновите /news"
+        }
         val mirror = try { pages?.let { query.page { it.mirror(item) } } } catch (_: Exception) { null }
         val web = mirror?.takeIf { it.url == "https://www.moex.com/n${item.id}" &&
             it.fetchedAt >= item.publishedAt && it.fetchedAt <= clock.instant() }?.text
@@ -371,6 +408,16 @@ class ResearchCommand(
             )
         }.orEmpty()
         val differs = web != null && !ClaimVerifier.normalize(web).startsWith(ClaimVerifier.normalize(publication.quote))
+        if (compact) return buildString {
+            append(article(item, compact = true))
+            append("\n")
+            append(when {
+                differs -> "Расхождение между ISS и сайтом Мосбиржи. Данные требуют проверки."
+                web == null -> "Сверено только с ISS."
+                else -> "Цитата совпадает с сайтом Мосбиржи. Издатель один."
+            })
+            appendEvidenceStatus(evidence, differs)
+        }
         val cutoff = publication.fetchedAt.moscowDate().minusDays(2)
         val age = if (item.publishedAt.moscowDate() < cutoff) "Архив" else "Опубликовано за последние 3 дня"
         return buildString {
@@ -456,6 +503,6 @@ class ResearchCommand(
         }
     }
 
-    private fun article(item: Headline) =
-        "${time.format(item.publishedAt)} МСК · <a href=\"https://www.moex.com/n${item.id}\">${escapeHtml(item.title)}</a>"
+    private fun article(item: Headline, compact: Boolean = false) =
+        "${time.format(item.publishedAt)} МСК · <a href=\"https://www.moex.com/n${item.id}\">${if (compact) safeText(item.title) else escapeHtml(item.title)}</a>"
 }

@@ -16,6 +16,7 @@ import ru.enzolu.invest.domain.market.OfficialFx
 import ru.enzolu.invest.domain.market.QuoteUnit
 import ru.enzolu.invest.domain.money.CurrencyCode
 import ru.enzolu.invest.domain.port.CbrEvents
+import ru.enzolu.invest.domain.port.FetchedPage
 import ru.enzolu.invest.domain.port.Headline
 import ru.enzolu.invest.domain.port.KeyRateSearch
 import ru.enzolu.invest.domain.port.MarketSeries
@@ -70,6 +71,75 @@ class MarketEventsTest {
     private fun withCbr(feed: CbrEvents, moex: NewsSource = source) = ResearchCommand(
         { emptyList() }, clock = Clock.fixed(now, ZoneOffset.UTC), cbr = feed,
         events = ResearchEvents({ emptyList() }, market = store), source = moex, pages = pages, keySearch = search)
+
+    @Test
+    fun `digest uses captured inputs and verifies only priority events without model or portfolio reload`() {
+        store.bars.saveAll(listOf(bar("IMOEX", -1, "100"), bar("IMOEX", 0, "103"),
+            bar("RGBI", -1, "100"), bar("RGBI", 0, "98")))
+        store.keyRates.saveAll(listOf(KeyRate(day.minusDays(1), 17.toBigDecimal()), KeyRate(day, 16.toBigDecimal())))
+        var calls = 0
+        val mirrors = mutableListOf<Int>()
+        val bot = ResearchCommand({ throw AssertionError("portfolio reloaded") }, clock = Clock.fixed(now.plusSeconds(5), ZoneOffset.UTC),
+            cbr = CbrEvents {
+                calls++
+                it shouldBe now
+                NewsPage(listOf(Headline(5, "Ключевая ставка & <Банк>", now)), false)
+            }, events = ResearchEvents({ emptyList() }, market = store), source = source,
+            pages = object : ResearchPages by pages {
+                override fun mirror(item: Headline): FetchedPage {
+                    mirrors += item.id
+                    return FetchedPage("https://www.moex.com/n${item.id}", if (item.id == 5) "Другой текст" else "Сообщение", now)
+                }
+            }, keySearch = search)
+        val html = bot.digest(emptyList(), now).joinToString("\n")
+        html shouldContain "Ключевая ставка &amp; &lt;Банк&gt;"
+        html shouldContain "https://www.moex.com/n5"
+        html shouldContain "https://www.cbr.ru/press/event/?id=5"
+        html shouldContain "Расхождение между ISS и сайтом Мосбиржи"
+        html shouldContain "Цитата совпадает"
+        html shouldContain "Не удалось сверить"
+        html shouldContain "Значения расходятся"
+        html shouldNotContain "private failure"
+        html shouldNotContain "Другой текст"
+        html shouldNotContain "Цитата из публикации"
+        articles shouldBe listOf(5, 3)
+        mirrors shouldBe articles
+        requests.map { it.series } shouldBe listOf(MarketSeries.KEY_RATE, MarketSeries.IMOEX)
+        feeds shouldBe 1
+        calls shouldBe 1
+        modelCalls shouldBe 0
+    }
+
+    @Test
+    fun `digest without triggers scans both feeds once for distinct recent themes only`() {
+        val bot = withCbr(CbrEvents {
+            NewsPage(listOf(Headline(7, "Фондовый рынок & <ЦБ>", now), Headline(9, "Санкции", now.plusSeconds(1))), false)
+        }, NewsSource {
+            NewsPage(listOf(Headline(7, "Фондовый рынок вчера", now.minusSeconds(86400)),
+                Headline(8, "Бюджет РФ " + "&".repeat(5000), now),
+                Headline(9, "Геополитика", now.minusSeconds(259200))), false)
+        })
+        val lines = bot.digest(emptyList(), now)
+        val html = lines.joinToString("\n")
+        html shouldContain "Фондовый рынок &amp; &lt;ЦБ&gt;"
+        html shouldContain "https://www.moex.com/n8"
+        html shouldNotContain "вчера"
+        html shouldNotContain "Санкции"
+        html shouldNotContain "Геополитика"
+        lines.all { it.length <= 4096 && '\n' !in it } shouldBe true
+        requests.size shouldBe 0
+        modelCalls shouldBe 0
+    }
+
+    @Test
+    fun `digest reports both unavailable feeds without claiming that no publications exist`() {
+        val bot = withCbr(CbrEvents { error("private") }, NewsSource { error("private") })
+        val html = bot.digest(emptyList(), now).joinToString("\n")
+        html shouldContain "Лента Мосбиржи недоступна"
+        html shouldContain "Лента Банка России недоступна"
+        html shouldNotContain "совпадений нет"
+        html shouldNotContain "private"
+    }
 
     @Test
     fun `deferred checks share the feed page budget even when one feed fails`() {

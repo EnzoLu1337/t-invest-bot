@@ -147,6 +147,27 @@ class DigestRunnerTest {
     }
 
     @Test
+    fun `scheduled digest recovery reuses the saved evidence without another public lookup`() {
+        val fixture = DigestRunFixture()
+        var lookups = 0
+        fixture.renderWith = { input, role, commentary ->
+            val evidence = listOf("Сверка источников №${++lookups}")
+            DailyDigestRenderer().renderWithResearch(input, role, commentary, evidence)
+        }
+        fixture.sender = { fixture.sent += it; SendOutcome.RetryAfter(10) }
+        fixture.runner().automatic(DigestRunKind.SCHEDULED) shouldBe RunReply.Waiting
+        val archived = fixture.store.parts.single().html
+        archived.contains("Сверка источников №1") shouldBe true
+        fixture.now = fixture.now.plusSeconds(11)
+        fixture.sender = { fixture.sent += it; SendOutcome.Accepted(79) }
+        fixture.runner().recover()
+        fixture.runner().recover()
+        lookups shouldBe 1
+        fixture.sent shouldBe listOf(archived, archived)
+        fixture.store.parts.single().status shouldBe PartStatus.SENT
+    }
+
+    @Test
     fun `confirmed first part is not sent again after restart`() {
         val fixture = DigestRunFixture(parts = listOf("first", "second"))
         fixture.store.afterConfirm = { ordinal -> if (ordinal == 0) throw AssertionError("process stopped") }

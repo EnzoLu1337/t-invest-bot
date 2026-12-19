@@ -18,6 +18,7 @@ import ru.enzolu.invest.digest.collect.PortfolioSync
 import ru.enzolu.invest.digest.corporate.CorporateCalendar
 import ru.enzolu.invest.digest.facts.StoredFactSheet
 import ru.enzolu.invest.digest.render.DailyDigestRenderer
+import ru.enzolu.invest.digest.render.ResearchCommand
 import ru.enzolu.invest.digest.run.DigestRunner
 import ru.enzolu.invest.domain.port.DecisionPort
 import ru.enzolu.invest.domain.port.DigestRunStore
@@ -86,6 +87,9 @@ class DailyDigestConfig {
         overrides: ru.enzolu.invest.digest.policy.OverridesSource,
         decisions: ObjectProvider<DecisionPort>,
         renderer: DailyDigestRenderer,
+        research: ResearchCommand,
+        properties: DailyDigestProperties,
+        telegram: TelegramProperties,
         sender: DigestSender,
         corporateCalendar: CorporateCalendar?,
     ): DigestRunner {
@@ -96,7 +100,12 @@ class DailyDigestConfig {
             calendar = calendar,
             build = facts::build,
             decide = decisions.getIfAvailable(),
-            render = renderer::render,
+            render = { input, role, commentary ->
+                val lines = if (properties.researchEnabled && telegram.chatId > 0) {
+                    research.digest(input.analyses.values.map { it.sync }, input.sheet.capturedAt)
+                } else emptyList()
+                renderer.renderWithResearch(input, role, commentary, lines)
+            },
             sender = sender,
         )
     }

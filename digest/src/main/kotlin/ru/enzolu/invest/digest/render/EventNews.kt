@@ -133,8 +133,8 @@ private class ReportReview(private val pages: ResearchPages?, private val today:
 
 private val publicationTime = DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm").withZone(MOSCOW)
 
-internal fun cbrLink(item: Headline) =
-    "${publicationTime.format(item.publishedAt)} МСК · <a href=\"https://www.cbr.ru/press/event/?id=${item.id}\">${escapeHtml(item.title)}</a>"
+internal fun cbrLink(item: Headline, compact: Boolean = false) =
+    "${publicationTime.format(item.publishedAt)} МСК · <a href=\"https://www.cbr.ru/press/event/?id=${item.id}\">${if (compact) safeText(item.title) else escapeHtml(item.title)}</a>"
 
 internal class CbrReview(
     val matches: Map<ResearchEvent, Headline?>,
@@ -169,7 +169,11 @@ internal fun eventNews(
         if (plan.incomplete) append("\nПроверка неполная. Часть данных недоступна.")
         if (plan.missing.isNotEmpty()) append("\nНет сопоставимых данных · " + plan.missing.joinToString { it.label() })
     }
-    if (triggers.isEmpty()) return changes.ifEmpty { "Нет событий для поиска по сохранённым данным." } + limitations
+    val outages = buildString {
+        if (feedIncomplete) append("\nЛента Мосбиржи недоступна или неполна.")
+        if (cbr?.incomplete == true) append("\nЛента Банка России недоступна или неполна.")
+    }
+    if (triggers.isEmpty()) return changes.ifEmpty { "Нет событий для поиска по сохранённым данным." } + limitations + outages
     val shown = articles.shown
     val links = cbr?.linksFor(shown).orEmpty()
     val selected = articles.selected
@@ -195,8 +199,7 @@ internal fun eventNews(
             }
         }
         if (shown.size < triggers.size) append("\nЕщё событий: ${triggers.size - shown.size}.")
-        if (feedIncomplete) append("\nЛента Мосбиржи недоступна или неполна.")
-        if (cbr?.incomplete == true) append("\nЛента Банка России недоступна или неполна.")
+        append(outages)
         if (selected.isNotEmpty() || links.isNotEmpty()) append("\nСовпадение заголовка не подтверждает событие или причину движения цены.")
         else if (!feedIncomplete || headlines.isNotEmpty() || cbr?.available == true) append("\nВ доступных заголовках совпадений нет.")
         links.forEachIndexed { index, item ->

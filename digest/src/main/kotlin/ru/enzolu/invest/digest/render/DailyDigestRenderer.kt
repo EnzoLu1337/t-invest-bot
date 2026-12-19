@@ -27,7 +27,10 @@ import ru.enzolu.invest.domain.portfolio.BrokerAccountType
 import ru.enzolu.invest.domain.time.MOSCOW
 
 class DailyDigestRenderer {
-    fun render(input: DigestInput, role: DigestRole, outcome: Commentary): List<String> {
+    fun render(input: DigestInput, role: DigestRole, outcome: Commentary): List<String> =
+        renderWithResearch(input, role, outcome, emptyList())
+
+    fun renderWithResearch(input: DigestInput, role: DigestRole, outcome: Commentary, research: List<String>): List<String> {
         val sheet = input.sheet
         val lines = mutableListOf<String>()
         lines += "<b>Сводка за ${RuFormat.date(sheet.date)}</b> · ${REQUEST_TIME.format(sheet.capturedAt)} МСК"
@@ -51,6 +54,7 @@ class DailyDigestRenderer {
         }
         lines += registryRatingLines(alerts, sheet.capturedAt)
         renderMarket(input, lines)
+        lines += research
         renderCommentary(input, outcome, lines)
         lines += "Подробности: /portfolio · /market"
         return packDigestLines(lines)

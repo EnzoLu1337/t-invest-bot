@@ -41,6 +41,7 @@ invest:
     overrides-path: ${INVEST_POLICY_OVERRIDES_PATH:/app/config/instrument-overrides.yaml}
   digest:
     automatic-enabled: ${DIGEST_AUTOMATIC_ENABLED:false}
+    research-enabled: ${DIGEST_RESEARCH_ENABLED:false}
     omniroute:
       enabled: ${DIGEST_OMNIROUTE_ENABLED:false}
       ideas-enabled: ${IDEAS_OMNIROUTE_ENABLED:false}

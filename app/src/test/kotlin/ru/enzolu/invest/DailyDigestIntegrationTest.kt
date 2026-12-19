@@ -45,6 +45,12 @@ import ru.enzolu.invest.domain.money.Money
 import ru.enzolu.invest.domain.port.AccountRepository
 import ru.enzolu.invest.domain.port.BrokerAccount
 import ru.enzolu.invest.domain.port.BrokerPort
+import ru.enzolu.invest.domain.port.CbrEvents
+import ru.enzolu.invest.domain.port.Headline
+import ru.enzolu.invest.domain.port.NewsPage
+import ru.enzolu.invest.domain.port.NewsSource
+import ru.enzolu.invest.domain.port.RateSource
+import ru.enzolu.invest.domain.port.ResearchPages
 import ru.enzolu.invest.domain.port.CbrPort
 import ru.enzolu.invest.domain.port.MoexPort
 import ru.enzolu.invest.domain.port.DecisionPort
@@ -81,6 +87,7 @@ import ru.enzolu.invest.telegram.api.Update
     "invest.market.sync-on-startup=false",
     "invest.schedule.collection-cron=-",
     "invest.digest.automatic-enabled=false",
+    "invest.digest.research-enabled=true",
     "invest.digest.omniroute.enabled=false",
 ])
 @Import(PostgresTestcontainer::class, DailyDigestIntegrationTest.FakePorts::class)
@@ -94,12 +101,30 @@ class DailyDigestIntegrationTest @Autowired constructor(
     private val bars: MarketBarRepository,
     private val keyRates: KeyRateRepository,
     private val dataSource: DataSource,
+    private val feed: DigestFeed,
     private val broker: NoCallBroker,
     private val noCallMoex: NoCallMoex,
     private val noCallCbr: NoCallCbr,
 ) {
+    class DigestFeed : NewsSource, CbrEvents, ResearchPages {
+        var moexReads = 0
+        var cbrReads = 0
+        override fun headlines(): NewsPage {
+            moexReads++
+            return NewsPage(listOf(Headline(123, "Фондовый рынок & <обзор>", TEST_NOW)), false)
+        }
+        override fun events(now: Instant): NewsPage {
+            now shouldBe TEST_NOW
+            cbrReads++
+            throw java.io.IOException("private RSS error")
+        }
+        override fun rates(source: RateSource) = null
+        override fun mirror(item: Headline) = null
+    }
+
     @TestConfiguration(proxyBeanMethods = false)
     class FakePorts {
+        @Bean @Primary fun digestFeed() = DigestFeed()
         @Bean @Primary fun fakeClock(): Clock = Clock.fixed(Instant.parse("2026-12-08T16:15:00Z"), MOSCOW)
         @Bean @Primary fun fakeSender(): FakeSender = FakeSender()
         @Bean @Primary fun idleTelegramApi() = IdleTelegramApi()
@@ -112,6 +137,7 @@ class DailyDigestIntegrationTest @Autowired constructor(
         @Bean fun decisionCalls() = AtomicInteger()
         @Bean @Primary fun fakeDecision(decisionCalls: AtomicInteger): DecisionPort = DecisionPort { request ->
             val attempt = decisionCalls.incrementAndGet()
+            request.toString() shouldNotContain "Фондовый рынок"
             request.facts.none { it.metric.localOnly } shouldBe true
             if (attempt == 3) error("private provider details")
             val factId = request.facts.single { it.metric == FactMetric.FLOW_ADJUSTED_CHANGE }.id
@@ -135,11 +161,16 @@ class DailyDigestIntegrationTest @Autowired constructor(
         delivered.joinToString("\n") shouldContain "Финансовый результат: +300,00 ₽"
         delivered.joinToString("\n") shouldContain "Данные подтверждены."
         delivered.joinToString("\n") shouldContain "Комментарий модели"
+        delivered.joinToString("\n") shouldContain "Фондовый рынок &amp; &lt;обзор&gt;"
+        delivered.joinToString("\n") shouldContain "Лента Банка России недоступна"
+        delivered.joinToString("\n") shouldNotContain "private RSS error"
         delivered.joinToString("\n") shouldNotContain "по акциям"
         router.handle("/help") shouldNotContain "/calendar"
         router.handle("/calendar") shouldBe "Неизвестная команда. Список команд: /help"
         router.handle(120L, "/digest") shouldBe null
         sender.sent shouldContainExactly delivered
+        feed.moexReads shouldBe 1
+        feed.cbrReads shouldBe 1
         broker.calls.get() shouldBe 0
         noCallMoex.calls shouldBe 0
         noCallCbr.calls shouldBe 0

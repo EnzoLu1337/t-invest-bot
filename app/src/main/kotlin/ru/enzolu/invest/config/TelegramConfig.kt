@@ -141,12 +141,31 @@ class TelegramConfig {
     }
 
     @Bean
-    fun commandRouter(ideas: ShareIdeas, sync: PortfolioSync, analysis: PortfolioAnalysis, report: PortfolioReport,
-        renderer: PortfolioRenderer, overview: MarketOverview, marketRenderer: MarketRenderer,
-        checkService: CheckService, checkRenderer: CheckRenderer, clock: Clock,
+    fun researchCommand(
+        ideas: ShareIdeas, sync: PortfolioSync, analysis: PortfolioAnalysis, clock: Clock,
         fundamentals: FundamentalsMonitor, monitor: FinancialMonitor, events: CbrEvents, info: SecurityInfoRepository,
         market: MarketStore, ratings: IssueRatingHistory, checks: CorporateEventsRepository,
         route: OmniRouteProperties, news: NewsSource, pages: ResearchPages, watchlist: Watchlist, broker: BrokerPort,
+        corporate: ObjectProvider<CorporateCommand>,
+    ) = ResearchCommand(
+        sync::latestStored, WatchCommand(watchlist, broker::watchInstrument),
+        shareIdeas = ideas, fundamentals = fundamentals, monitor = monitor, cbr = events, clock = clock, moves = analysis::priceMoves, pages = pages, source = news,
+        events = ResearchEvents(market.bondSchedules::findBySecids,
+            if (corporate.getIfAvailable() != null) checks::history else null, market, ratings),
+        keySearch = if (route.enabled) {
+            try {
+                OmniRouteKeyRate(URI(route.baseUrl), route.apiKey, route.model)
+            } catch (_: Exception) {
+                throw IllegalArgumentException("OmniRoute configuration is invalid")
+            }
+        } else null,
+        issuers = { codes -> info.findBySecids(codes).associate { it.secid to it.emitterId } },
+    )
+
+    @Bean
+    fun commandRouter(research: ResearchCommand, sync: PortfolioSync, analysis: PortfolioAnalysis, report: PortfolioReport,
+        renderer: PortfolioRenderer, overview: MarketOverview, marketRenderer: MarketRenderer,
+        checkService: CheckService, checkRenderer: CheckRenderer, clock: Clock,
         digest: ObjectProvider<DigestCommand>, corporate: ObjectProvider<CorporateCommand>,
     ) = CommandRouter(
         PortfolioCommand(
@@ -162,20 +181,7 @@ class TelegramConfig {
         corporate.getIfAvailable(),
         clock,
         checkService::suggestions,
-        ResearchCommand(
-            sync::latestStored, WatchCommand(watchlist, broker::watchInstrument),
-            shareIdeas = ideas, fundamentals = fundamentals, monitor = monitor, cbr = events, clock = clock, moves = analysis::priceMoves, pages = pages, source = news,
-            events = ResearchEvents(market.bondSchedules::findBySecids,
-                if (corporate.getIfAvailable() != null) checks::history else null, market, ratings),
-            keySearch = if (route.enabled) {
-                try {
-                    OmniRouteKeyRate(URI(route.baseUrl), route.apiKey, route.model)
-                } catch (_: Exception) {
-                    throw IllegalArgumentException("OmniRoute configuration is invalid")
-                }
-            } else null,
-            issuers = { codes -> info.findBySecids(codes).associate { it.secid to it.emitterId } },
-        ),
+        research,
     )
 
     @Bean(initMethod = "start", destroyMethod = "close")

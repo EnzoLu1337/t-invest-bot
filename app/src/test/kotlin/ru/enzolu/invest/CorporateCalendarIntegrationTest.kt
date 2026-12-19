@@ -36,6 +36,8 @@ import ru.enzolu.invest.DailyDigestIntegrationTest.NoCallBroker
 import ru.enzolu.invest.DailyDigestIntegrationTest.NoCallCbr
 import ru.enzolu.invest.DailyDigestIntegrationTest.NoCallMoex
 import ru.enzolu.invest.config.DailyDigestConfig
+import ru.enzolu.invest.config.DailyDigestProperties
+import ru.enzolu.invest.config.TelegramProperties
 import ru.enzolu.invest.digest.analysis.MarketOverview
 import ru.enzolu.invest.digest.analysis.PortfolioAnalysis
 import ru.enzolu.invest.digest.collect.CorporateEventsSync
@@ -43,6 +45,7 @@ import ru.enzolu.invest.digest.collect.PortfolioSync
 import ru.enzolu.invest.digest.policy.OverridesSource
 import ru.enzolu.invest.digest.policy.PolicySource
 import ru.enzolu.invest.digest.render.DailyDigestRenderer
+import ru.enzolu.invest.digest.render.ResearchCommand
 import ru.enzolu.invest.digest.run.DigestRunner
 import ru.enzolu.invest.digest.run.RunReply
 import ru.enzolu.invest.domain.digest.Commentary
@@ -394,6 +397,9 @@ class CorporateCalendarIntegrationTest @Autowired constructor(
             overrides = overrides,
             decisions = context.getBeanProvider(DecisionPort::class.java),
             renderer = context.getBean(DailyDigestRenderer::class.java),
+            properties = context.getBean(DailyDigestProperties::class.java),
+            telegram = context.getBean(TelegramProperties::class.java),
+            research = context.getBean(ResearchCommand::class.java),
             sender = disabledSender,
             corporateCalendar = null,
         )

@@ -271,6 +271,17 @@ Facts verified against the live services on 2026-11-01. Re-verify before relying
   exactly two records. Use adjacent effective dates from /hd_base/KeyRate/ for the key rate.
   Never infer the effective date from a press release or treat a matching percentage as a pair match.
 
+## Private digest research
+
+- DIGEST_RESEARCH_ENABLED is independent of automatic scheduling and OmniRoute. Keep the
+  default off. Use the admitted DigestInput analyses and capturedAt for new private runs.
+  Scan both feeds once even without triggers for up to two distinct market themes. Use
+  the event priorities and direct checks above. Share one ResearchBudget with zero
+  extractions. Never refresh holdings, watch entries, ratings or weekly observations.
+- Keep public findings in rendered parts only, outside modelRequest and FactSheet.
+  Reuse persisted parts on retry or recovery. Test enabled wiring with primary NewsSource,
+  CbrEvents and ResearchPages fakes. A fake MoexPort or CbrPort alone does not replace them.
+
 ## Public evidence in /news
 
 - Share one ResearchBudget across both feeds and deferred event, movement and macro

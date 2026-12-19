@@ -40,7 +40,7 @@ data class PolicyProperties(
 )
 
 @ConfigurationProperties("invest.digest")
-data class DailyDigestProperties(val automaticEnabled: Boolean = false)
+data class DailyDigestProperties(val automaticEnabled: Boolean = false, val researchEnabled: Boolean = false)
 
 @ConfigurationProperties("invest.digest.omniroute")
 data class OmniRouteProperties(
