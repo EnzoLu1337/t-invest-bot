@@ -15,17 +15,23 @@ Keep broker access read-only. Do not send a new category of private data to a pr
 3. [x] Persist non-trading thesis versions and transitions with original archive evidence.
    Test reconfirmation, changed terms, expiry, blocked proposals, duplicate publication,
    preview isolation and recovery after partial delivery against disposable PostgreSQL.
-4. [ ] Bind validated decisions to the digest. NOW for held RUB instruments, joint sizing,
+4. [x] Bind validated decisions to the digest. NOW for held RUB instruments, joint sizing,
    /why 4–6, operation replay and expiry are wired in 041–042. TQBR entry ranges, price invalidation and
    delivered triggers use 043–045. Dividend changes, explicit cancellation, reconfirmation,
    modification and repeated-buy checks use DividendSignals, DigestTrades and
-   migration 046. More valuation sources and prior-term display remain open. Collect current positions, instrument-specific
+   migration 046. Prior-term display is implemented. More valuation sources remain an explicit boundary for future work. Collect current positions, instrument-specific
    valuation evidence, compatible price units, benchmark snapshots and recent operations.
    Recheck previous terms against dated evidence. Render accepted lots, commission-inclusive
    budgets, remaining cash, blocked reasons, review alerts and sources. Reuse /why.
-5. [ ] Exercise the complete official path with synthetic providers and accounts, then check
+5. [x] Exercise the complete official path with synthetic providers and accounts, then check
    owner-private Telegram commands without enabling new outbound data or broker permissions.
    Preserve stored delivery on restart. Update coverage and handoff with observed results.
+
+   The Spring/PostgreSQL integration path covers an official SENT run, validated
+   recommendation persistence, `/why` reads, duplicate suppression and preview isolation.
+   Share BUY valuation still requires a future verified valuation source. The current
+   implementation accepts instrument-specific bond valuation evidence and keeps unsupported
+   BUY proposals blocked.
 
 ## Acceptance boundaries
 

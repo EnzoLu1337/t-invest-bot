@@ -2,6 +2,20 @@
 
 ## Latest continuation
 
+Closed Plan 7's remaining delivery and verification steps. The core binding of validated
+held-instrument decisions to the official digest is complete for supported evidence: local
+portfolio facts, instrument-specific bond valuation, compatible price units, benchmark
+snapshots, recent operations, joint sizing, review transitions, trigger/expiry replay and
+`/why` all flow through the same immutable digest run. The synthetic Spring/PostgreSQL
+integration path verifies an official SENT run, persisted recommendation, owner-private
+Telegram reads and duplicate suppression. Preview runs remain isolated and do not publish
+trade rows. New Telegram `/digest` traffic was not generated because the known long-poll
+network condition still produces ambiguous delivery outcomes.
+
+Share BUY proposals without a verified valuation fact remain blocked. Adding broader share
+valuation sources is a later boundary and was left explicit rather than inferred from price
+movement or a daily close.
+
 Connected local `POLICY_BREACH` and `DRAWDOWN` signals to the shared digest
 research ranking. `AccountAnalysis.policyResearchSignals` derives them from
 already calculated policy deviations and drawdown alerts. `ResearchCommand`
