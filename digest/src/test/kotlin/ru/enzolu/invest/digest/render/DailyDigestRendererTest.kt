@@ -29,6 +29,16 @@ import ru.enzolu.invest.domain.digest.FactUnit
 import ru.enzolu.invest.domain.digest.FactValue
 import ru.enzolu.invest.domain.digest.InputIssue
 import ru.enzolu.invest.domain.digest.MarketGap
+import ru.enzolu.invest.domain.digest.Advice
+import ru.enzolu.invest.domain.digest.InvestmentThesis
+import ru.enzolu.invest.domain.digest.Recommendation
+import ru.enzolu.invest.domain.digest.RecommendationDraft
+import ru.enzolu.invest.domain.digest.ReviewKind
+import ru.enzolu.invest.domain.digest.Stance
+import ru.enzolu.invest.domain.digest.TradeReview
+import ru.enzolu.invest.domain.digest.TradeTerms
+import ru.enzolu.invest.domain.digest.WatchEntry
+import ru.enzolu.invest.domain.policy.Confidence
 import ru.enzolu.invest.domain.money.CurrencyCode
 import ru.enzolu.invest.domain.policy.PolicyStatus
 import ru.enzolu.invest.analytics.policy.BreachLevel
@@ -536,6 +546,76 @@ class DailyDigestRendererTest {
         rendered shouldNotContain "\nИИ"
         parts.all { it.length <= 4096 } shouldBe true
         assertBalancedXml(parts)
+    }
+
+    @Test
+    fun `modified and cancelled reviews show prior terms while modified shows new terms`() {
+        fun terms(lots: Int, reference: String) = TradeTerms(
+            ordinal = 4, accountId = 1, accountRef = "A1", requestedLots = lots,
+            lots = lots, lotSize = 10, maxBudgetRub = BigDecimal("500"),
+            amountRub = BigDecimal("${lots * 100}"), cashAfterRub = BigDecimal("500"),
+            referenceRub = BigDecimal(reference), referenceAt = now, benchmark = "TQBR",
+            benchmarkValue = BigDecimal("100"), confidence = Confidence.HIGH, draft = false, bond = false,
+        )
+        fun draft(lots: Int, reference: String) = RecommendationDraft(
+            InstrumentUid("UID-1"), "TEST", Advice.BUY,
+            InvestmentThesis(Stance.POSITIVE, "Бизнес", "Цена", 30), date.plusDays(10),
+            listOf("F1"), "Причина", "Риск", "Неопределённость", trade = terms(lots, reference),
+        )
+        val old = draft(1, "100")
+        val current = draft(2, "120")
+        val previous = Recommendation(old, 7, 7, null, 1, date.plusDays(2), now.minusSeconds(60))
+        val review = TradeReview(7, InstrumentUid("UID-1"), ReviewKind.MODIFIED, "Новая причина", listOf("F1"))
+        val modified = renderer.render(input().copy(
+            previousRecommendations = listOf(previous), recommendations = listOf(current), tradeReviews = listOf(review),
+        ), DigestRole.OFFICIAL, Commentary.Absent(NoCommentary.DISABLED)).joinToString("\n")
+
+        modified shouldContain "Прежние условия"
+        modified shouldContain "1 лот."
+        modified shouldContain "100,00 ₽ за шт."
+        modified shouldContain "Новые условия"
+        modified shouldContain "2 лот."
+        modified shouldContain "120,00 ₽ за шт."
+        modified shouldContain "Новая причина"
+
+        val cancelled = renderer.render(input().copy(
+            previousRecommendations = listOf(previous),
+            tradeReviews = listOf(review.copy(kind = ReviewKind.CANCELLED)),
+        ), DigestRole.OFFICIAL, Commentary.Absent(NoCommentary.DISABLED)).joinToString("\n")
+
+        cancelled shouldContain "Прежние условия"
+        cancelled shouldContain "100,00 ₽ за шт."
+        cancelled shouldNotContain "Новые условия"
+        cancelled shouldContain "Рекомендация отменена"
+    }
+
+    @Test
+    fun `why explanation includes prior terms and review reason`() {
+        val fact = decimalFact("F1", FactMetric.TOTAL, "1000")
+        val old = RecommendationDraft(
+            InstrumentUid("UID-1"), "TEST", Advice.BUY,
+            InvestmentThesis(Stance.POSITIVE, "Бизнес", "Цена", 30), date.plusDays(10),
+            listOf("F1"), "Старая причина", "Риск", "Неопределённость",
+            trade = TradeTerms(4, 1, "A1", 1, 1, 10, BigDecimal("500"), BigDecimal("100"),
+                BigDecimal("500"), BigDecimal("100"), now, "TQBR", BigDecimal("100"),
+                Confidence.HIGH, false, false),
+        )
+        val current = old.copy(
+            reason = "Новая причина",
+            trade = old.trade!!.copy(lots = 2, requestedLots = 2, referenceRub = BigDecimal("120")),
+        )
+        val observation = ru.enzolu.invest.domain.port.DigestObservation(
+            date, "TEST", WatchEntry("I1", EvidenceStatement("Причина", listOf("F1")),
+                EvidenceStatement("Риск", listOf("F1")), EvidenceStatement("Неопределённость", listOf("F1"))),
+            listOf(fact), null, current, old, ReviewKind.MODIFIED, EvidenceStatement("Изменился рынок", listOf("F1")),
+        )
+
+        val rendered = renderer.explain(observation)
+        rendered shouldContain "Прежние условия"
+        rendered shouldContain "100,00 ₽ за шт."
+        rendered shouldContain "120,00 ₽ за шт."
+        rendered shouldContain "Изменился рынок"
+        assertBalancedXml(listOf(rendered))
     }
 
     private fun analysis(date: LocalDate, at: Instant, deviation: ru.enzolu.invest.analytics.policy.PolicyDeviation): AccountAnalysis {

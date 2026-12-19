@@ -27,6 +27,8 @@ import ru.enzolu.invest.domain.digest.DigestHolding
 import ru.enzolu.invest.domain.digest.EvidenceStatement
 import ru.enzolu.invest.domain.digest.Fact
 import ru.enzolu.invest.domain.digest.FactValue
+import ru.enzolu.invest.domain.digest.RecommendationDraft
+import ru.enzolu.invest.domain.digest.ReviewKind
 import ru.enzolu.invest.domain.digest.WatchEntry
 import ru.enzolu.invest.domain.money.Money
 
@@ -47,12 +49,24 @@ internal object DigestArchiveJson {
         return evidence(sheet, day, code, entry, previous)
     }
 
-    fun trade(json: String, day: LocalDate, draft: ru.enzolu.invest.domain.digest.RecommendationDraft): DigestObservation? {
+    fun trade(
+        json: String,
+        day: LocalDate,
+        draft: RecommendationDraft,
+        previous: RecommendationDraft? = null,
+        reviewKind: ReviewKind? = null,
+        reviewReason: EvidenceStatement? = null,
+    ): DigestObservation? {
         val root = Json.parseToJsonElement(json).jsonObject
         val sheet = root.getValue("factSheet").jsonObject
         fun statement(text: String) = EvidenceStatement(text, draft.evidence)
         val entry = WatchEntry("", statement(draft.reason), statement(draft.counterArgument), statement(draft.uncertainty))
-        return evidence(sheet, day, draft.code, entry, null)?.copy(recommendation = draft)
+        return evidence(sheet, day, draft.code, entry, null)?.copy(
+            recommendation = draft,
+            previousRecommendation = previous,
+            reviewKind = reviewKind,
+            reviewReason = reviewReason,
+        )
     }
 
     private fun evidence(sheet: JsonObject, day: LocalDate, code: String, entry: WatchEntry, previous: LocalDate?): DigestObservation? {

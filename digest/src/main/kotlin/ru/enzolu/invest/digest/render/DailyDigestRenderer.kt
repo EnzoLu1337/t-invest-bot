@@ -66,6 +66,7 @@ class DailyDigestRenderer {
         lines += input.research.lines
         lines += input.tradeNotices.map(::escapeHtml)
         val facts = sheet.facts.associateBy { it.id }
+        val reviews = input.tradeReviews.associateBy { it.uid }
         for (review in input.tradeReviews) {
             val original = input.previousRecommendations.single { it.draft.uid == review.uid }
             val status = when (review.kind) {
@@ -74,8 +75,15 @@ class DailyDigestRenderer {
                 ReviewKind.CANCELLED -> "Рекомендация отменена"
             }
             lines += "<b>${escapeHtml(original.draft.code)}</b> · $status"
-            if (review.kind != ReviewKind.MODIFIED)
+            if (review.kind == ReviewKind.UNCHANGED) {
                 lines += expandStatement(EvidenceStatement(review.reason, review.evidence), facts)
+            } else {
+                original.draft.trade?.let { terms ->
+                    val action = if (original.draft.action == Advice.BUY) "Покупка" else "Продажа"
+                    lines += tradeLines(original.draft, "Прежние условия · $action")
+                }
+                lines += "Причина пересмотра · " + expandStatement(EvidenceStatement(review.reason, review.evidence), facts)
+            }
         }
         for (row in input.recommendations) {
             if (row.blocks.isNotEmpty()) {
@@ -84,7 +92,10 @@ class DailyDigestRenderer {
                 continue
             }
             val trade = row.trade ?: continue
-            lines += tradeLines(row)
+            val heading = reviews[row.uid]?.takeIf { it.kind == ReviewKind.MODIFIED }?.let {
+                "Новые условия · ${if (row.action == Advice.BUY) "Покупка" else "Продажа"}"
+            }
+            lines += tradeLines(row, heading)
             lines += expandStatement(EvidenceStatement(row.reason, row.evidence), facts)
             lines += "Риск · " + expandStatement(EvidenceStatement(row.counterArgument, row.evidence), facts)
             lines += "Неопределённость · " + expandStatement(EvidenceStatement(row.uncertainty, row.evidence), facts)
@@ -343,7 +354,7 @@ class DailyDigestRenderer {
         else -> "Недостаточно подтверждённых оснований"
     }
 
-    private fun tradeLines(row: RecommendationDraft): List<String> = buildList {
+    private fun tradeLines(row: RecommendationDraft, heading: String? = null): List<String> = buildList {
         val terms = requireNotNull(row.trade)
         val buy = row.action == Advice.BUY
         fun rub(amount: java.math.BigDecimal) = RuFormat.money(Money(amount, CurrencyCode.RUB))
@@ -351,7 +362,7 @@ class DailyDigestRenderer {
         val mark = if (terms.draft) " · по черновику политики" else ""
         val reduced = if (terms.lots < terms.requestedLots) " (снижено с ${terms.requestedLots})" else ""
         val accrued = if (terms.bond) " с НКД" else ""
-        add("<b>$action · ${escapeHtml(row.code)}$mark</b>")
+        add("<b>${heading ?: action} · ${escapeHtml(row.code)}$mark</b>")
         add("Счёт ${escapeHtml(terms.accountRef)} · ${terms.lots} лот.$reduced по ${terms.lotSize} шт. · до ${RuFormat.date(row.validUntil)}")
         add("Цена снимка$accrued · ${rub(terms.referenceRub)} за шт. · ${REQUEST_TIME.format(terms.referenceAt)} МСК")
         terms.onEvent?.let { add("Вход, если брокер подтвердит ${it.label()}") }
@@ -375,8 +386,21 @@ class DailyDigestRenderer {
         val row = item.recommendation
         if (row == null) appendLine("Наблюдение из официальной сводки. Сделка не предлагалась.")
         else {
-            tradeLines(row).forEach { appendLine(it) }
+            val heading = item.reviewKind?.takeIf { it == ReviewKind.MODIFIED }?.let {
+                "Новые условия · ${if (row.action == Advice.BUY) "Покупка" else "Продажа"}"
+            }
+            tradeLines(row, heading).forEach { appendLine(it) }
             val trade = requireNotNull(row.trade)
+            item.previousRecommendation?.let { previous ->
+                previous.trade?.let {
+                    val action = if (previous.action == Advice.BUY) "Покупка" else "Продажа"
+                    tradeLines(previous, "Прежние условия · $action").forEach { appendLine(it) }
+                }
+            }
+            item.reviewKind?.takeIf { it != ReviewKind.UNCHANGED }?.let { kind ->
+                appendLine("Пересмотр · ${if (kind == ReviewKind.MODIFIED) "условия изменены" else "рекомендация отменена"}")
+                item.reviewReason?.let { appendLine("Причина пересмотра · ${expandStatement(it, facts)}") }
+            }
             appendLine("Горизонт · ${row.thesis.horizonDays} дн. · ${escapeHtml(trade.benchmark)} · ${RuFormat.number(trade.benchmarkValue, 2)}")
             appendLine("Тезис · " + expandStatement(EvidenceStatement(row.thesis.businessView, row.evidence), facts))
             row.thesis.valuationView?.let { appendLine("Оценка · " + expandStatement(EvidenceStatement(it, row.evidence), facts)) }

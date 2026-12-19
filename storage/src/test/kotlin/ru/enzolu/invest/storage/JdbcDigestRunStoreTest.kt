@@ -148,11 +148,18 @@ class JdbcDigestRunStoreTest @Autowired constructor(
         })
         val first = issue(0, draft)
         val update = TradeReview(first, uid, ReviewKind.MODIFIED, "Новые данные", listOf("F1"))
-        val second = issue(1, draft.copy(validUntil = date.plusDays(9)), update)
+        val revised = draft.copy(validUntil = date.plusDays(9), trade = terms.copy(referenceRub = "210".toBigDecimal()))
+        val second = issue(1, revised, update)
         val latest = history.unsettled(date.plusDays(1)).single { it.draft.uid == uid }
         latest.createdRunId shouldBe second
         latest.previousRunId shouldBe first
-        latest.draft.trade shouldBe terms
+        latest.draft.trade shouldBe revised.trade
+        val observation = JdbcObservationHistory(org.springframework.jdbc.core.simple.JdbcClient.create(dataSource))
+            .find(4, date.plusDays(1))
+        observation?.reviewKind shouldBe ReviewKind.MODIFIED
+        observation?.reviewReason?.text shouldBe "Новые данные"
+        observation?.recommendation?.trade shouldBe revised.trade
+        observation?.previousRecommendation?.trade shouldBe terms
         issue(2, null, update.copy(issuedRunId = second, kind = ReviewKind.CANCELLED))
         history.unsettled(date.plusDays(2)).none { it.draft.uid == uid } shouldBe true
         history.latest(setOf(uid), date.plusDays(2)) shouldBe emptyList()

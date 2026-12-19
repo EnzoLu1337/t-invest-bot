@@ -2,6 +2,21 @@
 
 ## Resume here
 
+Continuation completed on 2026-12-19. Trade review rendering now keeps prior
+terms local and visible for MODIFIED and CANCELLED reviews. Modified rows label
+the replacement terms explicitly in the official digest. Observation history
+loads the linked prior recommendation for `/why`, together with the review kind
+and local reason, so `/why` renders both current and prior terms without adding
+anything to the provider projection. Added renderer and PostgreSQL integration
+coverage. `./gradlew build --offline` passed with 1301 JVM tests and no test
+failures. The opt-in BootJarSmokeTest was then run explicitly with
+`RUN_BOOT_JAR_SMOKE=true` and all three smoke cases passed. Docker app is
+healthy with a matching packaged JAR and migrations through 048. Telegram Web
+accepted `/digest test`, but this run did not receive a reply because the
+container's Telegram long poll continued to hit the known ResourceAccessException
+network condition. No environment file, broker write, or server deployment was
+changed.
+
 See [coverage](docs/superpowers/plans/2026-12-19-stage-1-coverage.md).
 Assistant, StoredTools and OmniRouteAssistant cover private free text and /deep.
 Only supported topics are recognized. Deterministic commands keep precedence.
