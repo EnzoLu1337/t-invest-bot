@@ -120,6 +120,32 @@ class DailyDigestRendererTest {
     }
 
     @Test
+    fun `explanation renders escaped archived evidence and prior date without advice`() {
+        val fact = decimalFact("F3", FactMetric.MARKET_VALUE, "150", instrumentRef = "I1")
+        val reason = EvidenceStatement("Наблюдаем <позицию> [F3]", listOf("F3"))
+        val watch = ru.enzolu.invest.domain.digest.WatchEntry("I1", reason, reason, reason)
+        val item = ru.enzolu.invest.domain.port.DigestObservation(date, "A&B", watch, listOf(fact), date.minusDays(1))
+        val html = renderer.explain(item)
+        html shouldContain "A&amp;B"
+        html shouldContain "&lt;позицию&gt; 150,00 ₽"
+        html shouldContain "T-Invest"
+        html shouldContain "07.12.2026"
+        html shouldNotContain "[F3]"
+        assertBalancedXml(listOf(html))
+    }
+
+    @Test
+    fun `only official observations link to their dated explanation`() {
+        val fact = decimalFact("F3", FactMetric.MARKET_VALUE, "150", instrumentRef = "I1")
+        val reason = EvidenceStatement("Наблюдаем позицию [F3]", listOf("F3"))
+        val watch = ru.enzolu.invest.domain.digest.WatchEntry("I1", reason, reason, reason)
+        val valid = Commentary.Valid(DecisionSet(false, listOf(reason), emptyList(), listOf(watch)))
+        val data = input(facts = listOf(fact))
+        renderer.render(data, DigestRole.OFFICIAL, valid).joinToString() shouldContain "/why 1 08.12.2026"
+        renderer.render(data, DigestRole.PREVIEW, valid).joinToString() shouldNotContain "/why"
+    }
+
+    @Test
     fun `conditional comparison follows ranked raw close and escapes its label`() {
         val previous = date.minusDays(1)
         val move = Fact("F5", FactMetric.CLOSE_CHANGE, FactValue.Decimal(BigDecimal("-0.11"), FactUnit.RATIO),

@@ -1,5 +1,17 @@
 package ru.enzolu.invest.storage.json
 
+import java.time.Instant
+import java.time.LocalDate
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import ru.enzolu.invest.domain.digest.FactMetric
+import ru.enzolu.invest.domain.digest.FactSource
+import ru.enzolu.invest.domain.digest.FactUnit
+import ru.enzolu.invest.domain.money.CurrencyCode
+import ru.enzolu.invest.domain.port.DigestObservation
+import ru.enzolu.invest.domain.price.PriceBasis
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -19,6 +31,51 @@ import ru.enzolu.invest.domain.digest.WatchEntry
 import ru.enzolu.invest.domain.money.Money
 
 internal object DigestArchiveJson {
+    fun observation(json: String, number: Int, day: LocalDate, previous: LocalDate?): DigestObservation? {
+        val root = Json.parseToJsonElement(json).jsonObject
+        if (root.text("schemaVersion") !in setOf("1", "2")) return null
+        val watch = root["commentary"]?.jsonObject?.get("decision")?.jsonObject?.get("watch")
+            ?.jsonArray?.getOrNull(number - 1)?.jsonObject ?: return null
+        val sheet = root.getValue("factSheet").jsonObject
+        val ref = watch.text("instrumentRef")
+        val code = sheet.getValue("instruments").jsonArray.singleOrNull { it.jsonObject.text("ref") == ref }
+            ?.jsonObject?.text("code") ?: return null
+        fun statement(key: String) = watch.getValue(key).jsonObject.let {
+            EvidenceStatement(it.text("text"), it.ids("evidence"))
+        }
+        val entry = WatchEntry(ref, statement("reason"), statement("counterArgument"), statement("uncertainty"))
+        val facts = sheet.getValue("facts").jsonArray.associate { it.jsonObject.text("id") to it.jsonObject }
+        val pending = ArrayDeque(entry.reason.evidence + entry.counterArgument.evidence + entry.uncertainty.evidence)
+        val evidence = linkedMapOf<String, Fact>()
+        while (pending.isNotEmpty()) {
+            val id = pending.removeFirst()
+            if (id in evidence) continue
+            val fact = readFact(facts[id] ?: return null)
+            evidence[id] = fact
+            pending.addAll(fact.inputs)
+        }
+        return DigestObservation(day, code, entry, evidence.values.toList(), previous)
+    }
+
+    private fun JsonObject.text(key: String) = getValue(key).jsonPrimitive.content
+    private fun JsonObject.optional(key: String) = get(key)?.jsonPrimitive?.contentOrNull
+    private fun JsonObject.ids(key: String) = getValue(key).jsonArray.map { it.jsonPrimitive.content }
+
+    private fun readFact(row: JsonObject): Fact {
+        val raw = row.getValue("value").jsonObject
+        val value = when (raw.text("type")) {
+            "date" -> FactValue.Day(LocalDate.parse(raw.text("date")))
+            "decimal" -> FactValue.Decimal(raw.text("amount").toBigDecimal(),
+                FactUnit.valueOf(raw.text("unit")), raw.optional("currency")?.let(::CurrencyCode))
+            else -> error("Unsupported fact value")
+        }
+        return Fact(row.text("id"), FactMetric.valueOf(row.text("metric")), value,
+            FactSource.valueOf(row.text("source")), LocalDate.parse(row.text("date")),
+            row.optional("observedAt")?.let(Instant::parse), row.optional("fetchedAt")?.let(Instant::parse),
+            row.optional("priceBasis")?.let(PriceBasis::valueOf), row.optional("accountRef"),
+            row.optional("instrumentRef"), row.optional("dimension"), row.optional("formula"), row.ids("inputs"))
+    }
+
     fun encode(archive: DigestArchive): String = Json.encodeToString(
         JsonObject(
             mapOf(

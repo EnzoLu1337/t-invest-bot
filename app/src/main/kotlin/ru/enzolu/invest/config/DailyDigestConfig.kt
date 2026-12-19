@@ -105,10 +105,8 @@ class DailyDigestConfig {
             clock = clock,
             store = store,
             calendar = calendar,
-            build = { now ->
-                val input = facts.build(now)
-                if (properties.researchEnabled && telegram.chatId > 0) research.digest(input) else input
-            },
+            build = facts::build,
+            research = if (properties.researchEnabled && telegram.chatId > 0) research::digest else null,
             decide = decisions.getIfAvailable(),
             render = { input, role, outcome ->
                 renderer.render(input, role, outcome).also {
@@ -127,6 +125,7 @@ class DailyDigestConfig {
     fun digestCommand(sender: DigestSender, runner: DigestRunner, properties: DailyDigestProperties) = DigestCommand(
         destination = sender.destination,
         testPreview = if (properties.testEnabled) runner::testPreview else null,
+        fresh = if (properties.researchEnabled) runner::fresh else null,
         run = runner::manual,
     )
 

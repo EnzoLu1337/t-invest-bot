@@ -29,6 +29,36 @@ import ru.enzolu.invest.domain.port.DigestSender
 
 class DigestRunnerTest {
     @Test
+    fun `preview research follows exact stored facts and fresh respects admission`() {
+        val fixture = DigestRunFixture()
+        fixture.now = fixture.now.minusSeconds(3600)
+        fixture.input = fixture.modelEligibleInput
+        var reads = 0
+        fixture.renderWith = { input, _, _ -> listOf(input.research.lines.single()) }
+        val runner = fixture.runner(manualCap = 0, research = { input ->
+            reads++
+            input.copy(research = DigestResearch(listOf("scan $reads")))
+        })
+        val delivered = mutableListOf<String>()
+        fixture.sender = { html -> delivered.add(html); SendOutcome.Accepted(1) }
+        runner.manual("one") shouldBe RunReply.Delivered
+        runner.manual("two") shouldBe RunReply.Delivered
+        reads shouldBe 1
+        runner.fresh("two") shouldBe RunReply.Duplicate
+        runner.fresh("three") shouldBe RunReply.Delivered
+        runner.manual("four") shouldBe RunReply.Delivered
+        reads shouldBe 2
+        fixture.input = fixture.input.copy(sheet = fixture.input.sheet.copy(commentaryAllowed = false))
+        runner.manual("five") shouldBe RunReply.Delivered
+        reads shouldBe 3
+        runner.testPreview("test") shouldBe RunReply.Delivered
+        runner.manual("six") shouldBe RunReply.Delivered
+        reads shouldBe 4
+        delivered shouldBe listOf("scan 1", "scan 1", "scan 2", "scan 2", "scan 3", "scan 4", "scan 3")
+        fixture.runner(manualCap = 1, research = { error("cap bypassed") }).fresh("limit") shouldBe RunReply.ManualCap
+    }
+
+    @Test
     fun `test preview builds fresh facts after unknown preview without replay or model calls`() {
         val fixture = DigestRunFixture(parts = listOf("old"))
         fixture.now = Instant.parse("2026-12-08T10:00:00Z")

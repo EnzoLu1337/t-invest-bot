@@ -87,6 +87,14 @@ class JdbcDigestRunStore(
                         .param("archive", json).param("id", runId).param("date", date).update(),
                     "render run",
                 )
+                val observations = (archive.commentary as? ru.enzolu.invest.domain.digest.Commentary.Valid)?.value?.watch.orEmpty()
+                observations.forEachIndexed { index, entry ->
+                    val uid = archive.instrumentUids[entry.instrumentRef] ?: return@forEachIndexed
+                    jdbc.sql("""
+                        insert into digest_observation (run_id, ordinal, instrument_uid)
+                        select id, :ordinal, :uid from digest_run where id = :id and role = 'OFFICIAL'
+                    """.trimIndent()).param("ordinal", index + 1).param("uid", uid.value).param("id", runId).update()
+                }
                 archive.reviewed.forEach { uid ->
                     jdbc.sql("""
                         insert into digest_headline_review (run_id, instrument_uid)

@@ -292,6 +292,11 @@ class CorporateEventsRepositoryTest @Autowired constructor(
                         .query(Boolean::class.java).single()
                     fun calendar() = schemaJdbc.sql("select to_regclass('macro_calendar_event') is not null")
                         .query(Boolean::class.java).single()
+                    fun digestObservations() = schemaJdbc.sql("select to_regclass('digest_observation') is not null")
+                        .query(Boolean::class.java).single()
+                    digestObservations() shouldBe true
+                    liquibase.rollback(1, Contexts(), LabelExpression())
+                    digestObservations() shouldBe false
                     calendar() shouldBe true
                     liquibase.rollback(1, Contexts(), LabelExpression())
                     calendar() shouldBe false

@@ -29,6 +29,12 @@ Reference checked 2026-12-14 at https://core.telegram.org/bots/api (documentatio
 - Only edit the current check message ID returned by our own `sendMessage`. Never use a callback's
   source ID as an edit target. A failed edit may send an already-rendered ordinary reply, never rerun the
   calculation or use the ordinary sender to deliver a digest.
+- Private /why addresses an observation by one-based ordinal within a fully delivered OFFICIAL
+  digest. Without a date use the latest such issue, even if it has no commentary. Never fall
+  back to a different date. Read facts from that archive and match previous observations by
+  stored UID only. A WatchEntry is commentary and cannot establish a trade recommendation.
+- Private /digest fresh shares ordinary manual receipts, admission and delivery recovery.
+  It bypasses preview research reuse only. Never refresh the broker or bypass unknown delivery.
 - DIGEST_MANUAL_CAP defaults to three admitted manual runs per Moscow day, including failures.
   Zero disables only this cap. Set it in the ignored Compose override for local development.
   Preserve receipt deduplication, pending delivery recovery and the independent OmniRoute cap.

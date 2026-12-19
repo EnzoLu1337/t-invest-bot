@@ -36,6 +36,7 @@ data class DigestArchive(
     val promptVersion: String?,
     val commentary: Commentary,
     val reviewed: Set<InstrumentUid> = emptySet(),
+    val instrumentUids: Map<String, InstrumentUid> = emptyMap(),
 )
 
 sealed interface SendOutcome {

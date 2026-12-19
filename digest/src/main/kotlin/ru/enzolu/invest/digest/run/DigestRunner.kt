@@ -53,14 +53,17 @@ class DigestRunner(
     private val render: (DigestInput, DigestRole, Commentary) -> List<String>,
     private val sender: DigestSender,
     private val manualCap: Int = DigestTiming.DEFAULT_MANUAL_CAP,
+    private val research: ((DigestInput) -> DigestInput)? = null,
 ) {
     init { require(manualCap >= 0) { "Manual digest cap must be non-negative" } }
 
     fun manual(requestKey: String): RunReply = manual(requestKey, test = false)
 
+    fun fresh(requestKey: String): RunReply = manual(requestKey, test = false, fresh = true)
+
     fun testPreview(requestKey: String): RunReply = manual(requestKey, test = true)
 
-    private fun manual(requestKey: String, test: Boolean): RunReply {
+    private fun manual(requestKey: String, test: Boolean, fresh: Boolean = false): RunReply {
         val admissionAt = clock.instant()
         val date = admissionAt.moscowDate()
         return withDate(date) { locked ->
@@ -90,7 +93,7 @@ class DigestRunner(
 
             val officialAlreadySent = runs.any { it.role == DigestRole.OFFICIAL && it.status == DigestRunStatus.SENT }
             val role = if (!test && !officialAlreadySent && officialEligibleFor(admissionAt)) DigestRole.OFFICIAL else DigestRole.PREVIEW
-            startAndDeliver(locked, DigestRunKind.MANUAL, role, admissionAt, test)
+            startAndDeliver(locked, DigestRunKind.MANUAL, role, admissionAt, test, fresh)
         }
     }
 
@@ -128,12 +131,33 @@ class DigestRunner(
         }
     }
 
+    // Admission serializes runs for a Moscow date. Keep only the last ordinary preview in memory.
+    @Volatile private var preview: DigestInput? = null
+
+    private fun prepare(base: DigestInput, role: DigestRole, test: Boolean, fresh: Boolean): DigestInput {
+        val scan = research ?: return if (test) base.copy(testPreview = true) else base
+        if (test) return scan(base).copy(testPreview = true)
+        if (role == DigestRole.OFFICIAL) {
+            preview = null
+            return scan(base)
+        }
+        val prior = preview
+        if (!fresh && prior != null && prior.sheet.capturedAt <= base.sheet.capturedAt &&
+            prior.sheet.copy(capturedAt = base.sheet.capturedAt) == base.sheet &&
+            prior.instrumentUids == base.instrumentUids && prior.policy == base.policy
+        ) {
+            return base.copy(research = prior.research, reusedResearchAt = prior.sheet.capturedAt)
+        }
+        return scan(base).also { preview = it }
+    }
+
     private fun startAndDeliver(
         date: LockedDigestDate,
         kind: DigestRunKind,
         role: DigestRole,
         now: Instant,
         test: Boolean = false,
+        fresh: Boolean = false,
     ): RunReply {
         val run = date.start(kind, role, now, sender.destination)
         val input: DigestInput
@@ -141,7 +165,7 @@ class DigestRunner(
         val parts: List<String>
         val archive: DigestArchive
         try {
-            input = build(now).let { if (test) it.copy(testPreview = true) else it }
+            input = prepare(build(now), role, test, fresh)
             val model = decide.takeUnless { test }
             val request = model?.let { input.modelRequest() }
             val started = System.nanoTime()
@@ -164,7 +188,7 @@ class DigestRunner(
             }
             parts = render(input, role, commentary)
             require(parts.isNotEmpty()) { "Digest renderer returned no parts" }
-            archive = DigestArchive(input.sheet, DIGEST_PROMPT_VERSION.takeIf { request != null }, commentary, input.reviewed)
+            archive = DigestArchive(input.sheet, DIGEST_PROMPT_VERSION.takeIf { request != null }, commentary, input.reviewed, input.instrumentUids)
         } catch (_: Exception) {
             try {
                 date.failBeforeRender(run.id, clock.instant())

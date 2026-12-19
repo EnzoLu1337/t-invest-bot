@@ -1,6 +1,10 @@
 package ru.enzolu.invest.telegram
 
 import java.time.Clock
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+import java.time.format.DateTimeParseException
+import java.time.format.ResolverStyle
 import java.util.UUID
 import ru.enzolu.invest.digest.render.ResearchCommand
 import ru.enzolu.invest.digest.render.WebMode
@@ -20,11 +24,12 @@ class CommandRouter(
     suggestions: () -> List<CheckSuggestion> = { emptyList() },
     private val research: ResearchCommand? = null,
     private val cost: (() -> String)? = null,
+    private val why: ((Int, LocalDate?) -> String)? = null,
 ) : TelegramHandler {
     private val navigation = Navigation(digest != null, corporate != null, research != null,
         research?.watch != null, research?.canResearchEvents == true, research?.canMonitor == true,
         research?.canReadFundamentals == true, macro = research?.canCompareRates == true,
-        webSearch = research?.canSearchMacro == true, cost = cost != null)
+        webSearch = research?.canSearchMacro == true, cost = cost != null, why = why != null)
     private val dialog = CheckDialog(check, clock, suggestions)
     private var publications = emptyMap<String, Headline>()
     private var reviews = emptyMap<String, Lazy<String>>()
@@ -242,6 +247,20 @@ class CommandRouter(
                 return Reply(report.html, Markup.Inline(buttons.chunked(3) + actions + navigation.related(action).rows))
             }
             Action.POSITION -> return Reply(checkNotNull(research).position(args))
+            Action.WHY -> {
+                val usage = Reply("Укажите номер наблюдения, например /why 1 или /why 1 08.12.2026")
+                val tokens = args.split(' ')
+                if (tokens.size !in 1..2 || tokens.first() !in listOf("1", "2", "3")) return usage
+                val date = try {
+                    tokens.getOrNull(1)?.let {
+                        LocalDate.parse(it, DateTimeFormatter.ofPattern("dd.MM.uuuu").withResolverStyle(ResolverStyle.STRICT))
+                    }
+                } catch (_: DateTimeParseException) {
+                    return usage
+                }
+                if (date != null && date.year !in 1..9999) return usage
+                return Reply(checkNotNull(why).invoke(tokens.first().toInt(), date))
+            }
             Action.COST -> return Reply(if (args.isBlank()) checkNotNull(cost).invoke() else "Использование /cost")
             Action.DIGEST -> {
                 val command = checkNotNull(digest)

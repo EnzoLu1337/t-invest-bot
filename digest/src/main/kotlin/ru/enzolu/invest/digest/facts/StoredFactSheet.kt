@@ -233,6 +233,7 @@ class StoredFactSheet internal constructor(
                 policyStatus = policyValue?.status,
                 commentaryAllowed = commentaryAllowed,
             ),
+            instrumentUids = instrumentRefs.entries.associate { (uid, ref) -> ref to uid },
             policy = policyValue,
             analyses = accountRows.mapNotNull { accountRow ->
                 accountRow.row.analysis?.let { accountRow.ref to it }

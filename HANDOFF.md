@@ -2,6 +2,13 @@
 
 ## Resume here
 
+Private /why reads delivered official watch commentary, including original evidence
+and calculation inputs. Migration 039 links observations to instrument UIDs outside
+the model projection. These are observations only. Versioned investment theses,
+validated trade decisions and lifecycle tracking remain open. /digest fresh bypasses
+in-memory preview research reuse. See DigestRunnerTest, JdbcDigestRunStoreTest
+and DailyDigestIntegrationTest. Keep official delivery separate from preview reads.
+
 Start with the [Stage 1 coverage map](docs/superpowers/plans/2026-12-19-stage-1-coverage.md)
 before picking a design item. Check the named tests and any newer changes. Per-report
 research caps, event ranking, daily OmniRoute accounting and holding rotation exist.
@@ -57,6 +64,12 @@ Read `AGENTS.md` and `CLAUDE.md`. Check `git status --short --branch` and `git l
 The owner approved combining the period financial report with stage 6.1.5 daily reconstruction. The report is implemented and deployed locally. The owner authorized local testing in the bot chat. Review remaining coverage gaps below before making further changes. A manual check for the owner: `/income 01.12.2026 15.12.2026`, then «По бумагам» and a numbered ticker. Use only the authorized owner bot chat for live command checks. Do not request a new broker sync just to test.
 
 ## Live Telegram verification
+
+On 2026-12-19 Telegram Web /why 1 returned a prior official observation with
+arguments, uncertainty and evidence. /digest fresh respected a prior unknown
+delivery and did not resend. Fresh research and preview reuse were checked
+with synthetic sources. Local app UP, JAR matched, 1259 JVM tests and 23
+ratings-browser tests passed without skips. No new provider route was enabled.
 
 On 2026-12-19 Telegram Web /news macro and /news macro history passed after
 polling recovered from TLS failures. The new archive started empty. Telegram

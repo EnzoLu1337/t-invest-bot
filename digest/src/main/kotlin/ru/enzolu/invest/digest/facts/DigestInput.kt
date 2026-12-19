@@ -21,8 +21,10 @@ data class DigestInput(
     val policy: InvestmentPolicy?,
     val analyses: Map<String, AccountAnalysis>,
     val research: DigestResearch = DigestResearch(),
+    internal val reusedResearchAt: java.time.Instant? = null,
     internal val reviewed: Set<InstrumentUid> = emptySet(),
     internal val testPreview: Boolean = false,
+    internal val instrumentUids: Map<String, InstrumentUid> = emptyMap(),
     internal val calendarEvents: List<MacroEvent> = emptyList(),
 )
 

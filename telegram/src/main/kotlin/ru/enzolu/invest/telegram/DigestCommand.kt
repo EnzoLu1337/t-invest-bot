@@ -11,11 +11,13 @@ import ru.enzolu.invest.domain.digest.DeliveryFailure
 class DigestCommand(
     private val destination: String,
     private val testPreview: ((String) -> RunReply)? = null,
+    private val fresh: ((String) -> RunReply)? = null,
     private val run: (String) -> RunReply,
 ) {
     fun run(messageId: Long, args: String, interactive: Boolean): String? {
         val execute = when {
             args.isBlank() -> run
+            args == "fresh" && interactive -> fresh ?: return USAGE
             args == "test" && interactive -> testPreview ?: return USAGE
             else -> return USAGE
         }

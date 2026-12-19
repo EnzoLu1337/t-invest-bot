@@ -52,6 +52,46 @@ class JdbcDigestRunStoreTest @Autowired constructor(
     private fun <T> external(block: (Connection) -> T): T = openConnection().use(block)
 
     @Test
+    fun `observation history follows delivered official UIDs even across recovery and ticker collisions`() {
+        val history = JdbcObservationHistory(org.springframework.jdbc.core.simple.JdbcClient.create(dataSource))
+        val statement = EvidenceStatement("Проверить [F1]", listOf("F1"))
+        val watch = WatchEntry("I1", statement, statement, statement)
+        val base = archive(Commentary.Valid(decision().copy(watch = listOf(watch))))
+        val uid = InstrumentUid("first-$date")
+        fun stage(day: LocalDate, instrument: InstrumentUid, role: DigestRole = DigestRole.OFFICIAL): Long =
+            checkNotNull(store().tryWithDate(day) { locked ->
+                val run = locked.start(DigestRunKind.MANUAL, role, now, destination)
+                locked.rendered(run.id, base.copy(facts = base.facts.copy(date = day),
+                    instrumentUids = mapOf("I1" to instrument)), listOf("one", "two"))
+                locked.beginPart(run.id, 1, now)
+                locked.confirmPart(run.id, 1, 100, now)
+                run.id
+            })
+        fun finish(day: LocalDate, id: Long) {
+            store().tryWithDate(day) { locked ->
+                locked.beginPart(id, 2, now)
+                locked.confirmPart(id, 2, 101, now)
+            }
+        }
+        finish(date, stage(date, uid, DigestRole.PREVIEW))
+        val id = stage(date, uid)
+        history.find(1, date) shouldBe null
+        finish(date, id)
+        val first = checkNotNull(history.find(1, date))
+        first.entry shouldBe watch
+        first.code shouldBe "SBER"
+        first.facts shouldBe base.facts.facts
+        first.previousDate shouldBe null
+        history.find(2, date) shouldBe null
+        val next = date.plusDays(1)
+        finish(next, stage(next, InstrumentUid("other-$date")))
+        checkNotNull(history.find(1, next)).previousDate shouldBe null
+        val later = date.plusDays(2)
+        finish(later, stage(later, uid))
+        checkNotNull(history.find(1, later)).previousDate shouldBe date
+    }
+
+    @Test
     fun `date lock is session scoped nonblocking and released when callback throws`() {
         val acquired = CountDownLatch(1)
         val release = CountDownLatch(1)

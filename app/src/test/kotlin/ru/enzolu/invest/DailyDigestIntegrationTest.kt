@@ -196,7 +196,10 @@ class DailyDigestIntegrationTest @Autowired constructor(
             Commentary.Valid(DecisionSet(
                 noMaterialChange = false,
                 headline = listOf(EvidenceStatement("Сохранённый факт [${factId}] проверен", listOf(factId))),
-                changes = emptyList(), watch = emptyList(),
+                changes = emptyList(), watch = request.facts.filter { it.metric == FactMetric.QUANTITY }.map { fact ->
+                    val statement = EvidenceStatement("Наблюдаем позицию [${fact.id}]", listOf(fact.id))
+                    ru.enzolu.invest.domain.digest.WatchEntry(requireNotNull(fact.instrumentRef), statement, statement, statement)
+                },
             ))
         }
     }
@@ -207,6 +210,9 @@ class DailyDigestIntegrationTest @Autowired constructor(
 
         router.handle(120L, "/digest") shouldBe null
         val delivered = sender.sent.toList()
+        delivered.joinToString() shouldContain "/why 1 08.12.2026"
+        router.handle("/why 1 08.12.2026") shouldContain "Наблюдаем позицию 300"
+        router.handle("/why 1") shouldContain "SYNTH"
         delivered.isNotEmpty() shouldBe true
         delivered.joinToString("\n") shouldContain "100 000,00 ₽"
         delivered.joinToString("\n") shouldContain "Сохранённый факт 300,00 ₽"
@@ -278,6 +284,7 @@ class DailyDigestIntegrationTest @Autowired constructor(
         sender.sent.last() shouldContain "Лента Банка России недоступна"
         sender.sent.last() shouldNotContain "private RSS error"
         decisionCalls.get() shouldBe 2
+        val readsBeforeRepeat = feed.moexReads
         val logger = LoggerFactory.getLogger(DigestRunner::class.java) as Logger
         val events = ListAppender<ILoggingEvent>()
         events.start()
@@ -288,6 +295,7 @@ class DailyDigestIntegrationTest @Autowired constructor(
             logger.detachAppender(events)
             events.stop()
         }
+        feed.moexReads shouldBe readsBeforeRepeat
         val diagnostic = events.list.single { it.level == Level.WARN }
         diagnostic.throwableProxy shouldBe null
         diagnostic.formattedMessage.matches(Regex("Digest commentary unavailable: reason=PROVIDER_FAILED elapsedMs=[0-9]+")) shouldBe true

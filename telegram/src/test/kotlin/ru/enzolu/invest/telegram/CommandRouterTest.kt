@@ -83,6 +83,38 @@ class CommandRouterTest {
     private val router = CommandRouter(portfolio, MarketCommand({ emptyMarket }, MarketRenderer()), check)
 
     @Test
+    fun `fresh research needs an explicit private message and shares receipt deduplication`() {
+        val calls = mutableListOf<String>()
+        val command = DigestCommand("destination", fresh = { calls.add(it); RunReply.Delivered }) {
+            calls.add(it)
+            RunReply.Delivered
+        }
+        val bot = CommandRouter(portfolio, MarketCommand({ emptyMarket }, MarketRenderer()), check, command)
+        bot.message(1, "/digest fresh", false)!!.html shouldContain "Использование"
+        bot.handle(1, "/digest fresh extra")!! shouldContain "Использование"
+        bot.handle(1, "/digest fresh") shouldBe null
+        bot.handle(1, "/digest") shouldBe null
+        calls.size shouldBe 2
+        calls.first() shouldBe calls.last()
+    }
+
+    @Test
+    fun `why is private and only reads valid observation numbers and strict dates`() {
+        val seen = mutableListOf<Pair<Int, LocalDate?>>()
+        val bot = CommandRouter(portfolio, MarketCommand({ emptyMarket }, MarketRenderer()), check,
+            why = { number, day -> seen.add(number to day); "Разбор" })
+        bot.message(1, "/why 1", false)!!.html shouldContain "Неизвестная команда"
+        bot.message(1, "/help", false)!!.html shouldNotContain "/why"
+        bot.handle("/help") shouldContain "/why"
+        for (invalid in listOf("/why 0", "/why -1", "/why 1 31.02.2026", "/why 1 08.12.2026 extra")) {
+            bot.handle(invalid) shouldContain "/why"
+        }
+        bot.handle("/why 1") shouldBe "Разбор"
+        bot.handle("/why 2 08.12.2026") shouldBe "Разбор"
+        seen shouldBe listOf(1 to null, 2 to LocalDate.of(2026, 12, 8))
+    }
+
+    @Test
     fun `private web scan never forwards arguments or reads holdings and only explicit search calls provider`() {
         var index = 0
         var searches = 0

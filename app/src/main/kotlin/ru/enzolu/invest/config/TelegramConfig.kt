@@ -8,6 +8,8 @@ import java.net.http.HttpClient
 import java.net.URI
 import java.time.Clock
 import ru.enzolu.invest.digest.render.costReport
+import ru.enzolu.invest.digest.render.DailyDigestRenderer
+import ru.enzolu.invest.domain.port.ObservationHistory
 import ru.enzolu.invest.domain.port.LlmLedger
 import ru.enzolu.invest.domain.time.moscowDate
 import ru.enzolu.invest.llm.CallMeter
@@ -182,6 +184,7 @@ class TelegramConfig {
     fun commandRouter(ledger: LlmLedger, route: OmniRouteProperties, research: ResearchCommand, sync: PortfolioSync, analysis: PortfolioAnalysis, report: PortfolioReport,
         renderer: PortfolioRenderer, overview: MarketOverview, marketRenderer: MarketRenderer,
         checkService: CheckService, checkRenderer: CheckRenderer, clock: Clock,
+        observations: ObservationHistory, daily: DailyDigestRenderer,
         digest: ObjectProvider<DigestCommand>, corporate: ObjectProvider<CorporateCommand>,
     ) = CommandRouter(
         PortfolioCommand(
@@ -198,6 +201,10 @@ class TelegramConfig {
         clock,
         checkService::suggestions,
         research,
+        why = { number, day ->
+            observations.find(number, day)?.let(daily::explain)
+                ?: "Наблюдение №$number не найдено в ${if (day == null) "последней" else "указанной"} официальной сводке. Проверьте номер и дату выпуска."
+        },
         cost = {
             val day = clock.instant().moscowDate()
             costReport(day, route.maxCallsPerDay, ledger.calls(day))

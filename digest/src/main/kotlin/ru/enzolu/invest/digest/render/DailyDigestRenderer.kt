@@ -25,6 +25,7 @@ import ru.enzolu.invest.domain.money.Ratio
 import ru.enzolu.invest.domain.policy.PolicyStatus
 import ru.enzolu.invest.domain.portfolio.BrokerAccountType
 import ru.enzolu.invest.domain.time.MOSCOW
+import ru.enzolu.invest.domain.port.DigestObservation
 
 class DailyDigestRenderer {
     fun render(input: DigestInput, role: DigestRole, outcome: Commentary): List<String> {
@@ -53,8 +54,11 @@ class DailyDigestRenderer {
         }
         lines += registryRatingLines(alerts, sheet.capturedAt)
         renderMarket(input, lines)
+        input.reusedResearchAt?.let {
+            lines += "Обзор событий на ${REQUEST_TIME.format(it)} МСК. Обновить обзор · /digest fresh"
+        }
         lines += input.research.lines
-        renderCommentary(input, outcome, lines)
+        renderCommentary(input, outcome, lines, role)
         lines += "Подробности: /portfolio · /market"
         return packDigestLines(lines)
     }
@@ -238,15 +242,15 @@ class DailyDigestRenderer {
             }
     }
 
-    private fun renderCommentary(input: DigestInput, outcome: Commentary, lines: MutableList<String>) {
+    private fun renderCommentary(input: DigestInput, outcome: Commentary, lines: MutableList<String>, role: DigestRole) {
         lines += "<b>Комментарий модели</b>"
         when (outcome) {
             is Commentary.Absent -> lines += fallbackText(outcome.reason, input.sheet.issues)
-            is Commentary.Valid -> renderDecision(input, outcome.value, lines)
+            is Commentary.Valid -> renderDecision(input, outcome.value, lines, role)
         }
     }
 
-    private fun renderDecision(input: DigestInput, decision: DecisionSet, lines: MutableList<String>) {
+    private fun renderDecision(input: DigestInput, decision: DecisionSet, lines: MutableList<String>, role: DigestRole) {
         val factsById = input.sheet.facts.associateBy { it.id }
         decision.headline.forEach { statement -> lines += expandStatement(statement, factsById) }
         if (decision.changes.isNotEmpty()) {
@@ -255,15 +259,57 @@ class DailyDigestRenderer {
         }
         if (decision.watch.isNotEmpty()) {
             lines += "<b>На что смотреть</b>"
-            decision.watch.forEach { entry ->
+            decision.watch.forEachIndexed { index, entry ->
                 val code = input.sheet.instruments.firstOrNull { it.ref == entry.instrumentRef }?.code
                 val instrument = escapeHtml(boundSingleLine(code ?: entry.instrumentRef, LABEL_LIMIT))
-                lines += "<b>$instrument</b>"
+                val link = if (role == DigestRole.OFFICIAL) " · /why ${index + 1} ${RuFormat.date(input.sheet.date)}" else ""
+                lines += "<b>$instrument</b>$link"
                 lines += "Причина: ${expandStatement(entry.reason, factsById)}"
                 lines += "Контраргумент: ${expandStatement(entry.counterArgument, factsById)}"
                 lines += "Неопределённость: ${expandStatement(entry.uncertainty, factsById)}"
             }
         }
+    }
+
+    fun explain(item: DigestObservation): String = buildString {
+        val facts = item.facts.associateBy { it.id }
+        appendLine("<b>${escapeHtml(boundSingleLine(item.code, LABEL_LIMIT))} · ${RuFormat.date(item.date)}</b>")
+        appendLine("Наблюдение из официальной сводки. Сделка не предлагалась.")
+        item.previousDate?.let { appendLine("Предыдущее наблюдение · ${RuFormat.date(it)}") }
+        appendLine()
+        fun statement(label: String, value: ru.enzolu.invest.domain.digest.EvidenceStatement) {
+            appendLine("<b>$label</b> · ${expandStatement(value, facts)}")
+            appendLine(value.evidence.joinToString(", ") { escapeHtml(it) })
+        }
+        statement("Причина", item.entry.reason)
+        statement("Контраргумент", item.entry.counterArgument)
+        statement("Неопределённость", item.entry.uncertainty)
+        appendLine()
+        appendLine("<b>Основания на дату выпуска</b>")
+        for (fact in item.facts.take(40)) {
+            val label = when (fact.metric) {
+                FactMetric.MARKET_VALUE -> "Стоимость позиции"
+                FactMetric.TOTAL -> "Портфель"
+                FactMetric.CASH -> "Деньги"
+                FactMetric.QUANTITY -> "Количество"
+                FactMetric.CLOSE_CHANGE -> "Изменение цены закрытия"
+                FactMetric.PRICE_CONTRIBUTION -> "Вклад цены"
+                FactMetric.CURRENT_DRAWDOWN -> "Текущая просадка"
+                FactMetric.MAX_DRAWDOWN -> "Максимальная просадка"
+                FactMetric.CASH_SHARE -> "Доля денег"
+                FactMetric.EVENT_DATE -> "Дата события"
+                FactMetric.EVENT_AMOUNT -> "Сумма выплаты"
+                FactMetric.INDEX_CLOSE, FactMetric.KEY_RATE, FactMetric.FX, FactMetric.CURVE_YIELD -> marketLabel(fact)
+                else -> fact.metric.name
+            }
+            appendLine("${escapeHtml(fact.id)} · ${escapeHtml(boundSingleLine(label, LABEL_LIMIT))} · ${formatValue(fact)}")
+            appendLine("${sourceLabel(fact.source)} · ${RuFormat.date(fact.date)}")
+            fact.formula?.let { formula ->
+                appendLine(escapeHtml(boundSingleLine("$formula · ${fact.inputs.joinToString()}", 240)))
+            }
+        }
+        if (item.facts.size > 40) appendLine("Показаны первые 40 фактов из ${item.facts.size}.")
+        append("Ссылки на факты проверены при выпуске. Вывод модели может быть ошибочным.")
     }
 
     private fun expandStatement(statement: ru.enzolu.invest.domain.digest.EvidenceStatement, facts: Map<String, Fact>): String {

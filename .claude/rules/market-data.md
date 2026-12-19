@@ -298,7 +298,10 @@ Facts verified against the live services on 2026-11-01. Re-verify before relying
   primary lookup. Reuse an attempted IMOEX pair (including failures) across both checks.
   No provider search. Keep this comparison out of verified and withheld fact sets.
   Never refresh holdings, watch entries, ratings or weekly observations.
-- Run private research once during input assembly, before modelRequest. Keep public text,
+- Run private research before modelRequest. Ordinary previews may reuse the last in-memory
+  preview research on the same Moscow date with equal sheet (apart from capture time),
+  instrument UID mapping and policy. Show the original check time. Test previews must
+  neither read nor fill this cache. Official runs start a new scan and clear cached previews. Keep public text,
   URLs and check outcomes in rendered parts, outside FactSheet. Reuse persisted parts
   on retry or recovery. Test enabled wiring with primary NewsSource,
   CbrEvents and ResearchPages fakes. A fake MoexPort or CbrPort alone does not replace them.
