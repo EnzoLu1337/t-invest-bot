@@ -1,5 +1,21 @@
 # Invest Bot handoff: 2026-12-19
 
+## Latest continuation
+
+Added a deterministic shared research ranking for official digest output. Holding
+events rank before locally persisted weekly share, bond and fund candidates. Candidate
+rows are read without selection or research work, filtered against current holdings,
+watches, current policy exclusions and persisted exclusions, and deduplicated by UID. Output is capped separately
+from the weekly candidate budget, escaped for Telegram HTML, and never becomes a
+recommendation or provider input. Added digest and app tests for ordering, tie-breaks,
+duplicate identities, HTML escaping, blocked/excluded rows and preview isolation.
+Verified locally with `./gradlew build --offline`, then all three
+`BootJarSmokeTest` cases with `RUN_BOOT_JAR_SMOKE=true`. Docker app is healthy, its
+JAR SHA-256 matches `app/build/libs/app.jar`, and Liquibase is at 048. AyuGram shows
+the existing test previews, but Telegram still reports DELIVERY_UNKNOWN for new
+`/digest test` attempts because long polling remains affected by the known network
+condition. No additional ambiguous preview was sent during this continuation.
+
 ## Resume here
 
 Continuation completed on 2026-12-19. Trade review rendering now keeps prior

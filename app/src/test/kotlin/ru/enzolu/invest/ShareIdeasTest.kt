@@ -79,8 +79,10 @@ import ru.enzolu.invest.domain.port.BondClose
 import ru.enzolu.invest.domain.port.BondScreen
 import ru.enzolu.invest.domain.port.BondScreens
 import ru.enzolu.invest.domain.port.ShareMetric
+import ru.enzolu.invest.domain.port.ShareNeed
 import ru.enzolu.invest.domain.port.ShareScreen
 import ru.enzolu.invest.domain.port.ShareScreens
+import ru.enzolu.invest.domain.port.ScreenCandidate
 import ru.enzolu.invest.domain.port.Watched
 import ru.enzolu.invest.domain.portfolio.Account
 import ru.enzolu.invest.domain.portfolio.AccountKind
@@ -245,6 +247,30 @@ class ShareIdeasTest {
             BondSchedule(code, CurrencyCode.RUB, emptyList(), listOf(Amortization(
                 snapshot.tradingDate.plusDays(maturity), 100.toBigDecimal(), true)), emptyList(), now)
         } }, fundRepo, fundScreen, research, insights, advisor)
+
+    @Test
+    fun `shared ranking reads saved candidates without publishing blocked or excluded rows`() {
+        val week = FinancialObservation.weekOf(now)
+        stored = ShareScreen(week, shareDay, ShareNeed.UNDERWEIGHT, 3, 3, 3, listOf(
+            ScreenCandidate(InstrumentUid("ABC"), "ABC", "ABC", "financial", "issuer", false,
+                1.toBigDecimal(), 5.toBigDecimal(), 100.toBigDecimal(), null, setOf("PE")),
+            ScreenCandidate(InstrumentUid("EX"), "EX", "EX", "financial", "issuer", false,
+                1.toBigDecimal(), 5.toBigDecimal(), 100.toBigDecimal(), null, setOf("PE")),
+            ScreenCandidate(InstrumentUid("WATCH"), "WATCH", "WATCH", "financial", "issuer", false,
+                1.toBigDecimal(), 5.toBigDecimal(), 100.toBigDecimal(), null, setOf("PE")),
+        ))
+        reviews += CandidateReview(InstrumentUid("EX"), now, BoardQuote("TQBR", "EX", "EX", shareDay,
+            1.toBigDecimal(), 1, 1, "SUR"), Exclusion.MATURED, shareDay.plusDays(60))
+        watched += Watched(InstrumentUid("WATCH"), "WATCH", "TQBR", "WATCH")
+        val before = stored
+
+        service.rankingCandidates(now).map { it.ticker } shouldBe listOf("ABC")
+        stored shouldBe before
+        reviews.size shouldBe 1
+
+        view = view.copy(load = PolicyLoad.Loaded(policy.copy(universe = policy.universe.copy(exclude = setOf("ABC")))))
+        service.rankingCandidates(now) shouldBe emptyList()
+    }
 
     @Test fun `only explicit refresh schedules work and weekly list is rechecked on read`() {
         service.report(false) shouldContain "нет отбора"

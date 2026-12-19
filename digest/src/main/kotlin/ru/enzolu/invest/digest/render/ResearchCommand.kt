@@ -274,11 +274,13 @@ class ResearchCommand(
         if (!digest) return Review(review)
         val linked = central?.linksFor(articles.shown).orEmpty()
         val overview = marketOverview(headlines.keys - articles.selected.toSet(), titles.keys - linked.toSet(), now)
+        val rankingCandidates = try { shareIdeas?.rankingCandidates(now).orEmpty() } catch (_: Exception) { emptyList() }
+        val ranking = renderResearchRanking(plan.events, rankingCandidates)
         val heading = if (plan.events.isEmpty()) "<b>События портфеля и рынка</b>" else ""
         val reviewed = if (page?.partial == false && feed?.partial == false) {
             articles.shown.mapNotNull { it.uid }.intersect(eligible.keys)
         } else emptySet()
-        return Review(listOf(heading, review, overview).filter { it.isNotEmpty() }.joinToString("\n"),
+        return Review(listOf(heading, review, overview, ranking).filter { it.isNotEmpty() }.joinToString("\n"),
             reviewed, OfzAnnouncements(source, articles.selected) { page })
     }
 

@@ -80,6 +80,69 @@ class ShareIdeas(
 
     fun report(start: Boolean): String = report(start, null)
 
+    /** Read persisted weekly screens for digest ranking without running selection or research. */
+    fun rankingCandidates(now: Instant): List<ResearchCandidate> {
+        val week = FinancialObservation.weekOf(now)
+        val policy = runCatching {
+            val main = accounts().mapNotNull { it.sync }
+                .filter(PortfolioStates::isEligible)
+                .maxByOrNull { it.snapshot.totalValue.amount }
+            val load = main?.let { analyze(it)?.load } as? PolicyLoad.Loaded
+            load?.policy
+        }.getOrNull() ?: return emptyList()
+        val policyExcluded = policy.universe.exclude.map(String::uppercase).toSet()
+        val blocked = buildSet {
+            addAll(policyExcluded)
+            accounts().forEach { account ->
+                account.sync?.let { sync ->
+                    sync.snapshot.positions.forEach { position ->
+                        add(position.instrumentUid.value)
+                        sync.instruments[position.instrumentUid]?.let { instrument ->
+                            add(instrument.ticker.uppercase())
+                            instrument.isin?.let(::add)
+                        }
+                    }
+                }
+            }
+            watch().forEach { entry ->
+                add(entry.uid.value)
+                add(entry.ticker.uppercase())
+                entry.isin?.let(::add)
+            }
+        }
+        val reviews = research.current(now)
+        fun allowed(uid: String, ticker: String, isin: String) =
+            uid !in blocked && ticker.uppercase() !in blocked && isin !in blocked &&
+                !reviews.excluded(ru.enzolu.invest.domain.instrument.InstrumentUid(uid), isin)
+        return buildList {
+            history.find(week)?.let { screen ->
+                screen.candidates.forEach { candidate ->
+                    if (allowed(candidate.uid.value, candidate.ticker, candidate.isin)) add(
+                        ResearchCandidate(candidate.uid, candidate.ticker, CandidateCategory.SHARE,
+                            candidate.reasons.size, screen.asOf, "сохранённый отбор"),
+                    )
+                }
+            }
+            bonds.find(week)?.let { screen ->
+                screen.candidates.forEach { candidate ->
+                    if (allowed(candidate.uid.value, candidate.ticker, candidate.isin)) add(
+                        ResearchCandidate(candidate.uid, candidate.ticker, CandidateCategory.BOND,
+                            candidate.score, screen.asOf, "сохранённый отбор"),
+                    )
+                }
+            }
+            funds.find(week)?.let { screen ->
+                screen.candidates.forEach { candidate ->
+                    val listing = candidate.listing
+                    if (allowed(listing.uid.value, listing.ticker, listing.isin)) add(
+                        ResearchCandidate(listing.uid, listing.ticker, CandidateCategory.FUND,
+                            candidate.score, screen.asOf, "сохранённый отбор"),
+                    )
+                }
+            }
+        }.distinctBy { it.category to it.uid }
+    }
+
     private fun report(start: Boolean, ai: IdeaTheses?): String {
         val now = clock.instant()
         val week = FinancialObservation.weekOf(now)
