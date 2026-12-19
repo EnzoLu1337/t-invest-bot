@@ -54,6 +54,9 @@ class MarketRendererTest {
                 FxQuote(OfficialFx(date("2026-10-30"), CurrencyCode.USD, BigDecimal("80.6761")), Ratio.ofPercent("-0.03")),
                 FxQuote(OfficialFx(date("2026-10-30"), CurrencyCode.CNY, BigDecimal("12.0844")), null),
             ),
+            exchangeCny = IndexQuote(
+                MarketDataSync.CNY_RUB, stats("2026-10-30", "12.08", "0.6"), Freshness.FRESH,
+            ),
             curveDate = date("2026-10-30"),
             curve = listOf(
                 CurveTenor(BigDecimal("1"), BigDecimal("14.0602"), Pp(BigDecimal("-0.0398"))),
@@ -75,6 +78,7 @@ class MarketRendererTest {
             <b>ЦБ</b>
             Ключевая ставка: 14 % с 26.10.2026 (было 16,5 %)
             USD 80,6761 ₽ (0,0 %) · CNY 12,0844 ₽ — курсы на 30.10.2026
+            CNY/RUB TOM 12,0800 ₽ (+0,6 %)
             <b>Кривая ОФЗ</b> · 30.10.2026
             1 год 14,06 % (-0,04 п.п.) · 3 года 15,42 % · 5 лет 16,05 % · 10 лет 16,56 %
             """.trimIndent(),

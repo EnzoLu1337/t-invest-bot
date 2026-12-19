@@ -9,6 +9,7 @@ import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneOffset
 import org.junit.jupiter.api.Test
+import ru.enzolu.invest.analytics.instrument.InstrumentStats
 import ru.enzolu.invest.digest.collect.MarketDataSync
 import ru.enzolu.invest.digest.collect.inMemoryMarketStore
 import ru.enzolu.invest.domain.market.DailyBar
@@ -105,6 +106,20 @@ class MarketOverviewTest {
         overview.snapshot().fx shouldContainExactly listOf(
             FxQuote(OfficialFx(date("2026-10-30"), CurrencyCode.USD, BigDecimal("80.6761")), ratio("80.6761", "80.7")),
             FxQuote(OfficialFx(date("2026-10-30"), CurrencyCode.CNY, BigDecimal("12.0844")), null),
+        )
+    }
+
+    @Test
+    fun `MOEX CNYRUB TOM is exposed separately from official CBR rates`() {
+        store.bars.saveAll(listOf(
+            DailyBar("CNYRUB_TOM", "CETS", date("2026-10-29"), BigDecimal("12.01"), QuoteUnit.CURRENCY, null),
+            DailyBar("CNYRUB_TOM", "CETS", date("2026-10-30"), BigDecimal("12.08"), QuoteUnit.CURRENCY, null),
+        ))
+
+        overview.snapshot().exchangeCny shouldBe IndexQuote(
+            MarketDataSync.CNY_RUB,
+            InstrumentStats.of(store.bars.findRange("CNYRUB_TOM", "CETS", date("2026-10-29"), date("2026-10-30"))),
+            Freshness.FRESH,
         )
     }
 

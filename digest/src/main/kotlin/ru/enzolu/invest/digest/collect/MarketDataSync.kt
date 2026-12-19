@@ -80,7 +80,7 @@ class MarketDataSync(
         val heldSeries = heldInstruments().mapNotNull { instrument -> seriesOf(instrument)?.let { instrument to it } }
         var savedBars = 0
         val incremental = mutableMapOf<MarketSeries, LocalDate>()
-        (INDICES + heldSeries.map { (_, series) -> series }).distinct().forEach { series ->
+        (INDICES + listOf(CNY_RUB) + heldSeries.map { (_, series) -> series }).distinct().forEach { series ->
             attempt(warnings) {
                 val latest = store.bars.latestDate(series.secid, series.board)
                 savedBars += syncBars(series, today, latest)
@@ -344,6 +344,7 @@ class MarketDataSync(
             listOf("IMOEX", "RGBI", "RGBITR", "MOEXFN", "MOEXOG", "MOEXCH", "MOEXEU", "MOEXMM", "MOEXCN")
                 .map { MarketSeries(MoexMarket.INDEX, "SNDX", it) } +
                 listOf("MCFTR", "MOEXIT", "MOEXRE").map { MarketSeries(MoexMarket.INDEX, "RTSI", it) }
+        val CNY_RUB = MarketSeries(MoexMarket.CURRENCY, "CETS", "CNYRUB_TOM")
 
         /** MOEX series of a held instrument: T-Invest classCode is the MOEX board and the ticker is the secid. */
         fun seriesOf(instrument: Instrument): MarketSeries? =

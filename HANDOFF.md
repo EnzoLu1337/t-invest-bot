@@ -2,16 +2,22 @@
 
 ## Latest continuation
 
+Extended the CNY block to MOEX `CNYRUB_TOM` on `CETS`. The read-only market sync
+stores this currency series, `/market` exposes its close and daily change beside
+the CBR rates, and the snapshot keeps it separate from index rows. Added sync,
+overview and renderer regression coverage. Full `./gradlew build --offline` passed.
+The Docker app was rebuilt and recreated, `/actuator/health` is `UP`, host/container
+JAR hashes match at
+`fe19897c3b0875a0e80e29c577ac7bdbdc042aa086bc23cacc0a2ac8101e527e`, and Liquibase
+remains at `051-fundamentals-dividend-yield`.
+
 Added CNY/RUB as a first-class macro exchange event. Stored CBR fixings now support
 strict two-date CNY windows through `R01375`, public research validates the same
 official XML identity and values, and event rendering, headline matching, research
 ranking and digest fact verification label CNY separately from USD. Added regression
 coverage for the CNY parser and event path. Full `./gradlew build --offline` passed.
-The local Docker app was rebuilt and recreated, `/actuator/health` is `UP`, the
-packaged host/container JAR hashes match at
-`a80b3ec40f5905ae7decede9b4eecbc207087908a2654f9f63d3ae6fa3aab9de`, and Liquibase
-remains at `051-fundamentals-dividend-yield`. No Telegram digest request, broker
-write, remote deployment or environment-file change was made.
+No Telegram digest request, broker write, remote deployment or environment-file
+change was made.
 
 Ordinary digest previews now persist bounded research replay metadata in the existing
 archive JSON. After a process restart, the latest fully delivered preview can reuse its

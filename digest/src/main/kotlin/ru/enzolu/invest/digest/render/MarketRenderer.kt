@@ -25,6 +25,7 @@ class MarketRenderer {
         lines += "<b>ЦБ</b>"
         lines += "Ключевая ставка: " + (snapshot.keyRate?.let { keyRate(it) } ?: NO_DATA)
         lines += if (snapshot.fx.isEmpty()) "Курсы ЦБ: $NO_DATA" else fx(snapshot.fx)
+        snapshot.exchangeCny?.let { lines += exchangeCny(it) }
         val curveDate = snapshot.curveDate
         if (curveDate == null || snapshot.curve.isEmpty()) {
             lines += "Кривая ОФЗ: $NO_DATA"
@@ -66,6 +67,13 @@ class MarketRenderer {
             "${escapeHtml(quote.rate.currency.code)} ${RuFormat.number(quote.rate.rubPerUnit, 4)} ₽" +
                 (quote.change?.let { " (${RuFormat.change(it)})" } ?: "")
         } + " — курсы на ${RuFormat.date(quotes.maxOf { it.rate.date })}"
+
+    private fun exchangeCny(quote: IndexQuote): String {
+        val stats = quote.stats ?: return "CNY/RUB TOM: $NO_DATA"
+        val change = stats.dayChange?.let { " (${RuFormat.change(it)})" } ?: ""
+        val stale = if (quote.freshness == Freshness.FRESH) "" else " · закрытие ${RuFormat.date(stats.lastDate)}"
+        return "CNY/RUB TOM ${RuFormat.number(stats.lastClose, 4)} ₽$change$stale"
+    }
 
     private fun tenor(tenor: CurveTenor): String {
         val change = tenor.change?.let { " (${RuFormat.pp(it)})" } ?: ""

@@ -213,7 +213,7 @@ class MarketDataSyncTest {
             }
         }
         val collector = MarketDataSync(source, cbr, store, accounts, snapshots, instruments, clock, ledger)
-        collector.sync().savedBars shouldBe 15
+        collector.sync().savedBars shouldBe 16
         moex.historyCalls.map { it.secid } shouldNotContain "VOID"
         moex.historyCalls.map { it.secid } shouldNotContain "TRUR@"
         moex.historyCalls.count { it.secid == "SBER" } shouldBe 1
@@ -230,9 +230,9 @@ class MarketDataSyncTest {
         val report = sync.sync()
 
         report.warnings shouldBe emptyList()
-        report.savedBars shouldBe 14
+        report.savedBars shouldBe 15
         moex.historyCalls.map { it.secid } shouldContainExactlyInAnyOrder
-            MarketDataSync.INDICES.map { it.secid } + listOf("SBER", "SU26233RMFS5")
+            MarketDataSync.INDICES.map { it.secid } + listOf(MarketDataSync.CNY_RUB.secid, "SBER", "SU26233RMFS5")
         moex.historyCalls shouldContain HistoryCall("TQBR", "SBER", date("2025-09-25"), date("2026-10-30"))
         moex.historyCalls shouldContain HistoryCall("RTSI", "MCFTR", date("2025-09-25"), date("2026-10-30"))
         moex.historyCalls.map { it.secid } shouldNotContain "TRUR@"
@@ -287,7 +287,7 @@ class MarketDataSyncTest {
             HistoryCall("TQBR", "SBER", missing, missing),
             HistoryCall("TQBR", "SBER", first.minusDays(1), first.minusDays(1)))
         store.bars.findRange("SBER", "TQBR", missing, missing).single().date shouldBe missing
-        report.savedBars shouldBe 16
+        report.savedBars shouldBe 17
         moex.historyCalls.clear()
         sync.sync()
         moex.historyCalls.filter { it.secid == "SBER" }.size shouldBe 1
@@ -448,7 +448,8 @@ class MarketDataSyncTest {
     fun `without snapshots only indices and macro data sync`() {
         sync.sync()
 
-        moex.historyCalls.map { it.secid } shouldContainExactlyInAnyOrder MarketDataSync.INDICES.map { it.secid }
+        moex.historyCalls.map { it.secid } shouldContainExactlyInAnyOrder
+            (MarketDataSync.INDICES.map { it.secid } + MarketDataSync.CNY_RUB.secid)
         moex.scheduleCalls shouldBe emptyList()
     }
 

@@ -38,6 +38,7 @@ data class MarketSnapshot(
     val fx: List<FxQuote>,
     val curveDate: LocalDate?,
     val curve: List<CurveTenor>,
+    val exchangeCny: IndexQuote? = null,
 )
 
 /** Spec §7.1 market and macro overview from stored market data. */
@@ -51,6 +52,8 @@ class MarketOverview(private val store: MarketStore, private val clock: Clock) {
             val stats = InstrumentStats.of(store.bars.findRange(series.secid, series.board, today.minusDays(INDEX_DAYS), today))
             IndexQuote(series, stats, MarketCalendar.freshness(stats?.lastDate, now, bond = false))
         }
+        val exchangeStats = InstrumentStats.of(store.bars.findRange(MarketDataSync.CNY_RUB.secid,
+            MarketDataSync.CNY_RUB.board, today.minusDays(INDEX_DAYS), today))
         val curveDates = store.gCurve.latestDates(2).filter { it <= today }
         return MarketSnapshot(
             takenAt = now,
@@ -59,6 +62,9 @@ class MarketOverview(private val store: MarketStore, private val clock: Clock) {
             fx = fx(today),
             curveDate = curveDates.firstOrNull(),
             curve = curve(curveDates),
+            exchangeCny = exchangeStats?.let {
+                IndexQuote(MarketDataSync.CNY_RUB, it, MarketCalendar.freshness(it.lastDate, now, bond = false))
+            },
         )
     }
 
