@@ -78,3 +78,9 @@ Reference checked 2026-12-14 at https://core.telegram.org/bots/api (documentatio
   restored polling and PREVIEW SENT on 2026-12-19 with host IPv6 to api.telegram.org:443.
   Preserve the original HTTPS URL, certificate validation and destination fingerprint.
   Keep local transport tests time-limited, with no payload logging or public listener.
+- Keep /deep and assistant questions private. Resolve shortcuts, guided /check text and
+  deterministic questions before the assistant. Limit each question to 12 reads.
+  Use only stored broker snapshots. A prior subject is usable only for a follow-up
+  with one unambiguous resolved instrument. Re-resolve the symbol on every read.
+  Keep only ten normalized exchanges in assistant_dialogue. Never replay a preview
+  or a partially delivered digest as the latest official issue.

@@ -45,11 +45,11 @@ Docker runs through Colima. Integration tests (Testcontainers) need:
 | `broker-tinvest` | Read-only `BrokerPort` over the T-Invest gRPC contract jar and grpc-java. No Spring. |
 | `market-data` | Read-only `MoexPort` (MOEX ISS) and `CbrPort` (Bank of Russia) over Spring `RestClient`. No Spring context. |
 | `digest` | Collect steps (`PortfolioSync`, `MarketDataSync`), analysis (`PortfolioAnalysis`, `MarketOverview`), policy loading and checks, and Telegram HTML rendering. No Spring. |
+| `assistant` | Read-only questions, bounded local queries, normalized dialogue context and optional explanations |
 | `telegram` | Bot API client (`RestClient`, long polling), strict one-attempt digest delivery, commands (including `/check` and `/digest`), owner-chat whitelist |
 | `llm` | Optional one-attempt OmniRoute structured commentary adapter; no automatic fallback |
 | `app` | The only Spring Boot application: wiring, configuration, separate digest scheduler, Docker (read-only `config/` mount) |
 
-Planned module (spec §5): `assistant`.
 
 Dependency rules: `domain` → nothing; `analytics` → `domain`; adapters → `domain`;
 `digest` → `domain`, `analytics`; `llm` → `domain`; `assistant` → `domain`, `analytics`, `digest`;

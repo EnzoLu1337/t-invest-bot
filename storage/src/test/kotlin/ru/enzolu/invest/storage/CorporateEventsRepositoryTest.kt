@@ -298,6 +298,12 @@ class CorporateEventsRepositoryTest @Autowired constructor(
                         .query(Boolean::class.java).single()
                     fun reviewsTable() = schemaJdbc.sql("select to_regclass('digest_trade_review') is not null")
                         .query(Boolean::class.java).single()
+                    fun dialogues() = schemaJdbc.sql("select to_regclass('assistant_dialogue') is not null")
+                        .query(Boolean::class.java).single()
+                    dialogues() shouldBe true
+                    liquibase.rollback(1, Contexts(), LabelExpression())
+                    dialogues() shouldBe false
+                    liquibase.rollback(1, Contexts(), LabelExpression())
                     reviewsTable() shouldBe true
                     liquibase.rollback(1, Contexts(), LabelExpression())
                     reviewsTable() shouldBe false

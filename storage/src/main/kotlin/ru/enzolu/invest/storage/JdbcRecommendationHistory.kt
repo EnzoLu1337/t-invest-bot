@@ -52,6 +52,15 @@ class JdbcRecommendationHistory(private val jdbc: JdbcClient) : RecommendationHi
         return read(uids, through).filter { it.draft.trade != null }
     }
 
+    override fun issued(from: LocalDate, through: LocalDate) = jdbc.sql("""
+        select r.run_date, d.* from digest_recommendation d join digest_run r on d.run_id = r.id
+        where r.role = 'OFFICIAL' and r.status = 'SENT' and d.blocks = '[]'::jsonb
+            and r.run_date between :start and :end
+        order by r.run_date desc, d.code
+    """.trimIndent()).param("start", from).param("end", through).query { rs, _ ->
+        rs.getObject("run_date", LocalDate::class.java) to readRecommendation(rs)
+    }.list()
+
     override fun latest(uids: Set<InstrumentUid>, through: LocalDate): List<Recommendation> =
         read(uids, through).filter { it.draft.action != Advice.CANCEL && it.draft.validUntil >= through }
 
@@ -94,9 +103,9 @@ class JdbcRecommendationHistory(private val jdbc: JdbcClient) : RecommendationHi
             val version = (previous?.version ?: 0) + if (previous?.draft?.thesis == thesis) 0 else 1
             val reviewed = rs.getString("review_kind") == "UNCHANGED"
             val confirmed = if (reviewed) rs.getObject("reviewed_date", LocalDate::class.java) else day
-            current[uid] = Recommendation(draft, if (same) previous!!.createdRunId else runId,
+            current[uid] = Recommendation(draft, if (same) previous.createdRunId else runId,
                 if (reviewed) rs.getLong("reviewed_id") else runId,
-                if (same) previous!!.previousRunId else previous?.createdRunId, version, thesis.reviewBy(confirmed),
+                if (same) previous.previousRunId else previous?.createdRunId, version, thesis.reviewBy(confirmed),
                 rs.getTimestamp("finished_at").toInstant().takeIf { draft.trade != null },
                 rs.getTimestamp("triggered_at")?.toInstant())
         }.list()

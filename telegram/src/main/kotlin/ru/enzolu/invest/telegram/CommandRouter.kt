@@ -24,12 +24,13 @@ class CommandRouter(
     suggestions: () -> List<CheckSuggestion> = { emptyList() },
     private val research: ResearchCommand? = null,
     private val cost: (() -> String)? = null,
+    private val assistant: ((String, Boolean) -> String)? = null,
     private val why: ((Int, LocalDate?) -> String)? = null,
 ) : TelegramHandler {
     private val navigation = Navigation(digest != null, corporate != null, research != null,
         research?.watch != null, research?.canResearchEvents == true, research?.canMonitor == true,
         research?.canReadFundamentals == true, macro = research?.canCompareRates == true,
-        webSearch = research?.canSearchMacro == true, cost = cost != null, why = why != null)
+        webSearch = research?.canSearchMacro == true, cost = cost != null, why = why != null, assistant = assistant != null)
     private val dialog = CheckDialog(check, clock, suggestions)
     private var publications = emptyMap<String, Headline>()
     private var reviews = emptyMap<String, Lazy<String>>()
@@ -53,6 +54,7 @@ class CommandRouter(
                 }
                 research != null && NEWS_QUESTION.matches(input) -> dispatch(Action.NEWS)
                 corporate != null && CALENDAR_QUESTION.matches(input) -> dispatch(Action.CALENDAR)
+                assistant != null -> Reply(research?.question(input) ?: assistant.invoke(input, false))
                 research != null -> Reply(research.question(input)
                     ?: "Спросите «Сколько у меня SBER?» или «Какая моя позиция по SBER TQBR?» или откройте /help")
                 else -> Reply(FREE_TEXT)
@@ -138,6 +140,8 @@ class CommandRouter(
                 else -> return Reply("/portfolio · обновить\n/portfolio full · подробный отчёт по сохранённым снимкам")
             }
             Action.PORTFOLIO_DETAILS -> portfolio.details()
+            Action.DEEP -> return Reply(if (args.isBlank()) "/deep вопрос · например /deep Объясни риски портфеля"
+                else checkNotNull(assistant)(args, true))
             Action.MARKET -> market.run()
             Action.CHECK -> {
                 if (interactive) return if (args.isBlank()) dialog.start() else withCheckButtons(dialog.manual(args))

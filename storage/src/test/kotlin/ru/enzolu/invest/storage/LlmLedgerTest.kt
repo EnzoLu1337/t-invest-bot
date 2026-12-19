@@ -15,6 +15,14 @@ import ru.enzolu.invest.domain.time.moscowDate
 @SpringBootTest(classes = [StorageTestApplication::class])
 @Import(PostgresTestcontainer::class)
 class LlmLedgerTest @Autowired constructor(private val ledger: LlmLedger) {
+    @Test fun `assistant and deep calls share the ledger cap`() {
+        val at = Instant.parse("2026-03-10T12:00:00Z")
+        ledger.reserve(at, LlmTask.ASSISTANT, "medium", 2)
+        ledger.reserve(at, LlmTask.DEEP, "strong", 2)
+        ledger.reserve(at, LlmTask.DIGEST, "other", 2) shouldBe null
+        ledger.calls(at.moscowDate()).map { it.task } shouldBe listOf(LlmTask.ASSISTANT, LlmTask.DEEP)
+    }
+
     @Test
     fun `parallel reservations stop at daily cap even before completion and reset at Moscow midnight`() {
         val at = Instant.parse("2026-03-01T20:59:59.999999999Z")

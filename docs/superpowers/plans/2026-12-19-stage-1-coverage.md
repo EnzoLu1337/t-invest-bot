@@ -1,7 +1,7 @@
 # Stage 1 coverage and remaining work
 
 Use this map before choosing work from the [design](../specs/2026-10-29-invest-bot-digest-design.md).
-Reviewed against Kotlin sources, SQL migrations through 046 and executable tests. Entries name searchable classes and test suites.
+Reviewed against Kotlin sources, SQL migrations through 048 and executable tests. Entries name searchable classes and test suites.
 Coverage describes code paths. Provider access, live data availability and enabled flags vary.
 Keep the [handoff](../../../HANDOFF.md) for runtime evidence and known data gaps.
 
@@ -41,7 +41,7 @@ in [secrets.md](../../../.claude/rules/secrets.md).
 
 | Sections | Existing behavior and evidence | Remaining work or boundary |
 |---|---|---|
-| 0–5, 20–21 | Read-only BrokerPort, nine modules in settings.gradle.kts, InvestApplicationTest. | General assistant pending. Trading, sandbox and evaluation reports belong to later stages. |
+| 0–5, 20–21 | Read-only BrokerPort, ten modules in settings.gradle.kts, InvestApplicationTest. | Assistant reads snapshots without broker calls. Trading, sandbox and evaluation reports belong to later stages. |
 | 6, 8.1–8.2 | StoredFactSheetTest, FreshnessTest, PortfolioSyncTest, MarketDataSyncTest, ClaimVerifierTest. Collection and stored digest reads are separate. | Claims and triggers lack a full structured run archive. Migration 045 adds delivery-scoped price confirmation. |
 | 7.1–7.2 | MarketOverviewTest, InstrumentStatsTest, CorporateCalendarTest. Indices, rates, G-curve, equity statistics, calendar and weekly financials. | Breadth, exchange CNY, commodity futures, consensus and broader macro evidence. |
 | 7.3–7.5 | BondMathTest, ProfileBuilderTest, IssueRatingIntegrationTest, PortfolioReportTest, IncomeReportTest. Bond metrics, exposure, policy, returns and cash reports. | Partial rating and fund coverage. Historical identity and price gaps remain explicit in income reports. |
@@ -49,8 +49,8 @@ in [secrets.md](../../../.claude/rules/secrets.md).
 | 8.8 | ShareScreenerTest, BondScreenerTest, FundScreenerTest, ShareIdeasTest. Weekly cap shared across screens. Optional explicit /ideas ai. | Persist candidate follow-up and show new or changed ideas in official digests. |
 | 10 | IdeaTheses validates transient ideas. JdbcRecommendationHistory replays official versions, NOW and TQBR ranges, benchmark snapshots, confirmation, price invalidation, fills and expiry. | DividendSignalsTest and JdbcDigestRunStoreTest cover dividend entry and invalidation, linked reviews, repeated buys and delivery. Expand verified evidence and show prior terms. |
 | 11 | PolicyParserTest, PolicyCheckTest, ProFormaTest, CommissionCalculatorTest and CheckServiceTest. Policy and manual what-if checks exist. | DigestTrades invokes TradePlan per account. No model overrides or averaging without evidence. |
-| 12, 14 | One-attempt adapters, prompt versions, manual and research caps. CallMeterTest, LlmLedgerTest, OmniRouteDecisionAdapterTest and CostReportTest cover daily limits, transport usage, exact route estimates and private /cost. | Provider budget warnings, tier routing and safe replay. Ordinary previews can reuse matching research in memory. Persisted replay remains open. Recovery reuses saved parts. |
-| 13 | CommandRouterTest, TelegramPollerTest and CheckDialogTest. Owner commands, guided checks, selected Russian questions, watches, news and position lookup. | General read-only tools, tool-call ceiling, chat memory, /deep. Private /why reads official watch and trade evidence. /digest fresh repeats research. |
+| 12, 14 | One-attempt adapters, prompt versions, manual and research caps. CallMeterTest, LlmLedgerTest, OmniRouteDecisionAdapterTest and CostReportTest cover daily limits, transport usage, exact route estimates and private /cost. | Assistant routes share the daily limit with separate /cost groups and local 80% warning. Provider management budget alerts and safe replay remain open. Ordinary previews can reuse matching research in memory. Persisted replay remains open. Recovery reuses saved parts. |
+| 13 | CommandRouterTest, TelegramPollerTest and CheckDialogTest. Owner commands, guided checks, selected Russian questions, watches, news and position lookup. | AssistantTest, DialogueMemoryTest and DailyDigestIntegrationTest cover 11 read paths, 12 calls, ten normalized exchanges, /deep and local fallback. OmniRouteDecisionAdapterTest checks enum-only requests. Intent matching remains limited to supported Russian topics. No arbitrary web queries, raw chat memory or tool arguments at the provider. Private /why reads official watch and trade evidence. /digest fresh repeats research. |
 | 15–17 | Liquibase, JdbcDigestRunStoreTest, DailyDigestIntegrationTest, DailyDigestRecoveryIntegrationTest and StrictTelegramDeliveryTest. Admission, locking, delivery, recovery, opt-in private test previews and a bounded TLS reconnect before POST. | Add stores for missing features. Preserve ambiguous delivery protection and deterministic fallback. |
 | 18–19, 22–23 | BootJarSmokeTest, adapter suites, disposable PostgreSQL, Compose health checks, README, policy and scoped rules. | Verify new integrations separately. Synthetic provider checks cannot establish routing costs or live model quality. |
 

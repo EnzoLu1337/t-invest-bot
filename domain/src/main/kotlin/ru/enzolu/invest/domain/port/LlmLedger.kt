@@ -4,7 +4,7 @@ import java.math.BigDecimal
 import java.time.Instant
 import java.time.LocalDate
 
-enum class LlmTask { DIGEST, IDEAS, SEARCH, EXTRACTION }
+enum class LlmTask { DIGEST, IDEAS, SEARCH, EXTRACTION, ASSISTANT, DEEP }
 
 /** Transport result only. A successful response may still fail business validation. */
 data class LlmUsage(

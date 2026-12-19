@@ -14,6 +14,7 @@ internal enum class Action(val label: String, val description: String) {
     UNWATCH("Убрать", "Убрать из наблюдения · /unwatch SBER TQBR"),
     POSITION("Позиция", "Позиция по снимкам · /position SBER"),
     WHY("Разбор", "Основания решения из сводки · /why 1"),
+    DEEP("Разбор вопроса", "Подробный разбор по сохранённым данным · /deep вопрос"),
     COST("Расходы ИИ", "Запросы, токены и стоимость за сегодня"),
     DIGEST("📰 Сводка", "Получить сводку по сохранённым данным"),
     CALENDAR("📅 Календарь", "События сегодня и на 30 дней по сохранённым данным"),
@@ -27,7 +28,7 @@ internal enum class Action(val label: String, val description: String) {
     HIDE("Скрыть", "Убрать клавиатуру"),
     CANCEL("Отмена", "Отменить пошаговую проверку");
 
-    val privateOnly get() = this in setOf(WHY, COST, NEWS, POSITION, IDEAS, WATCH, UNWATCH, MENU, HIDE, CANCEL)
+    val privateOnly get() = this in setOf(DEEP, WHY, COST, NEWS, POSITION, IDEAS, WATCH, UNWATCH, MENU, HIDE, CANCEL)
     val token = name.lowercase()
     val callback = "n1:$token"
 }
@@ -35,7 +36,7 @@ internal enum class Action(val label: String, val description: String) {
 class Navigation(digest: Boolean, corporate: Boolean, research: Boolean = false, watch: Boolean = false,
                  private val eventResearch: Boolean = false, private val financialMonitor: Boolean = false,
                  private val fundamentals: Boolean = false, private val macro: Boolean = false,
-                 cost: Boolean = false, private val webSearch: Boolean = false, why: Boolean = false) {
+                 cost: Boolean = false, private val webSearch: Boolean = false, why: Boolean = false, assistant: Boolean = false) {
     private val destinations = mapOf(
         Action.PORTFOLIO_DETAILS to listOf(Action.PORTFOLIO, Action.INCOME, Action.DIVIDENDS),
         Action.PORTFOLIO to listOf(Action.PORTFOLIO_DETAILS, Action.INCOME, Action.DIVIDENDS, Action.CALENDAR, Action.DIGEST),
@@ -54,6 +55,7 @@ class Navigation(digest: Boolean, corporate: Boolean, research: Boolean = false,
         when (it) {
             Action.NEWS, Action.POSITION -> research
             Action.WATCH, Action.UNWATCH, Action.IDEAS -> watch
+            Action.DEEP -> assistant
             Action.WHY -> why
             Action.COST -> cost
             Action.DIGEST -> digest

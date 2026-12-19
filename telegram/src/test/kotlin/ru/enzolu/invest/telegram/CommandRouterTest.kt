@@ -745,6 +745,26 @@ class CommandRouterTest {
         liveCalls shouldBe 0
     }
 
+    @Test fun `assistant uses only authorized free text and deep skips deterministic shortcuts`() {
+        val calls = mutableListOf<String>()
+        val bot = CommandRouter(portfolio, MarketCommand({ emptyMarket }, MarketRenderer()), check,
+            research = ResearchCommand({ emptyList() }) { NewsPage(emptyList(), false) },
+            assistant = { text, deep -> calls += "$text/$deep"; "ответ" })
+        bot.message(1, "/deep Цена SBER", false)
+        bot.message(2, "Цена SBER", false)
+        bot.handle("/unknown Сбер")
+        bot.handle("/deep") shouldContain "/deep"
+        bot.handle("Сколько у меня SBER?")
+        bot.handle("/check")
+        bot.handle("Цена SBER")
+        bot.handle("/cancel")
+        calls shouldBe emptyList()
+        bot.handle("/help") shouldContain "/deep"
+        bot.handle("Цена SBER") shouldBe "ответ"
+        bot.handle("/deep Сколько у меня SBER?") shouldBe "ответ"
+        calls shouldBe listOf("Цена SBER/false", "Сколько у меня SBER?/true")
+    }
+
     @Test
     fun `guided and non-interactive text never starts reports or feed reads`() {
         val reads = mutableListOf<String>()

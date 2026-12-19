@@ -33,6 +33,17 @@ class CostReportTest {
         html shouldContain "кэш 10"
     }
 
+    @Test fun `warn at eighty per cent of the local request cap and separate assistant routes`() {
+        val calls = List(3) { LlmCall(LlmTask.ASSISTANT, "m", LlmUsage(true)) } +
+            LlmCall(LlmTask.DEEP, "s", LlmUsage(false))
+        costReport(today, 5, calls).also {
+            it shouldContain "Вопросы · m · 3"
+            it shouldContain "Подробный разбор · s · 1"
+            it shouldContain "Осталось запросов · 1"
+        }
+        costReport(today, 6, calls) shouldNotContain "Осталось запросов"
+    }
+
     @Test
     fun `missing prices never become a zero total`() {
         val html = costReport(today, 80, listOf(LlmCall(LlmTask.DIGEST, "test", LlmUsage(true))))

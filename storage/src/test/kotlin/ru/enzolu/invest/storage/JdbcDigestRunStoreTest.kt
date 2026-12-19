@@ -51,6 +51,27 @@ class JdbcDigestRunStoreTest @Autowired constructor(
 
     private fun <T> external(block: (Connection) -> T): T = openConnection().use(block)
 
+    @Test fun `assistant only reads first part of latest fully delivered official issue`() {
+        val latest = JdbcLastIssue(org.springframework.jdbc.core.simple.JdbcClient.create(dataSource))
+        val day = LocalDate.of(2199, 1, 2)
+        store().tryWithDate(day) { locked ->
+            val run = locked.start(DigestRunKind.MANUAL, DigestRole.OFFICIAL, now, destination)
+            locked.rendered(run.id, archive(), listOf("summary", "details"))
+            locked.beginPart(run.id, 1, now)
+            locked.confirmPart(run.id, 1, 100, now)
+            (latest.firstPart()?.day == day) shouldBe false
+            locked.beginPart(run.id, 2, now)
+            locked.confirmPart(run.id, 2, 101, now)
+        }
+        store().tryWithDate(day.plusDays(1)) { locked ->
+            val run = locked.start(DigestRunKind.MANUAL, DigestRole.PREVIEW, now, destination)
+            locked.rendered(run.id, archive(), listOf("preview"))
+            locked.beginPart(run.id, 1, now)
+            locked.confirmPart(run.id, 1, 102, now)
+        }
+        latest.firstPart() shouldBe ru.enzolu.invest.domain.port.IssueExcerpt(day, "summary", true)
+    }
+
     @Test
     fun `sold out holdings remain trackable until an official settlement is delivered`() {
         val history = JdbcRecommendationHistory(org.springframework.jdbc.core.simple.JdbcClient.create(dataSource))

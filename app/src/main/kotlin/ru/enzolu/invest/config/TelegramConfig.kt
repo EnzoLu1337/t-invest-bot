@@ -15,6 +15,13 @@ import ru.enzolu.invest.domain.time.moscowDate
 import ru.enzolu.invest.llm.CallMeter
 import ru.enzolu.invest.llm.OmniRouteKeyRate
 import ru.enzolu.invest.llm.OmniRouteIdeas
+import ru.enzolu.invest.assistant.Assistant
+import ru.enzolu.invest.assistant.StoredTools
+import ru.enzolu.invest.digest.corporate.CorporateCalendar
+import ru.enzolu.invest.domain.port.DialogueMemory
+import ru.enzolu.invest.domain.port.LastIssue
+import ru.enzolu.invest.domain.port.RecommendationHistory
+import ru.enzolu.invest.llm.OmniRouteAssistant
 import ru.enzolu.invest.domain.port.MacroCalendar
 import ru.enzolu.invest.domain.port.ResearchHistory
 import ru.enzolu.invest.domain.port.ResearchPages
@@ -181,7 +188,23 @@ class TelegramConfig {
     }
 
     @Bean
-    fun commandRouter(ledger: LlmLedger, route: OmniRouteProperties, research: ResearchCommand, sync: PortfolioSync, analysis: PortfolioAnalysis, report: PortfolioReport,
+    fun assistant(memory: DialogueMemory, route: OmniRouteProperties, meter: CallMeter, clock: Clock,
+        sync: PortfolioSync, analysis: PortfolioAnalysis, renderer: PortfolioRenderer,
+        overview: MarketOverview, market: MarketRenderer, calendar: ObjectProvider<CorporateCalendar>,
+        watch: Watchlist, issue: LastIssue, history: RecommendationHistory, research: ResearchCommand,
+    ): Assistant {
+        val tools = StoredTools(clock, sync::latestStored, analysis::analyze, { renderer.render(it, false) },
+            { market.render(overview.snapshot()) },
+            calendar.getIfAvailable()?.let { service -> { service.read(sync.storedAccounts(), clock.instant()) } },
+            watch::entries, issue, history, research::researchSymbol)
+        val model = if (route.assistantEnabled) OmniRouteAssistant(URI(route.baseUrl), route.apiKey,
+            route.assistantModel.ifBlank { route.model }, route.deepModel.ifBlank { route.model },
+            route.deepReasoningEffort, meter) else null
+        return Assistant(memory, tools::read, model)
+    }
+
+    @Bean
+    fun commandRouter(assistant: Assistant, ledger: LlmLedger, route: OmniRouteProperties, research: ResearchCommand, sync: PortfolioSync, analysis: PortfolioAnalysis, report: PortfolioReport,
         renderer: PortfolioRenderer, overview: MarketOverview, marketRenderer: MarketRenderer,
         checkService: CheckService, checkRenderer: CheckRenderer, clock: Clock,
         observations: ObservationHistory, daily: DailyDigestRenderer,
@@ -201,6 +224,7 @@ class TelegramConfig {
         clock,
         checkService::suggestions,
         research,
+        assistant = assistant::ask,
         why = { number, day ->
             observations.find(number, day)?.let(daily::explain)
                 ?: "Разбор №$number не найден в ${if (day == null) "последней" else "указанной"} официальной сводке. Проверьте номер и дату выпуска."

@@ -238,6 +238,16 @@ class DailyDigestIntegrationTest @Autowired constructor(
         val issued = recommendations.latest(setOf(UID), TEST_DATE).single()
         issued.draft.trade?.lots shouldBe 2
         issued.deliveredAt shouldBe TEST_NOW
+        router.handle("Какая цена SYNTH TQBR?") shouldContain "300,00 ₽"
+        router.handle("А позиция по нему?") shouldContain "300 шт"
+        router.handle("/deep Объясни риски портфеля") shouldContain "Разбор ИИ отключён"
+        router.handle("Какие рекомендации за 7 дней?") shouldContain "SYNTH"
+        router.handle("Покажи тезис SYNTH") shouldContain "Снизить концентрацию"
+        router.handle("Последняя сводка") shouldContain delivered.first()
+        router.handle("События на 7 дней") shouldContain "Календарь отключён"
+        router.handle("Цена UNKNOWN") shouldContain "не найден"
+        router.handle("Что в списке наблюдения?") shouldContain "наблюдения"
+        router.handle("Облигация SYNTH") shouldContain "не облигация"
         delivered.isNotEmpty() shouldBe true
         delivered.joinToString("\n") shouldContain "100 000,00 ₽"
         delivered.joinToString("\n") shouldContain "Сохранённый факт 300,00 ₽"
@@ -336,6 +346,7 @@ class DailyDigestIntegrationTest @Autowired constructor(
         sender.sent.size shouldBe 4
         decisionCalls.get() shouldBe 3
         sender.finalParts shouldBe listOf(true, true, true, true)
+        router.handle("Какие новости по SYNTH?") shouldContain "SYNTH"
         broker.calls.get() shouldBe 0
     }
 

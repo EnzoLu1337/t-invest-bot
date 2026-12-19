@@ -66,3 +66,8 @@
   callback does not prevent a stack trace containing the raw header. Both one-attempt adapters remove `Retry-After`
   from HTTP 503 responses in their network interceptors, before OkHttp's follow-up logic reads it. This does not
   affect Telegram's HTTP 429 handling, which uses the validated JSON `parameters.retry_after`.
+- Assistant explanation requires ASSISTANT_OMNIROUTE_ENABLED independently of other
+  routes. The assistant_v1 input is focus, topics and qualitative signals only.
+  Never include questions, answers, tickers, identifiers, tool arguments, values
+  or publisher content. Keep /deep effort separate from the ordinary model.
+  Use the shared CallMeter for both. Never retry a rejected explanation.

@@ -13,7 +13,7 @@ import ru.enzolu.invest.domain.money.Pp
 import ru.enzolu.invest.domain.money.Ratio
 
 /** Russian number formatting for bot output: comma decimals, no-break space grouping. Display rounding only. */
-internal object RuFormat {
+object RuFormat {
 
     private const val NO_BREAK_SPACE = ' '
 

@@ -50,6 +50,10 @@ import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
+import ru.enzolu.invest.domain.port.Explanation
+import ru.enzolu.invest.domain.port.ExplanationResult
+import ru.enzolu.invest.domain.port.Signal
+import ru.enzolu.invest.domain.port.Topic
 import ru.enzolu.invest.domain.port.IdeaAdvisor
 import ru.enzolu.invest.domain.port.IdeaCase
 import ru.enzolu.invest.domain.port.IdeaThesis
@@ -513,6 +517,10 @@ class OmniRouteDecisionAdapterTest {
         key.extract("test") shouldBe null
         tasks shouldBe listOf(LlmTask.DIGEST, LlmTask.IDEAS, LlmTask.SEARCH, LlmTask.EXTRACTION)
         usage.drop(1) shouldBe List(3) { LlmUsage(false) }
+        val chat = OmniRouteAssistant(denied.baseUri, "test", "m", "s", "high", meter)
+        val question = Explanation(setOf(Topic.MARKET), setOf(Signal.DATED), false)
+        chat.explain(question) shouldBe ExplanationResult.Failure.LIMIT
+        chat.explain(question.copy(deep = true)) shouldBe ExplanationResult.Failure.LIMIT
         adapter.decide(syntheticRequest) shouldBe Commentary.Absent(NoCommentary.DAILY_LIMIT)
         ideas.review(listOf(item)) shouldBe null
         key.findTable() shouldBe false
@@ -658,6 +666,24 @@ class OmniRouteDecisionAdapterTest {
         val captured: MutableList<CapturedRequest>,
         val requestCount: AtomicInteger,
     )
+
+    @Test fun `assistant tiers use a single enum projection and reject extra output`() {
+        val endpoint = server { reply(it, 200, envelope("""{"text":"Сверьте дату снимка."}""")) }
+        val model = OmniRouteAssistant(endpoint.baseUri, "test-key", "medium", "strong", "high")
+        val request = Explanation(setOf(Topic.QUOTE), setOf(Signal.DATED), false)
+        for (deep in listOf(false, true)) {
+            model.explain(request.copy(deep = deep)) shouldBe ExplanationResult.Text("Сверьте дату снимка.")
+        }
+        endpoint.captured.map { it.body.jsonObject["model"] } shouldBe listOf(JsonPrimitive("medium"), JsonPrimitive("strong"))
+        endpoint.captured.map { it.body.jsonObject["reasoning_effort"] } shouldBe listOf(null, JsonPrimitive("high"))
+        for (post in endpoint.captured) {
+            val user = post.body.jsonObject.getValue("messages").jsonArray.last().jsonObject.getValue("content").jsonPrimitive.content
+            user shouldBe "INTERPRET|QUOTE|DATED"
+        }
+        val bad = server { reply(it, 200, envelope("""{"text":"вывод","trade":"BUY"}""")) }
+        OmniRouteAssistant(bad.baseUri, "test-key", "m", "s", "").explain(request) shouldBe ExplanationResult.Failure.UNAVAILABLE
+        bad.captured.size shouldBe 1
+    }
 
     @Test fun `idea requests carry only fixed signals and decode a separate strict contract`() {
         val content = """{"ideas":[{"ref":"I1","action":"WATCH","support":"TTM_PROFIT","risk":"EARNINGS_CYCLE"}]}"""

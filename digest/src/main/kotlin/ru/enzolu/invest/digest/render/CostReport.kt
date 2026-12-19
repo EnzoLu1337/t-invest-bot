@@ -6,6 +6,8 @@ import ru.enzolu.invest.domain.port.LlmTask
 import ru.enzolu.invest.domain.port.LlmUsage
 
 private fun LlmTask.label() = when (this) {
+    LlmTask.ASSISTANT -> "Вопросы"
+    LlmTask.DEEP -> "Подробный разбор"
     LlmTask.DIGEST -> "Сводка"
     LlmTask.IDEAS -> "Идеи"
     LlmTask.SEARCH -> "Поиск ставки"
@@ -28,6 +30,7 @@ fun costReport(day: LocalDate, limit: Int, calls: List<LlmCall>) = buildString {
     append("<b>Запросы ИИ · ${RuFormat.date(day)} МСК</b>")
     append("\nИспользовано ${calls.size} из $limit")
     if (calls.size >= limit) append("\nСуточный лимит исчерпан. Обновится в 00:00 МСК.")
+    else if (calls.size * 5L >= limit * 4L) append("\nОсталось запросов · ${limit - calls.size}")
     if (calls.isEmpty()) {
         append("\nСегодня запросов не зарегистрировано.")
         return@buildString

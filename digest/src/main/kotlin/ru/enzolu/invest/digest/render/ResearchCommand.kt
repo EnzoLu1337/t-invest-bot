@@ -476,6 +476,20 @@ class ResearchCommand(
         }
     }
 
+    /** Fetch a fixed feed first. Never send a question or symbol to a search service. */
+    fun researchSymbol(code: String?): String {
+        val budget = ResearchBudget(maxExtractions = 0)
+        val now = clock.instant()
+        val feed = try { budget.query()?.page(source::headlines) } catch (_: Exception) { null }
+            ?: return "Лента Мосбиржи недоступна."
+        val match = feed.items.asSequence().filter { it.publishedAt <= now &&
+            (code == null || securityToken.findAll(it.title).any { token -> token.value == code })
+        }.maxByOrNull { it.publishedAt }
+        val subject = code?.let { " по ${escapeHtml(it)}" }.orEmpty()
+        if (match == null) return "В доступной ленте Мосбиржи нет заголовков$subject."
+        return detail(match, null, budget, compact = true)
+    }
+
     fun detail(item: Headline): String = detail(item, null, ResearchBudget())
 
     private fun detail(

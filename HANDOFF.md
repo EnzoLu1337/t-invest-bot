@@ -2,6 +2,25 @@
 
 ## Resume here
 
+See [coverage](docs/superpowers/plans/2026-12-19-stage-1-coverage.md).
+Assistant, StoredTools and OmniRouteAssistant cover private free text and /deep.
+Only supported topics are recognized. Deterministic commands keep precedence.
+Local snapshot queries do not call the broker. Research uses a fixed MOEX feed
+and verifies the last matching headline. Migration 047 expands the shared
+ledger. Migration 048 keeps ten normalized question and answer pairs for
+the single private owner. Local reads always repeat. Only anonymous successful
+explanations are reused for up to ten minutes, separated by tier and focus.
+Use ASSISTANT_OMNIROUTE_ENABLED independently from ideas or digest. Keep it
+off by default. Never send text, symbols, values or tool arguments to that route.
+The provider receives qualitative flags for general explanations only.
+Verified on 2026-12-19 with 1299 JVM tests and 23 ratings-browser tests,
+no skips. Disposable JAR startup passed. Docker UP, matching JAR and
+047–048 applied. Temporary Compose opt-in with cx/gpt-6.2-sol and high
+effort on /deep. Telegram Web showed two market explanations, one cached
+follow-up and both groups in /cost. Read-only counts confirmed three turns,
+one successful ASSISTANT and one successful DEEP with usage and price.
+These are reported costs, not proof of provider debits.
+
 See [Plan 7](docs/superpowers/plans/2026-12-19-plan-7-recommendations.md).
 Digest-decisions-v7 accepts up to three proposals for existing RUB holdings.
 PriceLevels are response-only and require TQBR for range or invalidation.
