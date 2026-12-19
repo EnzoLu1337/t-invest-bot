@@ -116,9 +116,9 @@ class ResearchCommand(
 
     val canSearchMacro get() = pages != null && macroSearch != null
 
-    fun web(search: Boolean): String {
+    fun web(search: Boolean, indexOnly: Boolean = false): String {
         if (pages == null || search && macroSearch == null) return "Поиск новостей отключён."
-        return macroNews(pages, clock, if (search) macroSearch else null)
+        return macroNews(pages, clock, if (search) macroSearch else null, indexOnly = indexOnly)
     }
 
     fun macro(): String = macro(ResearchBudget())
@@ -210,7 +210,7 @@ class ResearchCommand(
             it.metric in setOf(FactMetric.FX, FactMetric.KEY_RATE, FactMetric.INDEX_CLOSE)
         }.toSet())
         // Preserve the budget priority of event and stored market checks.
-        val marketNews = pages?.let {
+        val marketNews = checks?.let {
             runCatching { macroNews(it, clock, null, budget, input.sheet.capturedAt) }
                 .getOrDefault("Лента Интерфакса недоступна.")
         }

@@ -12,6 +12,9 @@ digests. Keep the two-query allowance for the two highest ranked displayed event
 /news web search adds one metered OmniRoute search if enabled. Only canonical article
 IDs enter discovery. The first article can use the third page for KEY_DECISION. Compare
 only the reported action and final rate to the official release on the same Moscow date.
+/news web index reserves that slot for an IMOEX close pair. Default news and digests can
+check the same main-session statement if the rate is absent or the digest already tried
+the exact pair. Keep point and percentage outcomes independent.
 Private digest research adds at most one Interfax article after event and market checks,
 subject to the remaining budget and capturedAt. No provider search or model input changes.
 See the coverage map before adding publishers or extending profile budgets.
@@ -32,6 +35,13 @@ Read `AGENTS.md` and `CLAUDE.md`. Check `git status --short --branch` and `git l
 The owner approved combining the period financial report with stage 6.1.5 daily reconstruction. The report is implemented and deployed locally. The owner authorized local testing in the bot chat. Review remaining coverage gaps below before making further changes. A manual check for the owner: `/income 01.12.2026 15.12.2026`, then «По бумагам» and a numbered ticker. Use only the authorized owner bot chat for live command checks. Do not request a new broker sync just to test.
 
 ## Live Telegram verification
+
+On 2026-12-19 Telegram Web /news web index flagged the 2026-12-18 discrepancy
+between Interfax 1137593 (2176.36) and SNDX/IMOEX (2176.04). The ISS change
+of -0.91% matched the reported -1% after rounding. /news web retained the rate
+comparison. /digest hit the daily manual cap. The integration test covered delivery,
+and MacroNewsTest covered pair reuse with the rate decision. All 1212 JVM and
+23 browser tests passed without skips. The local app returned UP and its JAR matched.
 
 On 2026-12-19 Telegram Web /news web and /digest both showed the Interfax market
 article and the matching CBR decision dated 2026-12-18 to retain 14.00%. Research

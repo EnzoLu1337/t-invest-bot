@@ -25,7 +25,10 @@ internal class DigestMarketChecks(
 ) : ResearchPages by pages {
     private val pairs = mutableMapOf<MarketWindow, MarketValues?>()
 
+    fun attempted(window: MarketWindow) = window in pairs
+
     override fun observations(window: MarketWindow): MarketValues? {
+        if (window in pairs) return pairs[window]
         pairs[window] = null
         return pages.observations(window).also { pairs[window] = it }
     }

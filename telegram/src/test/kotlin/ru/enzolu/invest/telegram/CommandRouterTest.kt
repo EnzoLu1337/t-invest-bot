@@ -101,10 +101,13 @@ class CommandRouterTest {
         bot.handle("/news web search SBER") shouldContain "/news web"
         index shouldBe 0
         bot.handle("/news web") shouldContain "Интерфакс"
+        bot.message(1, "/news web index", false)!!.html shouldContain "Неизвестная команда"
+        bot.handle("/news web index SBER") shouldContain "/news web index"
+        bot.handle("/news web index") shouldContain "Проверка IMOEX"
         searches shouldBe 0
         bot.handle("/news web search") shouldContain "Интерфакс"
         searches shouldBe 1
-        index shouldBe 2
+        index shouldBe 3
     }
 
     @Test

@@ -294,7 +294,8 @@ Facts verified against the live services on 2026-11-01. Re-verify before relying
   Scan both feeds once even without triggers for up to two distinct market themes. Use
   the event priorities and direct checks above. Share one ResearchBudget with zero
   extractions. After event and stored market checks, use one remaining query for the
-  Interfax index, at most one article published by capturedAt and an optional CBR release.
+  Interfax index, at most one article published by capturedAt and one optional
+  primary lookup. Reuse an attempted IMOEX pair (including failures) across both checks.
   No provider search. Keep this comparison out of verified and withheld fact sets.
   Never refresh holdings, watch entries, ratings or weekly observations.
 - Run private research once during input assembly, before modelRequest. Keep public text,
@@ -331,7 +332,13 @@ Facts verified against the live services on 2026-11-01. Re-verify before relying
   spend the last page slot on KEY_DECISION instead of another article. Compare the exact
   resulting percent and action only when the official decision date matches the Moscow
   publication day. Never endorse the rest of the article or use the effective-date table
-  as a decision. Neither command needs holdings or a model call.
+  as a decision. No command here needs holdings or a model call.
+- /news web index reserves the third page for SNDX/IMOEX. In default mode the CBR
+  decision has priority. Check only a unique main-session statement at the start of
+  either of the first two visible paragraphs. Require the Moscow weekday and a trading
+  date at or after 19:00 MSK. Compare the close exactly and compute the signed change
+  from consecutive closes, rounding once to the precision printed by Interfax.
+  A matching rounded percentage cannot confirm an exact closing value.
 
 - Keep research on fixed HTTPS endpoints without redirects or portfolio parameters. Bound each HTML body
   to 2 MB plus one overflow byte and use a 10 s read timeout. PublicResearchPages uses JDK default trust

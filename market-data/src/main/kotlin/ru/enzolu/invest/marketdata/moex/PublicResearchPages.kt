@@ -100,8 +100,9 @@ class PublicResearchPages(
         val published = runCatching { OffsetDateTime.parse(stamp).toInstant() }.getOrNull() ?: return null
         val article = doc.select("article[itemprop=articleBody]").singleOrNull() ?: return null
         val title = article.select("h1[itemprop=headline]").singleOrNull()?.text()?.takeIf { it.length in 1..200 } ?: return null
-        val lead = article.selectFirst("p")?.text()?.takeIf { it.isNotBlank() } ?: return null
-        return InterfaxArticle(Headline(id, title, published), FetchedPage(url, lead, clock.instant()))
+        val paragraphs = article.select("p").take(2).map { it.text() }
+        if (paragraphs.firstOrNull().isNullOrBlank()) return null
+        return InterfaxArticle(Headline(id, title, published), FetchedPage(url, paragraphs.joinToString("\n"), clock.instant()))
     }
 
     override fun issuerDividends(issuer: DividendIssuer): Map<LocalDate, Money> =

@@ -39,18 +39,20 @@ private fun rateCheck(
 internal fun macroNews(
     pages: ResearchPages, clock: Clock, search: (() -> List<Int>?)?,
     budget: ResearchBudget = ResearchBudget(maxPages = 3, maxExtractions = 0),
-    capturedAt: Instant? = null,
+    capturedAt: Instant? = null, indexOnly: Boolean = false,
 ): String {
     val query = budget.query() ?: return "Интерфакс · лимит проверок исчерпан."
+    require(!indexOnly || search == null)
     val found = search?.let { runCatching { query.search(it) }.getOrNull() }
     val index = runCatching { query.page(pages::interfaxIndex) }.getOrNull()
     val now = capturedAt ?: clock.instant()
     val listing = index.orEmpty().distinct().groupBy { it.id }
     val recent = listing.values.mapNotNull { it.singleOrNull() }
-        .filter { it.marketTheme(now) != null }.sortedByDescending { it.publishedAt }.map { it.id }
+        .filter { if (indexOnly) it.marketTheme(now) == "Рынок" else it.marketTheme(now) != null }
+        .sortedByDescending { it.publishedAt }.map { it.id }
     // Reserve room for a recent listing even if discovery returns old or irrelevant pages.
     val extra = found.orEmpty().distinct().filter { it > 0 && it !in listing }
-    val ids = (extra.take(1) + recent + extra.drop(1)).take(if (capturedAt == null) 2 else 1)
+    val ids = (extra.take(1) + recent + extra.drop(1)).take(if (capturedAt == null && !indexOnly) 2 else 1)
     var comparison: String? = null
     val entries = mutableListOf<String>()
     for (id in ids) {
@@ -59,18 +61,23 @@ internal fun macroNews(
         if (item.id != id || page.url != INTERFAX_BUSINESS + id || listing[id].orEmpty().any { it != item })
             continue
         val theme = item.marketTheme(now) ?: continue
-        val quote = Publication.candidate(page.text, page.fetchedAt)?.quote ?: continue
+        val lead = page.text.substringBefore('\n')
+        val quote = Publication.candidate(lead, page.fetchedAt)?.quote ?: continue
         val input = ClaimInput(page.url, quote, null, null, null, null, item.publishedAt, topic = "MACRO_SCAN")
         val claim = ClaimVerifier.verify(listOf(input), listOf(page), clock.instant()).single()
         if (claim.verification != Verification.REPORTED || claim.freshness != ClaimAge.RECENT) continue
         // A primary comparison takes the last page slot in place of a second article.
-        if (id == ids.first()) comparison = rateCheck(quote, item.publishedAt, KeyRateReport(pages, clock), query)
+        if (id == ids.first()) {
+            val rate = if (indexOnly) null else rateCheck(quote, item.publishedAt, KeyRateReport(pages, clock), query)
+            val close = indexCheck(page.text, item.publishedAt, pages, query, cachedOnly = rate != null)
+            comparison = listOfNotNull(rate, close).joinToString("\n").ifEmpty { null }
+        }
         val link = """<a href="${page.url}">${escapeHtml(item.title)}</a>"""
         val time = publishedTime.format(item.publishedAt)
         entries += if (capturedAt != null) {
             "Интерфакс · $time МСК · $link"
         } else {
-            val suffix = if (quote == page.text) "" else "…"
+            val suffix = if (quote == lead) "" else "…"
             "$theme · $time МСК\n$link\n${escapeHtml(quote)}$suffix"
         }
         if (comparison != null) break
@@ -84,6 +91,10 @@ internal fun macroNews(
     return buildString {
         append("<b>Новости рынка · Интерфакс</b>\nЗа три дня · время публикации")
         if (comparison == null) append(" · один источник")
+        if (indexOnly) {
+            append("\nПроверка IMOEX · основная сессия")
+            if (comparison == null) append("\nНет подходящих данных о закрытии.")
+        }
         if (search != null) append(when {
             found == null -> "\nПоиск недоступен. Использована только лента."
             found.isEmpty() -> "\nПоиск не нашёл подходящих ссылок."

@@ -5,6 +5,7 @@ import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
 import java.time.Clock
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneOffset
 import org.junit.jupiter.api.Test
 import ru.enzolu.invest.digest.analysis.ResearchBudget
@@ -12,6 +13,9 @@ import ru.enzolu.invest.domain.port.FetchedPage
 import ru.enzolu.invest.domain.port.Headline
 import ru.enzolu.invest.domain.port.InterfaxArticle
 import ru.enzolu.invest.domain.port.KEY_DECISION
+import ru.enzolu.invest.domain.port.MarketSeries
+import ru.enzolu.invest.domain.port.MarketValues
+import ru.enzolu.invest.domain.port.MarketWindow
 import ru.enzolu.invest.domain.port.RateSource
 import ru.enzolu.invest.domain.port.ResearchPages
 
@@ -28,9 +32,15 @@ class MacroNewsTest {
         "Совет директоров Банка России 19 декабря 2026 года принял решение сохранить ключевую ставку на уровне 14,00% годовых.", now)
     private var decision: () -> FetchedPage? = { release }
     private var reads = 0
+    private val windows = mutableListOf<MarketWindow>()
+    private var prices: MarketValues? = MarketValues("2196.08".toBigDecimal(), "2176.04".toBigDecimal())
     private val pages = object : ResearchPages {
         override fun rates(source: RateSource) = error("rates")
         override fun mirror(item: Headline) = error("mirror")
+        override fun observations(window: MarketWindow): MarketValues? {
+            windows += window
+            return prices
+        }
         override fun interfaxIndex() = index
         override fun keyDecision(): FetchedPage? {
             reads++
@@ -40,6 +50,84 @@ class MacroNewsTest {
     }
     private fun report(search: (() -> List<Int>?)? = null) =
         macroNews(pages, Clock.fixed(now, ZoneOffset.UTC), search)
+
+    private val friday = headline.copy(publishedAt = Instant.parse("2026-12-18T16:16:00Z"))
+    private val session = "По итогам основной сессии в пятницу индекс МосБиржи составил 2176,36 пункта (-1%), индекс РТС - 821,61 пункта (-1,2%)."
+    private val window = MarketWindow(MarketSeries.IMOEX, LocalDate.parse("2026-12-17"), LocalDate.parse("2026-12-18"))
+
+    private fun marketArticle(text: String, item: Headline = friday) {
+        index = listOf(item)
+        val row = article(item)
+        load = { row.copy(page = row.page.copy(text = text)) }
+    }
+
+    @Test
+    fun `main session checks points and rounded change independently with exact trading dates`() {
+        marketArticle("Москва. 18 декабря. INTERFAX.RU - Обзор.\n$session")
+        val html = report()
+        html shouldContain "Расхождение по IMOEX"
+        html shouldContain "2176,36"
+        html shouldContain "2176,04"
+        html shouldContain "Изменение совпадает"
+        html shouldContain "-0,91%"
+        html shouldContain "18.12.2026"
+        html shouldContain "SNDX/securities/IMOEX.json"
+        html shouldContain "&amp;till=2026-12-18"
+        windows shouldBe listOf(window)
+        calls shouldBe listOf(1)
+        reads shouldBe 0
+        marketArticle(session.replace("2176,36", "2176,04").replace("-1%", "+1%"))
+        val mismatch = report()
+        mismatch shouldContain "Закрытие IMOEX совпадает"
+        mismatch shouldContain "Расхождение по изменению"
+    }
+
+    @Test
+    fun `ambiguous intraday or wrong weekday reports cannot verify closing figures`() {
+        for (text in listOf(session.replace("пятницу", "среду"), session.replace("основной", "вечерней"),
+            session.replace("МосБиржи", "РТС"), session.replace("пункта", "рубля"), "$session\n$session",
+            "Прогноз. $session", session.replace("2176,36", "2176"))) {
+            marketArticle(text)
+            report() shouldNotContain "совпадает"
+        }
+        marketArticle(session, friday.copy(publishedAt = Instant.parse("2026-12-18T15:59:59Z")))
+        report() shouldNotContain "совпадает"
+        windows.size shouldBe 0
+    }
+
+    @Test
+    fun `digest missing observations do not invalidate article or retry a failed lookup`() {
+        marketArticle("Обзор.\n$session")
+        val clock = Clock.fixed(now, ZoneOffset.UTC)
+        val checks = DigestMarketChecks(pages, clock)
+        prices = null
+        checks.observations(window)
+        val html = macroNews(checks, clock, null, ResearchBudget(3, 0), now)
+        html shouldContain "business/1"
+        html shouldContain "IMOEX сверить не удалось"
+        windows shouldBe listOf(window)
+    }
+
+    @Test
+    fun `explicit index mode reserves ISS while digest can reuse a previous pair alongside the rate`() {
+        val clock = Clock.fixed(now, ZoneOffset.UTC)
+        marketArticle(lead.replace("19 декабря", "18 декабря") + "\n$session")
+        decision = { release.copy(text = release.text.replace("19 декабря", "18 декабря")) }
+        macroNews(pages, clock, null, indexOnly = true) shouldContain "Расхождение по IMOEX"
+        reads shouldBe 0
+        windows shouldBe listOf(window)
+        val checks = DigestMarketChecks(pages, clock)
+        val direct = macroNews(checks, clock, null, ResearchBudget(3, 0), now)
+        direct shouldContain "Ставка и действие совпадают"
+        direct shouldNotContain "Расхождение по IMOEX"
+        windows shouldBe listOf(window)
+        checks.observations(window)
+        val cached = macroNews(checks, clock, null, ResearchBudget(3, 0), now)
+        cached shouldContain "Ставка и действие совпадают"
+        cached shouldContain "Расхождение по IMOEX"
+        windows shouldBe listOf(window, window)
+        reads shouldBe 2
+    }
 
     @Test
     fun `rate action and decimal value compared to same day primary release within three pages`() {
