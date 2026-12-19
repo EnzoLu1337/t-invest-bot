@@ -245,7 +245,7 @@ class CommandRouter(
                 val command = checkNotNull(digest)
                 val status = when {
                     queryId != null -> command.callback(queryId)
-                    messageId != null -> command.run(messageId, args)
+                    messageId != null -> command.run(messageId, args, interactive)
                     else -> "Запустите /digest сообщением в Telegram"
                 }
                 return status?.let { Reply(it) }

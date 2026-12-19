@@ -93,6 +93,8 @@ import ru.enzolu.invest.telegram.api.Update
     "invest.market.sync-on-startup=false",
     "invest.schedule.collection-cron=-",
     "invest.digest.automatic-enabled=false",
+    "invest.digest.test-enabled=true",
+    "invest.digest.manual-cap=4",
     "invest.digest.research-enabled=true",
     "invest.digest.omniroute.enabled=false",
 ])
@@ -262,10 +264,14 @@ class DailyDigestIntegrationTest @Autowired constructor(
         diagnostic.throwableProxy shouldBe null
         diagnostic.formattedMessage.matches(Regex("Digest commentary unavailable: reason=PROVIDER_FAILED elapsedMs=[0-9]+")) shouldBe true
         sender.sent.last() shouldNotContain "private provider details"
+        router.handle(122L, "/digest test") shouldBe null
+        router.handle(122L, "/digest test") shouldBe null
+        sender.sent.last() shouldContain "Тестовая сводка"
+        sender.sent.last() shouldContain "Комментарий модели отключён."
         router.callback("121", "n1:digest")!!.invoke()!!.html shouldContain "Лимит"
-        sender.sent.size shouldBe 3
+        sender.sent.size shouldBe 4
         decisionCalls.get() shouldBe 3
-        sender.finalParts shouldBe listOf(true, true, true)
+        sender.finalParts shouldBe listOf(true, true, true, true)
         broker.calls.get() shouldBe 0
     }
 

@@ -119,7 +119,11 @@ class DailyDigestConfig {
     fun dailyDigestRenderer() = DailyDigestRenderer()
 
     @Bean
-    fun digestCommand(sender: DigestSender, runner: DigestRunner) = DigestCommand(sender.destination, runner::manual)
+    fun digestCommand(sender: DigestSender, runner: DigestRunner, properties: DailyDigestProperties) = DigestCommand(
+        destination = sender.destination,
+        testPreview = if (properties.testEnabled) runner::testPreview else null,
+        run = runner::manual,
+    )
 
     @Bean(destroyMethod = "close")
     fun dailyDigestJob(runner: DigestRunner, properties: DailyDigestProperties, clock: Clock) =

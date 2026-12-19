@@ -31,7 +31,9 @@ class DailyDigestRenderer {
         val sheet = input.sheet
         val lines = mutableListOf<String>()
         lines += "<b>Сводка за ${RuFormat.date(sheet.date)}</b> · ${REQUEST_TIME.format(sheet.capturedAt)} МСК"
-        if (role == DigestRole.PREVIEW) lines += "<b>Предварительная сводка</b>"
+        if (role == DigestRole.PREVIEW) {
+            lines += if (input.testPreview) "<b>Тестовая сводка</b>" else "<b>Предварительная сводка</b>"
+        }
         if (sheet.accounts.any { it.snapshotDate?.let { date -> date != sheet.date } == true }) {
             lines += "Показаны сохранённые снимки с исходными датами."
         }

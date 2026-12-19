@@ -10,18 +10,23 @@ import ru.enzolu.invest.domain.digest.DeliveryFailure
 
 class DigestCommand(
     private val destination: String,
+    private val testPreview: ((String) -> RunReply)? = null,
     private val run: (String) -> RunReply,
 ) {
-    fun run(messageId: Long, args: String): String? {
-        if (args.isNotBlank()) return USAGE
+    fun run(messageId: Long, args: String, interactive: Boolean): String? {
+        val execute = when {
+            args.isBlank() -> run
+            args == "test" && interactive -> testPreview ?: return USAGE
+            else -> return USAGE
+        }
         val key = sha256Hex("digest-command-v1\n$destination\n$messageId")
-        return deliver(key)
+        return reply(execute(key))
     }
 
-    fun callback(queryId: String): String? = deliver(sha256Hex("digest-callback-v1\n$destination\n$queryId"))
+    fun callback(queryId: String): String? = reply(run(sha256Hex("digest-callback-v1\n$destination\n$queryId")))
 
-    private fun deliver(key: String): String? {
-        return when (val reply = run(key)) {
+    private fun reply(reply: RunReply): String? {
+        return when (reply) {
             RunReply.Delivered, RunReply.Duplicate, RunReply.Skipped -> null
             RunReply.Busy -> "Сводка уже собирается"
             RunReply.Waiting -> "Сводка подготовлена. Отправка отложена"

@@ -52,9 +52,18 @@ On 2026-12-19 Telegram Web /news macro showed Rosstat post 4161 (weekly CPI
 of that day's OFZ auctions per Minfin post 9641. Direct agency homepages returned
 403 and 503. The saved /digest part included both items, but delivery was UNKNOWN.
 A later request returned that status without another send. Do not retry that part.
-Verify a fresh run on the next Moscow date. All 1227 JVM and 23 ratings-browser
-tests passed without skips, including synthetic digest delivery. Local app UP,
-running JAR matched the build.
+
+The ignored local Compose override enables /digest test with DIGEST_TEST_ENABLED
+and sets DIGEST_MANUAL_CAP to zero. A first fresh preview failed during TLS before
+the network interceptor. The older failure had no transport diagnostic and remains
+unexplained. After adding a single pre-POST reconnect, a new /digest test reached
+Telegram Web with the test label, weekly CPI, OFZ cancellation and final portfolio
+link. The log confirmed the reconnect ran. Read-only inspection showed one SENT
+part and both previous DELIVERY_UNKNOWN runs unchanged. Polling also experienced
+intermittent failures and recovered through its existing backoff. Check the latest
+command before sending another. Local app UP, running JAR matched the build.
+All 1235 JVM and 23 ratings-browser tests passed without skips, including the
+boot JAR smoke test, private command routing and one-POST transport checks.
 
 On 2026-12-19 Telegram Web /news macro and /digest both showed the next CBR meeting
 on 2027-02-12 with planned decision publication at 13:30 Moscow time. The digest

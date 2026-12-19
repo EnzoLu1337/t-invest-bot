@@ -8,6 +8,9 @@ import io.kotest.matchers.shouldBe
 import io.kotest.matchers.shouldNotBe
 import io.kotest.matchers.string.shouldNotContain
 import java.io.ByteArrayOutputStream
+import java.io.EOFException
+import java.security.cert.CertificateException
+import javax.net.ssl.SSLHandshakeException
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Proxy
@@ -53,6 +56,71 @@ class StrictTelegramDeliveryTest {
             }
         }
         StrictTelegramDelivery("http://127.0.0.1:1234", "test-token", 1001)
+    }
+
+    @Test
+    fun `TLS disconnect before request can reconnect once with a single POST`() {
+        val server = server { reply(it, 200, """{"ok":true,"result":{"message_id":321}}""") }
+        val connects = AtomicInteger()
+        val builder = OkHttpClient.Builder().addInterceptor { chain ->
+            if (connects.incrementAndGet() == 1) throw disconnect()
+            chain.proceed(chain.request())
+        }
+        val sender = StrictTelegramDelivery(server.url, "test-token", 1001, Duration.ofSeconds(2), builder)
+        sender.send("html") shouldBe SendOutcome.Accepted(321)
+        connects.get() shouldBe 2
+        server.requests shouldBe 1
+    }
+
+    @Test
+    fun `persistent preflight TLS loss is bounded and certificate failure is never retried`() {
+        val server = server { error("must not send") }
+        for ((failure, attempts) in listOf(
+            disconnect() to 2,
+            SSLHandshakeException("untrusted").apply { initCause(CertificateException()) } to 1,
+        )) {
+            val connects = AtomicInteger()
+            val builder = OkHttpClient.Builder().addInterceptor {
+                connects.incrementAndGet()
+                throw failure
+            }
+            val sender = StrictTelegramDelivery(server.url, "test-token", 1001, Duration.ofSeconds(2), builder)
+            sender.send("html") shouldBe SendOutcome.Unknown
+            connects.get() shouldBe attempts
+        }
+        server.requests shouldBe 0
+    }
+
+    @Test
+    fun `TLS loss after POST does not even attempt to reconnect`() {
+        val server = server { reply(it, 200, """{"ok":true,"result":{"message_id":321}}""") }
+        val connects = AtomicInteger()
+        val builder = OkHttpClient.Builder().addInterceptor { chain ->
+            connects.incrementAndGet()
+            chain.proceed(chain.request()).close()
+            throw disconnect()
+        }
+        val sender = StrictTelegramDelivery(server.url, "test-token", 1001, Duration.ofSeconds(2), builder)
+        sender.send("html") shouldBe SendOutcome.Unknown
+        connects.get() shouldBe 1
+        server.requests shouldBe 1
+    }
+
+    private fun disconnect() = SSLHandshakeException("peer closed").apply { initCause(EOFException()) }
+
+    @Test
+    fun `unknown delivery reports only bounded transport data once`() {
+        val diagnostics = mutableListOf<String>()
+        fun checkFailure(builder: OkHttpClient.Builder, status: Int = 200) {
+            val server = server { reply(it, status, "private response") }
+            val delivery = StrictTelegramDelivery(server.url, "secret-token", 1001, Duration.ofSeconds(2), builder,
+                diagnose = { reason, code, started -> diagnostics += "$reason/$code/$started" })
+            delivery.send("private text") shouldBe SendOutcome.Unknown
+        }
+        checkFailure(OkHttpClient.Builder().addInterceptor { throw javax.net.ssl.SSLException("secret-token") })
+        checkFailure(OkHttpClient.Builder())
+        checkFailure(OkHttpClient.Builder(), 503)
+        diagnostics shouldBe listOf("TLS/null/false", "INVALID_RESPONSE/200/true", "HTTP/503/true")
     }
 
     @Test

@@ -1,7 +1,12 @@
 package ru.enzolu.invest.telegram.api
 
+import java.io.EOFException
 import java.io.IOException
+import java.io.InterruptedIOException
+import java.net.ConnectException
+import java.net.SocketException
 import java.net.URI
+import java.net.UnknownHostException
 import java.nio.ByteBuffer
 import java.nio.charset.CodingErrorAction
 import java.nio.charset.StandardCharsets
@@ -9,10 +14,12 @@ import java.security.MessageDigest
 import java.time.Duration
 import java.util.HexFormat
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit.NANOSECONDS
 import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
+import javax.net.ssl.SSLException
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
@@ -23,6 +30,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
+import org.slf4j.LoggerFactory
 import ru.enzolu.invest.domain.digest.SendOutcome
 import tools.jackson.core.StreamReadFeature
 import tools.jackson.databind.DeserializationFeature
@@ -37,6 +45,9 @@ class StrictTelegramDelivery internal constructor(
     private val timeout: Duration,
     builder: OkHttpClient.Builder,
     private val buttons: Markup.Inline? = null,
+    private val diagnose: (Failure, Int?, Boolean) -> Unit = { reason, status, started ->
+        logger.warn("Unconfirmed digest delivery reason={} status={} networkInterceptorEntered={}", reason, status, started)
+    },
 ) : ru.enzolu.invest.domain.port.DigestSender {
     constructor(
         baseUrl: String, token: String, chatId: Long, timeout: Duration = Duration.ofSeconds(15),
@@ -93,28 +104,34 @@ class StrictTelegramDelivery internal constructor(
             .build()
         sendWithinDeadline(client.newCall(request), attempt)
     } catch (_: Exception) {
+        diagnose(Failure.SETUP, null, false)
         SendOutcome.Unknown
     }
 
-    private fun sendWithinDeadline(call: Call, attempt: Attempt): SendOutcome {
-        if (Thread.currentThread().isInterrupted || !slots.tryAcquire()) return SendOutcome.Unknown
+    private fun sendWithinDeadline(call: Call, attempt: Attempt, reconnect: Boolean = true): SendOutcome {
+        fun unknown(reason: Failure): SendOutcome {
+            diagnose(reason, attempt.status, attempt.used.get())
+            return SendOutcome.Unknown
+        }
+        if (Thread.currentThread().isInterrupted) return unknown(Failure.INTERRUPTED)
+        if (!slots.tryAcquire()) return unknown(Failure.CAPACITY)
         val result = CompletableFuture<SendOutcome>()
         try {
             call.enqueue(object : Callback {
                 override fun onFailure(call: Call, e: IOException) {
                     slots.release()
-                    result.complete(SendOutcome.Unknown)
+                    result.completeExceptionally(e)
                 }
 
                 override fun onResponse(call: Call, response: Response) {
-                    val outcome = try {
-                        response.use(::readOutcome)
-                    } catch (_: Exception) {
-                        SendOutcome.Unknown
+                    attempt.status = response.code
+                    try {
+                        result.complete(response.use(::readOutcome))
+                    } catch (e: Exception) {
+                        result.completeExceptionally(e)
                     } finally {
                         slots.release()
                     }
-                    result.complete(outcome)
                 }
             })
         } catch (e: RuntimeException) {
@@ -124,14 +141,32 @@ class StrictTelegramDelivery internal constructor(
         return try {
             val outcome = result.get(attempt.remainingNanos(), NANOSECONDS)
             if (attempt.remainingNanos() <= 0L) throw TimeoutException()
-            outcome
+            if (outcome == SendOutcome.Unknown) unknown(attempt.responseFailure()) else outcome
+        } catch (e: ExecutionException) {
+            val failure = e.cause
+            // A clone shares the request tag, single POST guard and original deadline.
+            if (reconnect && !attempt.used.get() && failure is SSLException &&
+                (failure.cause is EOFException || failure.cause is SocketException) &&
+                !call.isCanceled() && attempt.remainingNanos() > 0L
+            ) {
+                logger.info("Digest TLS connection lost before POST, reconnecting once")
+                return sendWithinDeadline(call.clone(), attempt, reconnect = false)
+            }
+            unknown(when (failure) {
+                is SSLException -> Failure.TLS
+                is UnknownHostException -> Failure.DNS
+                is ConnectException -> Failure.CONNECT
+                is InterruptedIOException -> Failure.TIMEOUT
+                is IOException -> Failure.IO
+                else -> attempt.responseFailure()
+            })
         } catch (_: TimeoutException) {
             call.cancel()
-            SendOutcome.Unknown
+            unknown(Failure.TIMEOUT)
         } catch (_: InterruptedException) {
             call.cancel()
             Thread.currentThread().interrupt()
-            SendOutcome.Unknown
+            unknown(Failure.INTERRUPTED)
         }
     }
 
@@ -168,12 +203,17 @@ class StrictTelegramDelivery internal constructor(
             .decode(ByteBuffer.wrap(bytes)).toString()
     }.getOrNull()
 
+    internal enum class Failure { SETUP, INTERRUPTED, CAPACITY, DNS, TLS, CONNECT, TIMEOUT, IO, HTTP, INVALID_RESPONSE }
+
     private class Attempt(private val deadlineNanos: Long) {
+        @Volatile var status: Int? = null
+        fun responseFailure(): Failure = if (status in 200..299) Failure.INVALID_RESPONSE else Failure.HTTP
         val used = AtomicBoolean()
         fun remainingNanos(): Long = deadlineNanos - System.nanoTime()
     }
 
     private companion object {
+        val logger = LoggerFactory.getLogger(StrictTelegramDelivery::class.java)
         const val MAX_RESPONSE_BYTES = 65_536
         const val TOO_MANY_REQUESTS = 429
         val PERMANENT_ERRORS = setOf(400, 401, 403, 404)

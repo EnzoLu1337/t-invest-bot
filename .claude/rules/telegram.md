@@ -32,9 +32,18 @@ Reference checked 2026-12-14 at https://core.telegram.org/bots/api (documentatio
 - DIGEST_MANUAL_CAP defaults to three admitted manual runs per Moscow day, including failures.
   Zero disables only this cap. Set it in the ignored Compose override for local development.
   Preserve receipt deduplication, pending delivery recovery and the independent OmniRoute cap.
-  A manual DELIVERY_UNKNOWN blocks new manual admission for that Moscow date even
-  with cap zero. Later /digest requests return the existing status. Do not retry
-  ambiguous delivery or reset stored state for live verification.
+  A manual DELIVERY_UNKNOWN blocks ordinary /digest admission for that Moscow date
+  even with cap zero. Never retry ambiguous delivery or reset stored state for verification.
+  Only the explicit owner-private /digest test with DIGEST_TEST_ENABLED=true can build
+  a fresh marked PREVIEW after an unknown PREVIEW. Keep the same receipt namespace
+  and cap. Never resume pending deliveries, bypass an unknown OFFICIAL, invoke the
+  commentary model or advance rotation from this command.
+- For unconfirmed strict sends, log only fixed failure categories, HTTP status and
+  whether the network interceptor ran. This flag does not prove Telegram received a POST.
+  Never log exception messages, response bodies, request URLs or recipient data.
+  Allow at most one TLS reconnect on EOF or socket loss before the network interceptor
+  runs. Share the original deadline and atomic one-POST guard. Keep OkHttp retries off.
+  Do not reconnect on certificate errors or after entering the interceptor.
 - `DigestRunner` delivers stored parts in ordinal order. `digest_manual_request` uses `request_key` alone for conflict handling, not the run date. Preserve the existing message key namespace across releases and keep distinct request sources disjoint.
 - Research actions are private-chat only. Keep watch mutations explicit, outside callback routing and free text.
   Resolve watch additions with unique supported UIDs, optionally narrowed by board. Do not reuse the board

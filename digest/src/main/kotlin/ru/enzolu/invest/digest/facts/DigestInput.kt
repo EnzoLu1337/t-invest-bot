@@ -21,6 +21,7 @@ data class DigestInput(
     val analyses: Map<String, AccountAnalysis>,
     val research: DigestResearch = DigestResearch(),
     internal val reviewed: Set<InstrumentUid> = emptySet(),
+    internal val testPreview: Boolean = false,
 )
 
 /** Exact observations bind verification to values and dates, even if a different sheet reuses IDs. */

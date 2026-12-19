@@ -56,7 +56,11 @@ class DigestRunner(
 ) {
     init { require(manualCap >= 0) { "Manual digest cap must be non-negative" } }
 
-    fun manual(requestKey: String): RunReply {
+    fun manual(requestKey: String): RunReply = manual(requestKey, test = false)
+
+    fun testPreview(requestKey: String): RunReply = manual(requestKey, test = true)
+
+    private fun manual(requestKey: String, test: Boolean): RunReply {
         val admissionAt = clock.instant()
         val date = admissionAt.moscowDate()
         return withDate(date) { locked ->
@@ -64,24 +68,29 @@ class DigestRunner(
             val receipt = manualReceipt(sender.destination, requestKey)
             if (!locked.claimManualRequest(receipt)) return@withDate RunReply.Duplicate
 
-            val official = locked.runs().firstOrNull { it.role == DigestRole.OFFICIAL && it.status.reservesOfficialSlot() }
+            val runs = locked.runs()
+            // An explicit test builds a new preview. Never let it resume any saved delivery.
+            if (test && runs.any { it.status == DigestRunStatus.RENDERED }) return@withDate RunReply.Waiting
+            val official = runs.firstOrNull { it.role == DigestRole.OFFICIAL && it.status.reservesOfficialSlot() }
             if (official != null && official.status != DigestRunStatus.SENT) {
                 if (official.status == DigestRunStatus.RUNNING) return@withDate RunReply.Skipped
                 return@withDate deliveryReply(locked, official)
             }
 
-            val pendingManual = locked.runs().firstOrNull { it.kind == DigestRunKind.MANUAL &&
-                (it.status == DigestRunStatus.RENDERED || it.status == DigestRunStatus.DELIVERY_UNKNOWN) }
+            val pendingManual = runs.firstOrNull {
+                it.kind == DigestRunKind.MANUAL && (it.status == DigestRunStatus.RENDERED ||
+                    (it.status == DigestRunStatus.DELIVERY_UNKNOWN && !(test && it.role == DigestRole.PREVIEW)))
+            }
             if (pendingManual != null) return@withDate deliveryReply(locked, pendingManual)
-            val buildingManual = locked.runs().firstOrNull { it.kind == DigestRunKind.MANUAL && it.status == DigestRunStatus.RUNNING }
+            val buildingManual = runs.firstOrNull { it.kind == DigestRunKind.MANUAL && it.status == DigestRunStatus.RUNNING }
             if (buildingManual != null) return@withDate RunReply.Skipped
 
-            if (manualCap > 0 && locked.runs().count { it.kind == DigestRunKind.MANUAL } >= manualCap)
+            if (manualCap > 0 && runs.count { it.kind == DigestRunKind.MANUAL } >= manualCap)
                 return@withDate RunReply.ManualCap
 
-            val officialAlreadySent = locked.runs().any { it.role == DigestRole.OFFICIAL && it.status == DigestRunStatus.SENT }
-            val role = if (!officialAlreadySent && officialEligibleFor(admissionAt)) DigestRole.OFFICIAL else DigestRole.PREVIEW
-            startAndDeliver(locked, DigestRunKind.MANUAL, role, admissionAt)
+            val officialAlreadySent = runs.any { it.role == DigestRole.OFFICIAL && it.status == DigestRunStatus.SENT }
+            val role = if (!test && !officialAlreadySent && officialEligibleFor(admissionAt)) DigestRole.OFFICIAL else DigestRole.PREVIEW
+            startAndDeliver(locked, DigestRunKind.MANUAL, role, admissionAt, test)
         }
     }
 
@@ -124,6 +133,7 @@ class DigestRunner(
         kind: DigestRunKind,
         role: DigestRole,
         now: Instant,
+        test: Boolean = false,
     ): RunReply {
         val run = date.start(kind, role, now, sender.destination)
         val input: DigestInput
@@ -131,14 +141,15 @@ class DigestRunner(
         val parts: List<String>
         val archive: DigestArchive
         try {
-            input = build(now)
-            val request = decide?.let { input.modelRequest() }
+            input = build(now).let { if (test) it.copy(testPreview = true) else it }
+            val model = decide.takeUnless { test }
+            val request = model?.let { input.modelRequest() }
             val started = System.nanoTime()
             commentary = when {
-                decide == null -> Commentary.Absent(NoCommentary.DISABLED)
+                model == null -> Commentary.Absent(NoCommentary.DISABLED)
                 request == null -> Commentary.Absent(NoCommentary.DATA_OR_POLICY)
                 else -> try {
-                    when (val result = decide.decide(request)) {
+                    when (val result = model.decide(request)) {
                         is Commentary.Absent -> result
                         is Commentary.Valid -> DecisionValidator.validate(request, result.value)
                             ?.let(Commentary::Valid) ?: Commentary.Absent(NoCommentary.VALIDATION_FAILED)

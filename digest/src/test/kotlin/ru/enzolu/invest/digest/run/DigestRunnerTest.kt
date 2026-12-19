@@ -29,6 +29,61 @@ import ru.enzolu.invest.domain.port.DigestSender
 
 class DigestRunnerTest {
     @Test
+    fun `test preview builds fresh facts after unknown preview without replay or model calls`() {
+        val fixture = DigestRunFixture(parts = listOf("old"))
+        fixture.now = Instant.parse("2026-12-08T10:00:00Z")
+        fixture.sender = { SendOutcome.Unknown }
+        fixture.runner().manual("old") shouldBe RunReply.DeliveryUnknown(fixture.date)
+        val original = fixture.store.runs.single()
+        original.role shouldBe DigestRole.PREVIEW
+
+        fixture.now = Instant.parse("2026-12-08T16:15:00Z")
+        fixture.input = fixture.modelEligibleInput
+        fixture.decide = DecisionPort { throw AssertionError("test must skip model") }
+        fixture.renderWith = null
+        fixture.sender = { fixture.sent += it; SendOutcome.Accepted(7) }
+        val runner = fixture.runner(manualCap = 0)
+        runner.testPreview("old") shouldBe RunReply.Duplicate
+        runner.testPreview("test") shouldBe RunReply.Delivered
+        runner.testPreview("test") shouldBe RunReply.Duplicate
+        runner.manual("test") shouldBe RunReply.Duplicate
+        runner.manual("another") shouldBe RunReply.DeliveryUnknown(fixture.date)
+        runner.recover()
+
+        fixture.buildCalls shouldBe 2
+        fixture.store.runs.first() shouldBe original
+        fixture.store.runs.last().role shouldBe DigestRole.PREVIEW
+        fixture.store.runs.last().startedAt shouldBe fixture.now
+        fixture.store.runs.last().status shouldBe DigestRunStatus.SENT
+        fixture.sent.single().contains("Тестовая сводка") shouldBe true
+        fixture.store.tryWithDate(fixture.date) { it.parts(original.id).single().status } shouldBe PartStatus.UNKNOWN
+    }
+
+    @Test
+    fun `test never resumes pending delivery and counts toward manual cap`() {
+        val fixture = DigestRunFixture()
+        fixture.sender = { SendOutcome.RetryAfter(5) }
+        fixture.runner().testPreview("one") shouldBe RunReply.Waiting
+        fixture.now = fixture.now.plusSeconds(10)
+        fixture.sender = { throw AssertionError("test must not resume a pending part") }
+        fixture.runner().testPreview("two") shouldBe RunReply.Waiting
+        fixture.sender = { SendOutcome.Accepted(7) }
+        fixture.runner().recover()
+        fixture.runner(manualCap = 1).testPreview("three") shouldBe RunReply.ManualCap
+        fixture.buildCalls shouldBe 1
+    }
+
+    @Test
+    fun `test does not bypass unknown official delivery`() {
+        val fixture = DigestRunFixture()
+        fixture.sender = { SendOutcome.Unknown }
+        fixture.runner().manual("one") shouldBe RunReply.DeliveryUnknown(fixture.date)
+        fixture.store.runs.single().role shouldBe DigestRole.OFFICIAL
+        fixture.runner().testPreview("two") shouldBe RunReply.DeliveryUnknown(fixture.date)
+        fixture.buildCalls shouldBe 1
+    }
+
+    @Test
     fun `interrupted send becomes unknown after recovery and blocks later parts`() {
         val fixture = DigestRunFixture(parts = listOf("first", "second"))
         fixture.sender = { throw AssertionError("process stopped") }

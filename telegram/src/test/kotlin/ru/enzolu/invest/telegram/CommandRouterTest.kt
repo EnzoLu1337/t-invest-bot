@@ -1084,6 +1084,23 @@ class CommandRouterTest {
     }
 
     @Test
+    fun `digest test requires explicit private message and uses the same receipt namespace`() {
+        val tests = mutableListOf<String>()
+        val regular = mutableListOf<String>()
+        val digest = DigestCommand("dest", testPreview = { tests += it; RunReply.Delivered }) {
+            regular += it
+            RunReply.Delivered
+        }
+        val commands = CommandRouter(portfolio, MarketCommand({ emptyMarket }, MarketRenderer()), check, digest)
+        commands.message(44, "/digest test", interactive = false)?.html shouldBe "Использование: /digest"
+        commands.handle(45, "/digest test extra") shouldBe "Использование: /digest"
+        commands.handle(42, "/digest@enzolu_invest_bot test") shouldBe null
+        commands.handle(42, "/digest") shouldBe null
+        tests shouldBe listOf("2bc8f87ed68421f1a58459241f85df0c258d1ed171dc769fbc02fc950fc4d863")
+        regular shouldBe tests
+    }
+
+    @Test
     fun `digest command accepts Telegram suffix and rejects arguments`() {
         var received: String? = null
         val digest = DigestCommand("dest") { key -> received = key; RunReply.Delivered }
@@ -1091,6 +1108,7 @@ class CommandRouterTest {
 
         withDigest.handle(42, "/digest@enzolu_invest_bot") shouldBe null
         received shouldBe "2bc8f87ed68421f1a58459241f85df0c258d1ed171dc769fbc02fc950fc4d863"
+        withDigest.handle(43, "/digest test") shouldBe "Использование: /digest"
         withDigest.handle(43, "/digest invalid") shouldBe "Использование: /digest"
         withDigest.handle("/digest") shouldBe "Запустите /digest сообщением в Telegram"
         withDigest.handle(44, "/help") shouldContain "/digest"

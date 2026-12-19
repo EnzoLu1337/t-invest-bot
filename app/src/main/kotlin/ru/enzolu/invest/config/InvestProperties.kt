@@ -49,6 +49,7 @@ data class PolicyProperties(
 data class DailyDigestProperties(
     val automaticEnabled: Boolean = false,
     val researchEnabled: Boolean = false,
+    val testEnabled: Boolean = false,
     val manualCap: Int = DigestTiming.DEFAULT_MANUAL_CAP,
 )
 
