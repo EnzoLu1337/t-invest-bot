@@ -53,6 +53,96 @@ class ProFormaTest {
                     vararg trades: ProposedTrade, trancheOverride: Boolean = false) =
         ProForma.run(policy, start, profiles, trades.toList(), trancheOverride)
 
+    private val today = java.time.LocalDate.of(2026, 12, 8)
+    private fun context(uid: InstrumentUid) = TradeContext(
+        profile(uid), today, lastPurchase = null, beforeCatalyst = false,
+        lossFromAverage = Ratio.ZERO, averagingCount = 0, thesisConfirmed = null,
+        evidence = mapOf("cost" to TradeEvidence(today, valuation = true), "risk" to TradeEvidence(today)),
+    )
+    private fun proposal(uid: InstrumentUid) = TradeProposal(
+        trade(uid, 2), BigDecimal("201"), Confidence.MEDIUM, today.plusDays(1),
+        supporting = setOf("cost"), opposing = setOf("risk"), valuation = setOf("cost"),
+    )
+
+    @Test
+    fun `plan excludes overbudget or stale trades before joint sizing and charges commissions once`() {
+        val a = InstrumentUid("a")
+        val b = InstrumentUid("b")
+        val c = InstrumentUid("c")
+        val policy = policy(commission = "0.001", position = LimitLevels(r("0.5"), r("0.6")),
+            tranche = LimitLevels(r("0.3"), r("0.5")))
+        val result = TradePlan.validate(today, policy, state(),
+            mapOf(a to context(a), b to context(b).copy(priceDate = today.minusDays(1)), c to context(c)),
+            listOf(proposal(a).copy(maxBudgetRub = BigDecimal("200.19")), proposal(b), proposal(c)))
+        result.decisions.map { it.blocks } shouldBe listOf(setOf(TradeBlock.BUDGET), setOf(TradeBlock.PRICE), emptySet())
+        result.plan.outcomes.single().lots shouldBe 2
+        result.plan.after.cashRub shouldBeEqualComparingTo BigDecimal("799.8")
+        result.decisions.last().outcome shouldBe result.plan.outcomes.single()
+    }
+
+    @Test
+    fun `a buy requires local valuation and opposing evidence and cannot waive tactical rules`() {
+        val uid = InstrumentUid("a")
+        val p = proposal(uid).copy(confidence = Confidence.LOW, opposing = emptySet(), valuation = setOf("risk"))
+        val local = context(uid).copy(lastPurchase = today.minusDays(4), beforeCatalyst = true,
+            lossFromAverage = r("0.11"), averagingCount = 2)
+        val result = TradePlan.validate(today, policy(), state(), mapOf(uid to local), listOf(p))
+        result.decisions.single().blocks shouldBe setOf(TradeBlock.CONFIDENCE, TradeBlock.COUNTERARGUMENT,
+            TradeBlock.VALUATION, TradeBlock.BUY_INTERVAL, TradeBlock.CATALYST, TradeBlock.AVERAGING)
+        result.plan.outcomes shouldBe emptyList()
+    }
+
+    @Test
+    fun `untrusted overrides and unsupported evidence never waive limits`() {
+        val uid = InstrumentUid("a")
+        val limit = LimitRef(LimitKey.POSITION_SHARE)
+        val p = proposal(uid).copy(trade = trade(uid, 3, overrides = setOf(limit)), maxBudgetRub = BigDecimal("300"))
+        fun review(proposal: TradeProposal, local: TradeContext = context(uid)) =
+            TradePlan.validate(today, policy(), state(), mapOf(uid to local), listOf(proposal)).decisions.single()
+        review(p).outcome!!.lots shouldBe 2
+        val justified = p.copy(confidence = Confidence.HIGH,
+            overrides = mapOf(limit to OverrideReason("cost", "Ограниченный объём", "Диверсификация")))
+        review(justified).outcome!!.lots shouldBe 3
+        review(justified.copy(supporting = setOf("unknown"))).blocks shouldContain TradeBlock.EVIDENCE
+        review(justified, context(uid).copy(evidence = mapOf("cost" to TradeEvidence(today.plusDays(1), true),
+            "risk" to TradeEvidence(today)))).blocks shouldContain TradeBlock.EVIDENCE
+    }
+
+    @Test
+    fun `a blocked duplicate cannot cancel a valid independent recommendation`() {
+        val a = InstrumentUid("a")
+        val b = InstrumentUid("b")
+        val result = TradePlan.validate(today, policy(), state(), mapOf(a to context(a), b to context(b)),
+            listOf(proposal(a), proposal(a), proposal(b)))
+        result.decisions.take(2).all { TradeBlock.DUPLICATE in it.blocks } shouldBe true
+        result.plan.outcomes.single().trade.uid shouldBe b
+    }
+
+    @Test
+    @org.junit.jupiter.api.Timeout(value = 5, threadMode = org.junit.jupiter.api.Timeout.ThreadMode.SEPARATE_THREAD)
+    fun `large joint plan trims concentration and cash without scanning every lot`() {
+        val a = InstrumentUid("first")
+        val b = InstrumentUid("second")
+        val profiles = mapOf(a to profile(a), b to profile(b))
+        val trades = listOf(trade(b, 600000, priority = 2, price = "0.001"),
+            trade(a, 600000, priority = 1, price = "0.001"))
+        val result = ProForma.run(policy(tranche = LimitLevels(r("0.25"), r("0.5"))), state(), profiles, trades)
+        result.outcomes.map { it.lots } shouldBe listOf(50000, 200000)
+        result.outcomes.map { it.status } shouldBe listOf(TradeStatus.REDUCED, TradeStatus.REDUCED)
+        result.after.cashRub shouldBeEqualComparingTo BigDecimal("750")
+        result.cashShareAfter shouldBe r("0.75")
+        result.trancheShare shouldBe r("0.25")
+    }
+
+    @Test
+    fun `reject mutually exclusive proposals before undoing a purchase that funds a sale of the same UID`() {
+        val uid = InstrumentUid("same")
+        io.kotest.assertions.throwables.shouldThrow<IllegalArgumentException> {
+            run(policy(minCash = r("0.99")), state(), mapOf(uid to profile(uid)),
+                trade(uid, 2), trade(uid, 1, side = TradeSide.SELL))
+        }
+    }
+
     @Test
     fun `full request breaks two limits but only position blocks the next lot`() {
         val uid = InstrumentUid("share")

@@ -41,6 +41,10 @@
   ProfileSource.MOEX_ISS here. Numeric overrides, names and tickers cannot establish legal identity.
   Keep unclassified financial holdings visible. Do not infer indirect exposure via funds or holdings.
   Verify new IDs using MOEX ISS securities description and record the security and date in the mapping.
+- Combined plans require one decision per UID. The long-only concentration search and
+  lowest-priority cash trimming assume independent sale proceeds. Never accept overrides
+  directly from a proposed trade. TradePlan needs filtered local evidence and a reconciled
+  account. Its output alone does not establish thesis consistency or authorize publication.
 - In `ProForma`, the hypothetical sale price determines proceeds. Value the unsold quantity at its proportional
   snapshot value; do not subtract sale proceeds from the position's snapshot value.
 - Do not expose internal exceptions, policy file contents, or source response bodies in bot replies. Escape dynamic text

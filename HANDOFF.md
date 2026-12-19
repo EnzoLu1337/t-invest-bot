@@ -2,6 +2,13 @@
 
 ## Resume here
 
+TradePlan and TrackedTrade are pure analytical building blocks. The digest does
+not yet issue trade recommendations. Pass a reconciled account, trusted local
+instrument facts and eligible evidence. Use actual main-session extrema for range
+triggers. Stored DailyBar currently carries close only. TrackedTrade is for
+currency-per-piece quotes, not bond points. Link it to official state before
+displaying lifecycle notices. Never promote WatchEntry to a trade.
+
 Private /why reads delivered official watch commentary, including original evidence
 and calculation inputs. Migration 039 links observations to instrument UIDs outside
 the model projection. These are observations only. Versioned investment theses,

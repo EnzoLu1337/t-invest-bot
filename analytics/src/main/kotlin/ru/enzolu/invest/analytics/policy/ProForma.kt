@@ -29,7 +29,7 @@ object ProForma {
     private val ZERO = BigDecimal.ZERO
     private val ONE = BigDecimal.ONE
 
-    /** Single trade without overrides. Never send a huge synthetic order through the plan's linear trimming loop. */
+    /** Single trade without overrides, including the first binding limits. */
     fun inspect(policy: InvestmentPolicy, state: PortfolioState, profile: InstrumentProfile, trade: ProposedTrade): TradeInspection {
         require(trade.acceptedOverrides.isEmpty() && profile.uid == trade.uid && trade.lots > 0 && trade.lotSize > 0 && trade.unitPriceRub.signum() > 0)
         fun evaluate(lots: Int) = run(policy, state, mapOf(trade.uid to profile), listOf(trade.copy(lots = lots)))
@@ -61,13 +61,7 @@ object ProForma {
         }
         // Long-only positions: buying never reduces an enforced concentration or increases free cash.
         // The floater cap only applies to purchases of floaters. Thus valid lot counts form a prefix.
-        var low = 0
-        var high = affordable
-        while (low < high) {
-            val mid = low + (high - low) / 2 + 1
-            if (readings(mid).any { it.breached }) high = mid - 1 else low = mid
-        }
-        val max = low
+        val max = largestAllowed(affordable) { lots -> readings(lots).none { it.breached } }
         val allowed = minOf(max, trade.lots)
         val maximum = evaluate(max.coerceAtLeast(1))
         check(maximum.outcomes.single().lots == max)
@@ -90,11 +84,23 @@ object ProForma {
             tradeAmount(trade, trade.lots, policy, true), max == affordable && max < Int.MAX_VALUE, before = readings(0))
     }
 
+    /** For long-only increases, valid counts form a prefix. Never evaluate zero as a trade. */
+    private inline fun largestAllowed(upper: Int, accepts: (Int) -> Boolean): Int {
+        var low = 0
+        var high = upper
+        while (low < high) {
+            val mid = low + (high - low) / 2 + 1
+            if (accepts(mid)) low = mid else high = mid - 1
+        }
+        return low
+    }
+
     private fun heldLots(state: PortfolioState, trade: ProposedTrade): Int = state.holdings.firstOrNull { it.uid == trade.uid }
         ?.pieces?.divideToIntegralValue(trade.lotSize.toBigDecimal())?.coerceIn(ZERO, Int.MAX_VALUE.toBigDecimal())?.toInt() ?: 0
 
     fun run(policy: InvestmentPolicy, state: PortfolioState, profiles: Map<InstrumentUid, InstrumentProfile>,
             trades: List<ProposedTrade>, tranchePlanOverride: Boolean = false): ProFormaResult {
+        require(trades.map { it.uid }.distinct().size == trades.size) { "One decision per instrument" }
         trades.forEach { require(it.lots > 0 && it.lotSize > 0 && it.unitPriceRub.signum() > 0) }
         val initialCash = state.cashRub
         val rows = trades.mapIndexed { index, trade -> MutableOutcome(index, trade) }.toMutableList()
@@ -126,13 +132,11 @@ object ProForma {
                 val requestedState = apply(current, trade, candidateMax, profile, policy)
                 requestedViolations += limitViolations(policy, requestedState, trade.acceptedOverrides)
                 requestedCreditBlocks = creditBlocks(policy, requestedState, profile)
-                for (lots in candidateMax downTo 1) {
-                    val afterCandidate = apply(current, trade, lots, profile, policy)
-                    if (limitViolations(policy, afterCandidate, trade.acceptedOverrides).isEmpty() &&
-                        creditBlocks(policy, afterCandidate, profile).isEmpty()) {
-                        chosen = lots
-                        break
-                    }
+                chosen = if (requestedViolations.isEmpty() && requestedCreditBlocks.isEmpty()) candidateMax
+                else largestAllowed(candidateMax - 1) { lots ->
+                    val candidate = apply(current, trade, lots, profile, policy)
+                    limitViolations(policy, candidate, trade.acceptedOverrides).isEmpty() &&
+                        creditBlocks(policy, candidate, profile).isEmpty()
                 }
             }
             if (chosen == 0) {
@@ -163,22 +167,32 @@ object ProForma {
         }
         val trancheLimit = policy.limits.trancheShareOfCash
         val trancheCap = if (tranchePlanOverride) trancheLimit.hard else trancheLimit.soft
-        while (true) {
+        fun belowCashFloor(after: PortfolioState) = after.totalRub.signum() > 0 &&
+            fraction(after.cashRub, after.totalRub) < policy.limits.minCashShareAfterPlan
+        fun aboveTrancheCap() = trancheShare()?.let { it > trancheCap } == true
+
+        // Distinct instruments keep sale proceeds independent of the number of purchased lots.
+        // Reduce the lowest priority purchase first, then rebuild the exact portfolio with fees.
+        for (row in ordered.asReversed()) {
+            if (row.trade.side != TradeSide.BUY || row.lots == 0) continue
+            val cashViolation = belowCashFloor(current)
+            val trancheViolation = aboveTrancheCap()
+            if (!cashViolation && !trancheViolation) break
+            fun resize(count: Int) {
+                row.lots = count
+                row.amount = tradeAmount(row.trade, count, policy, buy = true)
+            }
+            val allowed = largestAllowed(row.lots - 1) { count ->
+                resize(count)
+                !aboveTrancheCap() && !belowCashFloor(rebuild())
+            }
+            resize(allowed)
             current = rebuild()
-            val minCashViolation = current.totalRub.signum() > 0 &&
-                Ratio(current.cashRub.divide(current.totalRub, Ratio.SCALE, RoundingMode.HALF_EVEN)) < policy.limits.minCashShareAfterPlan
-            val share = trancheShare()
-            val trancheViolation = share != null && share > trancheCap
-            if (!minCashViolation && !trancheViolation) break
-            val row = ordered.asReversed().firstOrNull { it.trade.side == TradeSide.BUY && it.lots > 0 } ?: break
-            row.lots -= 1
-            row.amount = tradeAmount(row.trade, row.lots, policy, buy = true)
-            row.status = if (row.lots == 0) TradeStatus.BLOCKED else TradeStatus.REDUCED
-            if (minCashViolation) row.notes += HardRuleBlock(HardRule.MIN_CASH_AFTER_PLAN)
-            else if (tranchePlanOverride) row.notes += ReducedToLimit(LimitRef(LimitKey.TRANCHE_SHARE_OF_CASH), BreachLevel.HARD)
-            else row.notes += ReducedToLimit(LimitRef(LimitKey.TRANCHE_SHARE_OF_CASH), BreachLevel.SOFT)
+            row.status = if (allowed == 0) TradeStatus.BLOCKED else TradeStatus.REDUCED
+            if (cashViolation) row.notes += HardRuleBlock(HardRule.MIN_CASH_AFTER_PLAN)
+            if (trancheViolation) row.notes += ReducedToLimit(LimitRef(LimitKey.TRANCHE_SHARE_OF_CASH),
+                if (tranchePlanOverride) BreachLevel.HARD else BreachLevel.SOFT)
         }
-        current = rebuild()
         val finalShare = if (current.totalRub.signum() <= 0) Ratio.ZERO else
             Ratio(current.cashRub.divide(current.totalRub, Ratio.SCALE, RoundingMode.HALF_EVEN))
         return ProFormaResult(rows.sortedBy { it.index }.map { it.result() }, current, finalShare, trancheShare())

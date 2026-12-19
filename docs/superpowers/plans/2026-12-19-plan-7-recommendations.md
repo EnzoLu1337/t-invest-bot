@@ -1,0 +1,35 @@
+# Plan 7. Recommendations and evidence
+
+Scope: [Stage 1](../specs/2026-10-29-invest-bot-digest-design.md) §§8–14.
+Use the [coverage map](2026-12-19-stage-1-coverage.md) for other remaining work.
+Keep broker access read-only. Do not send a new category of private data to a provider.
+
+## Delivery sequence
+
+1. [x] Make previous watch commentary inspectable. Read only fully delivered official
+   observations. Keep exact archive references and separate same-ticker instruments by UID.
+   Use /why and /digest fresh to verify read and research paths independently.
+2. [x] Validate joint sizing and tactical constraints on synthetic account facts.
+   Bound running time for large lots. Replay entry conditions, partial fills,
+   invalidation and expiry from dated observations. This is pure analytics only.
+3. [ ] Persist thesis versions and recommendation transitions with snapshots of evidence.
+   Test reconfirmation, changed terms, expiry, blocked proposals, duplicate publication,
+   preview isolation and recovery after partial delivery against disposable PostgreSQL.
+4. [ ] Bind validated decisions to the digest. Collect current positions, instrument-specific
+   valuation evidence, compatible price units, benchmark snapshots and recent operations.
+   Recheck previous terms against dated evidence. Render accepted lots, commission-inclusive
+   budgets, remaining cash, blocked reasons, review alerts and sources. Reuse /why.
+5. [ ] Exercise the complete official path with synthetic providers and accounts, then check
+   owner-private Telegram commands without enabling new outbound data or broker permissions.
+   Preserve stored delivery on restart. Update coverage and handoff with observed results.
+
+## Acceptance boundaries
+
+- A manual observation is never promoted into a BUY by replay. A screen score alone
+  cannot establish a thesis. A BLOCKED decision must leave the previous active row intact.
+- A preview cannot issue, retire, cancel or reconfirm a recommendation. Uncertain delivery
+  must not cause another provider call, duplicate update or resend.
+- No price approximation from a daily close when a session high or low is needed.
+  Keep bond points, dirty values and prices per share separate.
+- A research retry cannot bypass daily accounting. Keep identifiers, execution records,
+  local calculation inputs and archived chat data outside provider requests.
