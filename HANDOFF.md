@@ -26,8 +26,10 @@ same release. /news macro, /news keyrate and private digest research share these
 rules. DigestMarketChecks caches failed attempts too. See .claude/rules/market-data.md.
 WeeklyCalendar adds indicative CPI and OFZ slots to /news macro and private digest
 research. Check the two fixed public channel pages last, subject to the same budget.
-See .claude/rules/market-data.md. Coverage remains limited to explicit weekly CPI
-periods within one month and the recognized year-end OFZ cancellation format.
+See .claude/rules/market-data.md. Weekly CPI supports cross-month periods.
+OfzResults separates Minfin publication dates from the next indicative auction.
+It reads the same page and recognizes a subset of PD, PK, additional placement
+and failed indexed issue notices. Auction announcements remain separate work.
 See the coverage map before adding publishers or extending profile budgets.
 
 Migration 037 adds digest_headline_review. Rotation uses free slots in the same five-event
@@ -46,6 +48,13 @@ Read `AGENTS.md` and `CLAUDE.md`. Check `git status --short --branch` and `git l
 The owner approved combining the period financial report with stage 6.1.5 daily reconstruction. The report is implemented and deployed locally. The owner authorized local testing in the bot chat. Review remaining coverage gaps below before making further changes. A manual check for the owner: `/income 01.12.2026 15.12.2026`, then «По бумагам» and a numbered ticker. Use only the authorized owner bot chat for live command checks. Do not request a new broker sync just to test.
 
 ## Live Telegram verification
+
+On 2026-12-19 Telegram Web /news macro and /digest test both showed Minfin post
+9642 with the two floating issues, exact face amounts and weighted prices, plus
+the December 23 cancellation and weekly CPI. Read-only inspection confirmed
+both preview parts SENT. Local app UP with matching JAR. All 1240 JVM and 23
+ratings-browser tests passed without skips. Cross-month CPI and additional
+placements were checked on recorded notices, year rollover on synthetic data.
 
 On 2026-12-19 Telegram Web /news macro showed Rosstat post 4161 (weekly CPI
 100.25% for December 8 to 14), the indicative December 23 slot and cancellation

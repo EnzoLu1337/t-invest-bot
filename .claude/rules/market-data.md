@@ -330,8 +330,17 @@ Facts verified against the live services on 2026-11-01. Re-verify before relying
   messages. Never follow embedded links. Use the digest cutoff even for later fetches.
   The Moscow weekly schedule is indicative. Require an explicit weekly CPI index and
   seven-day period, never substitute monthly data or interpret the index as a change.
+  Accept an omitted year only when the end falls one to five Moscow dates before
+  publication and both endpoints match the same seven-day interval across rollovers.
   Check both dates in the OFZ cancellation headline against the body. Missing evidence
   cannot establish an auction. Do not treat other t.me channels as primary sources.
+  OfzResults reads the same Minfin page. Use the newest unique result headline
+  within 14 days. Label publication date separately from the next scheduled slot.
+  Cross-check issue IDs against the footer even in reverse order. Compare sold face
+  amounts with the headline after converting additional placements from millions
+  and rounding only approximate totals. Never substitute proceeds or offer sizes.
+  Keep extra placement identity absent unless explicitly named. A failed indexed
+  auction needs its own matching date. Never derive yield for a floating issue.
 - /news web uses one Interfax business index and up to two article pages. /news web search
   may add one metered, fixed public search to the same query. Never fetch returned URLs.
   Rebuild only canonical HTTPS business paths from positive decimal IDs. Match listing

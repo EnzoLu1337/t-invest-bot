@@ -21,6 +21,11 @@ class WeeklyCalendarTest {
         "О непроведении 16 и 23 декабря 2026 года аукционов по размещению ОФЗ " +
             "Минфин России информирует, что в связи с выполнением программ государственных заимствований " +
             "Российской Федерации на 2026 год аукционы по размещению ОФЗ 16 и 23 декабря 2026 года проводиться не будут. #ОФЗ")
+    private fun result(id: Long, time: String) = CalendarPost(id, Instant.parse(time),
+        checkNotNull(javaClass.getResource("/calendar/minfin-$id.txt")).readText().trim())
+    private val floating = result(9642, "2026-12-09T16:57:34Z")
+    private val fixed = result(9542, "2026-11-25T15:24:20Z")
+    private val mixed = result(9602, "2026-12-02T16:02:12Z")
     private var prices = listOf(price)
     private var auctions = listOf(cancelled)
     private val reads = mutableListOf<CalendarSource>()
@@ -74,6 +79,94 @@ class WeeklyCalendarTest {
         }
         prices = listOf(price, price.copy(id = 7, text = price.text.replace("25%", "26%")))
         report("2026-12-16T16:30:00Z") shouldNotContain "100,25%"
+    }
+
+    @Test
+    fun `past auction results stay separate from the next cancellation with one page read`() {
+        auctions = listOf(mixed, cancelled, floating, fixed)
+        val html = report("2026-12-19T13:00:00Z")
+        html shouldContain "23.12.2026 · отменены"
+        html shouldContain "https://t.me/minfin/9642"
+        html shouldContain "Итоги размещения ОФЗ · публикация 09.12.2026"
+        html shouldContain "ОФЗ-ПК 29030 · 500,000 млрд ₽ по номиналу · цена 93,4485%"
+        html shouldContain "ОФЗ-ПК 29032 · 999,219 млрд ₽ по номиналу · цена 92,4014%"
+        html shouldNotContain "доходность"
+        html shouldNotContain "475,353"
+        html shouldNotContain "26218"
+        reads shouldBe listOf(CalendarSource.ROSSTAT, CalendarSource.MINFIN)
+        report("2026-12-19T13:00:00Z", 1) shouldNotContain "29030"
+        report("2026-12-23T21:00:00Z") shouldNotContain "29030"
+    }
+
+    @Test
+    fun `cutoff selects one release with fixed yields and separates an unsuccessful auction`() {
+        auctions = listOf(floating, mixed, fixed)
+        val earlier = report("2026-12-02T16:02:11Z")
+        earlier shouldContain "ОФЗ-ПД 26239 · 75,173 млрд ₽ по номиналу · цена 72,3010% · доходность 16,05%"
+        earlier shouldContain "доходность 16,77%"
+        earlier shouldNotContain "26218"
+        val actual = report("2026-12-02T16:02:12Z")
+        actual shouldContain "ОФЗ-ПД 26218 · 73,604 млрд ₽ по номиналу · цена 76,8173% · доходность 16,13%"
+        actual shouldContain "ОФЗ-ИН 52006 · аукцион не состоялся"
+        actual shouldNotContain "26239"
+        actual shouldNotContain "29030"
+    }
+
+    @Test
+    fun `conflicting or malformed recent releases never fall back to older amounts`() {
+        val at = "2026-12-10T12:00:00Z"
+        auctions = listOf(floating, floating.copy(id = 123), mixed)
+        report(at) shouldNotContain "Итоги размещения"
+        for (invalid in listOf(
+            floating.text.replace("29030", "29032"), floating.text.replaceFirst("29030", "29031"),
+            floating.text.replace("500,000 млрд", "500,000 млн"), floating.text.replace("93,4485", "0,0000"),
+            floating.text.replace("29 октября", "31 февраля"), floating.text.replace("2037", "2020"),
+            floating.text.replace("два выпуска", "выпуск"), floating.text.replace("#ОФЗ", "опровержение #ОФЗ"),
+        )) {
+            auctions = listOf(floating.copy(text = invalid), mixed)
+            report(at) shouldNotContain "Итоги размещения"
+        }
+        auctions = listOf(mixed.copy(text = mixed.text.replace("2 декабря", "1 декабря")))
+        report(at) shouldNotContain "52006"
+    }
+
+    @Test
+    fun `additional placements retain their own units and only explicit issue ids`() {
+        val named = result(9501, "2026-11-18T16:20:10Z")
+        val unnamed = result(9472, "2026-11-11T17:05:08Z")
+        auctions = listOf(named, unnamed)
+        val earlier = report("2026-11-12T12:00:00Z")
+        earlier shouldContain "Допразмещение · 23 183,584 млн ₽"
+        earlier shouldNotContain "24 515,498"
+        val current = report("2026-11-19T12:00:00Z")
+        current shouldContain "ОФЗ-ПД 26253 · 42,947 млрд ₽"
+        current shouldContain "Допразмещение ОФЗ-ПД 26253 · 2 877,000 млн ₽"
+        for (invalid in listOf(
+            named.text.replace("26253RMFS:", "26233RMFS:"), named.text.replace("18 ноября", "17 ноября"),
+            named.text.replace("2 877,000", "2 788,000"), named.text.replace("2 877,000 млн", "2 877,000 млрд"),
+            named.text.replace("67 231,523", "1 231,523"), named.text.replace("73,742", "73,743"),
+        )) {
+            auctions = listOf(named.copy(text = invalid))
+            report("2026-11-19T12:00:00Z") shouldNotContain "Итоги размещения"
+        }
+    }
+
+    @Test
+    fun `weekly CPI recognizes exact seven day periods across months and years`() {
+        prices = listOf(CalendarPost(4066, Instant.parse("2026-11-07T05:01:01Z"),
+            "Росстат: ИПЦ в РФ с 27 октября по 2 ноября \u2014 99,96% Подробные данные смотрите в МАХ."))
+        report("2026-11-07T05:01:01Z") shouldContain "ИПЦ 99,96% за 27.10.2026–02.11.2026"
+        prices = listOf(CalendarPost(4135, Instant.parse("2026-12-02T16:06:52Z"),
+            "100,19% – индекс потребительских цен (ИПЦ) с 24 по 30 ноября Получи МАХимум статистики #ИПЦ_неделя"))
+        report("2026-12-02T16:06:52Z") shouldContain "ИПЦ 100,19% за 24.11.2026–30.11.2026"
+        val jan = CalendarPost(1, Instant.parse("2027-01-06T16:00:00Z"),
+            "100,25% – ИПЦ с 29 декабря по 4 января 2027 года Подробнее #ИПЦ_неделя")
+        prices = listOf(jan)
+        report("2027-01-06T16:00:00Z") shouldContain "29.12.2026–04.01.2027"
+        for (bad in listOf("29 ноября", "28 декабря", "29", "32 декабря")) {
+            prices = listOf(jan.copy(text = jan.text.replace("29 декабря", bad)))
+            report("2027-01-06T16:00:00Z") shouldNotContain "100,25"
+        }
     }
 
     @Test

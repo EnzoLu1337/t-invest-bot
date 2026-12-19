@@ -21,10 +21,12 @@ class WeeklyCalendar(
     private val cpiTime: LocalTime = LocalTime.of(19, 0),
     private val auctionDay: DayOfWeek = DayOfWeek.WEDNESDAY,
 ) {
-    private val date = DateTimeFormatter.ofPattern("d MMMM uuuu", Locale.forLanguageTag("ru"))
-        .withResolverStyle(ResolverStyle.STRICT)
+    private val period = """(\d{1,2})(?: ([а-я]+))? по (\d{1,2}) ([а-я]+)(?: (\d{4}) года)?"""
     private val weekly = Regex(
-        """(\d{1,3},\d{2})% [–\u2014-] ИПЦ с (\d{1,2}) по (\d{1,2}) ([а-я]+ \d{4}) года .*#ИПЦ_неделя"""
+        """(\d{1,3},\d{2})% [–\u2014-] (?:ИПЦ|индекс потребительских цен \(ИПЦ\)) с $period [^%#]*#ИПЦ_неделя"""
+    )
+    private val bulletin = Regex(
+        """Росстат: ИПЦ в РФ с $period [–\u2014-] (\d{1,3},\d{2})% Подробные данные смотрите в МАХ\."""
     )
     private val cancellation = Regex(
         """О непроведении ((\d{1,2})(?: и (\d{1,2}))? ([а-я]+ (\d{4}))) года аукционов по размещению ОФЗ """ +
@@ -32,13 +34,19 @@ class WeeklyCalendar(
             """Российской Федерации на \5 год аукционы по размещению ОФЗ \1 года проводиться не будут\. #ОФЗ"""
     )
 
-    private fun parse(raw: String) = runCatching { LocalDate.parse(raw, date) }.getOrNull()
-
     private fun price(post: CalendarPost): String? {
-        val (index, first, last, month) = weekly.matchEntire(post.text)?.destructured ?: return null
-        val start = parse("$first $month") ?: return null
-        val end = parse("$last $month") ?: return null
-        if (end != start.plusDays(6) || post.publishedAt.moscowDate() !in end.plusDays(1)..end.plusDays(4)) return null
+        val lead = weekly.matchEntire(post.text)?.groupValues
+        val values = lead ?: bulletin.matchEntire(post.text)?.groupValues ?: return null
+        val index = if (lead != null) values[1] else values.last()
+        val (first, startMonth, last, month, year) = values.drop(if (lead != null) 2 else 1)
+        val published = post.publishedAt.moscowDate()
+        // Resolve omitted years only inside the short release window, including New Year.
+        val end = (1L..5L).map { published.minusDays(it) }.singleOrNull { candidate ->
+            val endYear = year.ifEmpty { candidate.year.toString() }
+            parseCalendarDate("$last $month $endYear") == candidate
+        } ?: return null
+        val start = end.minusDays(6)
+        if (parseCalendarDate("$first ${startMonth.ifEmpty { month }} ${start.year}") != start) return null
         if (index.replace(',', '.').toBigDecimal().signum() <= 0) return null
         val period = "${RuFormat.date(start)}–${RuFormat.date(end)}"
         return """<a href="https://t.me/rosstat_official/${post.id}">Росстат</a> · ИПЦ $index% за $period"""
@@ -46,8 +54,8 @@ class WeeklyCalendar(
 
     private fun cancelled(post: CalendarPost, target: LocalDate): Boolean {
         val (_, first, second, month) = cancellation.matchEntire(post.text)?.destructured ?: return false
-        val start = parse("$first $month") ?: return false
-        val end = if (second.isEmpty()) start else parse("$second $month") ?: return false
+        val start = parseCalendarDate("$first $month") ?: return false
+        val end = if (second.isEmpty()) start else parseCalendarDate("$second $month") ?: return false
         return post.publishedAt.moscowDate() <= start && start <= end && (target == start || target == end)
     }
 
@@ -63,7 +71,8 @@ class WeeklyCalendar(
         val actual = posts(CalendarSource.ROSSTAT)
             .filter { it.publishedAt.moscowDate() in cpi.minusDays(7)..today && (cpi != today || it.publishedAt.moscowDate() == today) }
             .mapNotNull(::price).singleOrNull()
-        val notice = posts(CalendarSource.MINFIN).singleOrNull { cancelled(it, auction) }
+        val minfin = posts(CalendarSource.MINFIN)
+        val notice = minfin.singleOrNull { cancelled(it, auction) }
         return buildString {
             append("ИПЦ за неделю · ${RuFormat.date(cpi)} · ориентир $cpiTime МСК")
             if (cpi == today && actual == null) {
@@ -74,6 +83,12 @@ class WeeklyCalendar(
             append("\nАукционы ОФЗ · ${RuFormat.date(auction)} · ")
             if (notice == null) append("расписание не подтверждено")
             else append("""отменены · <a href="https://t.me/minfin/${notice.id}">Минфин</a>""")
+            OfzResults.render(minfin, today)?.let { append("\n$it") }
         }
     }
 }
+
+private val calendarDate = DateTimeFormatter.ofPattern("d MMMM uuuu", Locale.forLanguageTag("ru"))
+    .withResolverStyle(ResolverStyle.STRICT)
+
+internal fun parseCalendarDate(raw: String): LocalDate? = runCatching { LocalDate.parse(raw, calendarDate) }.getOrNull()
