@@ -265,8 +265,13 @@ Facts verified against the live services on 2026-11-01. Re-verify before relying
   In /news use HeadlinePlan for both publishers. Rank event matches before broad market
   mentions within each display group. Promote one headline per macro theme from the current
   and previous two Moscow dates, excluding future items. A theme is a title match only.
-  Reserve at most two distinct ISS articles per report across movement and event reviews,
-  using the five displayed events and only offered titles. Share lazy results including failures.
+  EventQueryPlan fixes the five displayed events and up to two distinct ISS articles before
+  either review callback runs. Use only offered titles and share lazy results including failures.
+  For each event, check an eligible issuer page or market pair before the matching article.
+  Only the top two displayed events can schedule both. For other events prefer the direct
+  source when available. Skip ineligible checks (e.g. cancelled dividends, future reports).
+  Keep skipped matches distinct from absent headlines. In event reviews execute in ranked
+  order even though article excerpts appear at the end. Never reassign slots after failures.
   Manual numbered article requests are independent.
   Require an unambiguous code and matching session date for moves,
   or a matching topic and publication within the last three Moscow dates for scheduled events.

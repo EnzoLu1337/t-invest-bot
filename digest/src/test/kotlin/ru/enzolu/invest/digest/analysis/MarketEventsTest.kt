@@ -259,6 +259,22 @@ class MarketEventsTest {
     }
 
     @Test
+    fun `a failed primary check still leaves the next page for the leading event before lower priority checks`() {
+        store.keyRates.saveAll(listOf(KeyRate(day.minusDays(1), 17.toBigDecimal()), KeyRate(day, 16.toBigDecimal())))
+        store.bars.saveAll(listOf(bar("IMOEX", -1, "100"), bar("IMOEX", 0, "103")))
+        val report = withCbr(CbrEvents { NewsPage(emptyList(), false) }).report(ResearchBudget(maxPages = 4))
+        requests.size shouldBe 0
+        articles.size shouldBe 0
+        val html = report.eventReview!!.value
+        requests.map { it.series } shouldBe listOf(MarketSeries.KEY_RATE)
+        articles shouldBe listOf(5)
+        html shouldContain "Не удалось сверить"
+        html shouldContain "Лимит"
+        html shouldContain "Сообщение"
+        modelCalls shouldBe 0
+    }
+
+    @Test
     fun `deferred checks share the feed page budget even when one feed fails`() {
         store.keyRates.saveAll(listOf(KeyRate(day.minusDays(1), 17.toBigDecimal()), KeyRate(day, 16.toBigDecimal())))
         var calls = 0

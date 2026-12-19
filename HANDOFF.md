@@ -6,7 +6,10 @@ Start with the [Stage 1 coverage map](docs/superpowers/plans/2026-12-19-stage-1-
 before picking a design item. Check the named tests and any newer changes. Per-report
 research caps, event ranking, daily OmniRoute accounting and holding rotation exist.
 The weekly agency budget already exists in migration 021. Keep the candidate count
-separate. See the coverage map before extending profile budgets and query planning.
+separate. EventQueryPlan now covers fixed sources in /news, /news events and private
+digests. Keep the two-query allowance for the two highest ranked displayed events only.
+General web search remains limited to the explicit key-rate command. See the coverage map
+before extending profile budgets or adding new sources.
 
 Migration 037 adds digest_headline_review. Rotation uses free slots in the same five-event
 plan, with no new feed requests in the digest. The history starts empty. A completed
@@ -24,6 +27,12 @@ Read `AGENTS.md` and `CLAUDE.md`. Check `git status --short --branch` and `git l
 The owner approved combining the period financial report with stage 6.1.5 daily reconstruction. The report is implemented and deployed locally. The owner authorized local testing in the bot chat. Review remaining coverage gaps below before making further changes. A manual check for the owner: `/income 01.12.2026 15.12.2026`, then «По бумагам» and a numbered ticker. Use only the authorized owner bot chat for live command checks. Do not request a new broker sync just to test.
 
 ## Live Telegram verification
+
+On 2026-12-19 Telegram Web /news events returned the event section with rotation,
+incomplete data and no matching titles after the query planner update. Priority under
+a tight page cap, two-source checks and skipped matches used synthetic tests. All
+1198 JVM tests including packaged startup and 23 ratings-browser tests passed without
+skips. The local app returned UP and the running JAR matched the build.
 
 On 2026-12-19 Telegram Web /news events showed the new planned headline check
 after migration 037. It flagged incomplete event data without a feed outage notice.
@@ -173,7 +182,7 @@ After the catalogue-fallback change, the rebuilt local app passed a fresh AyuGra
 - Stage 6.3 evidence checks: ClaimVerifier implements quote and numeric evidence checks, source tiers, publisher grouping, contested metrics and Moscow freshness. /news rates and its inline button compare CBR and Finmarket daily USD, EUR and CNY tables on demand. MOEX details compare the ISS excerpt with the same publisher's public article. See .claude/rules/market-data.md. Claims are transient and outside the digest and trading paths.
 - `digest/analysis/EvidenceCollector.kt` handles fetched HTML with jsoup and structured publication metadata. MOEX article details use its separate plain-text path for ISS and website excerpts. The numeric comparison requires a recognized metric, matching subject, effective date and unit. Generic percentages stay outside comparison groups.
 - The private movement-review button reuses exact same-day MOEX matches from the latest news report, following the local move ranking. It checks up to two distinct articles and their mirrors on demand, with no model or new feed requests. The rendered result lasts until the next report or restart. The button does not establish price causality.
-- Private `/news events` checks saved price moves, bond offers, amortization and maturities. With the corporate calendar enabled it also checks nearby report dates and dividend revisions. MarketEvents checks IMOEX, RGBI, official USD/RUB and key rate changes. RatingEvents compares stored registry actions for held and watched issues. It does not collect watchlist ratings. Brent has no stored series. Topic weights prioritize held withdrawals and downgrades. The command skips public requests without triggers. Otherwise it searches one MOEX page and one CBR event feed locally. It checks up to two MOEX articles and links up to three CBR titles. HeadlinePlan prioritizes event matches in both feeds of /news and labels recent macro themes locally. ArticlePlan reserves two distinct MOEX articles across both review buttons before either runs. Failed checks consume slots. Manual numbered reads are independent. The «По событиям» button uses only the offered titles from both feeds and the original snapshot, sharing MOEX article checks with the movement button. No model calls, broker refresh, alerts or claims of causality. See .claude/rules/market-data.md for the windows and evidence rules.
+- Private `/news events` checks saved price moves, bond offers, amortization and maturities. With the corporate calendar enabled it also checks nearby report dates and dividend revisions. MarketEvents checks IMOEX, RGBI, official USD/RUB and key rate changes. RatingEvents compares stored registry actions for held and watched issues. It does not collect watchlist ratings. Brent has no stored series. Topic weights prioritize held withdrawals and downgrades. The command skips public requests without triggers. Otherwise it searches one MOEX page and one CBR event feed locally. It checks up to two MOEX articles and links up to three CBR titles. HeadlinePlan prioritizes event matches in both feeds of /news and labels recent macro themes locally. EventQueryPlan reserves up to two distinct MOEX articles across both review buttons before either runs. Failed checks consume slots. Manual numbered reads are independent. The «По событиям» button uses only the offered titles from both feeds and the original snapshot, sharing MOEX article checks with the movement button. No model calls, broker refresh, alerts or claims of causality. See .claude/rules/market-data.md for the windows and evidence rules.
 - For the first two displayed macro events, /news events and the lazy event button compare both stored levels with exact dated observations from SNDX or the CBR. Failures count toward this separate two-request limit. A missing feed does not prevent checks. The CBR key rate page has a rolling window. A packaged adapter probe on 2026-12-17 returned no pair for December 7-8 and verified December 14-15. Both indices and the Saturday-to-Tuesday USD pair also passed public probes. The report never writes corrections to storage.
 - With the share calendar enabled, /news events displays the dividend record date separately from the detection date. For active X5, PHOR and LKOH ordinary cash dividends it compares saved RUB/share to a unique issuer row. Each eligible issuer gets one fixed page read per review, including failures. No issuer request on cancellation. See .claude/rules/market-data.md. On 2026-12-17 the packaged adapter returned four X5 rows and 47 PHOR rows. The latest PHOR record was historical. Use synthetic data for positive bot checks.
 - With the share calendar enabled, /news events and the event button read fixed X5 and PHOR financial statement indexes on demand. A listing needs the same past or current date, reporting year and period end month as a stored event. Show its cumulative period independently of the scheduled quarter. No PDF fetch or figures. Public probes on 2026-12-17 found 14 X5 and 10 PHOR listings and verified the December LKOH dividend. See .claude/rules/market-data.md.
@@ -211,7 +220,7 @@ After the catalogue-fallback change, the rebuilt local app passed a fresh AyuGra
   digest-watch-v4 marks exact primary matches on existing facts with rechecked=true.
   See secrets.md for omissions and model scope. No storage migration or extra model
   invocation. /news events remains on demand.
-- Remaining spec work includes broader open-web extraction, remaining §8.3 triggers, a scored multi-query search planner and weekly profile budget, additional evidence beyond market observations, read-only dialogue tools, thesis and recommendation tracking, and candidate follow-up outside holdings. Keep diagnostic requests synthetic.
+- Remaining spec work includes broader open-web extraction, remaining §8.3 triggers, additional query templates and shared profile limits, additional evidence beyond market observations, read-only dialogue tools, thesis and recommendation tracking, and candidate follow-up outside holdings. Keep diagnostic requests synthetic.
 
 ## Last verification and local environment
 

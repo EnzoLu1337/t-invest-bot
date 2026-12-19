@@ -106,18 +106,3 @@ internal class HeadlinePlan(
         return (preferred + market + items).distinctBy { it.id }.take(limit)
     }
 }
-
-/** Reserve article slots before either callback runs. Failures never release a slot. */
-internal class ArticlePlan(
-    scan: EventScan,
-    val matches: Map<ResearchEvent, Headline?>,
-    cbr: CbrReview?,
-) {
-    val shown = scan.priorities { matches[it] != null || cbr?.matches?.get(it) != null }.take(EVENT_LIMIT)
-    val selected = shown.mapNotNull { matches[it] }.distinctBy { it.id }.take(ARTICLE_LIMIT)
-
-    private companion object {
-        const val EVENT_LIMIT = 5
-        const val ARTICLE_LIMIT = 2
-    }
-}

@@ -25,8 +25,6 @@ import ru.enzolu.invest.domain.port.StatementKind
 import ru.enzolu.invest.domain.time.MOSCOW
 import ru.enzolu.invest.domain.time.moscowDate
 
-private const val PRIMARY_LIMIT = 2
-
 private fun ResearchEvent.description(): String {
     val name = safeText(ticker)
     return when (val fact = evidence) {
@@ -88,11 +86,11 @@ private fun MarketChange.compareWith(pages: ResearchPages, budget: ResearchBudge
 private class DividendReview(private val pages: ResearchPages?, private val budget: ResearchBudget) {
     private val cache = mutableMapOf<DividendIssuer, Map<LocalDate, Money>>()
 
-    fun compare(change: DividendChange): String {
+    fun compare(change: DividendChange, planned: Boolean): String {
         val date = "реестр ${RuFormat.date(change.record)}"
         val issuer = change.issuer ?: return date
         val saved = change.perShare ?: return date
-        if (pages == null || change.cancelled) return date
+        if (pages == null || !planned) return date
         val rows = cache.getOrPut(issuer) {
             try { budget.query()?.page { pages.issuerDividends(issuer) }.orEmpty() } catch (_: Exception) { emptyMap() }
         }
@@ -105,10 +103,10 @@ private class DividendReview(private val pages: ResearchPages?, private val budg
     }
 }
 
-private class ReportReview(private val pages: ResearchPages?, private val today: LocalDate, private val budget: ResearchBudget) {
+private class ReportReview(private val pages: ResearchPages?, private val budget: ResearchBudget) {
     private val cache = mutableMapOf<ReportIssuer, List<ListedStatement>>()
 
-    fun describe(report: ScheduledReport, day: LocalDate): String {
+    fun describe(report: ScheduledReport, day: LocalDate, planned: Boolean): String {
         val month = report.endMonth ?: return "Период не указан"
         if (report.year !in 1900..2100) return "Год не указан"
         val period = when (report.period) {
@@ -118,7 +116,7 @@ private class ReportReview(private val pages: ResearchPages?, private val today:
         }
         val issuer = report.issuer ?: return period
         val link = "<a href=\"${issuer.url}\">Отчётность эмитента</a>"
-        if (day > today) return "$period · $link · Публикация не подтверждена"
+        if (!planned) return "$period · $link · Публикация не подтверждена"
         val rows = cache.getOrPut(issuer) {
             try { pages?.let { budget.query()?.page { it.statements(issuer) } }.orEmpty() } catch (_: Exception) { emptyList() }
         }
@@ -166,7 +164,7 @@ internal fun eventNews(
     pages: ResearchPages? = null,
     cbr: CbrReview? = null,
     changes: String = "",
-    articles: ArticlePlan = ArticlePlan(plan, matchTitles(plan, headlines, now), cbr),
+    articles: EventQueryPlan = EventQueryPlan(plan, matchTitles(plan, headlines, now), cbr, now.moscowDate(), pages != null),
     budget: ResearchBudget = ResearchBudget(),
     verify: (Headline) -> String,
 ): String {
@@ -189,33 +187,38 @@ internal fun eventNews(
         append(limitations)
         if (changes.isNotEmpty()) append("\n\n$changes\n")
         val dividends = DividendReview(pages, budget)
-        val reports = ReportReview(pages, now.moscowDate(), budget)
-        var checks = 0
+        val reports = ReportReview(pages, budget)
+        val verified = mutableMapOf<Int, String>()
         for (event in shown) {
             append("\n${event.description()} ${RuFormat.date(event.date)}")
-            val index = selected.indexOf(articles.matches[event])
+            val match = articles.matches[event]
+            val index = selected.indexOfFirst { it.id == match?.id }
             if (index >= 0) append(" · публикация ${index + 1}")
+            else if (match != null) append(" · Текст публикации не запрашивался")
             val link = links.indexOf(cbr?.matches?.get(event))
             if (link >= 0) append(" · ЦБ ${link + 1}")
-            if (event.evidence is ScheduledReport) append("\n${reports.describe(event.evidence, event.date)}")
-            if (event.evidence is DividendChange) append("\n${dividends.compare(event.evidence)}")
+            val direct = event in articles.direct
+            if (event.evidence is ScheduledReport) append("\n${reports.describe(event.evidence, event.date, direct)}")
+            if (event.evidence is DividendChange) append("\n${dividends.compare(event.evidence, direct)}")
             if (event.evidence is MarketChange && pages != null) {
                 append("\n")
-                if (checks++ < PRIMARY_LIMIT) append(event.evidence.compareWith(pages, budget))
+                if (direct) append(event.evidence.compareWith(pages, budget))
                 else append("Лимит сверок исчерпан.")
             }
+            // Execute in priority order, but keep long excerpts below the event list.
+            if (index >= 0) verified.getOrPut(selected[index].id) { verify(selected[index]) }
         }
         if (shown.size < triggers.size) append("\nЕщё событий: ${triggers.size - shown.size}.")
         if (triggers.any { it.topic == Topic.FUNDAMENTALS }) append("\nВсе показатели · /news fundamentals")
         append(outages)
-        if (selected.isNotEmpty() || links.isNotEmpty()) append("\nСовпадение заголовка не подтверждает событие или причину движения цены.")
+        if (shown.any { articles.matches[it] != null } || links.isNotEmpty()) append("\nСовпадение заголовка не подтверждает событие или причину движения цены.")
         else if (!feedIncomplete || headlines.isNotEmpty() || cbr?.available == true) append("\nВ доступных заголовках совпадений нет.")
         links.forEachIndexed { index, item ->
             append("\n<b>ЦБ ${index + 1}</b> · ${cbrLink(item)}")
         }
         selected.forEachIndexed { index, item ->
             append("\n\n<b>Публикация ${index + 1}</b>\n")
-            append(verify(item))
+            append(verified.getValue(item.id))
         }
     }
 }

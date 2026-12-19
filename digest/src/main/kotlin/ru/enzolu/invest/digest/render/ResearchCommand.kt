@@ -226,7 +226,7 @@ class ResearchCommand(
         val central = cbr?.let {
             CbrReview(matchTitles(plan, titles, now), titles.isNotEmpty(), feed == null || feed.partial)
         }
-        val articles = ArticlePlan(plan, matchTitles(plan, headlines, now), central)
+        val articles = EventQueryPlan(plan, matchTitles(plan, headlines, now), central, now.moscowDate(), eventPages != null)
         val review = eventNews(plan, events?.sharesEnabled == true, page == null || page.partial,
             headlines, now, eventPages, central, changes, articles, budget) {
             detail(it, codes, budget, compact = digest)
@@ -391,7 +391,9 @@ class ResearchCommand(
             }
         }
         val offered = selected.associateWith { exact.getValue(it) }
-        val articles = plan?.let { ArticlePlan(it, matchTitles(it, offered, now), cbrReview) }
+        val articles = plan?.let {
+            EventQueryPlan(it, matchTitles(it, offered, now), cbrReview, now.moscowDate(), pages != null)
+        }
         val checks = articles?.selected.orEmpty().associateWith { lazy { detail(it, codes, budget) } }
         fun verify(item: Headline) = checks.getValue(item).value
         val targets = scan?.moves.orEmpty().mapNotNull { move ->
