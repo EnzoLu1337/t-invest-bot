@@ -16,6 +16,10 @@ the existing test previews, but Telegram still reports DELIVERY_UNKNOWN for new
 `/digest test` attempts because long polling remains affected by the known network
 condition. No additional ambiguous preview was sent during this continuation.
 
+The coverage map now marks shared ranking as implemented. Candidate rows remain
+research context only. A durable candidate follow-up lifecycle and explicit new or
+changed candidate notices in official digests are still open.
+
 ## Resume here
 
 Continuation completed on 2026-12-19. Trade review rendering now keeps prior

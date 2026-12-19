@@ -100,8 +100,13 @@ class ShareIdeasTest {
     private var view = PolicyView(PolicyLoad.Loaded(policy), emptyList(), emptyList(), emptyMap(), null,
         null, emptyList(), state = PortfolioState(emptyList(), cash.amount))
     private var stored: ShareScreen? = null
+    private var previousStored: ShareScreen? = null
     private val repo = object : ShareScreens {
-        override fun find(week: LocalDate) = stored?.takeIf { it.week == week }
+        override fun find(week: LocalDate) = when {
+            stored?.week == week -> stored
+            previousStored?.week == week -> previousStored
+            else -> null
+        }
         override fun save(screen: ShareScreen): Boolean {
             check(stored == null)
             stored = screen
@@ -270,6 +275,21 @@ class ShareIdeasTest {
 
         view = view.copy(load = PolicyLoad.Loaded(policy.copy(universe = policy.universe.copy(exclude = setOf("ABC")))))
         service.rankingCandidates(now) shouldBe emptyList()
+    }
+
+    @Test
+    fun `shared ranking labels new and changed candidates from the prior week`() {
+        val week = FinancialObservation.weekOf(now)
+        val candidate = ScreenCandidate(InstrumentUid("ABC"), "ABC", "ABC", "financial", "issuer", false,
+            1.toBigDecimal(), 5.toBigDecimal(), 100.toBigDecimal(), null, setOf("PE", "ROE"))
+        previousStored = ShareScreen(week.minusDays(7), shareDay.minusDays(7), ShareNeed.UNDERWEIGHT, 3, 3, 3,
+            listOf(candidate.copy(reasons = setOf("PE"))))
+        stored = ShareScreen(week, shareDay, ShareNeed.UNDERWEIGHT, 3, 3, 3, listOf(candidate))
+
+        service.rankingCandidates(now).single().status shouldBe "изменённый отбор"
+
+        previousStored = null
+        service.rankingCandidates(now).single().status shouldBe "новая идея"
     }
 
     @Test fun `only explicit refresh schedules work and weekly list is rechecked on read`() {

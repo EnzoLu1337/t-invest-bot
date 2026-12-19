@@ -33,6 +33,7 @@ import ru.enzolu.invest.digest.policy.OverridesLoad
 import ru.enzolu.invest.digest.policy.OverridesSource
 import ru.enzolu.invest.digest.policy.PolicyLoad
 import ru.enzolu.invest.domain.instrument.InstrumentType
+import ru.enzolu.invest.domain.instrument.InstrumentUid
 import ru.enzolu.invest.domain.money.CurrencyCode
 import ru.enzolu.invest.domain.money.Ratio
 import ru.enzolu.invest.domain.policy.AssetClass
@@ -114,12 +115,25 @@ class ShareIdeas(
         fun allowed(uid: String, ticker: String, isin: String) =
             uid !in blocked && ticker.uppercase() !in blocked && isin !in blocked &&
                 !reviews.excluded(ru.enzolu.invest.domain.instrument.InstrumentUid(uid), isin)
+        val previousScores = buildMap<String, Int> {
+            runCatching { history.find(week.minusDays(7)) }.getOrNull()?.candidates.orEmpty()
+                .forEach { put(it.uid.value, it.reasons.size) }
+            runCatching { bonds.find(week.minusDays(7)) }.getOrNull()?.candidates.orEmpty()
+                .forEach { put(it.uid.value, it.score) }
+            runCatching { funds.find(week.minusDays(7)) }.getOrNull()?.candidates.orEmpty()
+                .forEach { put(it.listing.uid.value, it.score) }
+        }
+        fun status(uid: InstrumentUid, score: Int): String = when (previousScores[uid.value]) {
+            null -> "новая идея"
+            score -> "сохранённый отбор"
+            else -> "изменённый отбор"
+        }
         return buildList {
             history.find(week)?.let { screen ->
                 screen.candidates.forEach { candidate ->
                     if (allowed(candidate.uid.value, candidate.ticker, candidate.isin)) add(
                         ResearchCandidate(candidate.uid, candidate.ticker, CandidateCategory.SHARE,
-                            candidate.reasons.size, screen.asOf, "сохранённый отбор"),
+                            candidate.reasons.size, screen.asOf, status(candidate.uid, candidate.reasons.size)),
                     )
                 }
             }
@@ -127,7 +141,7 @@ class ShareIdeas(
                 screen.candidates.forEach { candidate ->
                     if (allowed(candidate.uid.value, candidate.ticker, candidate.isin)) add(
                         ResearchCandidate(candidate.uid, candidate.ticker, CandidateCategory.BOND,
-                            candidate.score, screen.asOf, "сохранённый отбор"),
+                            candidate.score, screen.asOf, status(candidate.uid, candidate.score)),
                     )
                 }
             }
@@ -136,7 +150,7 @@ class ShareIdeas(
                     val listing = candidate.listing
                     if (allowed(listing.uid.value, listing.ticker, listing.isin)) add(
                         ResearchCandidate(listing.uid, listing.ticker, CandidateCategory.FUND,
-                            candidate.score, screen.asOf, "сохранённый отбор"),
+                            candidate.score, screen.asOf, status(listing.uid, candidate.score)),
                     )
                 }
             }
