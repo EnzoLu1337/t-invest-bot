@@ -2,6 +2,13 @@
 
 ## Latest continuation
 
+Added a bounded read-only T-Invest consensus adapter. `TinvestConsensus` pages
+`GetConsensusForecasts` with a fixed limit, validates timestamps, currency,
+target ranges and recommendation counts, keeps the newest unambiguous row per
+instrument and exposes typed analyst estimates through `ConsensusSource`.
+The provider bean is wired but no automatic request is made. Invalid rows are
+discarded and consensus remains estimate-only evidence.
+
 Added read-only FORTS front-month commodity observations for Brent (`BR`), Gold
 (`GOLD`) and Natural Gas (`NG`). The adapter validates the public security
 catalogue, selects the nearest unexpired contract by `LASTTRADEDATE`, reads its
@@ -11,7 +18,7 @@ contract expiry. Liquibase migration `053-market-commodity-futures` adds the
 table. Full `./gradlew build --offline` passed, all three opt-in
 `BootJarSmokeTest` cases passed, Docker health is `UP`, host and container JAR
 SHA-256 are both
-`2e829c5a22f07d9c31da8d9afc43026575d82eed9e94f7eded2afab5f4973e5c`, and
+`7cd7f6784f811b95ca4f283841fe69dbc91c70f097292b438d723389ca0b49e7`, and
 Liquibase is at `053-market-commodity-futures`. No Telegram digest request,
 broker write, remote deployment or environment-file change was made.
 
