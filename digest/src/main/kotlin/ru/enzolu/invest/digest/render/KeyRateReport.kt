@@ -33,6 +33,16 @@ internal class KeyRateReport(private val pages: ResearchPages, private val clock
         return value > BigDecimal.ZERO && value <= BigDecimal("30")
     }
 
+    data class TableRow(val day: LocalDate, val raw: String)
+
+    fun readTable(query: ResearchBudget.Query): TableRow? {
+        val table = runCatching { query.page(pages::keyTable) }.getOrNull()?.takeIf { it.url == KEY_TABLE } ?: return null
+        val match = row.matchEntire(table.text) ?: return null
+        val day = runCatching { LocalDate.parse(match.groupValues[1], short) }.getOrNull() ?: return null
+        if (day > table.fetchedAt.moscowDate() || table.fetchedAt > clock.instant() || !validRate(match.groupValues[2])) return null
+        return TableRow(day, match.groupValues[2])
+    }
+
     fun render(budget: ResearchBudget, search: KeyRateSearch? = null): String = buildString {
         val query = budget.query()
         if (query == null) {
@@ -41,14 +51,11 @@ internal class KeyRateReport(private val pages: ResearchPages, private val clock
         }
         append("<b>Ключевая ставка Банка России</b>")
         val found = search != null && runCatching { query.search(search::findTable) }.getOrNull() == true
-        val table = runCatching { query.page(pages::keyTable) }.getOrNull()?.takeIf { it.url == KEY_TABLE }
-        val match = table?.let { row.matchEntire(it.text) }
-        val day = match?.let { runCatching { LocalDate.parse(it.groupValues[1], short) }.getOrNull() }
-        if (table != null && match != null && day != null && day <= table.fetchedAt.moscowDate() &&
-            table.fetchedAt <= clock.instant() && validRate(match.groupValues[2])) {
-            append("\n<a href=\"$KEY_TABLE\">Таблица ЦБ</a> · ${RuFormat.date(day)} · ${match.groupValues[2]}% годовых")
+        val row = readTable(query)
+        if (row != null) {
+            append("\n<a href=\"$KEY_TABLE\">Таблица ЦБ</a> · ${RuFormat.date(row.day)} · ${row.raw}% годовых")
             append(if (found) "\nПоиск нашёл официальную таблицу." else "\nПрямая проверка по адресу ЦБ.")
-            if (day < clock.instant().moscowDate().minusDays(2)) append(" · Архив")
+            if (row.day < clock.instant().moscowDate().minusDays(2)) append(" · Архив")
         } else append("\nНе удалось проверить строку таблицы ЦБ.")
         val release = runCatching { query.page(pages::keyDecision) }.getOrNull()?.takeIf { it.url == KEY_DECISION }
         append("\n\n<a href=\"$KEY_DECISION\">Пресс-релиз ЦБ</a>")

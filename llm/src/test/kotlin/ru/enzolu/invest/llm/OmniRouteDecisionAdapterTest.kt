@@ -77,6 +77,23 @@ class OmniRouteDecisionAdapterTest {
     }
 
     @Test
+    fun `one commentary request carries only a flag on the rechecked observation`() {
+        val key = Fact("F2", FactMetric.KEY_RATE, FactValue.Decimal(16.toBigDecimal(), FactUnit.PERCENT),
+            FactSource.CBR, LocalDate.parse("2026-12-07"))
+        val request = syntheticRequest.copy(facts = syntheticRequest.facts + key, rechecked = setOf("F2"))
+        val server = server { exchange -> reply(exchange, 200, envelope(candidate())) }
+        (adapter(server).decide(request) is Commentary.Valid) shouldBe true
+        val messages = server.captured.single().body.jsonObject.getValue("messages").jsonArray
+        messages[0].jsonObject.getValue("content").jsonPrimitive.content shouldContain "rechecked"
+        val payload = messages[1].jsonObject.getValue("content").jsonPrimitive.content
+        val facts = Json.parseToJsonElement(payload).jsonObject.getValue("facts").jsonArray
+        facts.size shouldBe 2
+        facts.first().jsonObject.containsKey("rechecked") shouldBe false
+        facts.last().jsonObject.getValue("rechecked").jsonPrimitive.content shouldBe "true"
+        payload shouldNotContain "https://"
+    }
+
+    @Test
     fun `projection with two accounts and twenty holdings fits byte budget without truncation`() {
         val sample = syntheticRequest.facts.single()
         val facts = buildList {
@@ -133,7 +150,7 @@ class OmniRouteDecisionAdapterTest {
         val format = request.body.jsonObject.getValue("response_format").jsonObject
         format.getValue("type").jsonPrimitive.content shouldBe "json_schema"
         val schema = format.getValue("json_schema").jsonObject
-        schema.getValue("name").jsonPrimitive.content shouldBe "digest_watch_v3"
+        schema.getValue("name").jsonPrimitive.content shouldBe "digest_watch_v4"
         schema.getValue("strict").jsonPrimitive.content shouldBe "true"
         val rootSchema = schema.getValue("schema").jsonObject
         rootSchema.getValue("type").jsonPrimitive.content shouldBe "object"

@@ -26,6 +26,9 @@ import ru.enzolu.invest.digest.analysis.PublicationEvents
 import ru.enzolu.invest.digest.analysis.PublicationKind
 import ru.enzolu.invest.digest.check.CheckParser
 import ru.enzolu.invest.digest.collect.AccountSync
+import ru.enzolu.invest.digest.facts.DigestInput
+import ru.enzolu.invest.digest.facts.DigestResearch
+import ru.enzolu.invest.domain.digest.FactMetric
 import ru.enzolu.invest.domain.instrument.InstrumentUid
 import ru.enzolu.invest.domain.instrument.InstrumentType
 import ru.enzolu.invest.domain.market.MoexMarket
@@ -186,24 +189,37 @@ class ResearchCommand(
     }
 
     /** Use only the admitted run's account snapshots. No refresh, model extraction or chat state. */
-    fun digest(accounts: List<AccountSync>, now: Instant): List<String> = try {
-        reviewEvents(accounts, now, digest = true).lines().filter { it.isNotBlank() }.also { lines ->
-            require(lines.all { it.length <= 4096 })
+    fun digest(input: DigestInput): DigestInput {
+        val budget = ResearchBudget(maxExtractions = 0)
+        val checks = pages?.let { DigestMarketChecks(it, clock) }
+        val lines = try {
+            reviewEvents(input.analyses.values.map { it.sync }, input.sheet.capturedAt, true, budget, checks)
+                .lines().filter { it.isNotBlank() }.also { require(it.all { line -> line.length <= 4096 }) }
+        } catch (_: Exception) {
+            listOf("Обзор событий недоступен. Подробности в /news")
         }
-    } catch (_: Exception) {
-        listOf("Обзор событий недоступен. Подробности в /news")
+        val research = try {
+            checks?.finish(input.sheet, lines, budget)
+        } catch (_: Exception) {
+            null
+        } ?: DigestResearch(lines + "Сверка рыночных данных недоступна.", withheld = input.sheet.facts.filter {
+            it.metric in setOf(FactMetric.FX, FactMetric.KEY_RATE, FactMetric.INDEX_CLOSE)
+        }.toSet())
+        return input.copy(research = research)
     }
 
-    private fun reviewEvents(accounts: List<AccountSync>, now: Instant, digest: Boolean): String {
+    private fun reviewEvents(
+        accounts: List<AccountSync>, now: Instant, digest: Boolean,
+        budget: ResearchBudget = ResearchBudget(maxExtractions = 0), eventPages: ResearchPages? = pages,
+    ): String {
         val scan = try { moves?.invoke(accounts, now) } catch (_: RuntimeException) { null }
         val watched = watch?.entries().orEmpty()
         val plan = eventPlan(accounts, now, scan, watched)
         val changes = savedChanges(now, accounts, watched)
         if (!digest && plan.events.isEmpty()) {
-            return eventNews(plan, events?.sharesEnabled == true, false, emptyMap(), now, pages, changes = changes, verify = ::detail)
+            return eventNews(plan, events?.sharesEnabled == true, false, emptyMap(), now, eventPages, changes = changes, verify = ::detail)
         }
         val codes = securities(accounts, watched)
-        val budget = ResearchBudget(maxExtractions = 0)
         val (page, feed) = feeds(budget.query(), now)
         val headlines = page?.items.orEmpty().associateWith { codesIn(it, codes) }
         val titles = feed?.items.orEmpty().associateWith { codesIn(it, codes) }
@@ -212,7 +228,7 @@ class ResearchCommand(
         }
         val articles = ArticlePlan(plan, matchTitles(plan, headlines, now), central)
         val review = eventNews(plan, events?.sharesEnabled == true, page == null || page.partial,
-            headlines, now, pages, central, changes, articles, budget) {
+            headlines, now, eventPages, central, changes, articles, budget) {
             detail(it, codes, budget, compact = digest)
         }
         if (!digest) return review

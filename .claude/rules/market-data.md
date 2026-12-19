@@ -278,9 +278,17 @@ Facts verified against the live services on 2026-11-01. Re-verify before relying
   Scan both feeds once even without triggers for up to two distinct market themes. Use
   the event priorities and direct checks above. Share one ResearchBudget with zero
   extractions. Never refresh holdings, watch entries, ratings or weekly observations.
-- Keep public findings in rendered parts only, outside modelRequest and FactSheet.
-  Reuse persisted parts on retry or recovery. Test enabled wiring with primary NewsSource,
+- Run private research once during input assembly, before modelRequest. Keep public text,
+  URLs and check outcomes in rendered parts, outside FactSheet. Reuse persisted parts
+  on retry or recovery. Test enabled wiring with primary NewsSource,
   CbrEvents and ResearchPages fakes. A fake MoexPort or CbrPort alone does not replace them.
+
+- DigestMarketChecks uses the same budget as event research. Compare stored CBR rates
+  from the last three Moscow dates by effective date, unit and exact decimal value.
+  Finmarket republishes CBR. It can expose a conflict but cannot confirm a rate alone.
+  Reuse same-day CBR and MOEX event observations, including failed attempts. Compare
+  the current close independently of the change across a pair. Do not retry the same
+  key-rate table within the run. Only tag eligible facts per secrets.md.
 
 ## Public evidence in /news
 

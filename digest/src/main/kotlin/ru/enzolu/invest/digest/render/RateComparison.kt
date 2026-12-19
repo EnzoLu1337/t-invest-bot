@@ -1,6 +1,7 @@
 package ru.enzolu.invest.digest.render
 
 import java.time.Clock
+import ru.enzolu.invest.digest.analysis.Claim
 import ru.enzolu.invest.digest.analysis.ClaimAge
 import ru.enzolu.invest.digest.analysis.ClaimInput
 import ru.enzolu.invest.digest.analysis.ClaimVerifier
@@ -9,13 +10,13 @@ import ru.enzolu.invest.digest.analysis.Verification
 import ru.enzolu.invest.domain.port.RateSource
 import ru.enzolu.invest.domain.port.ResearchPages
 
-internal fun compareRates(pages: ResearchPages, clock: Clock, budget: ResearchBudget): String {
-    val query = budget.query() ?: return "Лимит проверок курсов исчерпан."
+private val currencies = listOf("USD", "EUR", "CNY")
+
+internal fun verifiedRates(pages: ResearchPages, clock: Clock, query: ResearchBudget.Query): List<Claim> {
     val tables = RateSource.entries.mapNotNull { source ->
         val table = try { query.page { pages.rates(source) } } catch (_: Exception) { null }
         table?.takeIf { it.page.url == source.url }
     }
-    val currencies = listOf("USD", "EUR", "CNY")
     val inputs = tables.flatMap { table ->
         currencies.mapNotNull { code ->
             val row = table.rows.singleOrNull { it.code == code } ?: return@mapNotNull null
@@ -23,8 +24,13 @@ internal fun compareRates(pages: ResearchPages, clock: Clock, budget: ResearchBu
                 topic = code, statement = "Официальный курс $code")
         }
     }
-    val verified = ClaimVerifier.verify(inputs, tables.map { it.page }, clock.instant())
+    return ClaimVerifier.verify(inputs, tables.map { it.page }, clock.instant())
         .filter { it.verification != Verification.UNVERIFIED }
+}
+
+internal fun compareRates(pages: ResearchPages, clock: Clock, budget: ResearchBudget): String {
+    val query = budget.query() ?: return "Лимит проверок курсов исчерпан."
+    val verified = verifiedRates(pages, clock, query)
     return buildString {
         append("<b>Сверка официальных курсов</b>\nРублей за единицу валюты. Даты действия по Москве.")
         for (src in RateSource.entries) {

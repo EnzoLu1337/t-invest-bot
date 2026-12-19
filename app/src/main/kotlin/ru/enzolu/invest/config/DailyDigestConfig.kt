@@ -98,14 +98,12 @@ class DailyDigestConfig {
             clock = clock,
             store = store,
             calendar = calendar,
-            build = facts::build,
-            decide = decisions.getIfAvailable(),
-            render = { input, role, commentary ->
-                val lines = if (properties.researchEnabled && telegram.chatId > 0) {
-                    research.digest(input.analyses.values.map { it.sync }, input.sheet.capturedAt)
-                } else emptyList()
-                renderer.renderWithResearch(input, role, commentary, lines)
+            build = { now ->
+                val input = facts.build(now)
+                if (properties.researchEnabled && telegram.chatId > 0) research.digest(input) else input
             },
+            decide = decisions.getIfAvailable(),
+            render = renderer::render,
             sender = sender,
         )
     }

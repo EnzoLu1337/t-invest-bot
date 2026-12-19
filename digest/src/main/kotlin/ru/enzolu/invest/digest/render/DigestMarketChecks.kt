@@ -1,0 +1,112 @@
+package ru.enzolu.invest.digest.render
+
+import java.math.BigDecimal
+import java.time.Clock
+import ru.enzolu.invest.digest.analysis.ResearchBudget
+import ru.enzolu.invest.digest.facts.DigestResearch
+import ru.enzolu.invest.domain.digest.Fact
+import ru.enzolu.invest.domain.digest.FactMetric
+import ru.enzolu.invest.domain.digest.FactSheet
+import ru.enzolu.invest.domain.digest.FactSource
+import ru.enzolu.invest.domain.digest.FactUnit
+import ru.enzolu.invest.domain.digest.FactValue
+import ru.enzolu.invest.domain.port.KEY_TABLE
+import ru.enzolu.invest.domain.port.MarketSeries
+import ru.enzolu.invest.domain.port.MarketValues
+import ru.enzolu.invest.domain.port.MarketWindow
+import ru.enzolu.invest.domain.port.RateSource
+import ru.enzolu.invest.domain.port.ResearchPages
+import ru.enzolu.invest.domain.price.PriceBasis
+
+/** Per digest. Retain the current endpoint of event comparisons, including failed attempts. */
+internal class DigestMarketChecks(
+    private val pages: ResearchPages,
+    private val clock: Clock,
+) : ResearchPages by pages {
+    private val pairs = mutableMapOf<MarketWindow, MarketValues?>()
+
+    override fun observations(window: MarketWindow): MarketValues? {
+        pairs[window] = null
+        return pages.observations(window).also { pairs[window] = it }
+    }
+
+    fun finish(sheet: FactSheet, lines: List<String>, budget: ResearchBudget): DigestResearch {
+        val checked = mutableSetOf<Fact>()
+        val withheld = mutableSetOf<Fact>()
+        val summary = mutableListOf<String>()
+        val recent = sheet.date.minusDays(2)..sheet.date
+        val rates by lazy { budget.query()?.let { verifiedRates(pages, clock, it) }.orEmpty() }
+        val table by lazy { budget.query()?.let { KeyRateReport(pages, clock).readTable(it) } }
+        for (fact in sheet.facts) {
+            if (fact.accountRef != null || fact.instrumentRef != null) continue
+            val value = fact.value as? FactValue.Decimal ?: continue
+            val observations = mutableListOf<BigDecimal>()
+            var primary = false
+            val label: String
+            when {
+                fact.source == FactSource.CBR && fact.metric == FactMetric.KEY_RATE -> {
+                    label = "Ключевая ставка"
+                    if (fact.date in recent && value.unit == FactUnit.PERCENT && fact.dimension == null) {
+                        val pair = pairs.entries.singleOrNull { it.key.series == MarketSeries.KEY_RATE }
+                        val rate = when {
+                            pair == null -> table?.takeIf { it.day == fact.date }?.raw?.replace(',', '.')?.toBigDecimalOrNull()
+                            pair.key.till == fact.date -> pair.value?.current
+                            else -> null
+                        }
+                        if (rate != null && rate.signum() > 0 && rate <= BigDecimal("30")) {
+                            primary = true
+                            observations += rate
+                        }
+                    }
+                }
+                fact.source == FactSource.CBR && fact.metric == FactMetric.FX -> {
+                    val code = fact.dimension
+                    if (code !in listOf("USD", "EUR", "CNY")) {
+                        withheld += fact
+                        continue
+                    }
+                    label = requireNotNull(code)
+                    if (fact.date in recent && value.unit == FactUnit.RUB_PER_UNIT && value.currency?.code == code) {
+                        val rows = rates.filter { it.input.topic == code && it.input.eventDate == fact.date }
+                        observations += rows.mapNotNull { it.value }
+                        primary = rows.any { it.input.url == RateSource.CBR.url }
+                        if (code == "USD") {
+                            pairs.entries.singleOrNull { it.key.series == MarketSeries.USD && it.key.till == fact.date }
+                                ?.value?.current?.let { primary = true; observations += it }
+                        }
+                    }
+                }
+                fact.source == FactSource.MOEX_ISS && fact.metric == FactMetric.INDEX_CLOSE -> {
+                    val pair = pairs.entries.singleOrNull { it.key.series.name == fact.dimension &&
+                        it.key.series in setOf(MarketSeries.IMOEX, MarketSeries.RGBI) && it.key.till == fact.date } ?: continue
+                    label = pair.key.series.name
+                    if (value.unit == FactUnit.POINTS && fact.priceBasis == PriceBasis.MAIN_SESSION_CLOSE) {
+                        pair.value?.current?.let { primary = true; observations += it }
+                    }
+                }
+                else -> continue
+            }
+            val status = when {
+                observations.any { it.compareTo(value.amount) != 0 } -> "расхождение"
+                !primary || value.amount.signum() <= 0 -> "нет подтверждения"
+                else -> {
+                    checked += fact
+                    "совпадает"
+                }
+            }
+            if (fact !in checked) withheld += fact
+            summary += "$label · $status · ${RuFormat.date(fact.date)}"
+        }
+        val reviewed = checked + withheld
+        val sources = buildList {
+            if (reviewed.any { it.metric == FactMetric.KEY_RATE }) add("<a href=\"$KEY_TABLE\">Ставка ЦБ</a>")
+            if (reviewed.any { it.metric == FactMetric.FX }) {
+                add("<a href=\"${RateSource.CBR.url}\">Курсы ЦБ</a>")
+                add("<a href=\"${RateSource.FINMARKET.url}\">Финмаркет</a>")
+            }
+        }
+        val extra = if (summary.isEmpty()) emptyList() else listOf("<b>Сверка рыночных данных</b>") +
+            summary + listOfNotNull(sources.joinToString(" · ").takeIf { it.isNotEmpty() })
+        return DigestResearch(lines + extra, checked.toSet(), withheld.toSet())
+    }
+}

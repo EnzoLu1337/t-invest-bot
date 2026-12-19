@@ -9,12 +9,23 @@ import java.time.LocalDate
 import java.time.ZoneOffset
 import org.junit.jupiter.api.Test
 import ru.enzolu.invest.digest.collect.inMemoryMarketStore
+import ru.enzolu.invest.digest.facts.modelRequest
 import ru.enzolu.invest.digest.render.ResearchCommand
+import ru.enzolu.invest.digest.run.DigestRunFixture
+import ru.enzolu.invest.domain.digest.Fact
+import ru.enzolu.invest.domain.digest.FactMetric
+import ru.enzolu.invest.domain.digest.FactSource
+import ru.enzolu.invest.domain.digest.FactUnit
+import ru.enzolu.invest.domain.digest.FactValue
+import ru.enzolu.invest.domain.port.KEY_TABLE
+import ru.enzolu.invest.domain.port.RateRow
+import ru.enzolu.invest.domain.port.RateTable
 import ru.enzolu.invest.domain.market.DailyBar
 import ru.enzolu.invest.domain.market.KeyRate
 import ru.enzolu.invest.domain.market.OfficialFx
 import ru.enzolu.invest.domain.market.QuoteUnit
 import ru.enzolu.invest.domain.money.CurrencyCode
+import ru.enzolu.invest.domain.price.PriceBasis
 import ru.enzolu.invest.domain.port.CbrEvents
 import ru.enzolu.invest.domain.port.FetchedPage
 import ru.enzolu.invest.domain.port.Headline
@@ -72,6 +83,112 @@ class MarketEventsTest {
         { emptyList() }, clock = Clock.fixed(now, ZoneOffset.UTC), cbr = feed,
         events = ResearchEvents({ emptyList() }, market = store), source = moex, pages = pages, keySearch = search)
 
+    private fun input(vararg facts: Fact) = DigestRunFixture().modelEligibleInput.let {
+        it.copy(sheet = it.sheet.copy(capturedAt = now, facts = it.sheet.facts + facts))
+    }
+
+    private fun fx(code: String, id: String = "F2") = Fact(id, FactMetric.FX,
+        FactValue.Decimal("85.12".toBigDecimal(), FactUnit.RUB_PER_UNIT, CurrencyCode(code)),
+        FactSource.CBR, day, dimension = code)
+
+    private val key = Fact("F5", FactMetric.KEY_RATE,
+        FactValue.Decimal(16.toBigDecimal(), FactUnit.PERCENT), FactSource.CBR, day)
+
+    private fun research(tables: ResearchPages) = ResearchCommand({ error("unexpected reload") },
+        clock = Clock.fixed(now, ZoneOffset.UTC), pages = tables, source = source,
+        events = ResearchEvents({ emptyList() }, market = store), keySearch = search)
+
+    @Test
+    fun `index marker checks the exact stored close even if the percent move matches`() {
+        store.bars.saveAll(listOf(bar("IMOEX", -1, "100"), bar("IMOEX", 0, "103")))
+        val close = Fact("F2", FactMetric.INDEX_CLOSE, FactValue.Decimal(103.toBigDecimal(), FactUnit.POINTS),
+            FactSource.MOEX_ISS, day, dimension = "IMOEX", priceBasis = PriceBasis.MAIN_SESSION_CLOSE)
+        val disputed = research(pages).digest(input(close))
+        disputed.modelRequest()!!.facts.map { it.id } shouldBe listOf("F1")
+        disputed.research.lines.joinToString("\n") shouldContain "IMOEX · расхождение"
+        val matched = research(object : ResearchPages by pages {
+            override fun observations(window: MarketWindow) = MarketValues(100.toBigDecimal(), 103.toBigDecimal())
+        }).digest(input(close))
+        matched.modelRequest()!!.rechecked shouldBe setOf("F2")
+        matched.copy(sheet = input(close.copy(date = day.minusDays(1))).sheet).modelRequest()!!.rechecked shouldBe emptySet()
+    }
+
+    @Test
+    fun `USD conflict with direct CBR history overrides matching daily tables`() {
+        store.fxRates.saveAll(listOf(OfficialFx(day.minusDays(3), CurrencyCode.USD, 80.toBigDecimal()),
+            OfficialFx(day, CurrencyCode.USD, "85.12".toBigDecimal())))
+        val bot = research(object : ResearchPages by pages {
+            override fun rates(source: RateSource) = RateTable(FetchedPage(source.url, "USD 85,12", now),
+                day, listOf(RateRow("USD", "85,12", "USD 85,12")))
+        })
+        val result = bot.digest(input(fx("USD")))
+        result.modelRequest()!!.facts.map { it.id } shouldBe listOf("F1")
+        result.research.lines.joinToString("\n") shouldContain "USD · расхождение"
+        requests.map { it.series } shouldBe listOf(MarketSeries.USD)
+    }
+
+    @Test
+    fun `digest verifies each currency separately against primary quotes and excludes conflicts and their dates`() {
+        val reads = mutableListOf<RateSource>()
+        val bot = research(object : ResearchPages by pages {
+            override fun rates(source: RateSource): RateTable {
+                reads += source
+                val rows = listOf("USD", "EUR", "CNY").map { code ->
+                    val raw = if (code == "EUR" && source == RateSource.FINMARKET) "85,13" else "85,1200"
+                    RateRow(code, raw, "$code $raw")
+                }
+                return RateTable(FetchedPage(source.url, rows.joinToString { it.quote }, now), day, rows)
+            }
+            override fun keyTable() = FetchedPage(KEY_TABLE, "08.12.2026 16,00", now)
+        })
+        val date = Fact("F6", FactMetric.EFFECTIVE_DATE, FactValue.Day(day), FactSource.CBR, day, dimension = "EUR")
+        val original = input(fx("USD"), fx("EUR", "F3"), fx("CNY", "F4"), key, date)
+        val checked = bot.digest(original)
+        checked.sheet shouldBe original.sheet
+        val request = checked.modelRequest()!!
+        request.rechecked shouldBe setOf("F2", "F4", "F5")
+        request.facts.map { it.id } shouldBe listOf("F1", "F2", "F4", "F5")
+        original.modelRequest()!!.facts.size shouldBe 6
+        checked.research.lines.joinToString("\n") shouldContain "EUR · расхождение"
+        reads shouldBe RateSource.entries.toList()
+        modelCalls shouldBe 0
+    }
+
+    @Test
+    fun `unavailable stale wrong date or unquoted rows never verify stored observations`() {
+        val bot = research(object : ResearchPages by pages {
+            override fun keyTable() = FetchedPage(KEY_TABLE, "07.12.2026 16,00", now)
+            override fun rates(source: RateSource): RateTable {
+                val rows = listOf(RateRow("USD", "85,12", "USD 85,12"))
+                val text = if (source == RateSource.CBR) "different" else rows.single().quote
+                return RateTable(FetchedPage(source.url, text, now), day, rows)
+            }
+        })
+        val checked = bot.digest(input(fx("USD"), key))
+        checked.modelRequest()!!.facts.map { it.id } shouldBe listOf("F1")
+        checked.modelRequest()!!.rechecked shouldBe emptySet()
+        val old = research(object : ResearchPages by pages {
+            override fun keyTable(): Nothing = throw AssertionError("archived rate lookup")
+            override fun rates(source: RateSource): Nothing = throw AssertionError("archived FX lookup")
+        }).digest(input(key.copy(date = day.minusDays(3)), fx("USD").copy(date = day.minusDays(3))))
+        old.modelRequest()!!.facts.map { it.id } shouldBe listOf("F1")
+    }
+
+    @Test
+    fun `same day rate move reuses the CBR pair without a second table read`() {
+        store.keyRates.saveAll(listOf(KeyRate(day.minusDays(1), 17.toBigDecimal()), KeyRate(day, 16.toBigDecimal())))
+        var calls = 0
+        val bot = research(object : ResearchPages by pages {
+            override fun keyTable(): Nothing = throw AssertionError("repeated table lookup")
+            override fun observations(window: MarketWindow): MarketValues {
+                calls++
+                return MarketValues(17.toBigDecimal(), 16.toBigDecimal())
+            }
+        })
+        bot.digest(input(key)).modelRequest()!!.rechecked shouldBe setOf("F5")
+        calls shouldBe 1
+    }
+
     @Test
     fun `digest uses captured inputs and verifies only priority events without model or portfolio reload`() {
         store.bars.saveAll(listOf(bar("IMOEX", -1, "100"), bar("IMOEX", 0, "103"),
@@ -91,7 +208,7 @@ class MarketEventsTest {
                     return FetchedPage("https://www.moex.com/n${item.id}", if (item.id == 5) "Другой текст" else "Сообщение", now)
                 }
             }, keySearch = search)
-        val html = bot.digest(emptyList(), now).joinToString("\n")
+        val html = bot.digest(input()).research.lines.joinToString("\n")
         html shouldContain "Ключевая ставка &amp; &lt;Банк&gt;"
         html shouldContain "https://www.moex.com/n5"
         html shouldContain "https://www.cbr.ru/press/event/?id=5"
@@ -119,7 +236,7 @@ class MarketEventsTest {
                 Headline(8, "Бюджет РФ " + "&".repeat(5000), now),
                 Headline(9, "Геополитика", now.minusSeconds(259200))), false)
         })
-        val lines = bot.digest(emptyList(), now)
+        val lines = bot.digest(input()).research.lines
         val html = lines.joinToString("\n")
         html shouldContain "Фондовый рынок &amp; &lt;ЦБ&gt;"
         html shouldContain "https://www.moex.com/n8"
@@ -134,7 +251,7 @@ class MarketEventsTest {
     @Test
     fun `digest reports both unavailable feeds without claiming that no publications exist`() {
         val bot = withCbr(CbrEvents { error("private") }, NewsSource { error("private") })
-        val html = bot.digest(emptyList(), now).joinToString("\n")
+        val html = bot.digest(input()).research.lines.joinToString("\n")
         html shouldContain "Лента Мосбиржи недоступна"
         html shouldContain "Лента Банка России недоступна"
         html shouldNotContain "совпадений нет"

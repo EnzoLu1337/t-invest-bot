@@ -32,7 +32,19 @@ data class DecisionRequest(
     val facts: List<Fact>,
     val instrumentCodes: Map<String, String>,
     val policy: PolicyContext,
-)
+    val rechecked: Set<String> = emptySet(),
+) {
+    init {
+        require(rechecked.all { id ->
+            val fact = facts.singleOrNull { it.id == id } ?: return@all false
+            fact.accountRef == null && fact.instrumentRef == null && when (fact.source) {
+                FactSource.CBR -> fact.metric == FactMetric.KEY_RATE || fact.metric == FactMetric.FX
+                FactSource.MOEX_ISS -> fact.metric == FactMetric.INDEX_CLOSE
+                else -> false
+            }
+        })
+    }
+}
 
 /** Fixed, non-sensitive reasons shared by the archive, diagnostics and bot. */
 enum class NoCommentary {
@@ -46,4 +58,4 @@ sealed interface Commentary {
     data class Absent(val reason: NoCommentary) : Commentary
 }
 
-const val DIGEST_PROMPT_VERSION = "digest-watch-v3"
+const val DIGEST_PROMPT_VERSION = "digest-watch-v4"

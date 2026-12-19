@@ -8,6 +8,14 @@ The owner approved combining the period financial report with stage 6.1.5 daily 
 
 ## Live Telegram verification
 
+On 2026-12-19 Telegram Web /digest showed the new check section and a matching
+2026-12-18 key rate. The saved USD, EUR and CNY rates from 2026-12-18 lacked
+confirmation. /news macro showed both current tables dated 2026-12-19 with three
+matching rates. The local Compose app was healthy with research on, automatic
+delivery and digest OmniRoute off. The v4 model payload was checked with synthetic
+facts and loopback HTTP only. All 1177 JVM tests including the disposable boot smoke
+and all 23 ratings-browser tests passed.
+
 On 2026-12-19 the local Compose override enabled DIGEST_RESEARCH_ENABLED for the private
 bot. Automatic scheduling and digest OmniRoute remained disabled. The rebuilt app was
 healthy and its JAR matched the local artifact. Telegram Web /digest returned a preview
@@ -161,9 +169,11 @@ After the catalogue-fallback change, the rebuilt local app passed a fresh AyuGra
 - /news keyrate uses a single fixed public OmniRoute search to discover the CBR table and one structured extraction of the decision sentence from a separate fixed release page. Only on explicit owner request with the configured digest route enabled. See README and .claude/rules/secrets.md.
 - DIGEST_RESEARCH_ENABLED enables public evidence for new private digests using the captured
   account snapshots. See .claude/rules/market-data.md. Market themes use the same two public
-  feeds even on quiet days. Priority event checks run once before parts are persisted.
-  No schema change, additional model input or model invocation. /news events remains on demand.
-- Remaining spec work includes broader open-web extraction, remaining §8.3 triggers, a scored multi-query search planner and weekly profile budget, structured evidence for model commentary, read-only dialogue tools, thesis and recommendation tracking, and candidate follow-up outside holdings. Keep diagnostic requests synthetic.
+  feeds even on quiet days. Priority event checks run once before commentary.
+  digest-watch-v4 marks exact primary matches on existing facts with rechecked=true.
+  See secrets.md for omissions and model scope. No storage migration or extra model
+  invocation. /news events remains on demand.
+- Remaining spec work includes broader open-web extraction, remaining §8.3 triggers, a scored multi-query search planner and weekly profile budget, additional evidence beyond market observations, read-only dialogue tools, thesis and recommendation tracking, and candidate follow-up outside holdings. Keep diagnostic requests synthetic.
 
 ## Last verification and local environment
 

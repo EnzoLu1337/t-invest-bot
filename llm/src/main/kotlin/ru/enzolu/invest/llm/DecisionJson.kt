@@ -41,7 +41,7 @@ internal object DecisionJson {
             put("maxDrawdownAlert", decimal(request.policy.maxDrawdownAlert.value))
         }
         putJsonArray("facts") {
-            request.facts.forEach { fact -> add(factJson(fact)) }
+            request.facts.forEach { fact -> add(factJson(fact, fact.id in request.rechecked)) }
         }
         putJsonObject("instrumentCodes") {
             request.instrumentCodes.toSortedMap().forEach { (ref, code) -> put(ref, code) }
@@ -70,9 +70,10 @@ internal object DecisionJson {
         return Json.parseToJsonElement(tree.toString())
     }
 
-    private fun factJson(fact: Fact): JsonObject = buildJsonObject {
+    private fun factJson(fact: Fact, rechecked: Boolean): JsonObject = buildJsonObject {
         put("id", fact.id)
         put("metric", fact.metric.name)
+        if (rechecked) put("rechecked", true)
         when (val value = fact.value) {
             is FactValue.Decimal -> {
                 put("value", decimal(value.amount))

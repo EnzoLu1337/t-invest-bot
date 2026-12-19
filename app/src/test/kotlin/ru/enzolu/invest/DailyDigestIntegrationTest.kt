@@ -46,6 +46,8 @@ import ru.enzolu.invest.domain.port.AccountRepository
 import ru.enzolu.invest.domain.port.BrokerAccount
 import ru.enzolu.invest.domain.port.BrokerPort
 import ru.enzolu.invest.domain.port.CbrEvents
+import ru.enzolu.invest.domain.port.FetchedPage
+import ru.enzolu.invest.domain.port.KEY_TABLE
 import ru.enzolu.invest.domain.port.Headline
 import ru.enzolu.invest.domain.port.NewsPage
 import ru.enzolu.invest.domain.port.NewsSource
@@ -107,6 +109,11 @@ class DailyDigestIntegrationTest @Autowired constructor(
     private val noCallCbr: NoCallCbr,
 ) {
     class DigestFeed : NewsSource, CbrEvents, ResearchPages {
+        var keyReads = 0
+        override fun keyTable(): FetchedPage {
+            keyReads++
+            return FetchedPage(KEY_TABLE, "08.12.2026 16,50", TEST_NOW)
+        }
         var moexReads = 0
         var cbrReads = 0
         override fun headlines(): NewsPage {
@@ -137,6 +144,7 @@ class DailyDigestIntegrationTest @Autowired constructor(
         @Bean fun decisionCalls() = AtomicInteger()
         @Bean @Primary fun fakeDecision(decisionCalls: AtomicInteger): DecisionPort = DecisionPort { request ->
             val attempt = decisionCalls.incrementAndGet()
+            request.rechecked shouldBe setOf(request.facts.single { it.metric == FactMetric.KEY_RATE }.id)
             request.toString() shouldNotContain "Фондовый рынок"
             request.facts.none { it.metric.localOnly } shouldBe true
             if (attempt == 3) error("private provider details")
@@ -169,6 +177,8 @@ class DailyDigestIntegrationTest @Autowired constructor(
         router.handle("/calendar") shouldBe "Неизвестная команда. Список команд: /help"
         router.handle(120L, "/digest") shouldBe null
         sender.sent shouldContainExactly delivered
+        feed.keyReads shouldBe 1
+        delivered.joinToString("\n") shouldContain "Ключевая ставка · совпадает"
         feed.moexReads shouldBe 1
         feed.cbrReads shouldBe 1
         broker.calls.get() shouldBe 0
@@ -190,7 +200,7 @@ class DailyDigestIntegrationTest @Autowired constructor(
                 """.trimIndent()).use { rows ->
                     rows.next() shouldBe true
                     rows.getString("status") shouldBe "SENT"
-                    rows.getString("prompt") shouldBe "digest-watch-v3"
+                    rows.getString("prompt") shouldBe "digest-watch-v4"
                     rows.getString("version") shouldBe "1"
                     rows.getBoolean("corporate") shouldBe false
                     rows.getBoolean("linked") shouldBe true

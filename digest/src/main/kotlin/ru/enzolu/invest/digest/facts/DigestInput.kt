@@ -18,6 +18,14 @@ data class DigestInput(
     val sheet: FactSheet,
     val policy: InvestmentPolicy?,
     val analyses: Map<String, AccountAnalysis>,
+    val research: DigestResearch = DigestResearch(),
+)
+
+/** Exact observations bind verification to values and dates, even if a different sheet reuses IDs. */
+class DigestResearch internal constructor(
+    val lines: List<String> = emptyList(),
+    internal val verified: Set<Fact> = emptySet(),
+    internal val withheld: Set<Fact> = emptySet(),
 )
 
 /** A dated curve can lag until the next publication, but not beyond the previous main session. */
@@ -46,7 +54,7 @@ fun DigestInput.modelRequest(): DecisionRequest? {
             }
         })
     val eligible = sheet.facts.filter {
-        !it.metric.localOnly && it.dimension != RECOVERED && it.metric != FactMetric.EFFECTIVE_DATE
+        it !in research.withheld && !it.metric.localOnly && it.dimension != RECOVERED && it.metric != FactMetric.EFFECTIVE_DATE
     }.filter { fact ->
         when (fact.source) {
             FactSource.POLICY -> false
@@ -88,6 +96,7 @@ fun DigestInput.modelRequest(): DecisionRequest? {
     return DecisionRequest(
         facts = Collections.unmodifiableList(ArrayList(currentFacts)),
         instrumentCodes = immutableCodes,
+        rechecked = Collections.unmodifiableSet(observations.filter { it in research.verified }.map { it.id }.toSet()),
         policy = PolicyContext(policy.status, immutableAllocation, policy.strategic.maxDrawdownAlert),
     )
 }

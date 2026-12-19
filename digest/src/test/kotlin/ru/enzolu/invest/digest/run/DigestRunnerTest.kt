@@ -10,8 +10,8 @@ import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 import org.junit.jupiter.api.Test
 import ru.enzolu.invest.digest.facts.DigestInput
+import ru.enzolu.invest.digest.facts.DigestResearch
 import ru.enzolu.invest.digest.facts.modelRequest
-import ru.enzolu.invest.digest.render.DailyDigestRenderer
 import ru.enzolu.invest.domain.digest.Commentary
 import ru.enzolu.invest.domain.digest.DigestRunKind
 import ru.enzolu.invest.domain.digest.DigestRunStatus
@@ -150,9 +150,10 @@ class DigestRunnerTest {
     fun `scheduled digest recovery reuses the saved evidence without another public lookup`() {
         val fixture = DigestRunFixture()
         var lookups = 0
-        fixture.renderWith = { input, role, commentary ->
+        fixture.renderWith = null
+        fixture.build = {
             val evidence = listOf("Сверка источников №${++lookups}")
-            DailyDigestRenderer().renderWithResearch(input, role, commentary, evidence)
+            fixture.input.copy(research = DigestResearch(evidence))
         }
         fixture.sender = { fixture.sent += it; SendOutcome.RetryAfter(10) }
         fixture.runner().automatic(DigestRunKind.SCHEDULED) shouldBe RunReply.Waiting
