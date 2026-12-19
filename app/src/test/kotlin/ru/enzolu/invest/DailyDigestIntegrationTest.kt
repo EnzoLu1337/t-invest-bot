@@ -53,6 +53,9 @@ import ru.enzolu.invest.domain.port.NewsPage
 import ru.enzolu.invest.domain.port.NewsSource
 import ru.enzolu.invest.domain.port.ResearchHistory
 import ru.enzolu.invest.domain.port.RateSource
+import ru.enzolu.invest.domain.port.InterfaxArticle
+import ru.enzolu.invest.domain.port.INTERFAX_BUSINESS
+import ru.enzolu.invest.domain.port.KEY_DECISION
 import ru.enzolu.invest.domain.port.ResearchPages
 import ru.enzolu.invest.domain.port.CbrPort
 import ru.enzolu.invest.domain.port.MoexPort
@@ -111,6 +114,15 @@ class DailyDigestIntegrationTest @Autowired constructor(
     private val noCallCbr: NoCallCbr,
 ) {
     class DigestFeed : NewsSource, CbrEvents, ResearchPages {
+        var macroReads = 0
+        private val headline = Headline(45, "Рынок акций <тест>", TEST_NOW)
+        override fun interfaxIndex() = listOf(headline).also { macroReads++ }
+        override fun interfaxArticle(id: Int) = InterfaxArticle(headline,
+            FetchedPage(INTERFAX_BUSINESS + id, "Индекс вырос после решения Банка России сохранить ключевую ставку на уровне 16,5% годовых.", TEST_NOW)
+        ).also { macroReads++ }
+        override fun keyDecision() = FetchedPage(KEY_DECISION,
+            "Совет директоров Банка России 8 декабря 2026 года принял решение сохранить ключевую ставку на уровне 16,50% годовых.",
+            TEST_NOW).also { macroReads++ }
         var keyReads = 0
         override fun keyTable(): FetchedPage {
             keyReads++
@@ -149,6 +161,9 @@ class DailyDigestIntegrationTest @Autowired constructor(
             val attempt = decisionCalls.incrementAndGet()
             request.rechecked shouldBe setOf(request.facts.single { it.metric == FactMetric.KEY_RATE }.id)
             request.toString() shouldNotContain "Фондовый рынок"
+            request.toString() shouldNotContain "Рынок акций"
+            request.toString() shouldNotContain "interfax.ru"
+            request.toString() shouldNotContain "совпадают"
             request.facts.none { it.metric.localOnly } shouldBe true
             if (attempt == 3) error("private provider details")
             val factId = request.facts.single { it.metric == FactMetric.FLOW_ADJUSTED_CHANGE }.id
@@ -182,6 +197,9 @@ class DailyDigestIntegrationTest @Autowired constructor(
         router.handle(120L, "/digest") shouldBe null
         sender.sent shouldContainExactly delivered
         feed.keyReads shouldBe 1
+        feed.macroReads shouldBe 3
+        delivered.joinToString("\n") shouldContain "Рынок акций &lt;тест&gt;"
+        delivered.joinToString("\n") shouldContain "Ставка и действие совпадают"
         delivered.joinToString("\n") shouldContain "Ключевая ставка · совпадает"
         feed.moexReads shouldBe 1
         feed.cbrReads shouldBe 1

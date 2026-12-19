@@ -293,7 +293,10 @@ Facts verified against the live services on 2026-11-01. Re-verify before relying
   default off. Use the admitted DigestInput analyses and capturedAt for new private runs.
   Scan both feeds once even without triggers for up to two distinct market themes. Use
   the event priorities and direct checks above. Share one ResearchBudget with zero
-  extractions. Never refresh holdings, watch entries, ratings or weekly observations.
+  extractions. After event and stored market checks, use one remaining query for the
+  Interfax index, at most one article published by capturedAt and an optional CBR release.
+  No provider search. Keep this comparison out of verified and withheld fact sets.
+  Never refresh holdings, watch entries, ratings or weekly observations.
 - Run private research once during input assembly, before modelRequest. Keep public text,
   URLs and check outcomes in rendered parts, outside FactSheet. Reuse persisted parts
   on retry or recovery. Test enabled wiring with primary NewsSource,
@@ -324,7 +327,11 @@ Facts verified against the live services on 2026-11-01. Re-verify before relying
   Rebuild only canonical HTTPS business paths from positive decimal IDs. Match listing
   headline and Moscow timestamp when present. Require the article canonical URL, dated
   heading and a visible lead quote. One publisher is REPORTED only. Keep publication
-  time separate from event dates. Neither command needs holdings or a model call.
+  time separate from event dates. When the first quote reports a single rate decision,
+  spend the last page slot on KEY_DECISION instead of another article. Compare the exact
+  resulting percent and action only when the official decision date matches the Moscow
+  publication day. Never endorse the rest of the article or use the effective-date table
+  as a decision. Neither command needs holdings or a model call.
 
 - Keep research on fixed HTTPS endpoints without redirects or portfolio parameters. Bound each HTML body
   to 2 MB plus one overflow byte and use a 10 s read timeout. PublicResearchPages uses JDK default trust

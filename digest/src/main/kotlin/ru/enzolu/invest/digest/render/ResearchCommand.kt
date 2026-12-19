@@ -209,7 +209,14 @@ class ResearchCommand(
         } ?: DigestResearch(lines + "Сверка рыночных данных недоступна.", withheld = input.sheet.facts.filter {
             it.metric in setOf(FactMetric.FX, FactMetric.KEY_RATE, FactMetric.INDEX_CLOSE)
         }.toSet())
-        return input.copy(research = research, reviewed = review.reviewed)
+        // Preserve the budget priority of event and stored market checks.
+        val marketNews = pages?.let {
+            runCatching { macroNews(it, clock, null, budget, input.sheet.capturedAt) }
+                .getOrDefault("Лента Интерфакса недоступна.")
+        }
+        val result = if (marketNews.isNullOrBlank()) research else
+            DigestResearch(research.lines + marketNews.lines(), research.verified, research.withheld)
+        return input.copy(research = result, reviewed = review.reviewed)
     }
 
     private data class Review(val text: String, val reviewed: Set<InstrumentUid> = emptySet())

@@ -11,6 +11,7 @@ import ru.enzolu.invest.digest.analysis.ClaimInput
 import ru.enzolu.invest.digest.analysis.ClaimVerifier
 import ru.enzolu.invest.digest.analysis.ResearchBudget
 import ru.enzolu.invest.digest.analysis.Verification
+import ru.enzolu.invest.domain.port.FetchedPage
 import ru.enzolu.invest.domain.port.KEY_DECISION
 import ru.enzolu.invest.domain.port.KEY_TABLE
 import ru.enzolu.invest.domain.port.KeyRateSearch
@@ -24,7 +25,7 @@ internal class KeyRateReport(private val pages: ResearchPages, private val clock
     private val short = DateTimeFormatter.ofPattern("dd.MM.uuuu").withResolverStyle(ResolverStyle.STRICT)
     private val decision = Regex(
         """Совет директоров Банка России (\d{1,2} [а-я]+ \d{4}) года принял решение """ +
-            """(?:сохранить|повысить|снизить) ключевую ставку (?:на \d+ б\. ?п\. )?(?:на уровне|до) (\d{1,2},\d{2})% годовых\."""
+            """(сохранить|повысить|снизить) ключевую ставку (?:на \d+ б\. ?п\. )?(?:на уровне|до) (\d{1,2},\d{2})% годовых\."""
     )
     private val row = Regex("""(\d{2}\.\d{2}\.\d{4}) (\d{1,2},\d{2})""")
 
@@ -34,6 +35,17 @@ internal class KeyRateReport(private val pages: ResearchPages, private val clock
     }
 
     data class TableRow(val day: LocalDate, val raw: String)
+
+    data class Decision(val page: FetchedPage, val day: LocalDate, val action: String, val rate: String)
+
+    fun readDecision(query: ResearchBudget.Query): Decision? {
+        val page = runCatching { query.page(pages::keyDecision) }.getOrNull() ?: return null
+        if (page.url != KEY_DECISION || page.fetchedAt > clock.instant()) return null
+        val (rawDate, action, rate) = decision.matchEntire(page.text)?.destructured ?: return null
+        val day = runCatching { LocalDate.parse(rawDate, date) }.getOrNull() ?: return null
+        if (day > page.fetchedAt.moscowDate() || !validRate(rate)) return null
+        return Decision(page, day, action, rate)
+    }
 
     fun readTable(query: ResearchBudget.Query): TableRow? {
         val table = runCatching { query.page(pages::keyTable) }.getOrNull()?.takeIf { it.url == KEY_TABLE } ?: return null
@@ -57,25 +69,23 @@ internal class KeyRateReport(private val pages: ResearchPages, private val clock
             append(if (found) "\nПоиск нашёл официальную таблицу." else "\nПрямая проверка по адресу ЦБ.")
             if (row.day < clock.instant().moscowDate().minusDays(2)) append(" · Архив")
         } else append("\nНе удалось проверить строку таблицы ЦБ.")
-        val release = runCatching { query.page(pages::keyDecision) }.getOrNull()?.takeIf { it.url == KEY_DECISION }
+        val official = readDecision(query)
         append("\n\n<a href=\"$KEY_DECISION\">Пресс-релиз ЦБ</a>")
-        val sentence = release?.let { decision.matchEntire(it.text) }
-        val whenDecided = sentence?.let { runCatching { LocalDate.parse(it.groupValues[1], date) }.getOrNull() }
-        if (sentence == null || whenDecided == null || whenDecided > release.fetchedAt.moscowDate() ||
-            release.fetchedAt > clock.instant() || !validRate(sentence.groupValues[2])) {
+        if (official == null) {
             append("\nНе удалось установить дату и ставку по тексту решения.")
             return@buildString
         }
+        val (release, whenDecided, _, rate) = official
         append("\n«${escapeHtml(release.text)}»")
         val result = if (search == null) {
-            RateExtraction(release.text, whenDecided.toString(), sentence.groupValues[2])
+            RateExtraction(release.text, whenDecided.toString(), rate)
         } else runCatching { query.extract { search.extract(release.text) } }.getOrNull()
         if (result == null || result.date != whenDecided.toString() || result.quote != release.text || !validRate(result.rate)) {
             append("\nИзвлечение не подтверждено. Проверьте цитату.")
             return@buildString
         }
-        if (result.rate != sentence.groupValues[2]) {
-            append("\n<b>Расхождение</b> · Цитата содержит ${sentence.groupValues[2]}%, ИИ извлёк ${result.rate}%.")
+        if (result.rate != rate) {
+            append("\n<b>Расхождение</b> · Цитата содержит ${rate}%, ИИ извлёк ${result.rate}%.")
             append("\nДанные требуют ручной проверки.")
             return@buildString
         }
