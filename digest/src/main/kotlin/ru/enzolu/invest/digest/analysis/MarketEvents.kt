@@ -19,6 +19,7 @@ private val MarketSeries.topic get() = when (this) {
     MarketSeries.RGBI -> Topic.RGBI
     MarketSeries.KEY_RATE -> Topic.KEY_RATE
     MarketSeries.USD -> Topic.USD
+    MarketSeries.CNY -> Topic.CNY
 }
 
 internal sealed interface EventEvidence
@@ -41,7 +42,11 @@ internal fun marketEvents(store: MarketStore, now: Instant): EventScan {
         if ((after - before).abs().movePointRight(2) <= before * threshold.toBigDecimal()) return
         val topic = series.topic
         val window = MarketWindow(series, from, till)
-        events += ResearchEvent(null, if (topic == Topic.USD) "USD/RUB" else topic.name, till, topic,
+        events += ResearchEvent(null, when (topic) {
+            Topic.USD -> "USD/RUB"
+            Topic.CNY -> "CNY/RUB"
+            else -> topic.name
+        }, till, topic,
             MarketChange(window, MarketValues(before, after)))
     }
     for (series in listOf(MarketSeries.IMOEX, MarketSeries.RGBI)) {
@@ -58,13 +63,18 @@ internal fun marketEvents(store: MarketStore, now: Instant): EventScan {
 
     val yesterday = today.minusDays(1)
     val previousFixing = if (today.dayOfWeek == DayOfWeek.TUESDAY) today.minusDays(3) else yesterday
-    val fx = read { store.fxRates.findRange(previousFixing, today) }
-        .filter { it.currency == CurrencyCode.USD }.sortedBy { it.date }
-    if (fx.lastOrNull()?.date != today || fx.getOrNull(fx.lastIndex - 1)?.date !in setOf(previousFixing, yesterday))
-        missing += Topic.USD
-    else {
-        val prior = fx[fx.lastIndex - 1]
-        record(MarketSeries.USD, prior.date, today, prior.rubPerUnit, fx.last().rubPerUnit, 2)
+    for ((currency, series, topic) in listOf(
+        Triple(CurrencyCode.USD, MarketSeries.USD, Topic.USD),
+        Triple(CurrencyCode.CNY, MarketSeries.CNY, Topic.CNY),
+    )) {
+        val fx = read { store.fxRates.findRange(previousFixing, today) }
+            .filter { it.currency == currency }.sortedBy { it.date }
+        if (fx.lastOrNull()?.date != today || fx.getOrNull(fx.lastIndex - 1)?.date !in setOf(previousFixing, yesterday))
+            missing += topic
+        else {
+            val prior = fx[fx.lastIndex - 1]
+            record(series, prior.date, today, prior.rubPerUnit, fx.last().rubPerUnit, 2)
+        }
     }
 
     val rates = read { store.keyRates.findRange(today.minusDays(5), today) }.sortedBy { it.date }

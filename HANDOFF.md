@@ -2,6 +2,17 @@
 
 ## Latest continuation
 
+Added CNY/RUB as a first-class macro exchange event. Stored CBR fixings now support
+strict two-date CNY windows through `R01375`, public research validates the same
+official XML identity and values, and event rendering, headline matching, research
+ranking and digest fact verification label CNY separately from USD. Added regression
+coverage for the CNY parser and event path. Full `./gradlew build --offline` passed.
+The local Docker app was rebuilt and recreated, `/actuator/health` is `UP`, the
+packaged host/container JAR hashes match at
+`a80b3ec40f5905ae7decede9b4eecbc207087908a2654f9f63d3ae6fa3aab9de`, and Liquibase
+remains at `051-fundamentals-dividend-yield`. No Telegram digest request, broker
+write, remote deployment or environment-file change was made.
+
 Ordinary digest previews now persist bounded research replay metadata in the existing
 archive JSON. After a process restart, the latest fully delivered preview can reuse its
 local research lines and verified/withheld fact IDs when the current snapshot, policy and

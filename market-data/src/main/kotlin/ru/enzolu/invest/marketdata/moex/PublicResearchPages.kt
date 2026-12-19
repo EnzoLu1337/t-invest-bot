@@ -218,7 +218,8 @@ class PublicResearchPages(
                     } ?: return null
                     MarketValues(positive(first.second), positive(last.second))
                 }
-                MarketSeries.USD -> usdRates(window)
+                MarketSeries.USD -> cbrRates(window, "R01235")
+                MarketSeries.CNY -> cbrRates(window, "R01375")
                 MarketSeries.IMOEX, MarketSeries.RGBI -> closes(window)
             }
         } catch (_: Exception) {
@@ -244,16 +245,16 @@ class PublicResearchPages(
         return MarketValues(values.first().second, values.last().second)
     }
 
-    private fun usdRates(window: MarketWindow): MarketValues {
+    private fun cbrRates(window: MarketWindow, id: String): MarketValues {
         val root = parseCbrXml(rest.bytes(window.url)).documentElement
-        require(root.tagName == "ValCurs" && root.getAttribute("ID") == "R01235")
+        require(root.tagName == "ValCurs" && root.getAttribute("ID") == id)
         require(root.getAttribute("DateRange1") == shortDate.format(window.from) &&
             root.getAttribute("DateRange2") == shortDate.format(window.till))
         val rows = root.getElementsByTagName("Record")
         require(rows.length == 2)
         fun rate(index: Int, date: LocalDate): BigDecimal {
             val row = rows.item(index) as Element
-            require(row.parentNode == root && row.getAttribute("Id") == "R01235" &&
+            require(row.parentNode == root && row.getAttribute("Id") == id &&
                 row.getAttribute("Date") == shortDate.format(date))
             fun field(tag: String): String {
                 val nodes = row.getElementsByTagName(tag)

@@ -67,6 +67,7 @@ class MarketEventsTest {
                 MarketSeries.KEY_RATE -> throw java.io.IOException("private failure")
                 MarketSeries.IMOEX -> MarketValues("200".toBigDecimal(), "206".toBigDecimal())
                 MarketSeries.USD -> MarketValues("100.0000".toBigDecimal(), "103.0000".toBigDecimal())
+                MarketSeries.CNY -> MarketValues("12.0000".toBigDecimal(), "12.3600".toBigDecimal())
                 MarketSeries.RGBI -> null
             }
         }
@@ -402,7 +403,9 @@ class MarketEventsTest {
         store.bars.saveAll(listOf(bar("IMOEX", -1, "100"), bar("IMOEX", 0, "102"),
             bar("RGBI", -1, "100"), bar("RGBI", 0, "99")))
         store.fxRates.saveAll(listOf(OfficialFx(day.minusDays(1), CurrencyCode.USD, 100.toBigDecimal()),
-            OfficialFx(day, CurrencyCode.USD, 98.toBigDecimal())))
+            OfficialFx(day, CurrencyCode.USD, 98.toBigDecimal()),
+            OfficialFx(day.minusDays(1), CurrencyCode.CNY, 12.toBigDecimal()),
+            OfficialFx(day, CurrencyCode.CNY, 12.toBigDecimal())))
         store.keyRates.saveAll(listOf(KeyRate(day, 17.toBigDecimal()), KeyRate(day.minusDays(1), 17.toBigDecimal())))
         val reply = command.events()
         reply shouldContain "Нет событий"
@@ -464,6 +467,14 @@ class MarketEventsTest {
         command.events() shouldContain "USD/RUB ЦБ · +3,00 %"
         requests.single() shouldBe MarketWindow(MarketSeries.USD, day.minusDays(3), day)
         articles shouldBe listOf(2)
+    }
+
+    @Test
+    fun `CNY fixing is tracked as a separate exchange event`() {
+        store.fxRates.saveAll(listOf(OfficialFx(day.minusDays(3), CurrencyCode.CNY, 12.toBigDecimal()),
+            OfficialFx(day, CurrencyCode.CNY, "12.36".toBigDecimal())))
+        command.events() shouldContain "CNY/RUB ЦБ · +3,00 %"
+        requests.single() shouldBe MarketWindow(MarketSeries.CNY, day.minusDays(3), day)
     }
 
     @Test
