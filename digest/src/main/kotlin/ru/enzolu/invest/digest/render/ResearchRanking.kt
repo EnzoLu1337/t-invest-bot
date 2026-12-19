@@ -1,7 +1,10 @@
 package ru.enzolu.invest.digest.render
 
 import java.time.LocalDate
+import ru.enzolu.invest.domain.port.BondCandidate
+import ru.enzolu.invest.domain.port.FundCandidate
 import ru.enzolu.invest.digest.analysis.ResearchEvent
+import ru.enzolu.invest.domain.port.ScreenCandidate
 import ru.enzolu.invest.digest.analysis.Topic
 import ru.enzolu.invest.domain.instrument.InstrumentUid
 
@@ -17,7 +20,40 @@ data class ResearchCandidate(
     val score: Int,
     val date: LocalDate,
     val status: String,
+    val fingerprint: String = "",
 )
+
+internal data class CandidateState(val score: Int, val fingerprint: String)
+
+/** Stable local representation of selection evidence. It never leaves the application. */
+internal object CandidateFingerprint {
+    fun share(candidate: ScreenCandidate): String = canonical(
+        "share", candidate.ticker, candidate.isin, candidate.sector, candidate.issuer,
+        candidate.qualifiedOnly.toString(), candidate.pe.toPlainString(), candidate.median.toPlainString(),
+        candidate.turnover.toPlainString(), candidate.drawdown?.toPlainString(), candidate.reasons.sorted().joinToString(","),
+    )
+
+    fun bond(candidate: BondCandidate): String = canonical(
+        "bond", candidate.ticker, candidate.isin, candidate.sector, candidate.issuer,
+        candidate.qualifiedOnly.toString(), candidate.forIis.toString(), candidate.board, candidate.maturity.toString(),
+        candidate.yieldPercent.toPlainString(), candidate.durationDays.toString(), candidate.benchmark.toPlainString(),
+        candidate.turnover.toPlainString(), candidate.rating, candidate.fitsHorizon.toString(), candidate.liquid.toString(),
+    )
+
+    fun fund(candidate: FundCandidate): String {
+        val listing = candidate.listing
+        return canonical(
+            "fund", listing.ticker, listing.isin, listing.name, listing.sector, listing.focus,
+            listing.qualifiedOnly.toString(), listing.forIis.toString(), listing.fee?.toPlainString(),
+            candidate.turnover.toPlainString(), candidate.liquid.toString(), candidate.lowerFee.toString(),
+        )
+    }
+
+    private fun canonical(vararg values: String?): String = values.joinToString(separator = "") {
+        val value = it ?: "<null>"
+        "${value.length}:$value;"
+    }
+}
 
 internal enum class ResearchRankKind { EVENT, CANDIDATE }
 

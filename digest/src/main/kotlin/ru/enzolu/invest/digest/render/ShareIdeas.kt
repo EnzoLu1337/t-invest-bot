@@ -120,19 +120,22 @@ class ShareIdeas(
         fun allowed(uid: String, ticker: String, isin: String) =
             uid !in blocked && ticker.uppercase() !in blocked && isin !in blocked &&
                 !reviews.excluded(ru.enzolu.invest.domain.instrument.InstrumentUid(uid), isin)
-        val previousScores = buildMap<Pair<CandidateKind, String>, Int> {
+        val previousStates = buildMap<Pair<CandidateKind, String>, CandidateState> {
             runCatching { history.find(week.minusDays(7)) }.getOrNull()?.candidates.orEmpty()
-                .forEach { put(CandidateKind.SHARE to it.uid.value, it.reasons.size) }
+                .forEach { put(CandidateKind.SHARE to it.uid.value, CandidateState(it.reasons.size, CandidateFingerprint.share(it))) }
             runCatching { bonds.find(week.minusDays(7)) }.getOrNull()?.candidates.orEmpty()
-                .forEach { put(CandidateKind.BOND to it.uid.value, it.score) }
+                .forEach { put(CandidateKind.BOND to it.uid.value, CandidateState(it.score, CandidateFingerprint.bond(it))) }
             runCatching { funds.find(week.minusDays(7)) }.getOrNull()?.candidates.orEmpty()
-                .forEach { put(CandidateKind.FUND to it.listing.uid.value, it.score) }
-            lifecycle?.find(week.minusDays(7)).orEmpty().forEach { put(it.kind to it.uid.value, it.score) }
+                .forEach { put(CandidateKind.FUND to it.listing.uid.value, CandidateState(it.score, CandidateFingerprint.fund(it))) }
+            lifecycle?.find(week.minusDays(7)).orEmpty().forEach {
+                putIfAbsent(it.kind to it.uid.value, CandidateState(it.score, it.fingerprint))
+            }
         }
-        fun status(kind: CandidateKind, uid: InstrumentUid, score: Int): String = when (previousScores[kind to uid.value]) {
+        fun status(kind: CandidateKind, uid: InstrumentUid, score: Int, fingerprint: String): String = when (val previous = previousStates[kind to uid.value]) {
             null -> "новая идея"
-            score -> "сохранённый отбор"
-            else -> "изменённый отбор"
+            else -> if (previous.score == score &&
+                (previous.fingerprint.isEmpty() || previous.fingerprint == fingerprint)) "сохранённый отбор"
+            else "изменённый отбор"
         }
         return buildList {
             history.find(week)?.let { screen ->
@@ -140,7 +143,8 @@ class ShareIdeas(
                     if (allowed(candidate.uid.value, candidate.ticker, candidate.isin)) add(
                         ResearchCandidate(candidate.uid, candidate.ticker, CandidateCategory.SHARE,
                             candidate.reasons.size, screen.asOf,
-                            status(CandidateKind.SHARE, candidate.uid, candidate.reasons.size)),
+                            status(CandidateKind.SHARE, candidate.uid, candidate.reasons.size, CandidateFingerprint.share(candidate)),
+                            CandidateFingerprint.share(candidate)),
                     )
                 }
             }
@@ -148,7 +152,8 @@ class ShareIdeas(
                 screen.candidates.forEach { candidate ->
                     if (allowed(candidate.uid.value, candidate.ticker, candidate.isin)) add(
                         ResearchCandidate(candidate.uid, candidate.ticker, CandidateCategory.BOND,
-                            candidate.score, screen.asOf, status(CandidateKind.BOND, candidate.uid, candidate.score)),
+                            candidate.score, screen.asOf, status(CandidateKind.BOND, candidate.uid, candidate.score,
+                                CandidateFingerprint.bond(candidate)), CandidateFingerprint.bond(candidate)),
                     )
                 }
             }
@@ -157,7 +162,8 @@ class ShareIdeas(
                     val listing = candidate.listing
                     if (allowed(listing.uid.value, listing.ticker, listing.isin)) add(
                         ResearchCandidate(listing.uid, listing.ticker, CandidateCategory.FUND,
-                            candidate.score, screen.asOf, status(CandidateKind.FUND, listing.uid, candidate.score)),
+                            candidate.score, screen.asOf, status(CandidateKind.FUND, listing.uid, candidate.score,
+                                CandidateFingerprint.fund(candidate)), CandidateFingerprint.fund(candidate)),
                     )
                 }
             }
@@ -179,7 +185,8 @@ class ShareIdeas(
                 "изменённый отбор" -> CandidateTransition.CHANGED
                 else -> CandidateTransition.UNCHANGED
             }
-            store.save(CandidateLifecycleEntry(week, candidate.uid, kind, candidate.score, status, "weekly-screen", now))
+            store.save(CandidateLifecycleEntry(week, candidate.uid, kind, candidate.score, status, "weekly-screen", now,
+                candidate.fingerprint))
         }
     }
 

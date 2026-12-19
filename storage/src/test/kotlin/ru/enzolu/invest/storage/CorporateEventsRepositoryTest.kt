@@ -302,11 +302,18 @@ class CorporateEventsRepositoryTest @Autowired constructor(
                         .query(Boolean::class.java).single()
                     fun candidateLifecycle() = schemaJdbc.sql("select to_regclass('candidate_lifecycle') is not null")
                         .query(Boolean::class.java).single()
+                    fun candidateLifecycleFingerprint() = schemaJdbc.sql("select count(*) from information_schema.columns " +
+                        "where table_schema = current_schema() and table_name = 'candidate_lifecycle' and column_name = 'fingerprint'")
+                        .query(Int::class.java).single()
                     dialogues() shouldBe true
                     candidateLifecycle() shouldBe true
+                    candidateLifecycleFingerprint() shouldBe 1
+                    liquibase.rollback(1, Contexts(), LabelExpression())
+                    candidateLifecycle() shouldBe true
+                    candidateLifecycleFingerprint() shouldBe 0
+                    dialogues() shouldBe true
                     liquibase.rollback(1, Contexts(), LabelExpression())
                     candidateLifecycle() shouldBe false
-                    dialogues() shouldBe true
                     liquibase.rollback(1, Contexts(), LabelExpression())
                     dialogues() shouldBe false
                     liquibase.rollback(1, Contexts(), LabelExpression())

@@ -16,6 +16,8 @@ data class CandidateLifecycleEntry(
     val status: CandidateTransition,
     val reason: String,
     val observedAt: Instant,
+    /** Canonical local state used to detect changes that do not alter score. */
+    val fingerprint: String = "",
 )
 
 interface CandidateLifecycle {

@@ -141,7 +141,7 @@ class ShareScreensTest @Autowired constructor(private val history: ShareScreens,
         val week = LocalDate.parse("2026-12-14")
         val at = Instant.parse("2026-12-17T20:59:59Z")
         val entry = CandidateLifecycleEntry(week, InstrumentUid("candidate"), CandidateKind.SHARE, 3,
-            CandidateTransition.NEW, "weekly-screen", at)
+            CandidateTransition.NEW, "weekly-screen", at, "12:share;")
 
         lifecycle.save(entry) shouldBe true
         lifecycle.save(entry.copy(score = 4, status = CandidateTransition.CHANGED)) shouldBe false

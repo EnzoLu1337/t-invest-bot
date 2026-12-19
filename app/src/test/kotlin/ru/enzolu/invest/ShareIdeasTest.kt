@@ -306,6 +306,21 @@ class ShareIdeasTest {
     }
 
     @Test
+    fun `shared ranking detects identity and screening evidence changes at the same score`() {
+        val week = FinancialObservation.weekOf(now)
+        previousStored = ShareScreen(week.minusDays(7), shareDay.minusDays(7), ShareNeed.UNDERWEIGHT, 3, 3, 3,
+            listOf(candidate("ABC", "ABC", setOf("PE"))))
+        stored = ShareScreen(week, shareDay, ShareNeed.UNDERWEIGHT, 3, 3, 3,
+            listOf(candidate("ABX", "ABX", setOf("ROE"))))
+
+        service.rankingCandidates(now).single().status shouldBe "изменённый отбор"
+    }
+
+    private fun candidate(ticker: String, isin: String, reasons: Set<String>) =
+        ScreenCandidate(InstrumentUid("ABC"), ticker, isin, "financial", "issuer", false,
+            1.toBigDecimal(), 5.toBigDecimal(), 100.toBigDecimal(), null, reasons)
+
+    @Test
     fun `official lifecycle persists visible transitions and remains duplicate safe`() {
         val week = FinancialObservation.weekOf(now)
         stored = ShareScreen(week, shareDay, ShareNeed.UNDERWEIGHT, 1, 1, 1, listOf(

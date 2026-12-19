@@ -2,6 +2,14 @@
 
 ## Latest continuation
 
+Extended CandidateLifecycle with a canonical local fingerprint. Weekly ranking now
+detects ticker, ISIN, screening-reason and category-specific evidence changes even
+when score stays equal. Share, bond and fund fingerprints include the fields that
+drive their local screens. Migration 050 stores the fingerprint with the existing
+duplicate-safe weekly transition. Legacy rows with an empty fingerprint retain
+score-only compatibility. The fingerprint never enters provider requests or bot
+output. Added app, digest and PostgreSQL round-trip coverage.
+
 Added a deterministic shared research ranking for official digest output. Holding
 events rank before locally persisted weekly share, bond and fund candidates. Candidate
 rows are read without selection or research work, filtered against current holdings,
@@ -14,23 +22,23 @@ candidate transitions. Official digest rendering records NEW, UNCHANGED or CHANG
 rows only after rendering succeeds. Preview rendering never writes lifecycle rows.
 Verified locally with `./gradlew build --offline`, then all three
 `BootJarSmokeTest` cases with `RUN_BOOT_JAR_SMOKE=true`. Docker app is healthy, its
-JAR SHA-256 matches `app/build/libs/app.jar`, and Liquibase is at 049. AyuGram shows
+JAR SHA-256 matches `app/build/libs/app.jar`, and Liquibase is at 050. AyuGram shows
 the existing test previews, but Telegram still reports DELIVERY_UNKNOWN for new
 `/digest test` attempts because long polling remains affected by the known network
 condition. No additional ambiguous preview was sent during this continuation.
 
-The coverage map now marks shared ranking and the minimal durable lifecycle as
-implemented. Candidate rows remain research context only. Candidate notices show
-transition labels in the existing official research ranking. Excluded and held rows
-are filtered before lifecycle persistence. Identity, reason and policy-field diffs
-beyond score remain open.
+The coverage map now marks shared ranking and durable lifecycle state as implemented.
+Candidate rows remain research context only. Candidate notices show transition labels
+in the existing official research ranking. Excluded and held rows are filtered before
+lifecycle persistence. Identity, reason and category-specific evidence diffs are
+included in the local fingerprint.
 
 Current verification for this continuation: `DOCKER_HOST=unix://$HOME/.colima/default/docker.sock
 TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE=/var/run/docker.sock ./gradlew build --offline`
 passed. The three `BootJarSmokeTest` cases passed with the same Colima settings.
 Docker app health is `UP`, host and `/app/app.jar` SHA-256 are both
-`045281a1e3500e838f3fd1cdc1e1a9f16552e084a50e4f9873c795ab476dd7ef`, and the local
-database is at `049-candidate-lifecycle`.
+`95dc997643791afe18acd5e1dd9fe1bb51612400860bd84f3278132ec4d05e70`, and the local
+database is at `050-candidate-lifecycle-state`.
 
 ## Resume here
 
