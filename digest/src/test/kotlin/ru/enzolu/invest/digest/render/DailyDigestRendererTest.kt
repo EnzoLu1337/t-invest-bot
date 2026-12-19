@@ -145,6 +145,20 @@ class DailyDigestRendererTest {
     }
 
     @Test
+    fun `PE facts render as multiples instead of percentages`() {
+        val fact = decimalFact("F3", FactMetric.PE_RATIO, "8.5", FactUnit.RATIO, currency = null, instrumentRef = "I1")
+        val reason = EvidenceStatement("P/E [F3]", listOf("F3"))
+        val watch = WatchEntry("I1", reason, reason, reason)
+        val item = ru.enzolu.invest.domain.port.DigestObservation(date, "TEST", watch, listOf(fact), null)
+
+        val html = renderer.explain(item)
+
+        html shouldContain "P/E T-Invest"
+        html shouldContain "8,50"
+        html shouldNotContain "850,00 %"
+    }
+
+    @Test
     fun `only official observations link to their dated explanation`() {
         val fact = decimalFact("F3", FactMetric.MARKET_VALUE, "150", instrumentRef = "I1")
         val reason = EvidenceStatement("Наблюдаем позицию [F3]", listOf("F3"))

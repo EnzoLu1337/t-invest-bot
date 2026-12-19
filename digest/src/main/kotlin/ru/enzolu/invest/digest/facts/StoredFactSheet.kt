@@ -50,6 +50,8 @@ import ru.enzolu.invest.domain.price.PriceBasis
 import ru.enzolu.invest.domain.portfolio.AccountKind
 import ru.enzolu.invest.domain.portfolio.BrokerAccountType
 import ru.enzolu.invest.domain.portfolio.Position
+import ru.enzolu.invest.domain.port.FinancialObservation
+import ru.enzolu.invest.domain.port.FundamentalsHistory
 import ru.enzolu.invest.domain.time.moscowDate
 
 /** Assembles one stable, dated projection from already persisted portfolio and market observations. */
@@ -61,6 +63,7 @@ class StoredFactSheet internal constructor(
     private val policy: PolicySource,
     private val overrides: OverridesSource,
     private val corporateCalendar: CorporateCalendar? = null,
+    private val fundamentals: FundamentalsHistory? = null,
 ) {
     constructor(
         sync: PortfolioSync,
@@ -69,7 +72,9 @@ class StoredFactSheet internal constructor(
         policy: PolicySource,
         overrides: OverridesSource,
         corporateCalendar: CorporateCalendar? = null,
-    ) : this(sync::storedAccounts, analysis::analyzeForDigest, analysis.instrumentActions, overview::snapshot, policy, overrides, corporateCalendar)
+        fundamentals: FundamentalsHistory? = null,
+    ) : this(sync::storedAccounts, analysis::analyzeForDigest, analysis.instrumentActions, overview::snapshot,
+        policy, overrides, corporateCalendar, fundamentals)
 
     fun build(now: Instant): DigestInput {
         val today = now.moscowDate()
@@ -110,6 +115,12 @@ class StoredFactSheet internal constructor(
             val instrument = instrumentsByUid.getValue(uid)
             DigestInstrument(instrumentRefs.getValue(uid), instrument.ticker, instrument.name)
         }
+        val currentFundamentals = fundamentals?.recent(instrumentUids.toSet(), now).orEmpty().mapNotNull { (uid, samples) ->
+            val sample = samples.firstOrNull()?.takeIf { it.checkedAt <= now && it.week == FinancialObservation.weekOf(now) }
+                ?: return@mapNotNull null
+            val pe = sample.figures.pe?.takeIf { it.signum() > 0 } ?: return@mapNotNull null
+            uid to (sample to pe)
+        }.toMap()
 
         val candidates = mutableListOf<Candidate>()
         val accountRows = rows.mapIndexed { index, row ->
@@ -132,6 +143,24 @@ class StoredFactSheet internal constructor(
                 }
             }
             AccountBuild(row, ref, issues.toMutableSet())
+        }
+
+        accountRows.forEach { accountRow ->
+            val sync = accountRow.row.sync ?: return@forEach
+            if (sync.account.brokerType == BrokerAccountType.DFA || accountRow.row.future) return@forEach
+            sync.snapshot.positions.filter { it.quantity.signum() != 0 }.forEach { position ->
+                val instrument = sync.instruments[position.instrumentUid]
+                val fundamental = currentFundamentals[position.instrumentUid]
+                val ref = instrumentRefs[position.instrumentUid]
+                if (instrument?.type == ru.enzolu.invest.domain.instrument.InstrumentType.SHARE && fundamental != null && ref != null) {
+                    val (sample, pe) = fundamental
+                    candidates += Candidate(
+                        FactMetric.PE_RATIO, FactValue.Decimal(pe, FactUnit.RATIO), FactSource.TINVEST,
+                        date = sample.checkedAt.moscowDate(), observedAt = sync.snapshot.takenAt,
+                        accountRef = accountRow.ref, instrumentRef = ref, fetchedAt = sample.checkedAt,
+                    )
+                }
+            }
         }
 
         val digestHoldings = mutableMapOf<Pair<String, InstrumentUid>, HoldingBuild>()
@@ -413,6 +442,7 @@ class StoredFactSheet internal constructor(
         val instrumentRef: String? = null,
         val dimension: String? = null,
         val priceBasis: PriceBasis? = null,
+        val fetchedAt: Instant? = null,
     ) {
         fun toFact(id: String) = Fact(
             id = id,
@@ -421,6 +451,7 @@ class StoredFactSheet internal constructor(
             source = source,
             date = date,
             observedAt = observedAt,
+            fetchedAt = fetchedAt,
             priceBasis = priceBasis,
             accountRef = accountRef,
             instrumentRef = instrumentRef,

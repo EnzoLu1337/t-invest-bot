@@ -403,6 +403,7 @@ class CorporateCalendarIntegrationTest @Autowired constructor(
             telegram = context.getBean(TelegramProperties::class.java),
             research = context.getBean(ResearchCommand::class.java),
             sender = disabledSender,
+            fundamentals = context.getBean(ru.enzolu.invest.domain.port.FundamentalsHistory::class.java),
             corporateCalendar = null,
         )
         runner.manual("synthetic-disabled-calendar-baseline") shouldBe RunReply.Delivered

@@ -97,7 +97,11 @@ import ru.enzolu.invest.domain.operation.OperationType
 import ru.enzolu.invest.domain.policy.InvestmentPolicy
 import ru.enzolu.invest.domain.policy.PolicyStatus
 import ru.enzolu.invest.domain.port.CorporateEventsRepository
+import ru.enzolu.invest.domain.port.AssetFigures
+import ru.enzolu.invest.domain.port.FundamentalSample
+import ru.enzolu.invest.domain.port.FundamentalsHistory
 import ru.enzolu.invest.domain.port.SnapshotFlags
+import ru.enzolu.invest.domain.port.Ttm
 import ru.enzolu.invest.domain.portfolio.Account
 import ru.enzolu.invest.domain.portfolio.AccountKind
 import ru.enzolu.invest.domain.portfolio.BrokerAccountType
@@ -207,6 +211,7 @@ class StoredFactSheetTest {
         analysisOptions: Map<Long, Pair<Boolean, List<InstrumentUid>>> = emptyMap(),
         realAnalysis: PortfolioAnalysis? = null,
         corporateCalendar: CorporateCalendar? = null,
+        fundamentalsHistory: FundamentalsHistory? = null,
     ) = StoredFactSheet(
         stored = { storedAccounts },
         instrumentActions = realAnalysis?.instrumentActions ?: ru.enzolu.invest.digest.analysis.InstrumentActionsSource {
@@ -220,6 +225,7 @@ class StoredFactSheetTest {
         policy = PolicySource { counts.policy++; policyLoad },
         overrides = OverridesSource { counts.overrides++; overridesLoad },
         corporateCalendar = corporateCalendar,
+        fundamentals = fundamentalsHistory,
     )
 
     private fun stored(account: Account, snapshot: PortfolioSnapshot?, instruments: Map<InstrumentUid, Instrument>? = null) =
@@ -253,7 +259,9 @@ class StoredFactSheetTest {
             DailyBar(it, "TQBR", today, BigDecimal("200"), QuoteUnit.CURRENCY, null)
         })
         val stock = corporateShare(share, "SAME").copy(lot = 2)
-        val current = snapshot(1, total = money("2050"), positions = listOf(position(), position(otherShare)))
+        val current = snapshot(1, total = money("2050"), positions = listOf(
+            position().copy(averagePrice = money("100")), position(otherShare),
+        ))
         val base = analytical(current, mapOf(share to stock, otherShare to instrument(otherShare, "SECOND")))
         val index = ru.enzolu.invest.domain.digest.Fact("F900", FactMetric.INDEX_CLOSE,
             FactValue.Decimal(BigDecimal("4000"), ru.enzolu.invest.domain.digest.FactUnit.POINTS),
@@ -310,6 +318,33 @@ class StoredFactSheetTest {
         check(first.copy(accountRef = "A2")).recommendations.single().blocks shouldBe setOf("EVIDENCE")
         check(first.copy(side = ru.enzolu.invest.domain.policy.TradeSide.BUY, valuation = first.reason))
             .recommendations.single().blocks.contains("VALUATION") shouldBe true
+        val peFact = ru.enzolu.invest.domain.digest.Fact(
+            "F901", FactMetric.PE_RATIO, FactValue.Decimal(BigDecimal("8.5"), FactUnit.RATIO),
+            FactSource.TINVEST, today.minusDays(3), accountRef = "A1", instrumentRef = input.instrumentUids.entries.single { it.value == share }.key,
+        )
+        val shareRef = requireNotNull(peFact.instrumentRef)
+        val withPe = input.copy(sheet = input.sheet.copy(
+            facts = input.sheet.facts + peFact,
+            accounts = input.sheet.accounts.map { account ->
+                account.copy(holdings = account.holdings.map { holding ->
+                    if (holding.instrumentRef == shareRef) holding.copy(factIds = holding.factIds + peFact.id) else holding
+                })
+            },
+        ))
+        val peRequest = requireNotNull(withPe.modelRequest())
+        peRequest.facts.any { it.id == peFact.id } shouldBe true
+        peRequest.facts.single { it.id == peFact.id }.accountRef shouldBe "A1"
+        peRequest.facts.single { it.id == peFact.id }.instrumentRef shouldBe shareRef
+        val buyWithPe = first.copy(
+            side = ru.enzolu.invest.domain.policy.TradeSide.BUY,
+            valuation = EvidenceStatement("Мультипликатор компании [${peFact.id}]", listOf(peFact.id)),
+        )
+        buyWithPe.instrumentRef shouldBe shareRef
+        ru.enzolu.invest.digest.decision.DecisionValidator.validTradeText(peRequest, buyWithPe) shouldBe true
+        val peRecommendation = withPe.assessTrades(peRequest, Commentary.Valid(DecisionSet(
+            false, listOf(first.reason), emptyList(), emptyList(), listOf(buyWithPe),
+        ))).recommendations.single()
+        peRecommendation.blocks.contains("VALUATION") shouldBe false
         check(first.copy(maxBudgetRub = BigDecimal("1200"))).recommendations.single().blocks shouldBe setOf("BUDGET")
         check(first, source = base).recommendations.single().blocks shouldBe setOf("PRICE")
         check(first.copy(reason = first.reason.copy(text = "<b>Срочно</b>"))).recommendations.single().blocks shouldBe setOf("EVIDENCE")
@@ -416,8 +451,28 @@ class StoredFactSheetTest {
         requireNotNull(result(idea).trade).amountRub.compareTo(BigDecimal("404.1616")) shouldBe 0
         result(idea.copy(maxBudgetRub = BigDecimal("404"))).blocks shouldBe setOf("BUDGET")
         result(idea.copy(valuation = reason.copy(text = "Доходность", evidence = listOf(yield.id)))).blocks shouldBe setOf("VALUATION")
+        val pe = ru.enzolu.invest.domain.digest.Fact(
+            "F902", FactMetric.PE_RATIO, FactValue.Decimal(BigDecimal("8.5"), FactUnit.RATIO),
+            FactSource.TINVEST, today, accountRef = "A1", instrumentRef = "I1",
+        )
+        val bondWithPe = source.copy(sheet = source.sheet.copy(
+            facts = source.sheet.facts + pe,
+            accounts = source.sheet.accounts.map { account ->
+                account.copy(holdings = account.holdings.map { holding ->
+                    if (holding.instrumentRef == "I1") holding.copy(factIds = holding.factIds + pe.id) else holding
+                })
+            },
+        ))
+        val bondPeRequest = requireNotNull(bondWithPe.modelRequest())
+        bondWithPe.assessTrades(bondPeRequest, Commentary.Valid(DecisionSet(
+            false, listOf(reason), emptyList(), emptyList(), listOf(idea.copy(
+                valuation = EvidenceStatement("Мультипликатор компании [${pe.id}]", listOf(pe.id)),
+            )),
+        ))).recommendations.single().blocks shouldBe setOf("VALUATION")
+        bondPeRequest.facts.none { it.metric == FactMetric.PE_RATIO } shouldBe false
         marketStore.bars.saveAll(bars(BigDecimal("99")))
         digest().modelRequest()!!.facts.none { it.metric == FactMetric.BOND_YIELD } shouldBe true
+        digest().modelRequest()!!.facts.none { it.metric == FactMetric.PE_RATIO } shouldBe true
     }
 
     private val checks = CorporateChecks()
@@ -1585,6 +1640,51 @@ class StoredFactSheetTest {
         sheet.facts.any { it.metric == FactMetric.TOTAL && it.accountRef == "A1" } shouldBe true
         sheet.facts.any { it.metric == FactMetric.INDEX_CLOSE && it.dimension == "IMOEX" } shouldBe true
         sheet.marketGaps.any { it.metric == FactMetric.KEY_RATE && it.issue == InputIssue.NO_MARKET_OBSERVATION } shouldBe true
+    }
+
+    @Test
+    fun `current weekly fundamentals become scoped PE valuation facts`() {
+        val sample = FundamentalSample(share, now.minusSeconds(60), AssetFigures(
+            "asset-share", mapOf(Ttm.REVENUE to money("1000"), Ttm.PROFIT to money("100")), BigDecimal("8.5"),
+        ))
+        val fundamentals = object : FundamentalsHistory {
+            override fun append(sample: FundamentalSample) = true
+            override fun recent(uids: Set<InstrumentUid>, at: Instant) = mapOf(share to listOf(sample))
+        }
+
+        val input = source(listOf(stored(account(1), snapshot(1))), fundamentalsHistory = fundamentals).build(now)
+
+        val fact = input.sheet.facts.single { it.metric.name == "PE_RATIO" }
+        fact.instrumentRef shouldBe "I1"
+        fact.accountRef shouldBe "A1"
+        fact.value shouldBe FactValue.Decimal(BigDecimal("8.5"), FactUnit.RATIO)
+        fact.date shouldBe now.atZone(java.time.ZoneId.of("Europe/Moscow")).toLocalDate()
+        fact.observedAt shouldBe now
+        fact.fetchedAt shouldBe sample.checkedAt
+        input.modelRequest()!!.facts.any { it.id == fact.id } shouldBe true
+    }
+
+    @Test
+    fun `stale or nonpositive weekly fundamentals do not become PE facts`() {
+        val stale = FundamentalSample(share, now.minusSeconds(8 * 24 * 60 * 60), AssetFigures(
+            "asset-share", mapOf(Ttm.REVENUE to money("1000"), Ttm.PROFIT to money("100")), BigDecimal("8.5"),
+        ))
+        val nonpositive = FundamentalSample(otherShare, now.minusSeconds(60), AssetFigures(
+            "asset-other", mapOf(Ttm.REVENUE to money("1000"), Ttm.PROFIT to money("100")), BigDecimal.ZERO,
+        ))
+        val fundamentals = object : FundamentalsHistory {
+            override fun append(sample: FundamentalSample) = true
+            override fun recent(uids: Set<InstrumentUid>, at: Instant) = mapOf(
+                share to listOf(stale), otherShare to listOf(nonpositive),
+            )
+        }
+        val current = snapshot(1, positions = listOf(position(share), position(otherShare)))
+        val input = source(
+            listOf(stored(account(1), current, mapOf(share to instrument(share), otherShare to instrument(otherShare)))),
+            fundamentalsHistory = fundamentals,
+        ).build(now)
+
+        input.sheet.facts.none { it.metric == FactMetric.PE_RATIO } shouldBe true
     }
 
     @Test

@@ -27,6 +27,7 @@ import ru.enzolu.invest.domain.port.DigestRunStore
 import ru.enzolu.invest.domain.port.DigestSender
 import ru.enzolu.invest.domain.port.TradingCalendar
 import ru.enzolu.invest.domain.port.LlmLedger
+import ru.enzolu.invest.domain.port.FundamentalsHistory
 import ru.enzolu.invest.llm.CallMeter
 import ru.enzolu.invest.llm.OmniRouteDecisionAdapter
 import ru.enzolu.invest.storage.digest.JdbcDigestRunStore
@@ -101,11 +102,12 @@ class DailyDigestConfig {
         properties: DailyDigestProperties,
         telegram: TelegramProperties,
         sender: DigestSender,
+        fundamentals: FundamentalsHistory,
         corporateCalendar: CorporateCalendar?,
         ideas: ShareIdeas? = null,
         events: ru.enzolu.invest.domain.port.CorporateEventsRepository? = null,
     ): DigestRunner {
-        val facts = StoredFactSheet(sync, analysis, overview, policy, overrides, corporateCalendar)
+        val facts = StoredFactSheet(sync, analysis, overview, policy, overrides, corporateCalendar, fundamentals)
         return DigestRunner(
             clock = clock,
             store = store,

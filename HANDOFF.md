@@ -2,6 +2,18 @@
 
 ## Latest continuation
 
+Verified share valuation is now wired into the digest. A positive current-week
+T-Invest fundamentals sample creates a scoped `FactMetric.PE_RATIO` fact for a held
+share. The fact keeps the portfolio snapshot time as `observedAt` and the broker
+fundamentals check time as `fetchedAt`. Samples outside the current Moscow week,
+non-positive P/E values, bonds and other instrument types create no P/E fact.
+Rendering shows P/E as a multiple such as `8,50`, not a percentage. Bond BUY keeps
+separate `BOND_YIELD` evidence.
+
+Added regression coverage for scoped projection, weekly freshness, P/E rendering,
+share BUY valuation evidence and the bond boundary. The app integration test's
+manual digest-runner call now supplies `FundamentalsHistory`.
+
 Closed Plan 7's remaining delivery and verification steps. The core binding of validated
 held-instrument decisions to the official digest is complete for supported evidence: local
 portfolio facts, instrument-specific bond valuation, compatible price units, benchmark
@@ -12,9 +24,9 @@ Telegram reads and duplicate suppression. Preview runs remain isolated and do no
 trade rows. New Telegram `/digest` traffic was not generated because the known long-poll
 network condition still produces ambiguous delivery outcomes.
 
-Share BUY proposals without a verified valuation fact remain blocked. Adding broader share
-valuation sources is a later boundary and was left explicit rather than inferred from price
-movement or a daily close.
+Share BUY proposals without a verified valuation fact remain blocked. Positive current-week
+T-Invest P/E is now one supported valuation source. Broader share valuation sources remain
+an explicit later boundary and are not inferred from price movement or a daily close.
 
 Connected local `POLICY_BREACH` and `DRAWDOWN` signals to the shared digest
 research ranking. `AccountAnalysis.policyResearchSignals` derives them from

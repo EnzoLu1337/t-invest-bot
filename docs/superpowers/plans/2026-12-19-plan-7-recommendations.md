@@ -19,7 +19,8 @@ Keep broker access read-only. Do not send a new category of private data to a pr
    /why 4–6, operation replay and expiry are wired in 041–042. TQBR entry ranges, price invalidation and
    delivered triggers use 043–045. Dividend changes, explicit cancellation, reconfirmation,
    modification and repeated-buy checks use DividendSignals, DigestTrades and
-   migration 046. Prior-term display is implemented. More valuation sources remain an explicit boundary for future work. Collect current positions, instrument-specific
+   migration 046. Prior-term display is implemented. Positive current-week T-Invest
+   P/E is now a supported share valuation source. More valuation sources remain an explicit boundary for future work. Collect current positions, instrument-specific
    valuation evidence, compatible price units, benchmark snapshots and recent operations.
    Recheck previous terms against dated evidence. Render accepted lots, commission-inclusive
    budgets, remaining cash, blocked reasons, review alerts and sources. Reuse /why.
@@ -29,9 +30,10 @@ Keep broker access read-only. Do not send a new category of private data to a pr
 
    The Spring/PostgreSQL integration path covers an official SENT run, validated
    recommendation persistence, `/why` reads, duplicate suppression and preview isolation.
-   Share BUY valuation still requires a future verified valuation source. The current
-   implementation accepts instrument-specific bond valuation evidence and keeps unsupported
-   BUY proposals blocked.
+   Share BUY valuation accepts a positive current-week T-Invest P/E fact scoped to the
+   held share. Missing, stale or non-positive fundamentals remain blocked. The current
+   implementation also accepts instrument-specific bond valuation evidence and does not
+   use P/E as a bond substitute.
 
 ## Acceptance boundaries
 
