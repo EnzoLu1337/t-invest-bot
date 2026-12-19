@@ -29,6 +29,9 @@ Reference checked 2026-12-14 at https://core.telegram.org/bots/api (documentatio
 - Only edit the current check message ID returned by our own `sendMessage`. Never use a callback's
   source ID as an edit target. A failed edit may send an already-rendered ordinary reply, never rerun the
   calculation or use the ordinary sender to deliver a digest.
+- DIGEST_MANUAL_CAP defaults to three admitted manual runs per Moscow day, including failures.
+  Zero disables only this cap. Set it in the ignored Compose override for local development.
+  Preserve receipt deduplication, pending delivery recovery and the independent OmniRoute cap.
 - `DigestRunner` delivers stored parts in ordinal order. `digest_manual_request` uses `request_key` alone for conflict handling, not the run date. Preserve the existing message key namespace across releases and keep distinct request sources disjoint.
 - Research actions are private-chat only. Keep watch mutations explicit, outside callback routing and free text.
   Resolve watch additions with unique supported UIDs, optionally narrowed by board. Do not reuse the board

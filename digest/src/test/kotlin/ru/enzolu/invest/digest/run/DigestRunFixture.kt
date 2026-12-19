@@ -46,8 +46,9 @@ internal class DigestRunFixture(parts: List<String> = listOf("digest")) {
         store.nextParts = parts
     }
 
-    fun runner(): DigestRunner = DigestRunner(
+    fun runner(manualCap: Int = DigestTiming.DEFAULT_MANUAL_CAP): DigestRunner = DigestRunner(
         clock = clock.also { it.current = now },
+        manualCap = manualCap,
         store = store,
         calendar = calendar,
         build = build,

@@ -388,6 +388,26 @@ class DigestRunnerTest {
     }
 
     @Test
+    fun `zero manual cap lets distinct requests through without disabling replay protection`() {
+        val fixture = DigestRunFixture()
+        val runner = fixture.runner(manualCap = 0)
+        repeat(5) { runner.manual("request-$it") shouldBe RunReply.Delivered }
+        runner.manual("request-4") shouldBe RunReply.Duplicate
+        fixture.store.runs.size shouldBe 5
+        fixture.buildCalls shouldBe 5
+    }
+
+    @Test
+    fun `configured positive manual cap applies and negative values fail closed`() {
+        val fixture = DigestRunFixture()
+        shouldThrow<IllegalArgumentException> { fixture.runner(manualCap = -1) }
+        val runner = fixture.runner(manualCap = 1)
+        runner.manual("first") shouldBe RunReply.Delivered
+        runner.manual("second") shouldBe RunReply.ManualCap
+        fixture.buildCalls shouldBe 1
+    }
+
+    @Test
     fun `manual cap includes failed pre-render runs`() {
         val fixture = DigestRunFixture()
         fixture.build = { error("failed build") }

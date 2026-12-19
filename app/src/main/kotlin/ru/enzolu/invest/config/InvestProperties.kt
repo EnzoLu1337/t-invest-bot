@@ -3,6 +3,7 @@ package ru.enzolu.invest.config
 import java.nio.file.Path
 import org.springframework.boot.context.properties.ConfigurationProperties
 import ru.enzolu.invest.broker.tinvest.TinvestChannels
+import ru.enzolu.invest.digest.run.DigestTiming
 
 /** T-Invest access. The token must be read-only in stage 1. */
 @ConfigurationProperties("invest.tinvest")
@@ -40,7 +41,11 @@ data class PolicyProperties(
 )
 
 @ConfigurationProperties("invest.digest")
-data class DailyDigestProperties(val automaticEnabled: Boolean = false, val researchEnabled: Boolean = false)
+data class DailyDigestProperties(
+    val automaticEnabled: Boolean = false,
+    val researchEnabled: Boolean = false,
+    val manualCap: Int = DigestTiming.DEFAULT_MANUAL_CAP,
+)
 
 @ConfigurationProperties("invest.digest.omniroute")
 data class OmniRouteProperties(

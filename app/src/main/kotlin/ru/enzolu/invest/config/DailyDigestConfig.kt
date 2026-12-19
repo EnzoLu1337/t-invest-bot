@@ -110,6 +110,7 @@ class DailyDigestConfig {
             },
             decide = decisions.getIfAvailable(),
             render = renderer::render,
+            manualCap = properties.manualCap,
             sender = sender,
         )
     }

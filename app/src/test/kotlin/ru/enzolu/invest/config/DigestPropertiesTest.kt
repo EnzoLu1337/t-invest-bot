@@ -8,6 +8,7 @@ class DigestPropertiesTest {
     @Test
     fun `digest flags default disabled`() {
         DailyDigestProperties().automaticEnabled shouldBe false
+        DailyDigestProperties().manualCap shouldBe 3
         OmniRouteProperties().enabled shouldBe false
         OmniRouteProperties().ideasEnabled shouldBe false
     }

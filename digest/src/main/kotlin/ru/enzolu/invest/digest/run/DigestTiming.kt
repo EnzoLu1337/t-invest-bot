@@ -13,7 +13,7 @@ object DigestTiming {
     val CATCHUP_BEFORE: LocalTime = LocalTime.of(23, 0)
     val RUNNING_MAX_AGE = java.time.Duration.ofMinutes(30)
     val DELIVERY_WINDOW = java.time.Duration.ofHours(1)
-    const val MANUAL_CAP = 3
+    const val DEFAULT_MANUAL_CAP = 3
 
     fun inOfficialWindow(now: Instant): Boolean {
         val local = now.atZone(MOSCOW)

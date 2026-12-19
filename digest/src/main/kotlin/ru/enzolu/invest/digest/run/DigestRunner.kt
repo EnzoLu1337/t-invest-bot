@@ -52,7 +52,10 @@ class DigestRunner(
     private val decide: DecisionPort?,
     private val render: (DigestInput, DigestRole, Commentary) -> List<String>,
     private val sender: DigestSender,
+    private val manualCap: Int = DigestTiming.DEFAULT_MANUAL_CAP,
 ) {
+    init { require(manualCap >= 0) { "Manual digest cap must be non-negative" } }
+
     fun manual(requestKey: String): RunReply {
         val admissionAt = clock.instant()
         val date = admissionAt.moscowDate()
@@ -73,8 +76,8 @@ class DigestRunner(
             val buildingManual = locked.runs().firstOrNull { it.kind == DigestRunKind.MANUAL && it.status == DigestRunStatus.RUNNING }
             if (buildingManual != null) return@withDate RunReply.Skipped
 
-            val manualRuns = locked.runs().count { it.kind == DigestRunKind.MANUAL }
-            if (manualRuns >= DigestTiming.MANUAL_CAP) return@withDate RunReply.ManualCap
+            if (manualCap > 0 && locked.runs().count { it.kind == DigestRunKind.MANUAL } >= manualCap)
+                return@withDate RunReply.ManualCap
 
             val officialAlreadySent = locked.runs().any { it.role == DigestRole.OFFICIAL && it.status == DigestRunStatus.SENT }
             val role = if (!officialAlreadySent && officialEligibleFor(admissionAt)) DigestRole.OFFICIAL else DigestRole.PREVIEW
