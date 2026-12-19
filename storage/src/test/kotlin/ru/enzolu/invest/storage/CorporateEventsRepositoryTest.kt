@@ -296,6 +296,17 @@ class CorporateEventsRepositoryTest @Autowired constructor(
                         .query(Boolean::class.java).single()
                     fun recommendations() = schemaJdbc.sql("select to_regclass('digest_recommendation') is not null")
                         .query(Boolean::class.java).single()
+                    fun settlements() = schemaJdbc.sql("select to_regclass('digest_trade_close') is not null")
+                        .query(Boolean::class.java).single()
+                    settlements() shouldBe true
+                    liquibase.rollback(1, Contexts(), LabelExpression())
+                    settlements() shouldBe false
+                    fun tradeTerms() = schemaJdbc.sql("select count(*) from information_schema.columns " +
+                        "where table_schema = current_schema() and table_name = 'digest_recommendation' and column_name = 'trade_terms'")
+                        .query(Int::class.java).single()
+                    tradeTerms() shouldBe 1
+                    liquibase.rollback(1, Contexts(), LabelExpression())
+                    tradeTerms() shouldBe 0
                     recommendations() shouldBe true
                     liquibase.rollback(1, Contexts(), LabelExpression())
                     recommendations() shouldBe false

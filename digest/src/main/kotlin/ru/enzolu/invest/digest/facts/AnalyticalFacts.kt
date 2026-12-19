@@ -72,6 +72,16 @@ internal class AnalyticalFacts(
         }
         analysis.comparison?.let { performance(it, requireNotNull(total)) }
         val expected = MarketCalendar.expectedCloseDate(now)
+        for (view in positions) {
+            val bond = view.bond ?: continue
+            if (bond.metrics !is ru.enzolu.invest.analytics.bond.FixedBondMetrics || bond.yieldMismatch != null) continue
+            val bar = view.recentBars.singleOrNull { it.date == expected } ?: continue
+            val yield = bar.yieldPercent?.takeIf { it.signum() > 0 && it == bond.moexYieldPercent } ?: continue
+            if (bar.unit != QuoteUnit.PERCENT_OF_NOMINAL || bar.secid != view.series?.secid ||
+                bar.board != view.series.board) continue
+            raw(BOND_YIELD, Decimal(yield, FactUnit.PERCENT), FactSource.MOEX_ISS, expected, ref(view),
+                basis = PriceBasis.MAIN_SESSION_CLOSE)
+        }
         val moves = positions.mapNotNull { view -> view.sessionPair(expected)?.let { view to it } }
         if (moves.isNotEmpty()) {
             val start = moves.first().second.start.date

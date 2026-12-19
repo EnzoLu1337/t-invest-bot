@@ -49,6 +49,8 @@ import ru.enzolu.invest.digest.render.PortfolioReport
 import ru.enzolu.invest.digest.run.DigestRunFixture
 import ru.enzolu.invest.digest.run.RunReply
 import ru.enzolu.invest.domain.digest.Commentary
+import ru.enzolu.invest.digest.decision.assessTrades
+import ru.enzolu.invest.domain.digest.TradeIdea
 import ru.enzolu.invest.domain.digest.DecisionSet
 import ru.enzolu.invest.domain.digest.DigestRole
 import ru.enzolu.invest.domain.digest.EvidenceStatement
@@ -242,6 +244,100 @@ class StoredFactSheetTest {
 
     private fun analytical(current: PortfolioSnapshot = snapshot(1), instruments: Map<InstrumentUid, Instrument>? = null): DigestInput =
         analyticalSource(listOf(stored(account(1), current, instruments))).build(now)
+
+    @Test
+    fun `trades use only eligible same-account facts and one invalid item cannot reserve cash`() {
+        marketStore.bars.saveAll(listOf("SAME", "SECOND").map {
+            DailyBar(it, "TQBR", today, BigDecimal("200"), QuoteUnit.CURRENCY, null)
+        })
+        val stock = instrument(share).copy(lot = 2)
+        val current = snapshot(1, total = money("2050"), positions = listOf(position(), position(otherShare)))
+        val base = analytical(current, mapOf(share to stock, otherShare to instrument(otherShare, "SECOND")))
+        val index = ru.enzolu.invest.domain.digest.Fact("F900", FactMetric.INDEX_CLOSE,
+            FactValue.Decimal(BigDecimal("4000"), ru.enzolu.invest.domain.digest.FactUnit.POINTS),
+            ru.enzolu.invest.domain.digest.FactSource.MOEX_ISS, today, dimension = "MCFTR")
+        val input = base.copy(sheet = base.sheet.copy(facts = base.sheet.facts + index))
+        val request = requireNotNull(input.modelRequest())
+        fun idea(uid: InstrumentUid): TradeIdea {
+            val ref = input.instrumentUids.entries.single { it.value == uid }.key
+            val fact = request.facts.first { it.metric == FactMetric.LIMIT_EXCESS && it.instrumentRef == ref }
+            val reason = EvidenceStatement("Лимит превышен [${fact.id}]", listOf(fact.id))
+            return TradeIdea("A1", ref, ru.enzolu.invest.domain.policy.TradeSide.SELL, 3, BigDecimal("1300"),
+                ru.enzolu.invest.domain.policy.Confidence.HIGH, today.plusDays(2), 60,
+                reason, null, reason, reason.copy(text = "Бумага может вырасти"), reason.copy(text = "Есть риск"))
+        }
+        val first = idea(share)
+        val second = idea(otherShare)
+        fun check(vararg ideas: TradeIdea, source: DigestInput = input): DigestInput {
+            val decisions = DecisionSet(false, listOf(first.reason), emptyList(), emptyList(), ideas.toList())
+            return source.assessTrades(source.modelRequest(), Commentary.Valid(decisions))
+        }
+        val rows = check(first, second.copy(reason = first.reason)).recommendations
+        rows.single { it.uid == otherShare }.blocks shouldBe setOf("EVIDENCE")
+        val accepted = requireNotNull(rows.single { it.uid == share }.trade)
+        accepted.lots shouldBe 2
+        accepted.lotSize shouldBe 2
+        accepted.cashAfterRub.compareTo(BigDecimal("849.68")) shouldBe 0
+        check(first, first).recommendations.single().blocks shouldBe setOf("DUPLICATE")
+        check(first.copy(accountRef = "A2")).recommendations.single().blocks shouldBe setOf("EVIDENCE")
+        check(first.copy(side = ru.enzolu.invest.domain.policy.TradeSide.BUY, valuation = first.reason))
+            .recommendations.single().blocks.contains("VALUATION") shouldBe true
+        check(first.copy(maxBudgetRub = BigDecimal("1200"))).recommendations.single().blocks shouldBe setOf("BUDGET")
+        check(first, source = base).recommendations.single().blocks shouldBe setOf("PRICE")
+        check(first.copy(reason = first.reason.copy(text = "<b>Срочно</b>"))).recommendations.single().blocks shouldBe setOf("EVIDENCE")
+        val previousTrade = ru.enzolu.invest.domain.digest.Recommendation(rows.single { it.uid == share },
+            2, 2, null, 1, today.plusDays(1), now.minusSeconds(30))
+        val prior = input.copy(previousRecommendations = listOf(previousTrade))
+        check(first, source = prior).recommendations.single().blocks shouldBe setOf("ACTIVE")
+        val fill = Operation("synthetic", 1, null, now.minusSeconds(10), OperationType.SELL, "SELL",
+            OperationState.EXECUTED, share, BigDecimal.ONE, money("200"), money("200"))
+        val matched = prior.copy(analyses = prior.analyses.mapValues { it.value.copy(tradeOperations = listOf(fill)) })
+        check(source = matched).tradeNotices.single() shouldContain "найдена операция"
+        check(source = matched).tradeCloses.single().quantity shouldBe BigDecimal.ONE
+        check(source = matched).tradeCloses.single().averageRub?.compareTo(BigDecimal("200")) shouldBe 0
+        check(source = prior).tradeCloses shouldBe emptyList()
+    }
+
+    @Test
+    fun `fixed OFZ uses fresh issue yield, a curve and accrued interest per bond`() {
+        val bond = instrument(share, "BOND").copy(type = InstrumentType.BOND, classCode = "TQOB",
+            nominal = money("200"), sector = "government")
+        val schedule = BondSchedule("BOND", rub, listOf(Coupon(today.plusYears(1), null, null, BigDecimal("30"), null)),
+            listOf(Amortization(today.plusYears(1), BigDecimal("200"), true)), emptyList(), now)
+        marketStore.bondSchedules.upsert(schedule)
+        val current = snapshot(1, total = money("21010"), cash = money("20000"),
+            positions = listOf(position(accrued = money("10")).copy(averagePrice = money("190"))))
+        fun digest() = analytical(current, mapOf(share to bond))
+        val metrics = requireNotNull(digest().analyses.getValue("A1").positions.single().bond?.metrics)
+            as ru.enzolu.invest.analytics.bond.FixedBondMetrics
+        fun bars(yieldPercent: BigDecimal) = (0L..25L).map { offset ->
+            DailyBar("BOND", "TQOB", today.minusDays(offset), BigDecimal("100"), QuoteUnit.PERCENT_OF_NOMINAL,
+                BigDecimal("10000000"), BigDecimal("2"), yieldPercent)
+        }
+        marketStore.bars.saveAll(bars(metrics.ytm.toPercent().setScale(4, java.math.RoundingMode.HALF_UP).stripTrailingZeros()))
+        val base = digest()
+        fun fact(id: String, metric: FactMetric, amount: String, unit: ru.enzolu.invest.domain.digest.FactUnit, dim: String) =
+            ru.enzolu.invest.domain.digest.Fact(id, metric, FactValue.Decimal(BigDecimal(amount), unit),
+                ru.enzolu.invest.domain.digest.FactSource.MOEX_ISS, today, dimension = dim)
+        val extra = listOf(
+            fact("F900", FactMetric.INDEX_CLOSE, "600", ru.enzolu.invest.domain.digest.FactUnit.POINTS, "RGBITR"),
+            fact("F901", FactMetric.CURVE_YIELD, "10", ru.enzolu.invest.domain.digest.FactUnit.PERCENT, "1"))
+        val source = base.copy(sheet = base.sheet.copy(facts = base.sheet.facts + extra))
+        val request = requireNotNull(source.modelRequest())
+        val yield = request.facts.single { it.metric == FactMetric.BOND_YIELD }
+        val reason = EvidenceStatement("Доходность выпуска [${yield.id}] выше кривой [F901]", listOf(yield.id, "F901"))
+        val idea = TradeIdea("A1", "I1", ru.enzolu.invest.domain.policy.TradeSide.BUY, 2, BigDecimal("405"),
+            ru.enzolu.invest.domain.policy.Confidence.HIGH, today.plusDays(2), 90, reason, reason, reason,
+            reason.copy(text = "Цена может снизиться"), reason.copy(text = "Есть риск"))
+        fun result(trade: TradeIdea) = source.assessTrades(request, Commentary.Valid(DecisionSet(false, listOf(reason),
+            emptyList(), emptyList(), listOf(trade)))).recommendations.single()
+        result(idea).blocks shouldBe emptySet()
+        requireNotNull(result(idea).trade).amountRub.compareTo(BigDecimal("404.1616")) shouldBe 0
+        result(idea.copy(maxBudgetRub = BigDecimal("404"))).blocks shouldBe setOf("BUDGET")
+        result(idea.copy(valuation = reason.copy(text = "Доходность", evidence = listOf(yield.id)))).blocks shouldBe setOf("VALUATION")
+        marketStore.bars.saveAll(bars(BigDecimal("99")))
+        digest().modelRequest()!!.facts.none { it.metric == FactMetric.BOND_YIELD } shouldBe true
+    }
 
     private val checks = CorporateChecks()
 

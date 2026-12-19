@@ -1,6 +1,10 @@
 package ru.enzolu.invest.digest.render
 
 import java.time.format.DateTimeFormatter
+import ru.enzolu.invest.domain.digest.Advice
+import ru.enzolu.invest.domain.digest.EvidenceStatement
+import ru.enzolu.invest.domain.digest.RecommendationDraft
+import ru.enzolu.invest.domain.money.CurrencyCode
 import ru.enzolu.invest.digest.analysis.MarketCalendar
 import ru.enzolu.invest.digest.analysis.sessionPair
 import ru.enzolu.invest.digest.facts.DigestInput
@@ -58,9 +62,25 @@ class DailyDigestRenderer {
             lines += "Обзор событий на ${REQUEST_TIME.format(it)} МСК. Обновить обзор · /digest fresh"
         }
         lines += input.research.lines
-        if (input.recommendations.isNotEmpty()) {
+        lines += input.tradeNotices.map(::escapeHtml)
+        val facts = sheet.facts.associateBy { it.id }
+        for (row in input.recommendations) {
+            if (row.blocks.isNotEmpty()) {
+                lines += "<b>${escapeHtml(row.code)}</b> · решение отложено. " +
+                    row.blocks.joinToString(". ") { blockReason(it) }
+                continue
+            }
+            val trade = row.trade ?: continue
+            lines += tradeLines(row)
+            lines += expandStatement(EvidenceStatement(row.reason, row.evidence), facts)
+            lines += "Риск · " + expandStatement(EvidenceStatement(row.counterArgument, row.evidence), facts)
+            lines += "Неопределённость · " + expandStatement(EvidenceStatement(row.uncertainty, row.evidence), facts)
+            if (role == DigestRole.OFFICIAL) lines += "Основания · /why ${trade.ordinal} ${RuFormat.date(sheet.date)}"
+        }
+        val watches = input.recommendations.filter { it.action == Advice.WATCH && it.blocks.isEmpty() }
+        if (watches.isNotEmpty()) {
             lines += "<b>Что проверить по облигациям</b>"
-            for (item in input.recommendations) {
+            for (item in watches) {
                 val code = escapeHtml(boundSingleLine(item.code, LABEL_LIMIT))
                 val previous = input.previousRecommendations.singleOrNull { it.draft.uid == item.uid }
                 val status = when {
@@ -289,10 +309,51 @@ class DailyDigestRenderer {
         }
     }
 
+    private fun blockReason(reason: String) = when (reason) {
+        "DUPLICATE" -> "Несколько предложений по одной бумаге"
+        "PRICE" -> "Нет подтверждённой цены или индекса для сравнения"
+        "SIZE" -> "Неверное количество лотов"
+        "BUDGET" -> "Сумма с комиссией превышает бюджет"
+        "EXPIRED" -> "Срок истёк"
+        "COUNTERARGUMENT" -> "Нет контраргумента"
+        "VALUATION" -> "Нет подтверждённой оценки привлекательности цены"
+        "CONFIDENCE" -> "Недостаточная уверенность"
+        "BUY_INTERVAL" -> "Недавно уже была покупка"
+        "CATALYST" -> "Не выполнены условия покупки перед событием"
+        "AVERAGING" -> "Не подтверждены условия усреднения"
+        "POLICY" -> "Ограничения портфеля или недостаток лотов"
+        "ACTIVE" -> "По бумаге уже есть рекомендация, повтор исключён"
+        "ACCOUNT" -> "Состояние счёта или история операций не подтверждены"
+        else -> "Недостаточно подтверждённых оснований"
+    }
+
+    private fun tradeLines(row: RecommendationDraft): List<String> = buildList {
+        val terms = requireNotNull(row.trade)
+        val buy = row.action == Advice.BUY
+        fun rub(amount: java.math.BigDecimal) = RuFormat.money(Money(amount, CurrencyCode.RUB))
+        val action = if (buy) "Покупка" else "Продажа"
+        val mark = if (terms.draft) " · по черновику политики" else ""
+        val reduced = if (terms.lots < terms.requestedLots) " (снижено с ${terms.requestedLots})" else ""
+        val accrued = if (terms.bond) " с НКД" else ""
+        add("<b>$action · ${escapeHtml(row.code)}$mark</b>")
+        add("Счёт ${escapeHtml(terms.accountRef)} · ${terms.lots} лот.$reduced по ${terms.lotSize} шт. · до ${RuFormat.date(row.validUntil)}")
+        add("Цена снимка$accrued · ${rub(terms.referenceRub)} за шт. · ${REQUEST_TIME.format(terms.referenceAt)} МСК")
+        add((if (buy) "Затраты" else "Поступление") + " с учётом комиссии · ${rub(terms.amountRub)}")
+        add("Лимит · ${rub(terms.maxBudgetRub)} · деньги после всего плана по счёту · ${rub(terms.cashAfterRub)}")
+    }
+
     fun explain(item: DigestObservation): String = buildString {
         val facts = item.facts.associateBy { it.id }
         appendLine("<b>${escapeHtml(boundSingleLine(item.code, LABEL_LIMIT))} · ${RuFormat.date(item.date)}</b>")
-        appendLine("Наблюдение из официальной сводки. Сделка не предлагалась.")
+        val row = item.recommendation
+        if (row == null) appendLine("Наблюдение из официальной сводки. Сделка не предлагалась.")
+        else {
+            tradeLines(row).forEach { appendLine(it) }
+            val trade = requireNotNull(row.trade)
+            appendLine("Горизонт · ${row.thesis.horizonDays} дн. · ${escapeHtml(trade.benchmark)} · ${RuFormat.number(trade.benchmarkValue, 2)}")
+            appendLine("Тезис · " + expandStatement(EvidenceStatement(row.thesis.businessView, row.evidence), facts))
+            row.thesis.valuationView?.let { appendLine("Оценка · " + expandStatement(EvidenceStatement(it, row.evidence), facts)) }
+        }
         item.previousDate?.let { appendLine("Предыдущее наблюдение · ${RuFormat.date(it)}") }
         appendLine()
         fun statement(label: String, value: ru.enzolu.invest.domain.digest.EvidenceStatement) {
@@ -306,6 +367,7 @@ class DailyDigestRenderer {
         appendLine("<b>Основания на дату выпуска</b>")
         for (fact in item.facts.take(40)) {
             val label = when (fact.metric) {
+                FactMetric.BOND_YIELD -> "Доходность выпуска на Мосбирже"
                 FactMetric.MARKET_VALUE -> "Стоимость позиции"
                 FactMetric.TOTAL -> "Портфель"
                 FactMetric.CASH -> "Деньги"

@@ -52,6 +52,41 @@ class JdbcDigestRunStoreTest @Autowired constructor(
     private fun <T> external(block: (Connection) -> T): T = openConnection().use(block)
 
     @Test
+    fun `sold out holdings remain trackable until an official settlement is delivered`() {
+        val history = JdbcRecommendationHistory(org.springframework.jdbc.core.simple.JdbcClient.create(dataSource))
+        val uid = InstrumentUid("settlement-$date")
+        val terms = TradeTerms(4, 1, "A1", 2, 1, 1, "500".toBigDecimal(), "199.92".toBigDecimal(),
+            "249.92".toBigDecimal(), "200".toBigDecimal(), now, "MCFTR", "4000".toBigDecimal(),
+            ru.enzolu.invest.domain.policy.Confidence.HIGH, true, false)
+        val draft = RecommendationDraft(uid, "SYNTH", Advice.SELL, InvestmentThesis(Stance.NEGATIVE, "Риск", null, 90),
+            date.plusDays(2), listOf("F1"), "Лимит", "Возможен рост", "Нет оценки", trade = terms)
+        val first = requireNotNull(store().tryWithDate(date) {
+            val run = it.start(DigestRunKind.MANUAL, DigestRole.OFFICIAL, now, destination)
+            it.rendered(run.id, archive().copy(recommendations = listOf(draft)), listOf("issue"))
+            it.beginPart(run.id, 1, now)
+            it.confirmPart(run.id, 1, 100, now)
+            run.id
+        })
+        val next = date.plusDays(1)
+        fun open() = history.unsettled(next).singleOrNull { it.createdRunId == first }
+        open()?.draft shouldBe draft
+        val close = TradeClose(first, uid, now.plusSeconds(5), "1".toBigDecimal(), "201".toBigDecimal())
+        val issue = requireNotNull(store().tryWithDate(next) {
+            val run = it.start(DigestRunKind.MANUAL, DigestRole.OFFICIAL, now.plusSeconds(20), destination)
+            it.rendered(run.id, archive().copy(tradeCloses = listOf(close)), listOf("review"))
+            run.id
+        })
+        open()?.draft shouldBe draft
+        store().tryWithDate(next) {
+            it.beginPart(issue, 1, now.plusSeconds(21))
+            it.confirmPart(issue, 1, 101, now.plusSeconds(22))
+        }
+        open() shouldBe null
+        history.latest(setOf(uid), date).single().draft shouldBe draft
+        history.latest(setOf(uid), next) shouldBe emptyList()
+    }
+
+    @Test
     fun `official publication versions the thesis while blocked or undelivered changes preserve the last decision`() {
         val history = JdbcRecommendationHistory(org.springframework.jdbc.core.simple.JdbcClient.create(dataSource))
         val uid = InstrumentUid("thesis-$date")

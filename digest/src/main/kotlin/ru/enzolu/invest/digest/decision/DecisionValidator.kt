@@ -28,12 +28,12 @@ object DecisionValidator {
         if (request.instrumentCodes.keys.any { it !in allowedInstrumentRefs } ||
             request.instrumentCodes.values.any { it.isNotEmpty() && !instrumentCode.matches(it) }
         ) return null
-        if (candidate.headline.size !in 1..2 || candidate.changes.size > 5 || candidate.watch.size > 3) return null
+        if (candidate.headline.size !in 1..2 || candidate.changes.size > 5 || candidate.watch.size > 3 || candidate.trades.size > 3) return null
         val accounts = request.facts.filter { it.metric == FactMetric.TOTAL }.mapNotNull { it.accountRef }.toSet()
         val compared = request.facts.filter { it.metric == FactMetric.FLOW_ADJUSTED_CHANGE }.mapNotNull { it.accountRef }.toSet()
         val comparable = accounts.isNotEmpty() && compared.containsAll(accounts)
         if (candidate.noMaterialChange) {
-            if (candidate.changes.isNotEmpty() || candidate.watch.isNotEmpty()) return null
+            if (candidate.changes.isNotEmpty() || candidate.watch.isNotEmpty() || candidate.trades.isNotEmpty()) return null
             if (!comparable) return null
         }
         val statements = candidate.headline + candidate.changes
@@ -69,7 +69,22 @@ object DecisionValidator {
             immutable(headline),
             immutable(changes),
             immutable(watch),
+            immutable(candidate.trades),
         )
+    }
+
+    internal fun validTradeText(request: DecisionRequest, idea: ru.enzolu.invest.domain.digest.TradeIdea): Boolean {
+        val facts = request.facts.associateBy { it.id }
+        return idea.statements.all { statement ->
+            '<' !in statement.text && '>' !in statement.text &&
+                validateStatement(statement, facts, request.instrumentCodes,
+                idea.instrumentRef.takeIf { statement == idea.reason || statement == idea.business }) != null &&
+                statement.evidence.all { id ->
+                    val fact = facts.getValue(id)
+                    (fact.accountRef == null || fact.accountRef == idea.accountRef) &&
+                        (fact.instrumentRef == null || fact.instrumentRef == idea.instrumentRef)
+                }
+        }
     }
 
     private fun validateStatement(

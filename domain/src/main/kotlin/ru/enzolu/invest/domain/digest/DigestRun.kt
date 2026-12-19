@@ -38,6 +38,7 @@ data class DigestArchive(
     val reviewed: Set<InstrumentUid> = emptySet(),
     val instrumentUids: Map<String, InstrumentUid> = emptyMap(),
     val recommendations: List<RecommendationDraft> = emptyList(),
+    val tradeCloses: List<TradeClose> = emptyList(),
 )
 
 sealed interface SendOutcome {

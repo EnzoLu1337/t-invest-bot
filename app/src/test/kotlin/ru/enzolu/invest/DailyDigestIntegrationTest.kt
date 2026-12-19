@@ -200,6 +200,15 @@ class DailyDigestIntegrationTest @Autowired constructor(
                     val statement = EvidenceStatement("Наблюдаем позицию [${fact.id}]", listOf(fact.id))
                     ru.enzolu.invest.domain.digest.WatchEntry(requireNotNull(fact.instrumentRef), statement, statement, statement)
                 },
+                trades = request.facts.filter { it.metric == FactMetric.QUANTITY }.map { fact ->
+                    val limit = request.facts.first { it.metric == FactMetric.LIMIT_EXCESS && it.instrumentRef == fact.instrumentRef }
+                    val reason = EvidenceStatement("Снизить концентрацию [${fact.id}]", listOf(fact.id, limit.id))
+                    val counter = EvidenceStatement("Возможен рост позиции", listOf(fact.id))
+                    ru.enzolu.invest.domain.digest.TradeIdea(requireNotNull(fact.accountRef), requireNotNull(fact.instrumentRef),
+                        ru.enzolu.invest.domain.policy.TradeSide.SELL, 2, BigDecimal("700"),
+                        ru.enzolu.invest.domain.policy.Confidence.HIGH, TEST_DATE.plusDays(3), 90,
+                        reason, null, reason, counter, EvidenceStatement("Динамика неизвестна", listOf(fact.id)))
+                },
             ))
         }
     }
@@ -213,6 +222,19 @@ class DailyDigestIntegrationTest @Autowired constructor(
         delivered.joinToString() shouldContain "/why 1 08.12.2026"
         router.handle("/why 1 08.12.2026") shouldContain "Наблюдаем позицию 300"
         router.handle("/why 1") shouldContain "SYNTH"
+        delivered.joinToString() shouldContain "Продажа · SYNTH · по черновику политики"
+        delivered.joinToString() shouldContain "2 лот."
+        delivered.joinToString() shouldContain "/why 4 08.12.2026"
+        val explanation = router.handle("/why 4 08.12.2026")
+        explanation shouldContain "Снизить концентрацию 300"
+        explanation shouldContain "MCFTR"
+        explanation shouldContain "599,76 ₽"
+        explanation shouldNotContain "Сделка не предлагалась"
+        router.handle("/why 5 08.12.2026") shouldNotContain "Снизить концентрацию"
+        val recommendations = ru.enzolu.invest.storage.JdbcRecommendationHistory(org.springframework.jdbc.core.simple.JdbcClient.create(dataSource))
+        val issued = recommendations.latest(setOf(UID), TEST_DATE).single()
+        issued.draft.trade?.lots shouldBe 2
+        issued.deliveredAt shouldBe TEST_NOW
         delivered.isNotEmpty() shouldBe true
         delivered.joinToString("\n") shouldContain "100 000,00 ₽"
         delivered.joinToString("\n") shouldContain "Сохранённый факт 300,00 ₽"
@@ -262,7 +284,7 @@ class DailyDigestIntegrationTest @Autowired constructor(
                 """.trimIndent()).use { rows ->
                     rows.next() shouldBe true
                     rows.getString("status") shouldBe "SENT"
-                    rows.getString("prompt") shouldBe "digest-watch-v4"
+                    rows.getString("prompt") shouldBe "digest-decisions-v5"
                     rows.getString("version") shouldBe "1"
                     rows.getBoolean("corporate") shouldBe false
                     rows.getBoolean("linked") shouldBe true
@@ -300,6 +322,7 @@ class DailyDigestIntegrationTest @Autowired constructor(
         diagnostic.throwableProxy shouldBe null
         diagnostic.formattedMessage.matches(Regex("Digest commentary unavailable: reason=PROVIDER_FAILED elapsedMs=[0-9]+")) shouldBe true
         sender.sent.last() shouldNotContain "private provider details"
+        recommendations.latest(setOf(UID), TEST_DATE).single() shouldBe issued
         router.handle(122L, "/digest test") shouldBe null
         router.handle(122L, "/digest test") shouldBe null
         sender.sent.last() shouldContain "Тестовая сводка"

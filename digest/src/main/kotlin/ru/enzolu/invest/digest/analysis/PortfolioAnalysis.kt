@@ -118,6 +118,8 @@ data class AccountAnalysis(
     val registryRatings: Map<InstrumentUid, RatingCheck> = emptyMap(),
     val analyzedAt: Instant = sync.snapshot.takenAt,
     val comparison: SnapshotComparison? = null,
+    internal val tradeActions: InstrumentActions? = null,
+    internal val tradeOperations: List<ru.enzolu.invest.domain.operation.Operation> = emptyList(),
 )
 
 /** Spec §7.2–§7.4 metrics of one account from its snapshot, stored operations, snapshots and market data. */
@@ -244,6 +246,8 @@ class PortfolioAnalysis(
         }
 
         return AccountAnalysis(
+            tradeActions = actions.takeIf { digest },
+            tradeOperations = if (digest) ops.filter { it.ts <= snapshot.takenAt } else emptyList(),
             comparison = comparison,
             analyzedAt = now,
             registryRatings = issues.mapNotNull { (uid, isin) -> checks[isin]?.let { uid to it } }.toMap(),

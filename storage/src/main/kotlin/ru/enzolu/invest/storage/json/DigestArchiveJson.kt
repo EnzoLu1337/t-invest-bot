@@ -44,6 +44,18 @@ internal object DigestArchiveJson {
             EvidenceStatement(it.text("text"), it.ids("evidence"))
         }
         val entry = WatchEntry(ref, statement("reason"), statement("counterArgument"), statement("uncertainty"))
+        return evidence(sheet, day, code, entry, previous)
+    }
+
+    fun trade(json: String, day: LocalDate, draft: ru.enzolu.invest.domain.digest.RecommendationDraft): DigestObservation? {
+        val root = Json.parseToJsonElement(json).jsonObject
+        val sheet = root.getValue("factSheet").jsonObject
+        fun statement(text: String) = EvidenceStatement(text, draft.evidence)
+        val entry = WatchEntry("", statement(draft.reason), statement(draft.counterArgument), statement(draft.uncertainty))
+        return evidence(sheet, day, draft.code, entry, null)?.copy(recommendation = draft)
+    }
+
+    private fun evidence(sheet: JsonObject, day: LocalDate, code: String, entry: WatchEntry, previous: LocalDate?): DigestObservation? {
         val facts = sheet.getValue("facts").jsonArray.associate { it.jsonObject.text("id") to it.jsonObject }
         val pending = ArrayDeque(entry.reason.evidence + entry.counterArgument.evidence + entry.uncertainty.evidence)
         val evidence = linkedMapOf<String, Fact>()

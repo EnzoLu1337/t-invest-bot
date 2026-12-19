@@ -79,3 +79,7 @@ databaseChangeLog:
       file: db/changelog/changes/039-digest-observation.sql
   - include:
       file: db/changelog/changes/040-digest-recommendation.sql
+  - include:
+      file: db/changelog/changes/041-digest-trade.sql
+  - include:
+      file: db/changelog/changes/042-digest-trade-close.sql

@@ -1,10 +1,13 @@
 package ru.enzolu.invest.domain.digest
 
+import java.math.BigDecimal
+import java.time.Instant
 import java.time.LocalDate
+import ru.enzolu.invest.domain.policy.Confidence
 import ru.enzolu.invest.domain.instrument.InstrumentUid
 
 enum class Stance { POSITIVE, NEUTRAL, NEGATIVE }
-enum class Advice { WATCH, HOLD, AVOID, CANCEL }
+enum class Advice { WATCH, HOLD, AVOID, CANCEL, BUY, SELL }
 
 data class InvestmentThesis(
     val stance: Stance,
@@ -20,7 +23,19 @@ data class InvestmentThesis(
     fun reviewBy(confirmed: LocalDate): LocalDate = confirmed.plusDays((horizonDays / 4).coerceIn(1, 90).toLong())
 }
 
-/** Non-trading decisions reference the immutable facts of their own issue. */
+/** Immutable local NOW assessment in RUB. Bond prices include accrued interest. */
+data class TradeTerms(
+    val ordinal: Int, val accountId: Long, val accountRef: String, val requestedLots: Int,
+    val lots: Int, val lotSize: Int, val maxBudgetRub: BigDecimal, val amountRub: BigDecimal,
+    val cashAfterRub: BigDecimal, val referenceRub: BigDecimal, val referenceAt: Instant,
+    val benchmark: String, val benchmarkValue: BigDecimal, val confidence: Confidence, val draft: Boolean,
+    val bond: Boolean,
+) {
+    init {
+        require(ordinal in 4..6 && lots in 1..requestedLots && lotSize > 0)
+        require(referenceRub.signum() > 0 && benchmarkValue.signum() > 0)
+    }
+}
 data class RecommendationDraft(
     val uid: InstrumentUid,
     val code: String,
@@ -32,13 +47,21 @@ data class RecommendationDraft(
     val counterArgument: String,
     val uncertainty: String,
     val blocks: Set<String> = emptySet(),
+    val trade: TradeTerms? = null,
 ) {
     init {
         require(listOf(code, reason, counterArgument, uncertainty).none(String::isBlank))
+        require((trade != null) == (action in setOf(Advice.BUY, Advice.SELL) && blocks.isEmpty()))
         require(blocks.none(String::isBlank))
-        require(evidence.isNotEmpty() && evidence.none(String::isBlank))
+        require((blocks.isNotEmpty() || evidence.isNotEmpty()) && evidence.none(String::isBlank))
     }
 }
+
+/** One official lifecycle event. A null quantity denotes expiry without a matched fill. */
+data class TradeClose(
+    val issuedRunId: Long, val uid: InstrumentUid, val at: Instant,
+    val quantity: BigDecimal?, val averageRub: BigDecimal?,
+)
 
 data class Recommendation(
     val draft: RecommendationDraft,
@@ -47,4 +70,5 @@ data class Recommendation(
     val previousRunId: Long?,
     val version: Int,
     val reviewBy: LocalDate,
+    val deliveredAt: Instant? = null,
 )

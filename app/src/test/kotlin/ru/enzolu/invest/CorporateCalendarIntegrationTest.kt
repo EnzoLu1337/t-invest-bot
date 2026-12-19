@@ -445,7 +445,7 @@ class CorporateCalendarIntegrationTest @Autowired constructor(
         """.trimIndent()).param("day", TODAY).param("sold", SOLD.value)
             .param("anchor", NOW.minusSeconds(5 * 86400L).toString()).param("latest", NOW.toString()).query { rs, _ ->
             rs.getString("version") shouldBe "2"
-            rs.getString("prompt") shouldBe "digest-watch-v4"
+            rs.getString("prompt") shouldBe "digest-decisions-v5"
             rs.getString("captured") shouldBe NOW.toString()
             rs.getBoolean("linked_move") shouldBe true
             rs.getBoolean("sold_payment") shouldBe true
@@ -637,7 +637,7 @@ class CorporateCalendarIntegrationTest @Autowired constructor(
         private val BOND = InstrumentUid("calendar-bond")
         private val OUTSIDE = InstrumentUid("calendar-outside")
         private val RESPONSE = """
-            {"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"{\"noMaterialChange\":false,\"headline\":[{\"text\":\"Сохранённый факт [F1] проверен\",\"evidence\":[\"F1\"]}],\"changes\":[],\"watch\":[]}"}}]}
+            {"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"{\"noMaterialChange\":false,\"headline\":[{\"text\":\"Сохранённый факт [F1] проверен\",\"evidence\":[\"F1\"]}],\"changes\":[],\"watch\":[],\"trades\":[]}"}}]}
         """.trimIndent().encodeToByteArray()
 
         @JvmStatic fun queuedWorker(): ExecutorService = QueuedCorporateWorker()

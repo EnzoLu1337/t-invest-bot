@@ -203,7 +203,7 @@ class TelegramConfig {
         research,
         why = { number, day ->
             observations.find(number, day)?.let(daily::explain)
-                ?: "Наблюдение №$number не найдено в ${if (day == null) "последней" else "указанной"} официальной сводке. Проверьте номер и дату выпуска."
+                ?: "Разбор №$number не найден в ${if (day == null) "последней" else "указанной"} официальной сводке. Проверьте номер и дату выпуска."
         },
         cost = {
             val day = clock.instant().moscowDate()

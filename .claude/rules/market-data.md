@@ -31,6 +31,11 @@ Facts verified against the live services on 2026-11-01. Re-verify before relying
   series save only missing sessions before the last exit. Start each rotation with the last eligible IMOEX
   session before January 1 for YTD opening marks. Keep trade dates local. A session does not prove a trade.
   Keep missing bars absent and never substitute a different board. Income report reads stay local.
+- TQBR history checked 2026-12-19 for SBER on 2026-12-08. Default TRADINGSESSION=3
+  gave LOW 277.22 and CLOSE 278.94. With tradingsession=1 the row reported
+  TRADINGSESSION=1, LOW 277.44 and CLOSE=LEGALCLOSEPRICE=278.41. Session 2
+  had no LEGALCLOSEPRICE. Require explicit session identity for extrema, since
+  LEGALCLOSEPRICE alone does not scope HIGH or LOW. Preserve aggregate turnover separately.
 - `LEGALCLOSEPRICE` is the main-session close (null without trades); `CLOSE` of shares includes the evening session.
   Indices use `CLOSE`. Bonds: `ACCINT` per bond, `YIELDCLOSE` percent, `DURATION` days.
 - Bond prices are percent of nominal; `bondization.json?limit=unlimited` gives coupons, amortizations, offers;

@@ -29,7 +29,8 @@ Reference checked 2026-12-14 at https://core.telegram.org/bots/api (documentatio
 - Only edit the current check message ID returned by our own `sendMessage`. Never use a callback's
   source ID as an edit target. A failed edit may send an already-rendered ordinary reply, never rerun the
   calculation or use the ordinary sender to deliver a digest.
-- Private /why addresses an observation by one-based ordinal within a fully delivered OFFICIAL
+- Private /why uses 1–3 for observations and 4–6 for accepted trades in proposal order.
+  Skipped trade numbers remain empty. Resolve each number only within one fully delivered OFFICIAL
   digest. Without a date use the latest such issue, even if it has no commentary. Never fall
   back to a different date. Read facts from that archive and match previous observations by
   stored UID only. A WatchEntry is commentary and cannot establish a trade recommendation.

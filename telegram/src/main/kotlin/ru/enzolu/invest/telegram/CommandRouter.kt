@@ -248,9 +248,9 @@ class CommandRouter(
             }
             Action.POSITION -> return Reply(checkNotNull(research).position(args))
             Action.WHY -> {
-                val usage = Reply("Укажите номер наблюдения, например /why 1 или /why 1 08.12.2026")
+                val usage = Reply("Укажите номер разбора, например /why 1 или /why 1 08.12.2026")
                 val tokens = args.split(' ')
-                if (tokens.size !in 1..2 || tokens.first() !in listOf("1", "2", "3")) return usage
+                if (tokens.size !in 1..2 || tokens.first() !in listOf("1", "2", "3", "4", "5", "6")) return usage
                 val date = try {
                     tokens.getOrNull(1)?.let {
                         LocalDate.parse(it, DateTimeFormatter.ofPattern("dd.MM.uuuu").withResolverStyle(ResolverStyle.STRICT))

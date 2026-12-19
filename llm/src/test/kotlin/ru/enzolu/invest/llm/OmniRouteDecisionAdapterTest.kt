@@ -82,6 +82,19 @@ class OmniRouteDecisionAdapterTest {
     }
 
     @Test
+    fun `trade intake is exact and rejects forged broker fields`() {
+        val fact = """{"text":"Доля велика","evidence":["F1"]}"""
+        val trade = """{"accountRef":"A1","instrumentRef":"I1","side":"SELL","lots":2,"maxBudgetRub":"700.01",
+            "confidence":"HIGH","validUntil":"2026-12-11","horizonDays":90,"business":$fact,"valuation":null,
+            "reason":$fact,"counterArgument":$fact,"uncertainty":$fact}"""
+        val json = """{"noMaterialChange":false,"headline":[$fact],"changes":[],"watch":[],"trades":[$trade]}"""
+        DecisionJson.decode(json).trades.single().maxBudgetRub.toPlainString() shouldBe "700.01"
+        for (invalid in listOf("2.1", "2,\"lotSize\":10", "2,\"acceptedOverrides\":[]")) {
+            runCatching { DecisionJson.decode(json.replace("2,", "$invalid,")) }.isFailure shouldBe true
+        }
+    }
+
+    @Test
     fun `one commentary request carries only a flag on the rechecked observation`() {
         val key = Fact("F2", FactMetric.KEY_RATE, FactValue.Decimal(16.toBigDecimal(), FactUnit.PERCENT),
             FactSource.CBR, LocalDate.parse("2026-12-07"))
@@ -155,15 +168,15 @@ class OmniRouteDecisionAdapterTest {
         val format = request.body.jsonObject.getValue("response_format").jsonObject
         format.getValue("type").jsonPrimitive.content shouldBe "json_schema"
         val schema = format.getValue("json_schema").jsonObject
-        schema.getValue("name").jsonPrimitive.content shouldBe "digest_watch_v4"
+        schema.getValue("name").jsonPrimitive.content shouldBe "digest_decisions_v5"
         schema.getValue("strict").jsonPrimitive.content shouldBe "true"
         val rootSchema = schema.getValue("schema").jsonObject
         rootSchema.getValue("type").jsonPrimitive.content shouldBe "object"
         rootSchema.getValue("required").jsonArray.map { it.jsonPrimitive.content } shouldContainExactly
-            listOf("noMaterialChange", "headline", "changes", "watch")
+            listOf("noMaterialChange", "headline", "changes", "watch", "trades")
         rootSchema.getValue("additionalProperties").jsonPrimitive.content shouldBe "false"
         val schemaProperties = rootSchema.getValue("properties").jsonObject
-        schemaProperties.keys shouldContainExactly setOf("noMaterialChange", "headline", "changes", "watch")
+        schemaProperties.keys shouldContainExactly setOf("noMaterialChange", "headline", "changes", "watch", "trades")
         val watchSchema = schemaProperties.getValue("watch").jsonObject.getValue("items").jsonObject
         watchSchema.getValue("additionalProperties").jsonPrimitive.content shouldBe "false"
         watchSchema.getValue("required").jsonArray.map { it.jsonPrimitive.content } shouldContainExactly
@@ -593,6 +606,7 @@ class OmniRouteDecisionAdapterTest {
         }
         putJsonArray("changes") { }
         putJsonArray("watch") { }
+        putJsonArray("trades") { }
     }.toString()
 
     private fun gzip(text: String): ByteArray = ByteArrayOutputStream().use { output ->

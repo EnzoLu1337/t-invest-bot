@@ -8,7 +8,7 @@ import java.time.LocalDate
 import java.util.HexFormat
 import org.slf4j.LoggerFactory
 import ru.enzolu.invest.digest.decision.DecisionValidator
-import ru.enzolu.invest.digest.decision.bondWatch
+import ru.enzolu.invest.digest.decision.assessTrades
 import ru.enzolu.invest.digest.facts.DigestInput
 import ru.enzolu.invest.digest.facts.modelRequest
 import ru.enzolu.invest.domain.digest.Commentary
@@ -168,12 +168,13 @@ class DigestRunner(
         val archive: DigestArchive
         try {
             val prepared = prepare(build(now), role, test, fresh)
-            val watches = prepared.bondWatch()
-            val previous = if (watches.isEmpty() || history == null) prepared.previousRecommendations else
-                history.latest(watches.map { it.uid }.toSet(), prepared.sheet.date)
-            input = prepared.copy(recommendations = watches, previousRecommendations = previous)
+            val previous = if (history == null) prepared.previousRecommendations else {
+                val trades = history.unsettled(prepared.sheet.date)
+                val held = history.latest(prepared.instrumentUids.values.toSet(), prepared.sheet.date)
+                (held + trades).distinctBy { it.draft.uid }
+            }
             val model = decide.takeUnless { test }
-            val request = model?.let { input.modelRequest() }
+            val request = model?.let { prepared.modelRequest() }
             val started = System.nanoTime()
             commentary = when {
                 model == null -> Commentary.Absent(NoCommentary.DISABLED)
@@ -192,11 +193,13 @@ class DigestRunner(
                 val elapsedMs = (System.nanoTime() - started) / 1_000_000
                 logger.warn("Digest commentary unavailable: reason={} elapsedMs={}", commentary.reason.name, elapsedMs)
             }
+            input = prepared.copy(previousRecommendations = previous).assessTrades(request, commentary)
             parts = render(input, role, commentary)
             require(parts.isNotEmpty()) { "Digest renderer returned no parts" }
             archive = DigestArchive(input.sheet, DIGEST_PROMPT_VERSION.takeIf { request != null }, commentary,
                 input.reviewed, input.instrumentUids,
-                if (role == DigestRole.OFFICIAL) input.recommendations else emptyList())
+                if (role == DigestRole.OFFICIAL) input.recommendations else emptyList(),
+                if (role == DigestRole.OFFICIAL) input.tradeCloses else emptyList())
         } catch (_: Exception) {
             try {
                 date.failBeforeRender(run.id, clock.instant())

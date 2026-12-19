@@ -4,13 +4,14 @@ import java.time.LocalDate
 import ru.enzolu.invest.domain.digest.Fact
 import ru.enzolu.invest.domain.digest.WatchEntry
 
-/** A validated observation from one fully delivered official issue, never a trade instruction. */
+/** Evidence from one fully delivered official issue. */
 data class DigestObservation(
     val date: LocalDate,
     val code: String,
     val entry: WatchEntry,
     val facts: List<Fact>,
     val previousDate: LocalDate?,
+    val recommendation: ru.enzolu.invest.domain.digest.RecommendationDraft? = null,
 )
 
 fun interface ObservationHistory {

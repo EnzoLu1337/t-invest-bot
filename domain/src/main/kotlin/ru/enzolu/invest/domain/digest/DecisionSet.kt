@@ -1,5 +1,9 @@
 package ru.enzolu.invest.domain.digest
 
+import java.math.BigDecimal
+import java.time.LocalDate
+import ru.enzolu.invest.domain.policy.TradeSide
+import ru.enzolu.invest.domain.policy.Confidence
 import ru.enzolu.invest.domain.money.Ratio
 import ru.enzolu.invest.domain.policy.AssetClass
 import ru.enzolu.invest.domain.policy.Band
@@ -15,11 +19,23 @@ data class WatchEntry(
     val uncertainty: EvidenceStatement,
 )
 
+/** Untrusted NOW proposal. Prices, identity, lot size and constraints are resolved locally. */
+data class TradeIdea(
+    val accountRef: String, val instrumentRef: String, val side: TradeSide,
+    val lots: Int, val maxBudgetRub: BigDecimal, val confidence: Confidence,
+    val validUntil: LocalDate, val horizonDays: Int,
+    val business: EvidenceStatement, val valuation: EvidenceStatement?,
+    val reason: EvidenceStatement, val counterArgument: EvidenceStatement, val uncertainty: EvidenceStatement,
+) {
+    val statements get() = listOfNotNull(business, valuation, reason, counterArgument, uncertainty)
+}
+
 data class DecisionSet(
     val noMaterialChange: Boolean,
     val headline: List<EvidenceStatement>,
     val changes: List<EvidenceStatement>,
     val watch: List<WatchEntry>,
+    val trades: List<TradeIdea> = emptyList(),
 )
 
 data class PolicyContext(
@@ -58,4 +74,4 @@ sealed interface Commentary {
     data class Absent(val reason: NoCommentary) : Commentary
 }
 
-const val DIGEST_PROMPT_VERSION = "digest-watch-v4"
+const val DIGEST_PROMPT_VERSION = "digest-decisions-v5"

@@ -44,6 +44,12 @@
 - Digest recommendations use the immutable facts of the issuing run. Stage journal rows
   together with the archive under the date lock. Only fully delivered OFFICIAL runs contribute
   to history. Blocked rows retain prior state. Never join evidence across runs by fact id.
+  DigestTrades uses a current reconciled RUB holding and the expected MOEX close.
+  A NOW sale needs instrument-specific LIMIT_EXCESS. A purchase needs same-day fixed
+  BOND_YIELD and CURVE_YIELD evidence. Apply per-piece accrued interest exactly once.
+  Match operations strictly after the official run finished_at, including sold-out UIDs.
+  A close becomes visible only after its own official delivery. Never record bond points
+  as a RUB execution price. Block competing proposals while the original is pending.
   BondWatch is a dated non-trading reminder and must not change user watches or imply exercise.
 - Combined plans require one decision per UID. The long-only concentration search and
   lowest-priority cash trimming assume independent sale proceeds. Never accept overrides

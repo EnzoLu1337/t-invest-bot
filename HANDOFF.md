@@ -3,25 +3,25 @@
 ## Resume here
 
 See [Plan 7](docs/superpowers/plans/2026-12-19-plan-7-recommendations.md).
-Migration 040 stores a non-trading decision journal. JdbcRecommendationHistory
-projects active versions from delivered official issues only. BondWatch uses
-eligible dated offer and maturity facts in the next 14 days. The renderer
-distinguishes unchanged, updated and due entries. No model or broker refresh
-is required. /why addresses the separate model commentary archive from 039.
+Digest-decisions-v5 accepts up to three NOW proposals for existing RUB holdings.
+DigestTrades scopes evidence to the same account and instrument, runs TradePlan
+per account and requires current prices, operation sync and a benchmark.
+Sales require LIMIT_EXCESS. Fixed bond purchases require BOND_YIELD checked
+against local fixed metrics and a same-day curve citation. The model cannot
+supply broker ids, lot sizes, prices, accepted overrides or operation data.
+The provider remains opt-in. Keep the policy draft until owner approval.
 
-TradePlan and TrackedTrade are pure analytical building blocks. The digest does
-not yet issue trade recommendations. Pass a reconciled account, trusted local
-instrument facts and eligible evidence. Use actual main-session extrema for range
-triggers. Stored DailyBar currently carries close only. TrackedTrade is for
-currency-per-piece quotes, not bond points. Link it to official state before
-displaying lifecycle notices. Never promote WatchEntry to a trade.
+Private /why uses 1–3 for WatchEntry from 039 and 4–6 for accepted trades.
+The journal from 040–042 stages official terms and closes alongside message
+parts. Only SENT publishes. Match after finished_at even if a sale removed
+the instrument. Read /why from the original issue after expiry or execution.
+Never infer bond execution money from points. Keep previews isolated and
+/digest fresh independent of delivery recovery. Check StoredFactSheetTest,
+JdbcDigestRunStoreTest, DailyDigestIntegrationTest and OmniRouteDecisionAdapterTest.
 
-Private /why reads delivered official watch commentary, including original evidence
-and calculation inputs. Migration 039 links observations to instrument UIDs outside
-the model projection. These are observations only. Versioned investment theses,
-validated trade decisions and lifecycle tracking remain open. /digest fresh bypasses
-in-memory preview research reuse. See DigestRunnerTest, JdbcDigestRunStoreTest
-and DailyDigestIntegrationTest. Keep official delivery separate from preview reads.
+Next implement main-session extrema for conditional entry and invalidation,
+evidence-backed changes and explicit prior terms. Until then an active trade
+blocks repeats. BondWatch cannot replace it. Later steps remain in the map.
 
 Start with the [Stage 1 coverage map](docs/superpowers/plans/2026-12-19-stage-1-coverage.md)
 before picking a design item. Check the named tests and any newer changes. Per-report
@@ -78,6 +78,15 @@ Read `AGENTS.md` and `CLAUDE.md`. Check `git status --short --branch` and `git l
 The owner approved combining the period financial report with stage 6.1.5 daily reconstruction. The report is implemented and deployed locally. The owner authorized local testing in the bot chat. Review remaining coverage gaps below before making further changes. A manual check for the owner: `/income 01.12.2026 15.12.2026`, then «По бумагам» and a numbered ticker. Use only the authorized owner bot chat for live command checks. Do not request a new broker sync just to test.
 
 ## Live Telegram verification
+
+Migrations 041–042 applied locally. App UP and JAR matched. Full build including
+boot JAR smoke passed 1279 JVM and 23 ratings-browser tests without skips.
+The first overlapping focused app run lost RunReply$ManualCap during a jar
+rebuild. The sequential suite passed. Telegram Web /why 1 showed archived
+evidence. /why 4 correctly reported no proposal in the latest delivered issue.
+The first /digest test hit TLS before the network interceptor after one reconnect.
+Leave DELIVERY_UNKNOWN unchanged. Polling experienced intermittent failures.
+No live portfolio facts were sent to a model for this check.
 
 On 2026-12-19 Telegram Web /digest test returned a fresh labelled preview through
 the footer with model disabled. The new bond section was absent in this live issue.

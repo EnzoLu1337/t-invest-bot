@@ -15,7 +15,9 @@ Keep broker access read-only. Do not send a new category of private data to a pr
 3. [x] Persist non-trading thesis versions and transitions with original archive evidence.
    Test reconfirmation, changed terms, expiry, blocked proposals, duplicate publication,
    preview isolation and recovery after partial delivery against disposable PostgreSQL.
-4. [ ] Bind validated decisions to the digest. Bond offer and maturity WATCH are wired. Trade activation is open. Collect current positions, instrument-specific
+4. [ ] Bind validated decisions to the digest. NOW for held RUB instruments, joint sizing,
+   /why 4–6, operation replay and expiry are wired in 041–042. Range, event, invalidation,
+   evidence-backed modification, cancellation and repeated-buy review are open. Collect current positions, instrument-specific
    valuation evidence, compatible price units, benchmark snapshots and recent operations.
    Recheck previous terms against dated evidence. Render accepted lots, commission-inclusive
    budgets, remaining cash, blocked reasons, review alerts and sources. Reuse /why.

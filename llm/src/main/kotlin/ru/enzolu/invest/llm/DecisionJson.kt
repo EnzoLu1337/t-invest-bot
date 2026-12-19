@@ -49,7 +49,7 @@ internal object DecisionJson {
     }.toString()
 
     fun decode(text: String): DecisionSet {
-        val root = parseStrict(text).objectWithKeys(setOf("noMaterialChange", "headline", "changes", "watch"))
+        val root = parseStrict(text).objectWithKeys(setOf("noMaterialChange", "headline", "changes", "watch", "trades"))
         val noMaterialChange = root.getValue("noMaterialChange").booleanValue()
         val headline = root.getValue("headline").arrayValue().map(::statement)
         val changes = root.getValue("changes").arrayValue().map(::statement)
@@ -62,7 +62,26 @@ internal object DecisionJson {
                 statement(item.getValue("uncertainty")),
             )
         }
-        return DecisionSet(noMaterialChange, headline, changes, watch)
+        val trades = root.getValue("trades").arrayValue()
+        if (trades.size > 3) invalid()
+        return DecisionSet(noMaterialChange, headline, changes, watch, trades.map(::trade))
+    }
+
+    private fun trade(value: JsonElement): ru.enzolu.invest.domain.digest.TradeIdea {
+        val fields = value.objectWithKeys(setOf("accountRef", "instrumentRef", "side", "lots", "maxBudgetRub",
+            "confidence", "validUntil", "horizonDays", "business", "valuation", "reason", "counterArgument", "uncertainty"))
+        fun text(key: String) = fields.getValue(key).stringValue()
+        fun integer(key: String) = (fields.getValue(key) as? JsonPrimitive)?.takeUnless { it.isString }
+            ?.content?.toIntOrNull() ?: invalid()
+        val budget = text("maxBudgetRub").takeIf { it.matches(Regex("[0-9]{1,15}([.][0-9]{1,9})?")) } ?: invalid()
+        return ru.enzolu.invest.domain.digest.TradeIdea(
+            text("accountRef"), text("instrumentRef"), enumValueOf(text("side")), integer("lots"),
+            budget.toBigDecimal(), enumValueOf(text("confidence")), java.time.LocalDate.parse(text("validUntil")),
+            integer("horizonDays"), statement(fields.getValue("business")),
+            fields.getValue("valuation").takeUnless { it == kotlinx.serialization.json.JsonNull }?.let(::statement),
+            statement(fields.getValue("reason")), statement(fields.getValue("counterArgument")),
+            statement(fields.getValue("uncertainty")),
+        )
     }
 
     fun parseStrict(text: String): JsonElement {
