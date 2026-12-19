@@ -116,10 +116,11 @@ class CandidateInsights(
     internal fun refresh(day: LocalDate, shares: Boolean) {
         val at = clock.instant()
         if (at.moscowDate() != day) return
+        val budget = ResearchBudget()
         val state = current(at, true, shares)
         if (state.news == null && at >= newsAfter) {
             newsAfter = attempt {
-                val page = headlines.headlines()
+                val page = requireNotNull(budget.query()?.page(headlines::headlines))
                 val fetched = clock.instant()
                 require(page.items.isNotEmpty() && fetched.moscowDate() == day)
                 store.save(DailyHeadlines(fetched, page))
@@ -139,13 +140,14 @@ class CandidateInsights(
         val fresh = if (state.news == null) current(now, true, false) else state
         for (item in fresh.pending) {
             if (Thread.currentThread().isInterrupted || clock.instant().moscowDate() != day) return
+            val query = budget.query(candidate = true) ?: break
             val after = attempt {
                 // A failed ISS identity check also blocks the website request for this ID.
                 if (!fresh.has(item.id, ArticleSource.ISS))
-                    save(day, item, ArticleSource.ISS, headlines.candidateArticle(item))
+                    save(day, item, ArticleSource.ISS, query.page { headlines.candidateArticle(item) })
                 if (!fresh.has(item.id, ArticleSource.WEBSITE) && !Thread.currentThread().isInterrupted &&
                     clock.instant().moscowDate() == day) {
-                    val web = mirror(item)?.takeIf { it.url == "https://www.moex.com/n${item.id}" }
+                    val web = query.page { mirror(item) }?.takeIf { it.url == "https://www.moex.com/n${item.id}" }
                     save(day, item, ArticleSource.WEBSITE, web?.let { Publication.candidate(it.text, it.fetchedAt) })
                 }
             }

@@ -8,6 +8,12 @@ The owner approved combining the period financial report with stage 6.1.5 daily 
 
 ## Live Telegram verification
 
+On 2026-12-19 the local Compose app passed health after the research budget update.
+Telegram Web /news macro and the new button on a fresh /news report both returned
+the CBR decision dated 2026-12-18 and matching USD, EUR and CNY tables. Test fixtures
+verified no provider calls, reuse on repeated clicks, partial outages and limit enforcement.
+All 1167 JVM tests including the disposable PostgreSQL boot smoke and 23 browser tests passed.
+
 On 2026-12-19 (Samara), Telegram Web returned /market before the update. After rebuilding only
 the local app with the existing Compose override, health was UP. /news showed both publishers
 and one market-themed title. The event button and /news events both reported incomplete coverage,
@@ -141,8 +147,11 @@ After the catalogue-fallback change, the rebuilt local app passed a fresh AyuGra
 - `/news financials YDEX [YYYYQn]` uses the default or requested year index from 2025 onward. Offer published quarters only, rechecking membership on each action. Preserve explicit year/quarter callbacks. Check the reporting period, publication date in Moscow, summary scope, adjusted debt components and the issuer's four-quarter leverage. For Q4, check the multiple against annual adjusted EBITDA. Accept a 0.1 billion RUB debt difference only with the explicit annual rounding note and disclose it.
 - `/news financials PLZL` uses three completed years from Polyus investor charts. `/news financials GMKN` and `/news financials HYDR` explicitly use the 2025 annual reports. Do not claim latest coverage for the latter two. Each new action fetches one fixed public HTML page. The packaged adapter matched all 31 public figures on 2026-12-17. Live checks of the three new Telegram buttons verified source links, selected values and the Polyus production decline, lower Nornickel leverage and RusHydro turnaround. See .claude/rules/market-data.md.
 - IssuerFinancials compares like periods only. The latest comparable period groups risks, improvements and unchanged figures above the numbers. Keep opposing signals visible. See .claude/rules/market-data.md for the classification rules. No extra reads or model calls. Use net debt / EBITDA for leverage, distinguish margins from profit, and keep production separate from sales. Show changes in amounts as percentages for positive bases, margins in percentage points and leverage as a difference of multiples. Use prior amounts for zero or negative bases. A malformed prior group suppresses the comparison for that period only. No prior debt comparison for Yandex.
+- /news macro reads key-rate and FX evidence without provider calls. Its private button
+  shares the report's ResearchBudget with deferred event and move checks. See
+  .claude/rules/market-data.md for accounting and the candidate feed scope.
 - /news keyrate uses a single fixed public OmniRoute search to discover the CBR table and one structured extraction of the decision sentence from a separate fixed release page. Only on explicit owner request with the configured digest route enabled. See README and .claude/rules/secrets.md.
-- Remaining spec work includes broader open-web extraction, remaining §8.3 triggers and shared external search, candidate, page and extraction budgets, digest evidence integration, read-only dialogue tools, thesis and recommendation tracking, and candidate follow-up outside holdings. Keep diagnostic requests synthetic.
+- Remaining spec work includes broader open-web extraction, remaining §8.3 triggers, a scored multi-query search planner and weekly profile budget, digest evidence integration, read-only dialogue tools, thesis and recommendation tracking, and candidate follow-up outside holdings. Keep diagnostic requests synthetic.
 
 ## Last verification and local environment
 

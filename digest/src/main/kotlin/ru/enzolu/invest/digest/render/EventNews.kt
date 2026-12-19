@@ -7,6 +7,7 @@ import ru.enzolu.invest.digest.analysis.DividendChange
 import ru.enzolu.invest.digest.analysis.EventScan
 import ru.enzolu.invest.digest.analysis.MarketChange
 import ru.enzolu.invest.digest.analysis.RegistryChange
+import ru.enzolu.invest.digest.analysis.ResearchBudget
 import ru.enzolu.invest.digest.analysis.ResearchEvent
 import ru.enzolu.invest.digest.analysis.ScheduledReport
 import ru.enzolu.invest.digest.analysis.Topic
@@ -58,7 +59,7 @@ private fun Topic.label() = when (this) {
     Topic.MOVE -> "движение цены"
 }
 
-private fun MarketChange.compareWith(pages: ResearchPages): String {
+private fun MarketChange.compareWith(pages: ResearchPages, budget: ResearchBudget): String {
     val (publisher, unit) = when (window.series) {
         MarketSeries.KEY_RATE -> "ЦБ" to "%"
         MarketSeries.USD -> "ЦБ" to "₽"
@@ -66,7 +67,8 @@ private fun MarketChange.compareWith(pages: ResearchPages): String {
     }
     val link = "<a href=\"${escapeHtml(window.url)}\">$publisher</a>"
     val period = "${RuFormat.date(window.from)} → ${RuFormat.date(window.till)}"
-    val actual = try { pages.observations(window) } catch (_: Exception) { null }
+    val query = budget.query() ?: return "Лимит сверок исчерпан."
+    val actual = try { query.page { pages.observations(window) } } catch (_: Exception) { null }
         ?: return "Не удалось сверить · $link · $period"
     fun MarketValues.display() = "${previous.stripTrailingZeros().toPlainString()} → ${current.stripTrailingZeros().toPlainString()}"
         .replace('.', ',') + " $unit"
@@ -76,7 +78,7 @@ private fun MarketChange.compareWith(pages: ResearchPages): String {
 }
 
 /** One fixed page per issuer for the whole report, including empty and failed reads. */
-private class DividendReview(private val pages: ResearchPages?) {
+private class DividendReview(private val pages: ResearchPages?, private val budget: ResearchBudget) {
     private val cache = mutableMapOf<DividendIssuer, Map<LocalDate, Money>>()
 
     fun compare(change: DividendChange): String {
@@ -85,7 +87,7 @@ private class DividendReview(private val pages: ResearchPages?) {
         val saved = change.perShare ?: return date
         if (pages == null || change.cancelled) return date
         val rows = cache.getOrPut(issuer) {
-            try { pages.issuerDividends(issuer) } catch (_: Exception) { emptyMap() }
+            try { budget.query()?.page { pages.issuerDividends(issuer) }.orEmpty() } catch (_: Exception) { emptyMap() }
         }
         val link = "<a href=\"${issuer.url}\">эмитент</a>"
         val official = rows[change.record]?.takeIf { it.currency == saved.currency && it.amount.signum() > 0 }
@@ -96,7 +98,7 @@ private class DividendReview(private val pages: ResearchPages?) {
     }
 }
 
-private class ReportReview(private val pages: ResearchPages?, private val today: LocalDate) {
+private class ReportReview(private val pages: ResearchPages?, private val today: LocalDate, private val budget: ResearchBudget) {
     private val cache = mutableMapOf<ReportIssuer, List<ListedStatement>>()
 
     fun describe(report: ScheduledReport, day: LocalDate): String {
@@ -111,7 +113,7 @@ private class ReportReview(private val pages: ResearchPages?, private val today:
         val link = "<a href=\"${issuer.url}\">Отчётность эмитента</a>"
         if (day > today) return "$period · $link · Публикация не подтверждена"
         val rows = cache.getOrPut(issuer) {
-            try { pages?.statements(issuer).orEmpty() } catch (_: Exception) { emptyList() }
+            try { pages?.let { budget.query()?.page { it.statements(issuer) } }.orEmpty() } catch (_: Exception) { emptyList() }
         }
         // A cumulative statement can end in the scheduled quarter without being a quarterly report.
         val matches = rows.filter { it.year == report.year && it.months == month && it.date == day }
@@ -158,6 +160,7 @@ internal fun eventNews(
     cbr: CbrReview? = null,
     changes: String = "",
     articles: ArticlePlan = ArticlePlan(plan, matchTitles(plan, headlines, now), cbr),
+    budget: ResearchBudget = ResearchBudget(),
     verify: (Headline) -> String,
 ): String {
     val triggers = plan.events
@@ -174,8 +177,8 @@ internal fun eventNews(
         append("<b>События портфеля и рынка</b>")
         append(limitations)
         if (changes.isNotEmpty()) append("\n\n$changes\n")
-        val dividends = DividendReview(pages)
-        val reports = ReportReview(pages, now.moscowDate())
+        val dividends = DividendReview(pages, budget)
+        val reports = ReportReview(pages, now.moscowDate(), budget)
         var checks = 0
         for (event in shown) {
             append("\n${event.description()} ${RuFormat.date(event.date)}")
@@ -187,7 +190,7 @@ internal fun eventNews(
             if (event.evidence is DividendChange) append("\n${dividends.compare(event.evidence)}")
             if (event.evidence is MarketChange && pages != null) {
                 append("\n")
-                if (checks++ < PRIMARY_LIMIT) append(event.evidence.compareWith(pages))
+                if (checks++ < PRIMARY_LIMIT) append(event.evidence.compareWith(pages, budget))
                 else append("Лимит сверок исчерпан.")
             }
         }

@@ -4,13 +4,15 @@ import java.time.Clock
 import ru.enzolu.invest.digest.analysis.ClaimAge
 import ru.enzolu.invest.digest.analysis.ClaimInput
 import ru.enzolu.invest.digest.analysis.ClaimVerifier
+import ru.enzolu.invest.digest.analysis.ResearchBudget
 import ru.enzolu.invest.digest.analysis.Verification
 import ru.enzolu.invest.domain.port.RateSource
 import ru.enzolu.invest.domain.port.ResearchPages
 
-internal fun compareRates(pages: ResearchPages, clock: Clock): String {
+internal fun compareRates(pages: ResearchPages, clock: Clock, budget: ResearchBudget): String {
+    val query = budget.query() ?: return "Лимит проверок курсов исчерпан."
     val tables = RateSource.entries.mapNotNull { source ->
-        val table = try { pages.rates(source) } catch (_: Exception) { null }
+        val table = try { query.page { pages.rates(source) } } catch (_: Exception) { null }
         table?.takeIf { it.page.url == source.url }
     }
     val currencies = listOf("USD", "EUR", "CNY")

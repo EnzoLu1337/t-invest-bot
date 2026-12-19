@@ -21,7 +21,7 @@ class CommandRouter(
 ) : TelegramHandler {
     private val navigation = Navigation(digest != null, corporate != null, research != null,
         research?.watch != null, research?.canResearchEvents == true, research?.canMonitor == true,
-        research?.canReadFundamentals == true)
+        research?.canReadFundamentals == true, macro = research?.canCompareRates == true)
     private val dialog = CheckDialog(check, clock, suggestions)
     private var publications = emptyMap<String, Headline>()
     private var reviews = emptyMap<String, Lazy<String>>()
@@ -171,6 +171,7 @@ class CommandRouter(
                 if (args == "changes" && command.canMonitor) return Reply(command.financialChanges(), navigation.related(action))
                 if (args == "events" && command.canResearchEvents) return Reply(command.events(), navigation.related(action))
                 if (args == "keyrate") return Reply(command.keyRate(), navigation.related(action))
+                if (args == "macro" && command.canCompareRates) return Reply(command.macro(), navigation.related(action))
                 if (args == "rates" && command.canCompareRates) return Reply(command.rates(), navigation.related(action))
                 if (command.canReadFinancials) {
                     val annual = when (args.uppercase()) {
@@ -195,6 +196,7 @@ class CommandRouter(
                 }
                 if (args.isNotBlank()) return Reply("Мосбиржа и Банк России · /news" +
                     (if (command.canReadFundamentals) "\nПоказатели акций · /news fundamentals" else "") +
+                    (if (command.canCompareRates) "\nСтавка и курсы · /news macro" else "") +
                     (if (command.canMonitor) "\nИзменения в отчётах · /news changes" else "") +
                     (if (command.canResearchEvents) "\nПо событиям в портфеле · /news events" else "") +
                     (if (command.canReadFinancials) annualButtons.keys.joinToString("") { "\nГодовые показатели · /news financials $it" } +
@@ -210,6 +212,7 @@ class CommandRouter(
                         reviewButtons += Button(label, key)
                     }
                     offer("events", "По событиям", report.eventReview)
+                    offer("macro", "Ставка и курсы", report.macroReview)
                     offer("moves", "Сверить за день движения", report.movementReview)
                 }
                 val buttons = publications.keys.mapIndexed { index, key -> Button("Текст ${index + 1}", key) }

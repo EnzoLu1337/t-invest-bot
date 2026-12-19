@@ -83,6 +83,78 @@ class CommandRouterTest {
     private val router = CommandRouter(portfolio, MarketCommand({ emptyMarket }, MarketRenderer()), check)
 
     @Test
+    fun `macro review uses four public pages once per report without provider or account calls`() {
+        val at = Instant.parse("2026-12-16T04:30:00Z")
+        var reads = 0
+        var accounts = 0
+        var model = 0
+        var fail = false
+        val quote = "Совет директоров Банка России 23 октября 2026 года принял решение сохранить ключевую ставку на уровне 14,00% годовых."
+        val pages = object : ResearchPages {
+            override fun mirror(item: Headline) = null
+            override fun keyTable(): FetchedPage {
+                reads++
+                if (fail) error("private")
+                return FetchedPage("https://www.cbr.ru/hd_base/KeyRate/", "15.12.2026 15,00", at)
+            }
+            override fun keyDecision(): FetchedPage {
+                reads++
+                return FetchedPage("https://www.cbr.ru/press/keypr/", if (fail) quote.replace("14,00", "99,00") else quote, at)
+            }
+            override fun rates(source: RateSource): RateTable {
+                reads++
+                val raw = if (fail && source == RateSource.FINMARKET) "84,1234" else "83,3600"
+                val row = "USD 1 Доллар США $raw"
+                return RateTable(FetchedPage(source.url, row, at), LocalDate.parse("2026-12-16"),
+                    listOf(RateRow("USD", raw, row)))
+            }
+        }
+        val search = object : ru.enzolu.invest.domain.port.KeyRateSearch {
+            override fun findTable() = true.also { model++ }
+            override fun extract(text: String): Nothing? { model++; return null }
+        }
+        val command = ResearchCommand({ accounts++; emptyList() }, pages = pages, keySearch = search,
+            clock = Clock.fixed(at, ZoneOffset.UTC)) { NewsPage(emptyList(), false) }
+        val bot = CommandRouter(portfolio, MarketCommand({ emptyMarket }, MarketRenderer()), check, research = command)
+        bot.handle("/help") shouldContain "/news macro"
+        bot.message(1, "/help", false)!!.html shouldNotContain "/news macro"
+        bot.message(1, "/news macro", false)!!.html shouldContain "Неизвестная команда"
+        bot.handle("/news macro SBER") shouldContain "/news macro"
+        reads shouldBe 0
+        val direct = bot.handle("/news macro")
+        direct shouldContain "Решение от 23.10.2026"
+        direct shouldContain "Архив"
+        direct shouldContain "15.12.2026"
+        direct shouldContain "15,00%"
+        direct shouldContain "14,00%"
+        direct shouldContain "USD · Курсы совпадают"
+        direct shouldNotContain "Расхождение"
+        direct shouldNotContain "извлёк ИИ"
+        accounts shouldBe 0
+        reads shouldBe 4
+        fun button() = (bot.message(2, "/news")!!.markup as Markup.Inline).rows.flatten()
+            .single { it.data.startsWith("macro:") }
+        val key = button().data
+        val action = bot.callback("q", key)!!
+        reads shouldBe 4
+        fail = true
+        val partial = action()!!.html
+        partial shouldContain "Не удалось проверить строку"
+        partial shouldContain "USD · Расхождение"
+        partial shouldNotContain "99,00"
+        partial shouldNotContain "private"
+        fail = false
+        bot.callback("again", key)!!.invoke()!!.html shouldBe partial
+        reads shouldBe 8
+        button()
+        bot.callback("old", key) shouldBe null
+        bot.handle("/news macro") shouldBe direct
+        reads shouldBe 12
+        model shouldBe 0
+        liveCalls shouldBe 0
+    }
+
+    @Test
     fun `key rate runs on explicit request only and refuses invented extraction or undated comparison`() {
         val at = Instant.parse("2026-12-16T04:30:00Z")
         var calls = 0

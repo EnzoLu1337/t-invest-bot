@@ -72,6 +72,24 @@ class MarketEventsTest {
         events = ResearchEvents({ emptyList() }, market = store), source = moex, pages = pages, keySearch = search)
 
     @Test
+    fun `deferred checks share the feed page budget even when one feed fails`() {
+        store.keyRates.saveAll(listOf(KeyRate(day.minusDays(1), 17.toBigDecimal()), KeyRate(day, 16.toBigDecimal())))
+        var calls = 0
+        val bot = withCbr(CbrEvents { calls++; error("offline") })
+        val report = bot.report(ResearchBudget(maxPages = 3))
+        feeds shouldBe 1
+        calls shouldBe 1
+        val events = report.eventReview!!.value
+        requests.map { it.series } shouldBe listOf(MarketSeries.KEY_RATE)
+        articles.size shouldBe 0
+        events shouldContain "Лимит"
+        events shouldNotContain "offline"
+        report.macroReview!!.value shouldContain "Лимит"
+        bot.report().eventReview!!.value shouldContain "Сообщение"
+        articles shouldBe listOf(5)
+    }
+
+    @Test
     fun `CBR and MOEX articles with equal ids stay independent and the button reuses ranked titles`() {
         store.keyRates.saveAll(listOf(KeyRate(day.minusDays(1), 17.toBigDecimal()), KeyRate(day, 16.toBigDecimal())))
         var calls = 0

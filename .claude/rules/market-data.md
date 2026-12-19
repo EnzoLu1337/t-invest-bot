@@ -273,6 +273,18 @@ Facts verified against the live services on 2026-11-01. Re-verify before relying
 
 ## Public evidence in /news
 
+- Share one ResearchBudget across both feeds and deferred event, movement and macro
+  reviews of a single /news report. A lookup can use one search, up to three page reads
+  and one model extraction. Charge before I/O, including failed attempts. Count the two
+  feeds as one lookup, each ISS article and mirror as one, each direct issuer or market
+  check as one, and the key rate and FX tables as two separate lookups. Keep the two-article
+  limit. A new explicit command has its own budget. CandidateInsights uses a separate run
+  with a general feed and up to two candidate article lookups. Broker data is outside it.
+- /news macro reads only KEY_TABLE, KEY_DECISION and the two RateSource tables. Keep
+  decision and effective dates separate. Verify the parsed decision sentence locally.
+  Never call KeyRateSearch from macro. Only /news keyrate and its explicit AI button may
+  pass a search adapter. Cache the macro button result with the originating news report.
+
 - Keep research on fixed HTTPS endpoints without redirects or portfolio parameters. Bound each HTML body
   to 2 MB plus one overflow byte and use a 10 s read timeout. PublicResearchPages uses JDK default trust
   for CBR and Finmarket. Use moexHttpClient() for www.moex.com as well as ISS. Default Java trust

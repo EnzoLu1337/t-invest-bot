@@ -13,6 +13,7 @@ import ru.enzolu.invest.digest.analysis.EventScan
 import ru.enzolu.invest.digest.analysis.FinancialMonitor
 import ru.enzolu.invest.digest.analysis.FundamentalsMonitor
 import ru.enzolu.invest.digest.analysis.PriceScan
+import ru.enzolu.invest.digest.analysis.ResearchBudget
 import ru.enzolu.invest.digest.analysis.ResearchEvent
 import ru.enzolu.invest.digest.analysis.ResearchEvents
 import ru.enzolu.invest.digest.analysis.Topic
@@ -42,6 +43,7 @@ data class NewsReport(
     val items: List<Headline> = emptyList(),
     val movementReview: Lazy<String>? = null,
     val eventReview: Lazy<String>? = null,
+    val macroReview: Lazy<String>? = null,
 )
 
 class ResearchCommand(
@@ -52,7 +54,7 @@ class ResearchCommand(
     private val clock: Clock = Clock.systemUTC(),
     private val moves: ((List<AccountSync>, Instant) -> PriceScan)? = null,
     private val pages: ResearchPages? = null,
-    keySearch: KeyRateSearch? = null,
+    private val keySearch: KeyRateSearch? = null,
     private val events: ResearchEvents? = null,
     private val monitor: FinancialMonitor? = null,
     private val fundamentals: FundamentalsMonitor? = null,
@@ -97,13 +99,20 @@ class ResearchCommand(
         }
     }
 
-    private val keyReport = if (pages != null && keySearch != null) KeyRateReport(pages, keySearch, clock) else null
-    val canSearchRate get() = keyReport != null
-    fun keyRate() = keyReport?.render() ?: "Поиск ставки отключён."
+    val canSearchRate get() = pages != null && keySearch != null
+    fun keyRate() = if (pages != null && keySearch != null)
+        KeyRateReport(pages, clock).render(ResearchBudget(), keySearch) else "Поиск ставки отключён."
 
     val canCompareRates get() = pages != null
 
-    fun rates(): String = pages?.let { compareRates(it, clock) } ?: "Сверка курсов недоступна."
+    fun rates(): String = pages?.let { compareRates(it, clock, ResearchBudget()) } ?: "Сверка курсов недоступна."
+
+    fun macro(): String = macro(ResearchBudget())
+
+    private fun macro(budget: ResearchBudget): String {
+        val sources = pages ?: return "Сверка ставки и курсов недоступна."
+        return KeyRateReport(sources, clock).render(budget) + "\n\n" + compareRates(sources, clock, budget)
+    }
 
     val canReadFinancials get() = pages != null
 
@@ -162,7 +171,11 @@ class ResearchCommand(
         return listOf(issuers, broker).filter { it.isNotEmpty() }.joinToString("\n\n")
     }
 
-    private fun cbrPage(now: Instant): NewsPage? = try { cbr?.events(now) } catch (_: Exception) { null }
+    private fun feeds(query: ResearchBudget.Query?, now: Instant): Pair<NewsPage?, NewsPage?> {
+        val page = try { query?.page(source::headlines) } catch (_: Exception) { null }
+        val central = try { cbr?.let { query?.page { it.events(now) } } } catch (_: Exception) { null }
+        return page to central
+    }
 
     private fun codesIn(item: Headline, codes: Map<String, List<Security>>) =
         securityToken.findAll(item.title).mapNotNull { codes[it.value]?.singleOrNull()?.uid }.toSet()
@@ -176,15 +189,15 @@ class ResearchCommand(
         val changes = savedChanges(now, accounts, watched)
         if (plan.events.isEmpty()) return eventNews(plan, events?.sharesEnabled == true, false, emptyMap(), now, pages, changes = changes, verify = ::detail)
         val codes = securities(accounts, watched)
-        val page = try { source.headlines() } catch (_: Exception) { null }
+        val budget = ResearchBudget()
+        val (page, feed) = feeds(budget.query(), now)
         val headlines = page?.items.orEmpty().associateWith { codesIn(it, codes) }
         val central = cbr?.let {
-            val feed = cbrPage(now)
             val titles = feed?.items.orEmpty().associateWith { codesIn(it, codes) }
             CbrReview(matchTitles(plan, titles, now), titles.isNotEmpty(), feed == null || feed.partial)
         }
-        return eventNews(plan, events?.sharesEnabled == true, page == null || page.partial, headlines, now, pages, central, changes) {
-            detail(it, codes)
+        return eventNews(plan, events?.sharesEnabled == true, page == null || page.partial, headlines, now, pages, central, changes, budget = budget) {
+            detail(it, codes, budget)
         }
     }
 
@@ -199,10 +212,11 @@ class ResearchCommand(
         return EventScan(triggers, partial, schedule?.missing.orEmpty())
     }
 
-    fun report(): NewsReport {
-        val page = try { source.headlines() } catch (_: Exception) { null }
+    fun report(): NewsReport = report(ResearchBudget())
+
+    internal fun report(budget: ResearchBudget): NewsReport {
         val now = clock.instant()
-        val events = cbrPage(now)
+        val (page, events) = feeds(budget.query(), now)
         val syncs = stored()
         val scan = try { moves?.invoke(syncs, now) } catch (_: Exception) { null }
         val moving = scan?.moves.orEmpty().map { it.uid }.toSet()
@@ -291,7 +305,7 @@ class ResearchCommand(
         }
         val offered = selected.associateWith { exact.getValue(it) }
         val articles = plan?.let { ArticlePlan(it, matchTitles(it, offered, now), cbrReview) }
-        val checks = articles?.selected.orEmpty().associateWith { lazy { detail(it, codes) } }
+        val checks = articles?.selected.orEmpty().associateWith { lazy { detail(it, codes, budget) } }
         fun verify(item: Headline) = checks.getValue(item).value
         val targets = scan?.moves.orEmpty().mapNotNull { move ->
             checks.keys.firstOrNull { it.publishedAt.moscowDate() == scan?.date && move.uid in exact.getValue(it) }
@@ -308,9 +322,9 @@ class ResearchCommand(
         val eventReview = if (plan == null || articles == null) null else {
             val partial = page == null || page.partial
             val changes = savedChanges(now, syncs, watched)
-            lazy { eventNews(plan, this.events?.sharesEnabled == true, partial, offered, now, pages, cbrReview, changes, articles, ::verify) }
+            lazy { eventNews(plan, this.events?.sharesEnabled == true, partial, offered, now, pages, cbrReview, changes, articles, budget, ::verify) }
         }
-        return NewsReport(html, selected, review, eventReview)
+        return NewsReport(html, selected, review, eventReview, pages?.let { lazy { macro(budget) } })
     }
 
     private fun movementSummary(scan: PriceScan?): String = buildString {
@@ -331,17 +345,18 @@ class ResearchCommand(
         }
     }
 
-    fun detail(item: Headline): String = detail(item, null)
+    fun detail(item: Headline): String = detail(item, null, ResearchBudget())
 
-    private fun detail(item: Headline, codes: Map<String, List<Security>>?): String {
+    private fun detail(item: Headline, codes: Map<String, List<Security>>?, budget: ResearchBudget): String {
+        val query = budget.query() ?: return "Лимит проверок публикаций исчерпан."
         val publication = try {
-            source.article(item)
+            query.page { source.article(item) }
         } catch (_: Exception) {
             null
         }
         if (publication == null || publication.fetchedAt < item.publishedAt)
             return "Не удалось сверить публикацию с Мосбиржей. Обновите /news"
-        val mirror = try { pages?.mirror(item) } catch (_: Exception) { null }
+        val mirror = try { pages?.let { query.page { it.mirror(item) } } } catch (_: Exception) { null }
         val web = mirror?.takeIf { it.url == "https://www.moex.com/n${item.id}" &&
             it.fetchedAt >= item.publishedAt && it.fetchedAt <= clock.instant() }?.text
         val evidence = web?.let {
