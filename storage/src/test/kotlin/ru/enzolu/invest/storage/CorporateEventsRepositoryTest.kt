@@ -310,10 +310,14 @@ class CorporateEventsRepositoryTest @Autowired constructor(
                         .query(Int::class.java).single()
                     fun marketBreadth() = schemaJdbc.sql("select to_regclass('market_breadth') is not null")
                         .query(Boolean::class.java).single()
+                    fun marketCommodity() = schemaJdbc.sql("select to_regclass('market_commodity_future') is not null")
+                        .query(Boolean::class.java).single()
                     dialogues() shouldBe true
                     candidateLifecycle() shouldBe true
                     candidateLifecycleFingerprint() shouldBe 1
                     dividendYield() shouldBe 1
+                    liquibase.rollback(1, Contexts(), LabelExpression())
+                    marketCommodity() shouldBe false
                     liquibase.rollback(1, Contexts(), LabelExpression())
                     marketBreadth() shouldBe false
                     dividendYield() shouldBe 1

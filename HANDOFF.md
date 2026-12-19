@@ -2,6 +2,19 @@
 
 ## Latest continuation
 
+Added read-only FORTS front-month commodity observations for Brent (`BR`), Gold
+(`GOLD`) and Natural Gas (`NG`). The adapter validates the public security
+catalogue, selects the nearest unexpired contract by `LASTTRADEDATE`, reads its
+latest close and keeps the previous close for a local change. Sync persists one
+latest observation per commodity and `/market` renders close, change and
+contract expiry. Liquibase migration `053-market-commodity-futures` adds the
+table. Full `./gradlew build --offline` passed, all three opt-in
+`BootJarSmokeTest` cases passed, Docker health is `UP`, host and container JAR
+SHA-256 are both
+`2e829c5a22f07d9c31da8d9afc43026575d82eed9e94f7eded2afab5f4973e5c`, and
+Liquibase is at `053-market-commodity-futures`. No Telegram digest request,
+broker write, remote deployment or environment-file change was made.
+
 Added read-only market breadth for TQBR. The MOEX ISS adapter validates board,
 date, ticker, cursor and pagination, counts valid close pairs as advancers,
 decliners and unchanged rows, and sums traded value only when every valid row

@@ -22,6 +22,8 @@ import org.springframework.test.web.client.response.MockRestResponseCreators.wit
 import org.springframework.web.client.RestClient
 import ru.enzolu.invest.domain.market.Amortization
 import ru.enzolu.invest.domain.market.Coupon
+import ru.enzolu.invest.domain.market.CommodityFuture
+import ru.enzolu.invest.domain.market.CommodityFutureKind
 import ru.enzolu.invest.domain.market.DailyBar
 import ru.enzolu.invest.domain.market.GCurvePoint
 import ru.enzolu.invest.domain.market.MoexMarket
@@ -40,6 +42,35 @@ class MoexIssClientTest {
     private val server = MockRestServiceServer.bindTo(builder).build()
     private val clock = Clock.fixed(Instant.parse("2026-11-01T10:15:30.123456789Z"), ZoneOffset.UTC)
     private val client = MoexIssClient(builder, base, clock)
+
+    @Test
+    fun `commodity futures choose nearest unexpired BR GOLD and NG contracts and read close`() {
+        val securities = "$base/iss/engines/futures/markets/forts/boards/RFUD/securities.json" +
+            "?iss.meta=off&iss.only=securities&securities.columns=SECID,BOARDID,ASSETCODE,LASTTRADEDATE,PREVPRICE"
+        expect(securities, """
+            {"securities":{"columns":["SECID","BOARDID","ASSETCODE","LASTTRADEDATE","PREVPRICE"],"data":[
+              ["BRF7","RFUD","BR","2027-01-04",90.61], ["BRG7","RFUD","BR","2027-02-01",88.38],
+              ["GDH7","RFUD","GOLD","2027-03-19",3741.3], ["GDM7","RFUD","GOLD","2027-06-18",3821.5],
+              ["NGZ6","RFUD","NG","2026-12-29",3.591], ["NGF7","RFUD","NG","2027-01-27",3.147]]}}
+        """.trimIndent())
+        fun history(secid: String, close: String, previous: String) {
+            expect("$base/iss/history/engines/futures/markets/forts/boards/RFUD/securities/$secid.json" +
+                "?iss.meta=off&iss.only=history,history.cursor&history.columns=TRADEDATE,CLOSE" +
+                "&from=2026-11-28&till=2026-12-08&start=0", """
+                {"history":{"columns":["TRADEDATE","CLOSE"],"data":[["2026-12-07",$previous],["2026-12-08",$close]]},
+                 "history.cursor":{"columns":["INDEX","TOTAL","PAGESIZE"],"data":[[0,2,100]]}}
+            """.trimIndent())
+        }
+        history("BRF7", "90.90", "90.61")
+        history("GDH7", "3750.10", "3741.3")
+        history("NGZ6", "3.600", "3.591")
+
+        client.commodityFutures(date("2026-12-08")) shouldContainExactly listOf(
+            CommodityFuture(CommodityFutureKind.BRENT, "BRF7", date("2027-01-04"), date("2026-12-08"), BigDecimal("90.9"), BigDecimal("90.61")),
+            CommodityFuture(CommodityFutureKind.GOLD, "GDH7", date("2027-03-19"), date("2026-12-08"), BigDecimal("3750.1"), BigDecimal("3741.3")),
+            CommodityFuture(CommodityFutureKind.NATURAL_GAS, "NGZ6", date("2026-12-29"), date("2026-12-08"), BigDecimal("3.6"), BigDecimal("3.591")),
+        )
+    }
 
     @Test
     fun `TQBR breadth counts valid close pairs and sums traded value`() {

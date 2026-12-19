@@ -2,6 +2,7 @@ package ru.enzolu.invest.domain.port
 
 import java.time.LocalDate
 import ru.enzolu.invest.domain.market.BondSchedule
+import ru.enzolu.invest.domain.market.CommodityFuture
 import ru.enzolu.invest.domain.market.DailyBar
 import ru.enzolu.invest.domain.market.GCurvePoint
 import ru.enzolu.invest.domain.market.KeyRate
@@ -18,6 +19,7 @@ interface MoexPort {
     fun bondSchedule(secid: String): BondSchedule
     fun securityInfo(secid: String): SecurityInfo?
     fun breadth(date: LocalDate): MarketBreadth? = null
+    fun commodityFutures(date: LocalDate): List<CommodityFuture> = emptyList()
 }
 
 /** Bank of Russia, read-only. Every failure is a [MarketDataException]. */

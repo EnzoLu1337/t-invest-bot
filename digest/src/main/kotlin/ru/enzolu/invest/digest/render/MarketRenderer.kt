@@ -3,6 +3,7 @@ package ru.enzolu.invest.digest.render
 import java.math.BigDecimal
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
+import ru.enzolu.invest.analytics.math.BigMath
 import ru.enzolu.invest.digest.analysis.CurveTenor
 import ru.enzolu.invest.digest.analysis.Freshness
 import ru.enzolu.invest.digest.analysis.FxQuote
@@ -10,6 +11,9 @@ import ru.enzolu.invest.digest.analysis.IndexQuote
 import ru.enzolu.invest.digest.analysis.KeyRateView
 import ru.enzolu.invest.digest.analysis.MarketSnapshot
 import ru.enzolu.invest.domain.time.MOSCOW
+import ru.enzolu.invest.domain.market.CommodityFuture
+import ru.enzolu.invest.domain.market.CommodityFutureKind
+import ru.enzolu.invest.domain.money.Ratio
 
 /** `/market` text in Telegram HTML; every tag stays within one line. */
 class MarketRenderer {
@@ -27,6 +31,10 @@ class MarketRenderer {
         lines += if (snapshot.fx.isEmpty()) "Курсы ЦБ: $NO_DATA" else fx(snapshot.fx)
         snapshot.exchangeCny?.let { lines += exchangeCny(it) }
         snapshot.breadth?.let { lines += breadth(it) }
+        if (snapshot.commodities.isNotEmpty()) {
+            lines += "<b>Сырьё FORTS</b>"
+            lines += snapshot.commodities.joinToString(" · ", transform = ::commodity)
+        }
         val curveDate = snapshot.curveDate
         if (curveDate == null || snapshot.curve.isEmpty()) {
             lines += "Кривая ОФЗ: $NO_DATA"
@@ -79,6 +87,18 @@ class MarketRenderer {
     private fun breadth(value: ru.enzolu.invest.domain.market.MarketBreadth): String {
         val turnover = value.tradedValue?.let { " · оборот ${RuFormat.number(it, 0)} ₽" }.orEmpty()
         return "Ширина TQBR · рост ${value.advancers} · падение ${value.decliners} · без изменения ${value.unchanged}$turnover"
+    }
+
+    private fun commodity(value: CommodityFuture): String {
+        val name = when (value.kind) {
+            CommodityFutureKind.BRENT -> "Brent"
+            CommodityFutureKind.GOLD -> "Gold"
+            CommodityFutureKind.NATURAL_GAS -> "Natural gas"
+        }
+        val change = value.previousClose?.let {
+            Ratio(value.close.divide(it, BigMath.MC) - BigDecimal.ONE)
+        }?.let { " (${RuFormat.change(it)})" }.orEmpty()
+        return "$name ${RuFormat.number(value.close, 2)}$change · контракт до ${RuFormat.date(value.contractDate)}"
     }
 
     private fun tenor(tenor: CurveTenor): String {

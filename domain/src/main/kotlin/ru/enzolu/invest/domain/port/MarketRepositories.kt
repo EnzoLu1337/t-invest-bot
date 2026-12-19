@@ -2,6 +2,7 @@ package ru.enzolu.invest.domain.port
 
 import java.time.LocalDate
 import ru.enzolu.invest.domain.market.BondSchedule
+import ru.enzolu.invest.domain.market.CommodityFuture
 import ru.enzolu.invest.domain.market.DailyBar
 import ru.enzolu.invest.domain.market.GCurvePoint
 import ru.enzolu.invest.domain.market.KeyRate
@@ -40,4 +41,8 @@ interface BondScheduleRepository {
 interface MarketBreadthRepository {
     fun save(breadth: MarketBreadth)
     fun latest(): MarketBreadth?
+}
+interface CommodityFutureRepository {
+    fun saveAll(rows: List<CommodityFuture>)
+    fun latest(): List<CommodityFuture>
 }

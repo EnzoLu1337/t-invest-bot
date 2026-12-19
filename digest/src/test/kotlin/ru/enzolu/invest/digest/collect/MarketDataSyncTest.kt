@@ -17,6 +17,8 @@ import ru.enzolu.invest.domain.instrument.InstrumentType
 import ru.enzolu.invest.domain.instrument.InstrumentUid
 import ru.enzolu.invest.domain.digest.*
 import ru.enzolu.invest.domain.market.BondSchedule
+import ru.enzolu.invest.domain.market.CommodityFuture
+import ru.enzolu.invest.domain.market.CommodityFutureKind
 import ru.enzolu.invest.domain.market.DailyBar
 import ru.enzolu.invest.domain.market.GCurvePoint
 import ru.enzolu.invest.domain.market.KeyRate
@@ -47,6 +49,7 @@ class FakeMoex : MoexPort {
     val scheduleCalls = mutableListOf<String>()
     val infoCalls = mutableListOf<String>()
     var failing = setOf<String>()
+    var commodityResponse: List<CommodityFuture> = emptyList()
 
     override fun history(market: MoexMarket, board: String, secid: String, from: LocalDate, till: LocalDate): List<DailyBar> {
         historyCalls += HistoryCall(board, secid, from, till)
@@ -58,6 +61,8 @@ class FakeMoex : MoexPort {
         gCurveCalls += date
         return listOf(GCurvePoint(date, BigDecimal.ONE, BigDecimal("14")))
     }
+
+    override fun commodityFutures(date: LocalDate): List<CommodityFuture> = commodityResponse
 
     override fun bondSchedule(secid: String): BondSchedule {
         scheduleCalls += secid
@@ -245,6 +250,24 @@ class MarketDataSyncTest {
         cbr.fxCalls shouldBe (0L..10L).map { date("2026-10-20").plusDays(it) }
         cbr.keyRateCalls shouldContainExactly listOf(date("2025-09-25") to date("2026-10-30"))
         store.bars.findRange("SBER", "TQBR", date("2026-10-30"), date("2026-10-30")).size shouldBe 1
+    }
+
+    @Test
+    fun `sync stores only commodity observations not later than today`() {
+        val source = FakeMoex().apply {
+            commodityResponse = listOf(
+                CommodityFuture(CommodityFutureKind.BRENT, "BRF7", date("2027-01-04"), date("2026-10-30"), BigDecimal("90.9"), BigDecimal("90.6")),
+                CommodityFuture(CommodityFutureKind.GOLD, "GDH7", date("2027-03-19"), date("2026-10-31"), BigDecimal("3750.1"), BigDecimal("3741.3")),
+            )
+        }
+        val commodities = InMemoryCommodityFutures()
+        val collector = MarketDataSync(source, cbr, inMemoryMarketStore(commodities = commodities), accounts, snapshots, instruments, clock, InMemoryOperations())
+
+        collector.sync()
+
+        commodities.latest() shouldContainExactly listOf(
+            CommodityFuture(CommodityFutureKind.BRENT, "BRF7", date("2027-01-04"), date("2026-10-30"), BigDecimal("90.9"), BigDecimal("90.6")),
+        )
     }
 
     @Test

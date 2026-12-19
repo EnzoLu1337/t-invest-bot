@@ -16,6 +16,8 @@ import ru.enzolu.invest.digest.analysis.MarketSnapshot
 import ru.enzolu.invest.digest.collect.MarketDataSync
 import ru.enzolu.invest.digest.collect.MarketSeries
 import ru.enzolu.invest.domain.market.MoexMarket
+import ru.enzolu.invest.domain.market.CommodityFuture
+import ru.enzolu.invest.domain.market.CommodityFutureKind
 import ru.enzolu.invest.domain.market.OfficialFx
 import ru.enzolu.invest.domain.money.CurrencyCode
 import ru.enzolu.invest.domain.money.Pp
@@ -106,6 +108,19 @@ class MarketRendererTest {
             Курсы ЦБ: нет данных
             Кривая ОФЗ: нет данных
         """.trimIndent()
+    }
+
+    @Test
+    fun `commodity futures show close change and contract date`() {
+        val snapshot = MarketSnapshot(
+            Instant.parse("2026-10-30T16:05:00Z"), quotes(), null, emptyList(), null, emptyList(),
+            commodities = listOf(
+                CommodityFuture(CommodityFutureKind.BRENT, "BRF7", date("2027-01-04"), date("2026-10-30"), BigDecimal("90.9"), BigDecimal("90.6")),
+                CommodityFuture(CommodityFutureKind.GOLD, "GDH7", date("2027-03-19"), date("2026-10-30"), BigDecimal("3750.1"), null),
+            ),
+        )
+
+        MarketRenderer().render(snapshot) shouldContain nb("<b>Сырьё FORTS</b>\nBrent 90,90 (+0,3 %) · контракт до 04.01.2027 · Gold 3_750,10 · контракт до 19.03.2027")
     }
 
     @Test

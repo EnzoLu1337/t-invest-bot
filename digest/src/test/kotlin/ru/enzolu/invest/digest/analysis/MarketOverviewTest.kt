@@ -14,6 +14,8 @@ import ru.enzolu.invest.digest.collect.MarketDataSync
 import ru.enzolu.invest.digest.collect.InMemoryMarketBreadth
 import ru.enzolu.invest.digest.collect.inMemoryMarketStore
 import ru.enzolu.invest.domain.market.DailyBar
+import ru.enzolu.invest.domain.market.CommodityFuture
+import ru.enzolu.invest.domain.market.CommodityFutureKind
 import ru.enzolu.invest.domain.market.GCurvePoint
 import ru.enzolu.invest.domain.market.KeyRate
 import ru.enzolu.invest.domain.market.OfficialFx
@@ -26,7 +28,8 @@ class MarketOverviewTest {
     // Friday 2026-10-30 19:05 MSK.
     private val now = Instant.parse("2026-10-30T16:05:00Z")
     private val breadth = InMemoryMarketBreadth()
-    private val store = inMemoryMarketStore(breadth)
+    private val commodities = ru.enzolu.invest.digest.collect.InMemoryCommodityFutures()
+    private val store = inMemoryMarketStore(breadth, commodities)
     private val overview = MarketOverview(store, Clock.fixed(now, ZoneOffset.UTC))
 
     private fun date(text: String) = LocalDate.parse(text)
@@ -133,6 +136,15 @@ class MarketOverviewTest {
         breadth.save(value)
 
         overview.snapshot().breadth shouldBe value
+    }
+
+    @Test
+    fun `commodity futures are read from latest stored observations`() {
+        val value = CommodityFuture(CommodityFutureKind.BRENT, "BRF7", date("2027-01-04"), date("2026-10-30"),
+            BigDecimal("90.9"), BigDecimal("90.6"))
+        commodities.saveAll(listOf(value))
+
+        overview.snapshot().commodities shouldContainExactly listOf(value)
     }
 
     @Test

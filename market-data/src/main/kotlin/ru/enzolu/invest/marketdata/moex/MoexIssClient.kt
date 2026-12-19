@@ -12,6 +12,8 @@ import org.springframework.web.client.RestClient
 import ru.enzolu.invest.domain.market.Amortization
 import ru.enzolu.invest.domain.market.BondSchedule
 import ru.enzolu.invest.domain.market.Coupon
+import ru.enzolu.invest.domain.market.CommodityFuture
+import ru.enzolu.invest.domain.market.CommodityFutureKind
 import ru.enzolu.invest.domain.market.DailyBar
 import ru.enzolu.invest.domain.market.GCurvePoint
 import ru.enzolu.invest.domain.market.MarketBreadth
@@ -235,6 +237,61 @@ class MoexIssClient(builder: RestClient.Builder, baseUrl: String, private val cl
         } while (true)
         if (advancers + decliners + unchanged == 0) null
         else MarketBreadth(date, advancers, decliners, unchanged, turnover.takeUnless { missingTurnover })
+    }
+
+    override fun commodityFutures(date: LocalDate): List<CommodityFuture> = call("FORTS commodities") {
+        val columns = listOf("SECID", "BOARDID", "ASSETCODE", "LASTTRADEDATE", "PREVPRICE")
+        val table = get(
+            "/iss/engines/futures/markets/forts/boards/RFUD/securities.json" +
+                "?iss.meta=off&iss.only=securities&securities.columns=${columns.joinToString(",")}",
+        ).getValue("securities")
+        require(table.hasColumns(columns))
+        val candidates = table.rows.mapNotNull { row ->
+            val kind = CommodityFutureKind.entries.firstOrNull { it.assetCode == table.string(row, "ASSETCODE") } ?: return@mapNotNull null
+            require(table.string(row, "BOARDID") == "RFUD")
+            val secid = requireNotNull(table.string(row, "SECID"))
+            require(secid.matches(Regex("[A-Z0-9._-]{1,32}")))
+            val contractDate = requireNotNull(table.date(row, "LASTTRADEDATE"))
+            if (contractDate < date) return@mapNotNull null
+            kind to CommodityContract(secid, contractDate, table.decimal(row, "PREVPRICE")?.takeIf { it.signum() > 0 })
+        }.groupBy({ it.first }, { it.second })
+            .mapValues { (kind, rows) -> rows.minWith(compareBy<CommodityContract> { it.contractDate }.thenBy { it.secid }) }
+        candidates.mapNotNull { (kind, contract) ->
+            val close = futuresClose(contract.secid, date) ?: return@mapNotNull null
+            CommodityFuture(kind, contract.secid, contract.contractDate, close.date, close.close,
+                close.previousClose ?: contract.previousClose)
+        }.sortedBy { it.kind.ordinal }
+    }
+
+    private fun futuresClose(secid: String, till: LocalDate): CommodityClose? {
+        val columns = listOf("TRADEDATE", "CLOSE")
+        val blocks = get(
+            "/iss/history/engines/futures/markets/forts/boards/RFUD/securities/{secid}.json" +
+                "?iss.meta=off&iss.only=history,history.cursor&history.columns=${columns.joinToString(",")}" +
+                "&from={from}&till={till}&start=0", secid, till.minusDays(COMMODITY_LOOKBACK_DAYS), till,
+        )
+        val history = blocks.getValue("history")
+        val cursor = blocks.getValue("history.cursor")
+        require(history.hasColumns(columns))
+        val page = cursor.rows.single()
+        val index = requireNotNull(cursor.int(page, "INDEX"))
+        val pageSize = requireNotNull(cursor.int(page, "PAGESIZE"))
+        val total = requireNotNull(cursor.int(page, "TOTAL"))
+        require(index == 0 && pageSize > 0 && total >= 0 && history.rows.size == minOf(pageSize, total))
+        val rows = history.rows.mapNotNull { row ->
+            val tradeDate = history.date(row, "TRADEDATE") ?: return@mapNotNull null
+            val close = history.decimal(row, "CLOSE")?.takeIf { it.signum() > 0 } ?: return@mapNotNull null
+            tradeDate to close
+        }.filter { it.first <= till }.sortedBy { it.first }
+        val last = rows.lastOrNull() ?: return null
+        return CommodityClose(last.first, last.second, rows.getOrNull(rows.lastIndex - 1)?.second)
+    }
+
+    private data class CommodityContract(val secid: String, val contractDate: LocalDate, val previousClose: BigDecimal?)
+    private data class CommodityClose(val date: LocalDate, val close: BigDecimal, val previousClose: BigDecimal?)
+
+    private companion object {
+        const val COMMODITY_LOOKBACK_DAYS = 10L
     }
 
     override fun mainSession(secid: String, date: LocalDate): ru.enzolu.invest.domain.market.SessionPrices? =

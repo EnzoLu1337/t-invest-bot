@@ -2,6 +2,7 @@ package ru.enzolu.invest.digest.collect
 
 import java.time.LocalDate
 import ru.enzolu.invest.domain.market.BondSchedule
+import ru.enzolu.invest.domain.market.CommodityFuture
 import ru.enzolu.invest.domain.market.DailyBar
 import ru.enzolu.invest.domain.market.GCurvePoint
 import ru.enzolu.invest.domain.market.KeyRate
@@ -14,6 +15,7 @@ import ru.enzolu.invest.domain.port.GCurveRepository
 import ru.enzolu.invest.domain.port.KeyRateRepository
 import ru.enzolu.invest.domain.port.MarketBarRepository
 import ru.enzolu.invest.domain.port.MarketBreadthRepository
+import ru.enzolu.invest.domain.port.CommodityFutureRepository
 import ru.enzolu.invest.domain.port.SecurityInfoRepository
 
 class InMemoryBars : MarketBarRepository {
@@ -97,6 +99,19 @@ class InMemoryMarketBreadth : MarketBreadthRepository {
     override fun latest() = rows.values.maxByOrNull { it.date }
 }
 
-fun inMemoryMarketStore(breadth: MarketBreadthRepository? = null) = MarketStore(
-    InMemoryBars(), InMemoryKeyRates(), InMemoryFxRates(), InMemoryGCurve(), InMemorySecurityInfo(), InMemoryBondSchedules(), breadth,
+class InMemoryCommodityFutures : CommodityFutureRepository {
+    private val rows = mutableMapOf<Pair<String, LocalDate>, CommodityFuture>()
+
+    override fun saveAll(items: List<CommodityFuture>) {
+        items.forEach { rows[it.kind.name to it.date] = it }
+    }
+
+    override fun latest(): List<CommodityFuture> {
+        val latest = rows.keys.groupBy({ it.first }, { it.second }).mapValues { it.value.maxOrNull() }
+        return rows.values.filter { it.date == latest[it.kind.name] }.sortedBy { it.kind.ordinal }
+    }
+}
+
+fun inMemoryMarketStore(breadth: MarketBreadthRepository? = null, commodities: CommodityFutureRepository? = null) = MarketStore(
+    InMemoryBars(), InMemoryKeyRates(), InMemoryFxRates(), InMemoryGCurve(), InMemorySecurityInfo(), InMemoryBondSchedules(), breadth, commodities,
 )

@@ -28,6 +28,7 @@ import ru.enzolu.invest.domain.port.InstrumentRepository
 import ru.enzolu.invest.domain.port.KeyRateRepository
 import ru.enzolu.invest.domain.port.MarketBarRepository
 import ru.enzolu.invest.domain.port.MarketBreadthRepository
+import ru.enzolu.invest.domain.port.CommodityFutureRepository
 import ru.enzolu.invest.domain.port.MarketDataException
 import ru.enzolu.invest.domain.port.MoexPort
 import ru.enzolu.invest.domain.port.OperationRepository
@@ -44,6 +45,7 @@ data class MarketStore(
     val securityInfo: SecurityInfoRepository,
     val bondSchedules: BondScheduleRepository,
     val breadth: MarketBreadthRepository? = null,
+    val commodities: CommodityFutureRepository? = null,
 )
 
 /** A MOEX series the bot keeps daily bars for. */
@@ -82,6 +84,11 @@ class MarketDataSync(
         store.breadth?.let { repository ->
             attempt(warnings) {
                 moex.breadth(today)?.takeIf { it.date == today }?.let(repository::save)
+            }
+        }
+        store.commodities?.let { repository ->
+            attempt(warnings) {
+                moex.commodityFutures(today).filter { it.date <= today }.let(repository::saveAll)
             }
         }
 
