@@ -23,15 +23,17 @@ data class InvestmentThesis(
     fun reviewBy(confirmed: LocalDate): LocalDate = confirmed.plusDays((horizonDays / 4).coerceIn(1, 90).toLong())
 }
 
-/** Immutable local NOW assessment in RUB. Bond prices include accrued interest. */
+/** Immutable local assessment in RUB. Bond prices include accrued interest. */
 data class TradeTerms(
     val ordinal: Int, val accountId: Long, val accountRef: String, val requestedLots: Int,
     val lots: Int, val lotSize: Int, val maxBudgetRub: BigDecimal, val amountRub: BigDecimal,
     val cashAfterRub: BigDecimal, val referenceRub: BigDecimal, val referenceAt: Instant,
     val benchmark: String, val benchmarkValue: BigDecimal, val confidence: Confidence, val draft: Boolean,
     val bond: Boolean,
+    val levels: PriceLevels? = null,
 ) {
     init {
+        require(!bond || levels == null)
         require(ordinal in 4..6 && lots in 1..requestedLots && lotSize > 0)
         require(referenceRub.signum() > 0 && benchmarkValue.signum() > 0)
     }
@@ -57,11 +59,20 @@ data class RecommendationDraft(
     }
 }
 
-/** One official lifecycle event. A null quantity denotes expiry without a matched fill. */
+enum class CloseReason { EXECUTED, EXPIRED, INVALIDATED }
+
+data class TradeTrigger(val issuedRunId: Long, val uid: InstrumentUid, val at: Instant)
+
 data class TradeClose(
     val issuedRunId: Long, val uid: InstrumentUid, val at: Instant,
     val quantity: BigDecimal?, val averageRub: BigDecimal?,
-)
+    val reason: CloseReason = if (quantity == null) CloseReason.EXPIRED else CloseReason.EXECUTED,
+) {
+    init {
+        require((quantity != null) == (reason == CloseReason.EXECUTED))
+        require(quantity != null || averageRub == null)
+    }
+}
 
 data class Recommendation(
     val draft: RecommendationDraft,
@@ -71,4 +82,5 @@ data class Recommendation(
     val version: Int,
     val reviewBy: LocalDate,
     val deliveredAt: Instant? = null,
+    val triggeredAt: Instant? = null,
 )

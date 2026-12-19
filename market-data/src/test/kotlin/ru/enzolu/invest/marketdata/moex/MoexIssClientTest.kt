@@ -40,6 +40,26 @@ class MoexIssClientTest {
     private val clock = Clock.fixed(Instant.parse("2026-11-01T10:15:30.123456789Z"), ZoneOffset.UTC)
     private val client = MoexIssClient(builder, base, clock)
 
+    @Test
+    fun `main session prices require session one and exact date board ticker and bounded legal close`() {
+        val url = "$base/iss/history/engines/stock/markets/shares/boards/TQBR/securities/SBER.json" +
+            "?iss.meta=off&iss.only=history&tradingsession=1&from=2026-12-08&till=2026-12-08" +
+            "&history.columns=SECID,BOARDID,TRADEDATE,TRADINGSESSION,HIGH,LOW,LEGALCLOSEPRICE,NUMTRADES"
+        val row = """["SBER","TQBR","2026-12-08",1,279.98,277.44,278.41,75651]"""
+        val variants = listOf(row, row.replace(",1,", ",3,"), row.replace("SBER","SB"), row.replace("TQBR","TQTF"),
+            row.replace("-08","-07"), row.replace("277.44","279.11"), row.replace("75651","0"), "$row,$row", "")
+        variants.forEach { value -> expect(url, """
+            {"history":{"columns":["SECID","BOARDID","TRADEDATE","TRADINGSESSION","HIGH","LOW","LEGALCLOSEPRICE","NUMTRADES"],
+            "data":[$value]}}
+        """.trimIndent()) }
+        fun read() = client.mainSession("SBER", date("2026-12-08"))
+        val result = requireNotNull(read())
+        result.low shouldBe BigDecimal("277.44")
+        result.high shouldBe BigDecimal("279.98")
+        result.close shouldBe BigDecimal("278.41")
+        repeat(variants.size - 1) { read() shouldBe null }
+    }
+
     private fun indexPage(start: Int, code: String, day: String = "2026-12-16") {
         expect("$base/iss/statistics/engines/stock/markets/index/analytics/MOEXBMI.json" +
             "?iss.meta=off&date=2026-12-16&start=$start", """

@@ -68,7 +68,11 @@
           "valuation",
           "reason",
           "counterArgument",
-          "uncertainty"
+          "uncertainty",
+          "priceMin",
+          "priceMax",
+          "below",
+          "above"
         ],
         "additionalProperties": false,
         "properties": {
@@ -126,6 +130,30 @@
           },
           "uncertainty": {
             "$ref": "#/$defs/statement"
+          },
+          "priceMin": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "priceMax": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "below": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "above": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       }

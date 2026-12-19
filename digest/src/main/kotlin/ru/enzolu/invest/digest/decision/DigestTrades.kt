@@ -18,8 +18,25 @@ import ru.enzolu.invest.domain.time.moscowDate
 
 private data class Candidate(
     val draft: RecommendationDraft, val proposal: TradeProposal, val local: TradeContext,
-    val index: Fact, val ordinal: Int,
+    val index: Fact, val ordinal: Int, val reference: BigDecimal, val levels: PriceLevels?,
 )
+
+/** Load only the exact board and issue window, including positions since sold out. */
+internal fun DigestInput.loadSessions(bars: ru.enzolu.invest.domain.port.MarketBarRepository?): DigestInput {
+    if (bars == null) return this
+    val through = MarketCalendar.expectedCloseDate(sheet.capturedAt)
+    val sessions = previousRecommendations.mapNotNull { item ->
+        if (item.draft.trade?.levels == null) return@mapNotNull null
+        val from = item.deliveredAt?.moscowDate()?.plusDays(1) ?: return@mapNotNull null
+        val end = minOf(through, item.draft.validUntil)
+        if (end < from) return@mapNotNull null
+        item.draft.uid to bars.findRange(item.draft.code, "TQBR", from, end).mapNotNull { bar ->
+            bar.main?.let { MainSessionRange(item.draft.uid, MarketCalendar.confirmationTime(bar.date),
+                CurrencyCode.RUB, it.low, it.high) }
+        }
+    }.toMap()
+    return copy(tradeSessions = sessions)
+}
 
 /** Evaluate only scoped proposals. An ineligible row must never reserve cash. */
 internal fun DigestInput.assessTrades(request: DecisionRequest?, commentary: Commentary): DigestInput {
@@ -27,6 +44,7 @@ internal fun DigestInput.assessTrades(request: DecisionRequest?, commentary: Com
     val previous = previousRecommendations.associateBy { it.draft.uid }
     val notices = mutableListOf<String>()
     val closes = mutableListOf<TradeClose>()
+    val triggers = mutableListOf<TradeTrigger>()
     val rows = mutableListOf<RecommendationDraft>()
     val active = previous.values.filter { it.draft.trade != null }
     for (recommendation in active) {
@@ -40,23 +58,52 @@ internal fun DigestInput.assessTrades(request: DecisionRequest?, commentary: Com
             notices += "${recommendation.draft.code} · срок истёк до завершения доставки"
             continue
         }
+        val levels = terms.levels
+        val entry = levels?.min?.let { Entry.Range(it, requireNotNull(levels.max)) } ?: Entry.Now
+        val uid = recommendation.draft.uid
+        val code = recommendation.draft.code
+        val end = minOf(MarketCalendar.expectedCloseDate(snapshot.takenAt), recommendation.draft.validUntil)
+        val sessions = tradeSessions[uid].orEmpty().filter {
+            it.uid == uid && it.currency == CurrencyCode.RUB && it.endedAt.moscowDate() > issued.moscowDate() &&
+                it.endedAt.moscowDate() <= end && MarketCalendar.isTradingDay(it.endedAt.moscowDate())
+        }
+        if (levels != null && sessions.map { it.endedAt.moscowDate() }.distinct().size !=
+            MarketCalendar.tradingDaysBetween(issued.moscowDate(), end)) {
+            notices += "$code · нет данных основной сессии для проверки условий"
+            continue
+        }
         val signal = TrackedTrade(terms.accountId, recommendation.draft.uid, TradeSide.valueOf(recommendation.draft.action.name),
-            issued, recommendation.draft.validUntil, CurrencyCode.RUB, terms.lots.toBigDecimal() * terms.lotSize.toBigDecimal(), Entry.Now)
+            issued, recommendation.draft.validUntil, CurrencyCode.RUB, terms.lots.toBigDecimal() * terms.lotSize.toBigDecimal(),
+            entry, levels?.below, levels?.above)
         if (!terms.bond && analysis.tradeActions?.splits(recommendation.draft.uid)
                 ?.crosses(issued, snapshot.takenAt) != false) {
             notices += "${recommendation.draft.code} · нужна проверка дроблений перед сверкой операций"
             continue
         }
-        val result = signal.track(snapshot.takenAt, emptyList(), analysis.tradeOperations)
+        val result = signal.track(snapshot.takenAt, sessions, analysis.tradeOperations)
+        if (recommendation.triggeredAt != null && result.triggeredAt != recommendation.triggeredAt) {
+            notices += "$code · данные сессии изменились, нужна проверка условий"
+            continue
+        }
+        val triggered = result.triggeredAt?.takeIf { entry is Entry.Range && recommendation.triggeredAt == null }
+        if (triggered != null) triggers += TradeTrigger(recommendation.createdRunId, uid, triggered)
         result.closedAt?.let { at ->
             // Bond trades may be reported in points. Do not equate them to dirty RUB prices.
             closes += TradeClose(recommendation.createdRunId, recommendation.draft.uid, at, result.executedQuantity,
-                result.averagePrice?.amount?.takeUnless { terms.bond })
+                result.averagePrice?.amount?.takeUnless { terms.bond }, when (result.status) {
+                    SignalStatus.EXECUTED -> CloseReason.EXECUTED
+                    SignalStatus.CANCELLED -> CloseReason.INVALIDATED
+                    SignalStatus.EXPIRED -> CloseReason.EXPIRED
+                    else -> error("Non-terminal trade")
+                })
         }
-        val code = recommendation.draft.code
         when {
             result.status == SignalStatus.EXECUTED -> notices +=
                 "$code · найдена операция по рекомендации, шт. ${result.executedQuantity?.stripTrailingZeros()?.toPlainString()}"
+            result.status == SignalStatus.CANCELLED -> notices += "$code · рекомендация отменена по уровню цены"
+            triggered != null && result.status == SignalStatus.TRIGGERED ->
+                notices += "$code · основная сессия затронула диапазон входа, исполнение не подтверждено"
+            result.nearTrigger -> notices += "$code · цена в пределах 2 % от контрольного уровня"
             result.status == SignalStatus.EXPIRED -> notices += "$code · срок рекомендации истёк"
             recommendation.reviewBy <= sheet.date -> notices += "$code · пора пересмотреть обоснование"
             recommendation.draft.validUntil <= sheet.date.plusDays(1) -> notices += "$code · скоро истекает срок рекомендации"
@@ -106,8 +153,18 @@ internal fun DigestInput.assessTrades(request: DecisionRequest?, commentary: Com
         }
         if (candidates.isEmpty()) continue
         val snapshot = requireNotNull(account).sync.snapshot
-        val checked = TradePlan.validate(sheet.date, policy, requireNotNull(state),
-            candidates.associate { it.draft.uid to it.local }, candidates.map { it.proposal })
+        val contexts = candidates.associate { it.draft.uid to it.local }
+        val portfolio = requireNotNull(state)
+        // Conditional proceeds cannot fund another decision or free concentration limits in advance.
+        val independent = candidates.filterNot { it.levels?.min != null && it.proposal.trade.side == TradeSide.SELL }
+        val caps = if (independent.size == candidates.size || independent.none { it.proposal.trade.side == TradeSide.BUY })
+            emptyMap() else TradePlan.validate(sheet.date, policy, portfolio, contexts, independent.map { it.proposal })
+            .decisions.filter { it.proposal.trade.side == TradeSide.BUY && it.outcome != null }
+            .associate { it.proposal.trade.uid to requireNotNull(it.outcome).lots }
+        val checked = TradePlan.validate(sheet.date, policy, portfolio, contexts, candidates.map { item ->
+            val proposal = item.proposal
+            caps[item.draft.uid]?.let { proposal.copy(trade = proposal.trade.copy(lots = it)) } ?: proposal
+        })
         for ((item, check) in candidates.zip(checked.decisions)) {
             val outcome = check.outcome
             if (check.blocks.isNotEmpty() || outcome == null) {
@@ -115,16 +172,17 @@ internal fun DigestInput.assessTrades(request: DecisionRequest?, commentary: Com
                 continue
             }
             val trade = outcome.trade
-            val terms = TradeTerms(item.ordinal, snapshot.accountId, ref, trade.lots, outcome.lots, trade.lotSize,
-                item.proposal.maxBudgetRub, outcome.amountRub, checked.plan.after.cashRub, trade.unitPriceRub,
+            val terms = TradeTerms(item.ordinal, snapshot.accountId, ref, item.proposal.trade.lots, outcome.lots, trade.lotSize,
+                item.proposal.maxBudgetRub, outcome.amountRub, checked.plan.after.cashRub, item.reference,
                 snapshot.takenAt, requireNotNull(item.index.dimension), (item.index.value as FactValue.Decimal).amount,
-                item.proposal.confidence, policy.status == PolicyStatus.DRAFT, trade.instrumentType == InstrumentType.BOND)
+                item.proposal.confidence, policy.status == PolicyStatus.DRAFT, trade.instrumentType == InstrumentType.BOND,
+                item.levels)
             rows += item.draft.copy(blocks = emptySet(), trade = terms, evidence = (item.draft.evidence + item.index.id).distinct())
         }
     }
     val reserved = (rows.map { it.uid } + active.map { it.draft.uid }).toSet()
     return copy(recommendations = rows.distinctBy { it.uid } + bondWatch().filterNot { it.uid in reserved },
-        tradeNotices = notices, tradeCloses = closes)
+        tradeNotices = notices, tradeCloses = closes, tradeTriggers = triggers)
 }
 
 private fun DigestInput.resolve(
@@ -161,7 +219,13 @@ private fun DigestInput.resolve(
         ?.let { Ratio.of(it - clean, it) }
     // Require the stricter pre-event rule until absence of catalysts can be proven.
     val local = TradeContext(profile, snapshot.tradingDate, lastBuy, true, loss, null, null, evidence)
-    val trade = ProposedTrade(uid, idea.side, idea.lots, instrument.lot, clean.amount + accrued, order,
+    val levels = idea.levels
+    if (levels != null && (bond || position.series?.board != "TQBR" || position.series.secid != draft.code ||
+            levels.below?.let { clean.amount <= it } == true || levels.above?.let { clean.amount >= it } == true ||
+            MarketCalendar.nextTradingDay(sheet.date) > idea.validUntil)) return null
+    val reference = clean.amount + accrued
+    val worst = (if (idea.side == TradeSide.BUY) levels?.max else levels?.min) ?: reference
+    val trade = ProposedTrade(uid, idea.side, idea.lots, instrument.lot, worst, order,
         instrumentType = instrument.type)
     val valuation = idea.valuation?.evidence.orEmpty().toSet().takeIf { ids ->
         request.facts.any { it.id in ids && it.metric == FactMetric.CURVE_YIELD && it.date == sheet.date }
@@ -169,5 +233,5 @@ private fun DigestInput.resolve(
     val proposal = TradeProposal(trade, idea.maxBudgetRub, idea.confidence, idea.validUntil,
         (idea.business.evidence + idea.reason.evidence + idea.valuation?.evidence.orEmpty()).toSet(),
         (idea.counterArgument.evidence + idea.uncertainty.evidence).toSet(), valuation)
-    return Candidate(draft, proposal, local, index, 4 + order)
+    return Candidate(draft, proposal, local, index, 4 + order, reference, levels)
 }

@@ -87,6 +87,7 @@ class DailyDigestConfig {
         clock: Clock,
         store: DigestRunStore,
         history: ru.enzolu.invest.domain.port.RecommendationHistory,
+        bars: ru.enzolu.invest.domain.port.MarketBarRepository,
         calendar: TradingCalendar,
         sync: PortfolioSync,
         analysis: PortfolioAnalysis,
@@ -108,6 +109,7 @@ class DailyDigestConfig {
             calendar = calendar,
             build = facts::build,
             history = history,
+            bars = bars,
             research = if (properties.researchEnabled && telegram.chatId > 0) research::digest else null,
             decide = decisions.getIfAvailable(),
             render = { input, role, outcome ->

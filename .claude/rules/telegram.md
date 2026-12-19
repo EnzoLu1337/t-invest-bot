@@ -74,3 +74,7 @@ Reference checked 2026-12-14 at https://core.telegram.org/bots/api (documentatio
   address family. On 2026-12-17 host IPv6 returned 302 while host and Docker IPv4 had
   intermittent TLS EOF. A successful root request alone does not establish polling or delivery.
   Distinguish polling failures from reply failures. Never use a token in diagnostics.
+  A temporary fixed-destination TCP relay on host loopback via host.docker.internal
+  restored polling and PREVIEW SENT on 2026-12-19 with host IPv6 to api.telegram.org:443.
+  Preserve the original HTTPS URL, certificate validation and destination fingerprint.
+  Keep local transport tests time-limited, with no payload logging or public listener.

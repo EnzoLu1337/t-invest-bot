@@ -45,7 +45,12 @@
   together with the archive under the date lock. Only fully delivered OFFICIAL runs contribute
   to history. Blocked rows retain prior state. Never join evidence across runs by fact id.
   DigestTrades uses a current reconciled RUB holding and the expected MOEX close.
-  A NOW sale needs instrument-specific LIMIT_EXCESS. A purchase needs same-day fixed
+  Use TQBR RUB-per-piece levels only. Keep the snapshot price separate from
+  BUY at the upper and SELL at the lower bound. Replay complete subsequent
+  main sessions through expiry, including sold-out positions. The 19:00 MSK
+  observation is a confirmation boundary, never an intraday execution price.
+  A missing session delays reconciliation. Use only delivered trigger rows.
+  A sale needs instrument-specific LIMIT_EXCESS. A purchase needs same-day fixed
   BOND_YIELD and CURVE_YIELD evidence. Apply per-piece accrued interest exactly once.
   Match operations strictly after the official run finished_at, including sold-out UIDs.
   A close becomes visible only after its own official delivery. Never record bond points

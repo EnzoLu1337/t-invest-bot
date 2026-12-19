@@ -177,6 +177,25 @@ class MoexIssClient(builder: RestClient.Builder, baseUrl: String, private val cl
             bars
         }
 
+    override fun mainSession(secid: String, date: LocalDate): ru.enzolu.invest.domain.market.SessionPrices? =
+        call("TQBR main session") {
+            val table = get("/iss/history/engines/stock/markets/shares/boards/TQBR/securities/{secid}.json" +
+                "?iss.meta=off&iss.only=history&tradingsession=1&from={from}&till={till}" +
+                "&history.columns=SECID,BOARDID,TRADEDATE,TRADINGSESSION,HIGH,LOW,LEGALCLOSEPRICE,NUMTRADES",
+                secid, date, date).getValue("history")
+            val row = table.rows.singleOrNull() ?: return@call null
+            with(table) {
+                if (string(row, "SECID") != secid || string(row, "BOARDID") != "TQBR" ||
+                    date(row, "TRADEDATE") != date || int(row, "TRADINGSESSION") != 1 ||
+                    (int(row, "NUMTRADES") ?: 0) <= 0) return@call null
+                val low = decimal(row, "LOW") ?: return@call null
+                val high = decimal(row, "HIGH") ?: return@call null
+                val close = decimal(row, "LEGALCLOSEPRICE") ?: return@call null
+                if (low.signum() <= 0 || close !in low..high) return@call null
+                ru.enzolu.invest.domain.market.SessionPrices(low, high, close)
+            }
+        }
+
     override fun closes(board: String, date: LocalDate): List<BondClose> = call("bond board") {
         require(board == "TQOB" || board == "TQCB")
         val seen = mutableSetOf<String>()

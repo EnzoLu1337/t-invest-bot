@@ -15,6 +15,7 @@ import org.junit.jupiter.api.Test
 import ru.enzolu.invest.domain.instrument.Instrument
 import ru.enzolu.invest.domain.instrument.InstrumentType
 import ru.enzolu.invest.domain.instrument.InstrumentUid
+import ru.enzolu.invest.domain.digest.*
 import ru.enzolu.invest.domain.market.BondSchedule
 import ru.enzolu.invest.domain.market.DailyBar
 import ru.enzolu.invest.domain.market.GCurvePoint
@@ -117,6 +118,63 @@ class MarketDataSyncTest {
         nominal = if (type == InstrumentType.BOND) Money.of("1000", CurrencyCode.RUB) else null,
         flags = emptySet(), emitterId = null, updatedAt = now,
     )
+
+    @Test
+    fun `only completed TQBR sessions enrich the stored bar and preserve turnover`() {
+        hold()
+        var calls = 0
+        val day = date("2026-10-30")
+        val main = ru.enzolu.invest.domain.market.SessionPrices(BigDecimal("0.8"), BigDecimal("1.2"), BigDecimal.ONE)
+        val feed = object : MoexPort by moex {
+            override fun mainSession(secid: String, date: LocalDate): ru.enzolu.invest.domain.market.SessionPrices {
+                calls++
+                secid shouldBe "SBER"
+                date shouldBe day
+                return main
+            }
+        }
+        val collector = MarketDataSync(feed, cbr, store, accounts, snapshots, instruments, clock, InMemoryOperations())
+        now = now.minusSeconds(3600)
+        collector.sync()
+        calls shouldBe 0
+        now = now.plusSeconds(3600)
+        collector.sync()
+        calls shouldBe 1
+        val saved = store.bars.findRange("SBER", "TQBR", day, day).single()
+        saved.main shouldBe main
+        saved.tradedValue shouldBe null
+        store.bars.saveAll(listOf(saved.copy(main = null)))
+        collector.syncInstrument(sberInstrument(now))
+        store.bars.findRange("SBER", "TQBR", day, day).single().main shouldBe main
+    }
+
+    @Test
+    fun `sold out conditional recommendation repairs only missing sessions within its validity`() {
+        val day = date("2026-10-29")
+        val prices = ru.enzolu.invest.domain.market.SessionPrices(BigDecimal("0.8"), BigDecimal("1.2"), BigDecimal.ONE)
+        val reads = mutableListOf<LocalDate>()
+        val feed = object : MoexPort by moex {
+            override fun mainSession(secid: String, date: LocalDate): ru.enzolu.invest.domain.market.SessionPrices {
+                secid shouldBe "SBER"
+                reads += date
+                return prices
+            }
+        }
+        val terms = TradeTerms(4, 1, "A1", 1, 1, 1, BigDecimal.TEN, BigDecimal.ONE, BigDecimal.TEN,
+            BigDecimal.ONE, now.minusSeconds(172800), "MCFTR", BigDecimal.TEN,
+            ru.enzolu.invest.domain.policy.Confidence.HIGH, true, false, PriceLevels(BigDecimal.ONE, BigDecimal.TEN))
+        val draft = RecommendationDraft(SBER, "SBER", Advice.SELL, InvestmentThesis(Stance.NEGATIVE, "Риск", null, 60),
+            day, listOf("F1"), "Лимит", "Рост", "Неизвестно", trade = terms)
+        val history = object : ru.enzolu.invest.domain.port.RecommendationHistory {
+            override fun unsettled(through: LocalDate) = listOf(Recommendation(draft, 1, 1, null, 1, day, terms.referenceAt))
+            override fun latest(uids: Set<InstrumentUid>, through: LocalDate) = emptyList<Recommendation>()
+        }
+        val collector = MarketDataSync(feed, cbr, store, accounts, snapshots, instruments, clock, InMemoryOperations(), history)
+        collector.sync()
+        collector.sync()
+        reads shouldBe listOf(day)
+        store.bars.findRange("SBER", "TQBR", day, day).single().main shouldBe prices
+    }
 
     private fun hold() {
         val accountId = accounts.upsert(Account(null, "2000123456", AccountKind.REAL, "Брокерский счёт", true)).id!!

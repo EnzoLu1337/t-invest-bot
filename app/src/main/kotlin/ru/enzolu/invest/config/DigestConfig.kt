@@ -50,8 +50,9 @@ class DigestConfig {
 
     @Bean
     fun marketDataSync(moex: MoexPort, cbr: CbrPort, store: MarketStore, accounts: AccountRepository,
-        snapshots: PortfolioSnapshotRepository, instruments: InstrumentRepository, clock: Clock, operations: OperationRepository) =
-        MarketDataSync(moex, cbr, store, accounts, snapshots, instruments, clock, operations)
+        snapshots: PortfolioSnapshotRepository, instruments: InstrumentRepository, clock: Clock, operations: OperationRepository,
+        history: ru.enzolu.invest.domain.port.RecommendationHistory) =
+        MarketDataSync(moex, cbr, store, accounts, snapshots, instruments, clock, operations, history)
 
     @Bean
     fun policySource(properties: PolicyProperties): PolicySource = FilePolicySource(properties.path)

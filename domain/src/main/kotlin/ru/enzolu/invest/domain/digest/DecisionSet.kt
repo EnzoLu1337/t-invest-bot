@@ -19,13 +19,28 @@ data class WatchEntry(
     val uncertainty: EvidenceStatement,
 )
 
-/** Untrusted NOW proposal. Prices, identity, lot size and constraints are resolved locally. */
+data class PriceLevels(
+    val min: BigDecimal?, val max: BigDecimal?, val below: BigDecimal? = null, val above: BigDecimal? = null,
+) {
+    init {
+        require((min == null) == (max == null))
+        val levels = listOfNotNull(min, max, below, above)
+        require(levels.isNotEmpty() && levels.all { it.signum() > 0 && it.scale() in 0..9 && it.precision() - it.scale() <= 15 })
+        require(min == null || min <= requireNotNull(max))
+        require(below == null || above == null || below < above)
+        require(below == null || min == null || below < min)
+        require(above == null || max == null || above > max)
+    }
+}
+
+/** Untrusted proposal. Prices, identity, lot size and constraints are resolved locally. */
 data class TradeIdea(
     val accountRef: String, val instrumentRef: String, val side: TradeSide,
     val lots: Int, val maxBudgetRub: BigDecimal, val confidence: Confidence,
     val validUntil: LocalDate, val horizonDays: Int,
     val business: EvidenceStatement, val valuation: EvidenceStatement?,
     val reason: EvidenceStatement, val counterArgument: EvidenceStatement, val uncertainty: EvidenceStatement,
+    val levels: PriceLevels? = null,
 ) {
     val statements get() = listOfNotNull(business, valuation, reason, counterArgument, uncertainty)
 }
@@ -74,4 +89,4 @@ sealed interface Commentary {
     data class Absent(val reason: NoCommentary) : Commentary
 }
 
-const val DIGEST_PROMPT_VERSION = "digest-decisions-v5"
+const val DIGEST_PROMPT_VERSION = "digest-decisions-v6"

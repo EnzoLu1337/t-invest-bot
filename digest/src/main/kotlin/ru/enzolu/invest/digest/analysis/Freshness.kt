@@ -43,6 +43,8 @@ object MarketCalendar {
     fun rubBondSettlement(date: LocalDate): LocalDate? =
         nextTradingDay(date).takeIf { date.year in 2025..2027 && it.year <= 2027 }
 
+    fun confirmationTime(day: LocalDate): Instant = day.atTime(CLOSE_EXPECTED).atZone(MOSCOW).toInstant()
+
     fun expectedCloseDate(now: Instant): LocalDate {
         val moscow = now.atZone(MOSCOW)
         val today = moscow.toLocalDate()

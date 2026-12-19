@@ -3,12 +3,15 @@
 ## Resume here
 
 See [Plan 7](docs/superpowers/plans/2026-12-19-plan-7-recommendations.md).
-Digest-decisions-v5 accepts up to three NOW proposals for existing RUB holdings.
+Digest-decisions-v6 accepts up to three proposals for existing RUB holdings.
+PriceLevels are response-only and require TQBR for range or invalidation.
+The local reference remains the issuing snapshot. Budget at the adverse bound.
+Recheck buys without conditional sales before validating the complete plan.
 DigestTrades scopes evidence to the same account and instrument, runs TradePlan
 per account and requires current prices, operation sync and a benchmark.
 Sales require LIMIT_EXCESS. Fixed bond purchases require BOND_YIELD checked
 against local fixed metrics and a same-day curve citation. The model cannot
-supply broker ids, lot sizes, prices, accepted overrides or operation data.
+supply broker ids, lot sizes, snapshot prices, accepted overrides or operation data.
 The provider remains opt-in. Keep the policy draft until owner approval.
 
 Private /why uses 1–3 for WatchEntry from 039 and 4–6 for accepted trades.
@@ -19,9 +22,20 @@ Never infer bond execution money from points. Keep previews isolated and
 /digest fresh independent of delivery recovery. Check StoredFactSheetTest,
 JdbcDigestRunStoreTest, DailyDigestIntegrationTest and OmniRouteDecisionAdapterTest.
 
-Next implement main-session extrema for conditional entry and invalidation,
-evidence-backed changes and explicit prior terms. Until then an active trade
-blocks repeats. BondWatch cannot replace it. Later steps remain in the map.
+Migrations 043–045 add main-session extrema, terminal reasons and delivered
+trigger confirmations. Replay requires complete matching sessions. MarketDataSync
+repairs up to three missing days per unsettled conditional instrument per sync.
+Use the 19:00 Moscow cutoff as confirmation time. Keep trigger price unknown.
+A same-session stop wins over a range hit. Never infer intraday execution order.
+Verification of v6 on 2026-12-19: 1283 JVM + 23 ratings-browser passed,
+zero skips. Boot JAR smoke used disposable PostgreSQL. Local Docker app UP,
+matching JAR, 043–045 applied. Owner /digest test returned PREVIEW SENT
+and the Telegram Web footer after the update. Polling still had intermittent
+network failures. A temporary end-to-end TLS relay used host IPv6.
+Earlier DELIVERY_UNKNOWN preview was not resent. Range and /why 4 were
+tested on synthetic holdings with DailyDigestIntegrationTest only.
+Next address event conditions, evidence-backed changes and repeated purchases.
+An active trade blocks repeats. BondWatch cannot replace it. See the coverage map.
 
 Start with the [Stage 1 coverage map](docs/superpowers/plans/2026-12-19-stage-1-coverage.md)
 before picking a design item. Check the named tests and any newer changes. Per-report

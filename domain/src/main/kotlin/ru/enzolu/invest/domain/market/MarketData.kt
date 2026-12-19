@@ -9,6 +9,14 @@ import ru.enzolu.invest.domain.time.MOSCOW
 
 enum class QuoteUnit { CURRENCY, PERCENT_OF_NOMINAL, POINTS }
 
+/** Main-session extrema paired with the legal close from that exact session. */
+data class SessionPrices(val low: BigDecimal, val high: BigDecimal, val close: BigDecimal) {
+    init {
+        requireCanonical(low, high, close)
+        require(low.signum() > 0 && close in low..high)
+    }
+}
+
 /** One trading day of a MOEX security or index from MOEX ISS history. */
 data class DailyBar(
     val secid: String,
@@ -20,9 +28,11 @@ data class DailyBar(
     val accruedInterest: BigDecimal? = null,
     val yieldPercent: BigDecimal? = null,
     val durationDays: Int? = null,
+    val main: SessionPrices? = null,
 ) {
     init {
         require(close.signum() > 0) { "Non-positive close of $secid on $date: $close" }
+        require(main == null || (board == "TQBR" && unit == QuoteUnit.CURRENCY && main.close == close))
         requireCanonical(close, tradedValue, accruedInterest, yieldPercent)
     }
 }

@@ -23,6 +23,14 @@ internal object TradeTermsJson {
             put("confidence", confidence.name)
             put("draft", draft)
             put("bond", bond)
+            levels?.let { prices ->
+                putJsonObject("levels") {
+                    prices.min?.let { put("min", it.toPlainString()) }
+                    prices.max?.let { put("max", it.toPlainString()) }
+                    prices.below?.let { put("below", it.toPlainString()) }
+                    prices.above?.let { put("above", it.toPlainString()) }
+                }
+            }
         }.toString()
     }
 
@@ -34,6 +42,9 @@ internal object TradeTermsJson {
             get("requestedLots").int, get("lots").int, get("lotSize").int, amount("maxBudgetRub"),
             amount("amountRub"), amount("cashAfterRub"), amount("referenceRub"), Instant.parse(get("referenceAt").content),
             get("benchmark").content, amount("benchmarkValue"), enumValueOf(get("confidence").content),
-            get("draft").boolean, get("bond").boolean)
+            get("draft").boolean, get("bond").boolean, fields["levels"]?.jsonObject?.let { levels ->
+                fun price(key: String) = levels[key]?.jsonPrimitive?.content?.toBigDecimal()
+                ru.enzolu.invest.domain.digest.PriceLevels(price("min"), price("max"), price("below"), price("above"))
+            })
     }
 }

@@ -69,11 +69,15 @@ internal object DecisionJson {
 
     private fun trade(value: JsonElement): ru.enzolu.invest.domain.digest.TradeIdea {
         val fields = value.objectWithKeys(setOf("accountRef", "instrumentRef", "side", "lots", "maxBudgetRub",
+            "priceMin", "priceMax", "below", "above",
             "confidence", "validUntil", "horizonDays", "business", "valuation", "reason", "counterArgument", "uncertainty"))
         fun text(key: String) = fields.getValue(key).stringValue()
         fun integer(key: String) = (fields.getValue(key) as? JsonPrimitive)?.takeUnless { it.isString }
             ?.content?.toIntOrNull() ?: invalid()
         val budget = text("maxBudgetRub").takeIf { it.matches(Regex("[0-9]{1,15}([.][0-9]{1,9})?")) } ?: invalid()
+        fun amount(key: String) = fields.getValue(key).takeUnless { it == kotlinx.serialization.json.JsonNull }
+            ?.stringValue()?.let { if (it.matches(Regex("[0-9]{1,15}([.][0-9]{1,9})?"))) it.toBigDecimal() else invalid() }
+        val levels = listOf("priceMin", "priceMax", "below", "above").map(::amount)
         return ru.enzolu.invest.domain.digest.TradeIdea(
             text("accountRef"), text("instrumentRef"), enumValueOf(text("side")), integer("lots"),
             budget.toBigDecimal(), enumValueOf(text("confidence")), java.time.LocalDate.parse(text("validUntil")),
@@ -81,6 +85,8 @@ internal object DecisionJson {
             fields.getValue("valuation").takeUnless { it == kotlinx.serialization.json.JsonNull }?.let(::statement),
             statement(fields.getValue("reason")), statement(fields.getValue("counterArgument")),
             statement(fields.getValue("uncertainty")),
+            if (levels.all { it == null }) null else ru.enzolu.invest.domain.digest.PriceLevels(
+                levels[0], levels[1], levels[2], levels[3]),
         )
     }
 

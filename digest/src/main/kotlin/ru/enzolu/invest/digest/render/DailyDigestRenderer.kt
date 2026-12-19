@@ -338,6 +338,15 @@ class DailyDigestRenderer {
         add("<b>$action · ${escapeHtml(row.code)}$mark</b>")
         add("Счёт ${escapeHtml(terms.accountRef)} · ${terms.lots} лот.$reduced по ${terms.lotSize} шт. · до ${RuFormat.date(row.validUntil)}")
         add("Цена снимка$accrued · ${rub(terms.referenceRub)} за шт. · ${REQUEST_TIME.format(terms.referenceAt)} МСК")
+        terms.levels?.let { levels ->
+            fun price(value: java.math.BigDecimal) = value.stripTrailingZeros().toPlainString().replace('.', ',')
+            levels.min?.let {
+                add("Вход в диапазоне ${price(it)}–${price(requireNotNull(levels.max))} ₽ за шт. · основная сессия")
+                add("Расчёт по " + (if (buy) "верхней" else "нижней") + " границе")
+            }
+            levels.below?.let { add("Отмена при цене ${price(it)} ₽ и ниже") }
+            levels.above?.let { add("Отмена при цене ${price(it)} ₽ и выше") }
+        }
         add((if (buy) "Затраты" else "Поступление") + " с учётом комиссии · ${rub(terms.amountRub)}")
         add("Лимит · ${rub(terms.maxBudgetRub)} · деньги после всего плана по счёту · ${rub(terms.cashAfterRub)}")
     }

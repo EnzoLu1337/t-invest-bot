@@ -64,6 +64,7 @@ class MarketDataSync(
     private val instruments: InstrumentRepository,
     private val clock: Clock,
     private val operations: OperationRepository,
+    private val history: ru.enzolu.invest.domain.port.RecommendationHistory? = null,
 ) {
     private val lock = ReentrantLock()
     private var lastCurveGapAttempt: LocalDate? = null // Guarded by lock; only the scan order depends on it.
@@ -86,6 +87,10 @@ class MarketDataSync(
                 if (latest != null && series.market != MoexMarket.INDEX) incremental[series] = latest
             }
         }
+
+        val expected = MarketCalendar.expectedCloseDate(now)
+        val current = heldSeries.map { it.second }.distinct().filter { it.board == "TQBR" && expected == today }
+        current.forEach { enrichSession(it, today, warnings) }
 
         val staleBefore = now.minus(REFERENCE_MAX_AGE)
         val bondSecids = heldSeries.filter { (instrument, series) ->
@@ -128,8 +133,37 @@ class MarketDataSync(
         repairCurveGaps(today, recent.first(), curveDates, warnings)
         val sold = soldSeries(today).minus(heldSeries.map { it.second }.toSet())
         savedBars += repairBarGaps(today, incremental, sold, warnings)
+        repairSessions(today, expected, current.toSet(), warnings)
         log.info("Market data synced: {} bars, {} warnings", savedBars, warnings.size)
         MarketSyncReport(savedBars, warnings)
+    }
+
+    // Keep aggregate turnover and legal close independent from session-specific extrema.
+    private fun enrichSession(series: MarketSeries, day: LocalDate, warnings: MutableList<String>, recover: Boolean = false) {
+        attempt(warnings) {
+            val stored = store.bars.findRange(series.secid, series.board, day, day).singleOrNull()
+            val bar = stored ?: if (recover) historyBars(series, day, day).singleOrNull() ?: return@attempt else return@attempt
+            if (bar.main != null) return@attempt
+            val main = moex.mainSession(series.secid, day) ?: return@attempt
+            if (main.close == bar.close) store.bars.saveAll(listOf(bar.copy(main = main)))
+        }
+    }
+
+    private fun repairSessions(
+        today: LocalDate, through: LocalDate, attempted: Set<MarketSeries>, warnings: MutableList<String>,
+    ) {
+        for (item in history?.unsettled(today).orEmpty()) {
+            if (item.draft.trade?.levels == null) continue
+            val issued = item.deliveredAt?.moscowDate() ?: continue
+            val last = minOf(through, item.draft.validUntil)
+            if (last <= issued) continue
+            val series = MarketSeries(requireNotNull(MoexMarket.ofBoard("TQBR")), "TQBR", item.draft.code)
+            val known = store.bars.findRange(series.secid, series.board, issued.plusDays(1), last)
+                .filter { it.main != null }.mapTo(hashSetOf()) { it.date }
+            generateSequence(MarketCalendar.nextTradingDay(issued), MarketCalendar::nextTradingDay)
+                .takeWhile { it <= last }.filterNot { it in known || it == today && series in attempted }
+                .take(BAR_REPAIR_BATCH).forEach { enrichSession(series, it, warnings, recover = true) }
+        }
     }
 
     private fun soldSeries(today: LocalDate): Map<MarketSeries, LocalDate> {
@@ -323,6 +357,8 @@ class MarketDataSync(
         var savedBars = 0
         val series = seriesOf(instrument) ?: return@withLock MarketSyncReport(0, emptyList())
         attempt(warnings) { savedBars += syncBars(series, today) }
+        if (series.board == "TQBR" && MarketCalendar.expectedCloseDate(now) == today)
+            enrichSession(series, today, warnings)
 
         val secid = series.secid
         val staleBefore = now.minus(REFERENCE_MAX_AGE)

@@ -390,6 +390,7 @@ class CorporateCalendarIntegrationTest @Autowired constructor(
             clock = context.getBean(Clock::class.java),
             store = context.getBean(DigestRunStore::class.java),
             history = context.getBean(ru.enzolu.invest.domain.port.RecommendationHistory::class.java),
+            bars = bars,
             calendar = context.getBean(TradingCalendar::class.java),
             sync = portfolio,
             analysis = analysis,
@@ -445,7 +446,7 @@ class CorporateCalendarIntegrationTest @Autowired constructor(
         """.trimIndent()).param("day", TODAY).param("sold", SOLD.value)
             .param("anchor", NOW.minusSeconds(5 * 86400L).toString()).param("latest", NOW.toString()).query { rs, _ ->
             rs.getString("version") shouldBe "2"
-            rs.getString("prompt") shouldBe "digest-decisions-v5"
+            rs.getString("prompt") shouldBe "digest-decisions-v6"
             rs.getString("captured") shouldBe NOW.toString()
             rs.getBoolean("linked_move") shouldBe true
             rs.getBoolean("sold_payment") shouldBe true

@@ -39,6 +39,9 @@ class JdbcRecommendationHistory(private val jdbc: JdbcClient) : RecommendationHi
         val current = linkedMapOf<InstrumentUid, Recommendation>()
         jdbc.sql("""
             select d.*, r.run_date, r.finished_at,
+                (select min(t.confirmed_at) from digest_trade_trigger t join digest_run f on f.id = t.run_id
+                    where t.issued_run_id = d.run_id and t.instrument_uid = d.instrument_uid
+                    and f.run_date <= :through and f.role = 'OFFICIAL' and f.status = 'SENT') as triggered_at,
                 exists (select 1 from digest_trade_close c join digest_run f on f.id = c.run_id
                     where c.issued_run_id = d.run_id and c.instrument_uid = d.instrument_uid
                     and f.run_date <= :through and f.role = 'OFFICIAL' and f.status = 'SENT') as closed
@@ -63,7 +66,8 @@ class JdbcRecommendationHistory(private val jdbc: JdbcClient) : RecommendationHi
             val version = (previous?.version ?: 0) + if (previous?.draft?.thesis == thesis) 0 else 1
             current[uid] = Recommendation(draft, if (same) previous!!.createdRunId else runId, runId,
                 if (same) previous!!.previousRunId else previous?.createdRunId, version, thesis.reviewBy(day),
-                rs.getTimestamp("finished_at").toInstant().takeIf { draft.trade != null })
+                rs.getTimestamp("finished_at").toInstant().takeIf { draft.trade != null },
+                rs.getTimestamp("triggered_at")?.toInstant())
         }.list()
         return current.values.toList()
     }
@@ -71,17 +75,29 @@ class JdbcRecommendationHistory(private val jdbc: JdbcClient) : RecommendationHi
 
 /** Called only inside the same locked transaction as the archive and message parts. */
 internal fun stageRecommendations(jdbc: JdbcClient, runId: Long, archive: DigestArchive) {
+    for (trigger in archive.tradeTriggers) {
+        jdbc.sql("""
+            insert into digest_trade_trigger (run_id, issued_run_id, instrument_uid, confirmed_at)
+            select r.id, d.run_id, d.instrument_uid, :at
+            from digest_run r join digest_recommendation d on d.run_id = :issued and d.instrument_uid = :uid
+            join digest_run i on i.id = d.run_id
+            where r.id = :id and r.role = 'OFFICIAL' and d.trade_terms -> 'levels' ->> 'min' is not null
+              and i.role = 'OFFICIAL' and i.status = 'SENT' and i.run_date < r.run_date
+              and i.finished_at < :at
+        """.trimIndent()).param("id", runId).param("issued", trigger.issuedRunId).param("uid", trigger.uid.value)
+            .param("at", java.sql.Timestamp.from(trigger.at)).update()
+    }
     for (event in archive.tradeCloses) {
         jdbc.sql("""
-            insert into digest_trade_close (run_id, issued_run_id, instrument_uid, closed_at, quantity, average_rub)
-            select r.id, d.run_id, d.instrument_uid, :at, :quantity, :average
+            insert into digest_trade_close (run_id, issued_run_id, instrument_uid, closed_at, quantity, average_rub, reason)
+            select r.id, d.run_id, d.instrument_uid, :at, :quantity, :average, :reason
             from digest_run r join digest_recommendation d on d.run_id = :issued and d.instrument_uid = :uid
             join digest_run i on i.id = d.run_id
             where r.id = :id and r.role = 'OFFICIAL' and d.trade_terms is not null
               and i.role = 'OFFICIAL' and i.status = 'SENT' and i.run_date < r.run_date
         """.trimIndent()).param("id", runId).param("issued", event.issuedRunId).param("uid", event.uid.value)
             .param("at", java.sql.Timestamp.from(event.at)).param("quantity", event.quantity, Types.NUMERIC)
-            .param("average", event.averageRub, Types.NUMERIC).update()
+            .param("average", event.averageRub, Types.NUMERIC).param("reason", event.reason.name).update()
     }
     if (archive.recommendations.isEmpty()) return
     val known = archive.facts.facts.mapTo(hashSetOf()) { it.id }

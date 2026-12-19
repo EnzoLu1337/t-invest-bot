@@ -207,7 +207,8 @@ class DailyDigestIntegrationTest @Autowired constructor(
                     ru.enzolu.invest.domain.digest.TradeIdea(requireNotNull(fact.accountRef), requireNotNull(fact.instrumentRef),
                         ru.enzolu.invest.domain.policy.TradeSide.SELL, 2, BigDecimal("700"),
                         ru.enzolu.invest.domain.policy.Confidence.HIGH, TEST_DATE.plusDays(3), 90,
-                        reason, null, reason, counter, EvidenceStatement("Динамика неизвестна", listOf(fact.id)))
+                        reason, null, reason, counter, EvidenceStatement("Динамика неизвестна", listOf(fact.id)),
+                        ru.enzolu.invest.domain.digest.PriceLevels(BigDecimal("300"), BigDecimal("310"), BigDecimal("289.999")))
                 },
             ))
         }
@@ -229,6 +230,8 @@ class DailyDigestIntegrationTest @Autowired constructor(
         explanation shouldContain "Снизить концентрацию 300"
         explanation shouldContain "MCFTR"
         explanation shouldContain "599,76 ₽"
+        explanation shouldContain "300–310 ₽"
+        explanation shouldContain "289,999 ₽"
         explanation shouldNotContain "Сделка не предлагалась"
         router.handle("/why 5 08.12.2026") shouldNotContain "Снизить концентрацию"
         val recommendations = ru.enzolu.invest.storage.JdbcRecommendationHistory(org.springframework.jdbc.core.simple.JdbcClient.create(dataSource))
@@ -284,7 +287,7 @@ class DailyDigestIntegrationTest @Autowired constructor(
                 """.trimIndent()).use { rows ->
                     rows.next() shouldBe true
                     rows.getString("status") shouldBe "SENT"
-                    rows.getString("prompt") shouldBe "digest-decisions-v5"
+                    rows.getString("prompt") shouldBe "digest-decisions-v6"
                     rows.getString("version") shouldBe "1"
                     rows.getBoolean("corporate") shouldBe false
                     rows.getBoolean("linked") shouldBe true

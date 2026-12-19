@@ -36,6 +36,8 @@ Facts verified against the live services on 2026-11-01. Re-verify before relying
   TRADINGSESSION=1, LOW 277.44 and CLOSE=LEGALCLOSEPRICE=278.41. Session 2
   had no LEGALCLOSEPRICE. Require explicit session identity for extrema, since
   LEGALCLOSEPRICE alone does not scope HIGH or LOW. Preserve aggregate turnover separately.
+  Use from and till for single-security history. A date parameter alone on the SBER endpoint
+  returned 100 rows starting 2020-06-22 instead of the requested 2026-12-08.
 - `LEGALCLOSEPRICE` is the main-session close (null without trades); `CLOSE` of shares includes the evening session.
   Indices use `CLOSE`. Bonds: `ACCINT` per bond, `YIELDCLOSE` percent, `DURATION` days.
 - Bond prices are percent of nominal; `bondization.json?limit=unlimited` gives coupons, amortizations, offers;

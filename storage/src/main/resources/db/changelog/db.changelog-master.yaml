@@ -83,3 +83,9 @@ databaseChangeLog:
       file: db/changelog/changes/041-digest-trade.sql
   - include:
       file: db/changelog/changes/042-digest-trade-close.sql
+  - include:
+      file: db/changelog/changes/043-market-main-session.sql
+  - include:
+      file: db/changelog/changes/044-digest-close-reason.sql
+  - include:
+      file: db/changelog/changes/045-digest-trade-trigger.sql

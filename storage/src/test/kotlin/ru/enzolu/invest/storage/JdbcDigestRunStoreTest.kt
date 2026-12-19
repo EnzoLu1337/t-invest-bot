@@ -57,7 +57,8 @@ class JdbcDigestRunStoreTest @Autowired constructor(
         val uid = InstrumentUid("settlement-$date")
         val terms = TradeTerms(4, 1, "A1", 2, 1, 1, "500".toBigDecimal(), "199.92".toBigDecimal(),
             "249.92".toBigDecimal(), "200".toBigDecimal(), now, "MCFTR", "4000".toBigDecimal(),
-            ru.enzolu.invest.domain.policy.Confidence.HIGH, true, false)
+            ru.enzolu.invest.domain.policy.Confidence.HIGH, true, false,
+            ru.enzolu.invest.domain.digest.PriceLevels("200".toBigDecimal(), "210".toBigDecimal()))
         val draft = RecommendationDraft(uid, "SYNTH", Advice.SELL, InvestmentThesis(Stance.NEGATIVE, "Риск", null, 90),
             date.plusDays(2), listOf("F1"), "Лимит", "Возможен рост", "Нет оценки", trade = terms)
         val first = requireNotNull(store().tryWithDate(date) {
@@ -70,20 +71,33 @@ class JdbcDigestRunStoreTest @Autowired constructor(
         val next = date.plusDays(1)
         fun open() = history.unsettled(next).singleOrNull { it.createdRunId == first }
         open()?.draft shouldBe draft
+        val trigger = ru.enzolu.invest.domain.digest.TradeTrigger(first, uid, now.plusSeconds(3))
+        val published = requireNotNull(store().tryWithDate(next) {
+            val run = it.start(DigestRunKind.MANUAL, DigestRole.OFFICIAL, now.plusSeconds(3), destination)
+            it.rendered(run.id, archive().copy(tradeTriggers = listOf(trigger)), listOf("trigger"))
+            run.id
+        })
+        open()?.triggeredAt shouldBe null
+        store().tryWithDate(next) {
+            it.beginPart(published, 1, now.plusSeconds(3))
+            it.confirmPart(published, 1, 101, now.plusSeconds(4))
+        }
+        open()?.triggeredAt shouldBe trigger.at
+        val last = next.plusDays(1)
         val close = TradeClose(first, uid, now.plusSeconds(5), "1".toBigDecimal(), "201".toBigDecimal())
-        val issue = requireNotNull(store().tryWithDate(next) {
+        val issue = requireNotNull(store().tryWithDate(last) {
             val run = it.start(DigestRunKind.MANUAL, DigestRole.OFFICIAL, now.plusSeconds(20), destination)
             it.rendered(run.id, archive().copy(tradeCloses = listOf(close)), listOf("review"))
             run.id
         })
         open()?.draft shouldBe draft
-        store().tryWithDate(next) {
+        store().tryWithDate(last) {
             it.beginPart(issue, 1, now.plusSeconds(21))
             it.confirmPart(issue, 1, 101, now.plusSeconds(22))
         }
-        open() shouldBe null
+        history.unsettled(last).none { it.createdRunId == first } shouldBe true
         history.latest(setOf(uid), date).single().draft shouldBe draft
-        history.latest(setOf(uid), next) shouldBe emptyList()
+        history.latest(setOf(uid), last) shouldBe emptyList()
     }
 
     @Test

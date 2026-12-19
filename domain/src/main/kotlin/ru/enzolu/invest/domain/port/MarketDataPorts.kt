@@ -11,6 +11,7 @@ import ru.enzolu.invest.domain.market.SecurityInfo
 
 /** MOEX ISS, read-only. Every failure is a [MarketDataException]. */
 interface MoexPort {
+    fun mainSession(secid: String, date: LocalDate): ru.enzolu.invest.domain.market.SessionPrices? = null
     fun history(market: MoexMarket, board: String, secid: String, from: LocalDate, till: LocalDate): List<DailyBar>
     fun gCurve(date: LocalDate): List<GCurvePoint>
     fun bondSchedule(secid: String): BondSchedule

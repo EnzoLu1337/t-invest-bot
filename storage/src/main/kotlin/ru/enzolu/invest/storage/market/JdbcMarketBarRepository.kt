@@ -20,12 +20,16 @@ class JdbcMarketBarRepository(private val jdbc: JdbcClient) : MarketBarRepositor
             jdbc.sql(
                 """
                 insert into market_bar
-                    (secid, board, trading_date, close, unit, traded_value, accrued_interest, yield_percent, duration_days)
-                values (:secid, :board, :date, :close, :unit, :tradedValue, :accrued, :yield, :duration)
+                    (secid, board, trading_date, close, unit, traded_value, accrued_interest, yield_percent, duration_days, main_low, main_high)
+                values (:secid, :board, :date, :close, :unit, :tradedValue, :accrued, :yield, :duration, :low, :high)
                 on conflict (secid, board, trading_date) do update set
                     close = excluded.close, unit = excluded.unit, traded_value = excluded.traded_value,
                     accrued_interest = excluded.accrued_interest, yield_percent = excluded.yield_percent,
-                    duration_days = excluded.duration_days
+                    duration_days = excluded.duration_days,
+                    main_low = coalesce(excluded.main_low,
+                        case when market_bar.close = excluded.close then market_bar.main_low end),
+                    main_high = coalesce(excluded.main_high,
+                        case when market_bar.close = excluded.close then market_bar.main_high end)
                 """,
             )
                 .param("secid", bar.secid)
@@ -36,6 +40,8 @@ class JdbcMarketBarRepository(private val jdbc: JdbcClient) : MarketBarRepositor
                 .param("tradedValue", bar.tradedValue, Types.NUMERIC)
                 .param("accrued", bar.accruedInterest, Types.NUMERIC)
                 .param("yield", bar.yieldPercent, Types.NUMERIC)
+                .param("low", bar.main?.low, Types.NUMERIC)
+                .param("high", bar.main?.high, Types.NUMERIC)
                 .param("duration", bar.durationDays, Types.INTEGER)
                 .update()
         }
@@ -75,6 +81,10 @@ class JdbcMarketBarRepository(private val jdbc: JdbcClient) : MarketBarRepositor
                 tradedValue = rs.getBigDecimal("traded_value")?.canonical(),
                 accruedInterest = rs.getBigDecimal("accrued_interest")?.canonical(),
                 yieldPercent = rs.getBigDecimal("yield_percent")?.canonical(),
+                main = rs.getBigDecimal("main_low")?.let {
+                    ru.enzolu.invest.domain.market.SessionPrices(it.canonical(), rs.getBigDecimal("main_high").canonical(),
+                        rs.getBigDecimal("close").canonical())
+                },
                 durationDays = rs.getObject("duration_days", Int::class.javaObjectType),
             )
         }

@@ -50,6 +50,7 @@ import ru.enzolu.invest.digest.run.DigestRunFixture
 import ru.enzolu.invest.digest.run.RunReply
 import ru.enzolu.invest.domain.digest.Commentary
 import ru.enzolu.invest.digest.decision.assessTrades
+import ru.enzolu.invest.digest.decision.loadSessions
 import ru.enzolu.invest.domain.digest.TradeIdea
 import ru.enzolu.invest.domain.digest.DecisionSet
 import ru.enzolu.invest.domain.digest.DigestRole
@@ -278,6 +279,32 @@ class StoredFactSheetTest {
         accepted.lots shouldBe 2
         accepted.lotSize shouldBe 2
         accepted.cashAfterRub.compareTo(BigDecimal("849.68")) shouldBe 0
+        val levels = ru.enzolu.invest.domain.digest.PriceLevels(BigDecimal("190"), BigDecimal("210"), BigDecimal("180"))
+        val ranged = check(first.copy(levels = levels)).recommendations.single()
+        val trade = requireNotNull(ranged.trade)
+        trade.referenceRub.compareTo(BigDecimal("200")) shouldBe 0
+        trade.amountRub.compareTo(BigDecimal("759.696")) shouldBe 0
+        trade.levels shouldBe levels
+        val pending = ru.enzolu.invest.domain.digest.Recommendation(ranged, 7, 7, null, 1, today.plusDays(1), now.minusSeconds(86400))
+        val priorRange = input.copy(previousRecommendations = listOf(pending))
+        check(source = priorRange).tradeNotices.single() shouldContain "нет данных"
+        val hit = ru.enzolu.invest.analytics.policy.MainSessionRange(share, now.minusSeconds(900),
+            CurrencyCode.RUB, BigDecimal("187"), BigDecimal("195"))
+        marketStore.bars.saveAll(listOf(DailyBar("SAME", "TQBR", today, BigDecimal("190"), QuoteUnit.CURRENCY, null,
+            main = ru.enzolu.invest.domain.market.SessionPrices(hit.low, hit.high, BigDecimal("190")))))
+        val tracked = priorRange.loadSessions(marketStore.bars)
+        tracked.tradeSessions[share] shouldBe listOf(hit)
+        val triggered = check(source = tracked)
+        triggered.tradeNotices.single() shouldContain "диапазон"
+        triggered.tradeTriggers.single().at shouldBe hit.endedAt
+        triggered.tradeCloses shouldBe emptyList()
+        val repeated = check(source = tracked.copy(previousRecommendations = listOf(pending.copy(triggeredAt = hit.endedAt))))
+        repeated.tradeTriggers shouldBe emptyList()
+        repeated.tradeNotices.none { "диапазон" in it } shouldBe true
+        val cancelled = check(source = tracked.copy(tradeSessions = mapOf(share to listOf(hit.copy(low = BigDecimal("180"))))))
+        cancelled.tradeTriggers shouldBe emptyList()
+        cancelled.tradeCloses.single().reason.name shouldBe "INVALIDATED"
+        cancelled.tradeNotices.single() shouldContain "отменена"
         check(first, first).recommendations.single().blocks shouldBe setOf("DUPLICATE")
         check(first.copy(accountRef = "A2")).recommendations.single().blocks shouldBe setOf("EVIDENCE")
         check(first.copy(side = ru.enzolu.invest.domain.policy.TradeSide.BUY, valuation = first.reason))
