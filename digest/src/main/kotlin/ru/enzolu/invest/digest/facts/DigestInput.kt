@@ -13,6 +13,7 @@ import ru.enzolu.invest.domain.digest.FactValue
 import ru.enzolu.invest.domain.digest.PolicyContext
 import ru.enzolu.invest.domain.instrument.InstrumentUid
 import ru.enzolu.invest.domain.policy.InvestmentPolicy
+import ru.enzolu.invest.domain.port.MacroEvent
 
 /** Local analyses stay in digest and are not included in a provider or storage projection. */
 data class DigestInput(
@@ -22,6 +23,7 @@ data class DigestInput(
     val research: DigestResearch = DigestResearch(),
     internal val reviewed: Set<InstrumentUid> = emptySet(),
     internal val testPreview: Boolean = false,
+    internal val calendarEvents: List<MacroEvent> = emptyList(),
 )
 
 /** Exact observations bind verification to values and dates, even if a different sheet reuses IDs. */

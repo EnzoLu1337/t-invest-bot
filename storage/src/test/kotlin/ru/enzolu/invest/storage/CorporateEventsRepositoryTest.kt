@@ -290,6 +290,11 @@ class CorporateEventsRepositoryTest @Autowired constructor(
                         .query(Boolean::class.java).single()
                     fun headlineReviews() = schemaJdbc.sql("select to_regclass('digest_headline_review') is not null")
                         .query(Boolean::class.java).single()
+                    fun calendar() = schemaJdbc.sql("select to_regclass('macro_calendar_event') is not null")
+                        .query(Boolean::class.java).single()
+                    calendar() shouldBe true
+                    liquibase.rollback(1, Contexts(), LabelExpression())
+                    calendar() shouldBe false
                     headlineReviews() shouldBe true
                     liquibase.rollback(1, Contexts(), LabelExpression())
                     headlineReviews() shouldBe false
@@ -346,6 +351,7 @@ class CorporateEventsRepositoryTest @Autowired constructor(
                     liquibase.update(Contexts(), LabelExpression())
                     migrationState(schemaJdbc, schema) shouldBe listOf(true, true, true, true)
                     evidenceColumns() shouldBe 4L
+                    calendar() shouldBe true
                     excerpts() shouldBe true
                     feeds() shouldBe true
                     reviews() shouldBe true

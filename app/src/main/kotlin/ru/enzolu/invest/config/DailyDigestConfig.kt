@@ -20,6 +20,7 @@ import ru.enzolu.invest.digest.facts.StoredFactSheet
 import ru.enzolu.invest.digest.render.DailyDigestRenderer
 import ru.enzolu.invest.digest.render.ResearchCommand
 import ru.enzolu.invest.digest.run.DigestRunner
+import ru.enzolu.invest.domain.digest.DigestRole
 import ru.enzolu.invest.domain.port.DecisionPort
 import ru.enzolu.invest.domain.port.DigestRunStore
 import ru.enzolu.invest.domain.port.DigestSender
@@ -109,7 +110,11 @@ class DailyDigestConfig {
                 if (properties.researchEnabled && telegram.chatId > 0) research.digest(input) else input
             },
             decide = decisions.getIfAvailable(),
-            render = renderer::render,
+            render = { input, role, outcome ->
+                renderer.render(input, role, outcome).also {
+                    if (role == DigestRole.OFFICIAL) research.archiveOfficialCalendar(input)
+                }
+            },
             manualCap = properties.manualCap,
             sender = sender,
         )

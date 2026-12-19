@@ -34,6 +34,11 @@ against ISS placement tables on the slot date and preceding day. Display collect
 windows only for a complete set, sorted by start time. A matching Minfin
 cancellation wins. The direct command can read the latest 50 items, while the
 button and private digest reuse the report feed. No pagination or provider calls.
+Migration 038 stores normalized public CPI observations, auction announcements
+and cancellations. /news macro history reads only this archive. Macro reviews
+and official digest rendering populate it from existing responses. No preview
+writes. Fixed holidays and non-session warnings do not predict replacement dates.
+Use invest.market.cpi-moves and auction-moves for explicit one-off exceptions.
 See the coverage map before adding publishers or extending profile budgets.
 
 Migration 037 adds digest_headline_review. Rotation uses free slots in the same five-event
@@ -52,6 +57,14 @@ Read `AGENTS.md` and `CLAUDE.md`. Check `git status --short --branch` and `git l
 The owner approved combining the period financial report with stage 6.1.5 daily reconstruction. The report is implemented and deployed locally. The owner authorized local testing in the bot chat. Review remaining coverage gaps below before making further changes. A manual check for the owner: `/income 01.12.2026 15.12.2026`, then «По бумагам» and a numbered ticker. Use only the authorized owner bot chat for live command checks. Do not request a new broker sync just to test.
 
 ## Live Telegram verification
+
+On 2026-12-19 Telegram Web /news macro and /news macro history passed after
+polling recovered from TLS failures. The new archive started empty. Telegram
+and PostgreSQL showed six weekly CPI posts and both dates in Minfin 9641.
+The November 7 post retained the October 27 to November 2 period. Local app UP,
+JAR matched, migration 038 applied once. All 1253 JVM and 23 ratings-browser
+tests passed without skips. Dated moves and preview isolation used synthetic
+data. Rosstat site returned 403 and Minfin 503. No automatic date substitutions.
 
 On 2026-12-19 Telegram Web /news macro and /digest test showed the December 23
 cancellation without bid windows, plus weekly CPI and the December 9 results.

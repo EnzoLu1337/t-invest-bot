@@ -5,6 +5,7 @@ import java.time.DayOfWeek
 import java.time.LocalTime
 import org.springframework.boot.context.properties.ConfigurationProperties
 import ru.enzolu.invest.broker.tinvest.TinvestChannels
+import ru.enzolu.invest.digest.render.CalendarMove
 import ru.enzolu.invest.digest.run.DigestTiming
 
 /** T-Invest access. The token must be read-only in stage 1. */
@@ -37,6 +38,8 @@ data class MarketProperties(
     val cpiDay: DayOfWeek = DayOfWeek.WEDNESDAY,
     val cpiTime: LocalTime = LocalTime.of(19, 0),
     val auctionDay: DayOfWeek = DayOfWeek.WEDNESDAY,
+    val cpiMoves: List<CalendarMove> = emptyList(),
+    val auctionMoves: List<CalendarMove> = emptyList(),
 )
 
 @ConfigurationProperties("invest.policy")

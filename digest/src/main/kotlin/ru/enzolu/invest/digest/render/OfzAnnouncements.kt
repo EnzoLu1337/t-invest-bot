@@ -3,6 +3,8 @@ package ru.enzolu.invest.digest.render
 import java.time.Instant
 import java.time.LocalDate
 import ru.enzolu.invest.digest.analysis.ResearchBudget
+import ru.enzolu.invest.domain.port.MacroEvent
+import ru.enzolu.invest.domain.port.MacroKind
 import ru.enzolu.invest.domain.port.Headline
 import ru.enzolu.invest.domain.port.NewsPage
 import ru.enzolu.invest.domain.port.NewsSource
@@ -14,7 +16,9 @@ internal class OfzAnnouncements(
     private val reserved: List<Headline> = emptyList(),
     private val feed: (ResearchBudget.Query) -> NewsPage? = { it.page(source::headlines) },
 ) {
-    fun check(target: LocalDate, at: Instant, budget: ResearchBudget): String? {
+    fun check(
+        target: LocalDate, at: Instant, budget: ResearchBudget, observe: (MacroEvent) -> Unit = {},
+    ): String? {
         val window = target.minusDays(1)..target
         if (at.moscowDate() !in window || reserved.size >= EventQueryPlan.ARTICLE_LIMIT) return null
         val query = budget.query() ?: return null
@@ -33,8 +37,9 @@ internal class OfzAnnouncements(
             query.page { source.ofzAuction(item, target, issues) }
         } catch (_: Exception) { null }
         if (confirmed == null) return null
-        val status = if (second.isEmpty()) "объявлен один выпуск · $first" else "объявлены · $first и $second"
-        val line = """$status · <a href="https://www.moex.com/n${item.id}">Мосбиржа</a>"""
+        val event = MacroEvent(MacroKind.ANNOUNCED, item.id.toLong(), item.publishedAt, target, issues.joinToString(","))
+        observe(event)
+        val line = event.publication()
         if (confirmed.bids.keys != issues) return line
         return confirmed.bids.entries.sortedBy { it.value.start }
             .joinToString(" · ", prefix = "$line\nСбор заявок на бирже · ") { (id, bid) ->

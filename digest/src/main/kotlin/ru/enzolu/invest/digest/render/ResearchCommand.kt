@@ -12,6 +12,8 @@ import ru.enzolu.invest.digest.analysis.Verification
 import ru.enzolu.invest.digest.analysis.MarketCalendar
 import ru.enzolu.invest.digest.analysis.EventScan
 import ru.enzolu.invest.domain.port.ResearchHistory
+import ru.enzolu.invest.domain.port.MacroCalendar
+import ru.enzolu.invest.domain.port.MacroEvent
 import ru.enzolu.invest.digest.analysis.FinancialMonitor
 import ru.enzolu.invest.digest.analysis.FundamentalsMonitor
 import ru.enzolu.invest.digest.analysis.PriceScan
@@ -66,6 +68,7 @@ class ResearchCommand(
     val shareIdeas: ShareIdeas? = null,
     private val history: ResearchHistory? = null,
     private val macroSearch: (() -> List<Int>?)? = null,
+    private val archive: MacroCalendar? = null,
     private val weekly: WeeklyCalendar = WeeklyCalendar(),
     private val source: NewsSource,
 ) {
@@ -124,10 +127,22 @@ class ResearchCommand(
 
     fun macro(): String = macro(ResearchBudget())
 
+    fun macroHistory(): String = try {
+        archive?.let { calendarHistory(it.recent(clock.instant())) } ?: "История календаря недоступна."
+    } catch (_: Exception) {
+        "История календаря недоступна."
+    }
+
+    private fun saveCalendar(events: List<MacroEvent>) {
+        if (events.isNotEmpty()) runCatching { archive?.record(events) }
+    }
+
+    fun archiveOfficialCalendar(input: DigestInput) = saveCalendar(input.calendarEvents)
+
     private fun macro(budget: ResearchBudget, announcements: OfzAnnouncements = OfzAnnouncements(source)): String {
         val sources = pages ?: return "Сверка ставки и курсов недоступна."
         return KeyRateReport(sources, clock).render(budget) + "\n\n" + compareRates(sources, clock, budget) +
-            "\n\n" + weekly.render(sources, clock.instant(), budget, announcements)
+            "\n\n" + weekly.render(sources, clock.instant(), budget, announcements, ::saveCalendar)
     }
 
     val canReadFinancials get() = pages != null
@@ -217,11 +232,14 @@ class ResearchCommand(
                 .getOrDefault("Лента Интерфакса недоступна.")
         }
         val calendar = checks?.meeting(budget, input.sheet.capturedAt)
-        val schedule = checks?.let { weekly.render(it, input.sheet.capturedAt, budget, review.announcements) }
+        var observations = emptyList<MacroEvent>()
+        val schedule = checks?.let { pages ->
+            weekly.render(pages, input.sheet.capturedAt, budget, review.announcements) { observations = it }
+        }
         val extra = listOfNotNull(marketNews, calendar, schedule).flatMap { it.lines() }.filter { it.isNotBlank() }
         val result = if (extra.isEmpty()) research else
             DigestResearch(research.lines + extra, research.verified, research.withheld)
-        return input.copy(research = result, reviewed = review.reviewed)
+        return input.copy(research = result, reviewed = review.reviewed, calendarEvents = observations)
     }
 
     private data class Review(

@@ -180,6 +180,8 @@ class CommandRouter(
                     return Reply(command.web(false, WebMode.FX), navigation.related(action))
                 if (args == "web search" && command.canSearchMacro) return Reply(command.web(true), navigation.related(action))
                 if (args == "keyrate") return Reply(command.keyRate(), navigation.related(action))
+                if (args == "macro history" && command.canCompareRates)
+                    return Reply(command.macroHistory(), navigation.related(action))
                 if (args == "macro" && command.canCompareRates) return Reply(command.macro(), navigation.related(action))
                 if (args == "rates" && command.canCompareRates) return Reply(command.rates(), navigation.related(action))
                 if (command.canReadFinancials) {
@@ -205,7 +207,7 @@ class CommandRouter(
                 }
                 if (args.isNotBlank()) return Reply("Мосбиржа и Банк России · /news" +
                     (if (command.canReadFundamentals) "\nПоказатели акций · /news fundamentals" else "") +
-                    (if (command.canCompareRates) "\nСтавка и курсы · /news macro\nИнтерфакс · /news web\nПроверка IMOEX · /news web index\nПроверка курсов ЦБ · /news web fx" else "") +
+                    (if (command.canCompareRates) "\nСтавка и курсы · /news macro\nИстория ИПЦ и ОФЗ · /news macro history\nИнтерфакс · /news web\nПроверка IMOEX · /news web index\nПроверка курсов ЦБ · /news web fx" else "") +
                     (if (command.canSearchMacro) "\nПоиск через OmniRoute · /news web search" else "") +
                     (if (command.canMonitor) "\nИзменения в отчётах · /news changes" else "") +
                     (if (command.canResearchEvents) "\nПо событиям в портфеле · /news events" else "") +

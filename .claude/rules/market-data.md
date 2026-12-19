@@ -328,7 +328,11 @@ Facts verified against the live services on 2026-11-01. Re-verify before relying
   after higher-priority checks. No Bot API credentials, portfolio input or model calls.
   Validate channel, owner, unique post ID, exact permalink and timestamp. Ignore forwarded
   messages. Never follow embedded links. Use the digest cutoff even for later fetches.
-  The Moscow weekly schedule is indicative. Require an explicit weekly CPI index and
+  The Moscow weekly schedule is indicative. Fixed public holidays do not determine
+  a replacement release date. MOEX main sessions only inform the auction warning.
+  Apply dated moves to individual nominal slots, preserving neighboring order.
+  Rosstat post 4066 appeared on Saturday November 7 for October 27 to November 2.
+  Label the post date separately from that interval. Require an explicit weekly CPI index and
   seven-day period, never substitute monthly data or interpret the index as a change.
   Accept an omitted year only when the end falls one to five Moscow dates before
   publication and both endpoints match the same seven-day interval across rollovers.
@@ -345,6 +349,12 @@ Facts verified against the live services on 2026-11-01. Re-verify before relying
   either Дата начала размещения or Дата проведения аукциона. Table order can
   differ from title order. Match период сбора заявок by issue within that table,
   separately from период удовлетворения заявок. Never infer execution from a notice.
+  Store normalized public facts only in macro_calendar_event, separately from
+  holding rotation. Use publisher ID, subject date, kind and validated value to
+  deduplicate. A single cancellation can cover two days. The history command
+  reads up to 12 items by publication date without refreshing any source.
+  Direct macro, its lazy review and official rendering can archive observations.
+  Do not persist preview observations or use history as live confirmation.
   OfzResults reads the same Minfin page. Use the newest unique result headline
   within 14 days. Label publication date separately from the next scheduled slot.
   Cross-check issue IDs against the footer even in reverse order. Compare sold face

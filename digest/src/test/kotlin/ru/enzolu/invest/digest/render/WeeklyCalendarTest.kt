@@ -15,6 +15,8 @@ import ru.enzolu.invest.domain.port.BidWindow
 import ru.enzolu.invest.domain.port.CalendarPost
 import ru.enzolu.invest.domain.port.CalendarSource
 import ru.enzolu.invest.domain.port.Headline
+import ru.enzolu.invest.domain.port.MacroCalendar
+import ru.enzolu.invest.domain.port.MacroEvent
 import ru.enzolu.invest.domain.port.NewsPage
 import ru.enzolu.invest.domain.port.NewsSource
 import ru.enzolu.invest.domain.port.OfzAuction
@@ -303,6 +305,77 @@ class WeeklyCalendarTest {
             prices = listOf(jan.copy(text = jan.text.replace("29 декабря", bad)))
             report("2027-01-06T16:00:00Z") shouldNotContain "100,25"
         }
+    }
+
+    @Test
+    fun `direct macro stores both cancellation dates and weekly CPI while history never refreshes sources`() {
+        val records = mutableSetOf<MacroEvent>()
+        var fail = false
+        val archive = object : MacroCalendar {
+            override fun record(events: List<MacroEvent>) {
+                if (fail) error("private")
+                records.addAll(events)
+            }
+            override fun recent(through: Instant): List<MacroEvent> {
+                if (fail) error("private")
+                return records.toList()
+            }
+        }
+        val command = ResearchCommand({ error("holdings") }, pages = pages, archive = archive,
+            clock = Clock.fixed(price.publishedAt, ZoneOffset.UTC), source = exchange)
+        command.macroHistory() shouldContain "Публикаций пока нет"
+        command.macro()
+        records.size shouldBe 3
+        val history = command.macroHistory()
+        history shouldContain "16.12.2026 · отменены"
+        history shouldContain "23.12.2026 · отменены"
+        history shouldContain "ИПЦ 100,25%"
+        reads.size shouldBe 2
+        fail = true
+        command.macro() shouldContain "ИПЦ 100,25%"
+        command.macroHistory() shouldBe "История календаря недоступна."
+    }
+
+    @Test
+    fun `holiday dates never imply an auction or an overdue CPI release`() {
+        val day = report("2026-11-04T17:00:00Z")
+        day shouldContain "04.11.2026 · праздник"
+        day shouldContain "04.11.2026 · нет основной сессии"
+        day shouldNotContain "данные ожидаются"
+        day shouldNotContain "05.11.2026"
+        prices = listOf(CalendarPost(4066, Instant.parse("2026-11-07T05:01:01Z"),
+            "Росстат: ИПЦ в РФ с 27 октября по 2 ноября — 99,96% Подробные данные смотрите в МАХ."))
+        val actual = report("2026-11-07T05:01:01Z")
+        actual shouldContain "пост от 07.11.2026"
+        actual shouldContain "ИПЦ 99,96%"
+    }
+
+    @Test
+    fun `a later CPI slot and earlier auction survive the nominal day and roll over independently`() {
+        val nominal = LocalDate.parse("2026-11-04")
+        val schedule = WeeklyCalendar(
+            cpiMoves = listOf(CalendarMove(nominal, nominal.plusDays(2))),
+            auctionMoves = listOf(CalendarMove(nominal, nominal.minusDays(1))),
+        )
+        fun view(day: String) = schedule.render(pages, Instant.parse(day + "T12:00:00Z"), ResearchBudget())
+        val early = view("2026-11-03")
+        early shouldContain "Аукционы ОФЗ · 03.11.2026 · перенос с 04.11.2026"
+        early shouldContain "расписание не подтверждено"
+        view("2026-11-04") shouldContain "Аукционы ОФЗ · 11.11.2026"
+        view("2026-11-05") shouldContain "ИПЦ за неделю · 06.11.2026 · перенос с 04.11.2026"
+        view("2026-11-06") shouldContain "данные ожидаются"
+        view("2026-11-07") shouldContain "ИПЦ за неделю · 11.11.2026"
+    }
+
+    @Test
+    fun `shifts cannot duplicate skip or reorder weekly slots`() {
+        val wed = LocalDate.parse("2026-11-04")
+        val later = CalendarMove(wed, wed.plusDays(4))
+        for (invalid in listOf(
+            listOf(later, later), listOf(CalendarMove(wed, wed.plusWeeks(1))),
+            listOf(CalendarMove(wed.plusDays(1), wed)),
+            listOf(later, CalendarMove(wed.plusWeeks(1), wed.plusDays(3))),
+        )) io.kotest.assertions.throwables.shouldThrow<IllegalArgumentException> { WeeklyCalendar(cpiMoves = invalid) }
     }
 
     @Test

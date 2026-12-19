@@ -94,6 +94,8 @@ import ru.enzolu.invest.telegram.api.Update
     "invest.corporate-events.enabled=false",
     "invest.corporate-events.cron=-",
     "invest.market.sync-on-startup=false",
+    "invest.market.cpi-moves[0].from=2026-12-09",
+    "invest.market.cpi-moves[0].to=2026-12-10",
     "invest.schedule.collection-cron=-",
     "invest.digest.automatic-enabled=false",
     "invest.digest.test-enabled=true",
@@ -137,6 +139,11 @@ class DailyDigestIntegrationTest @Autowired constructor(
         var moexReads = 0
         var cbrReads = 0
         var auctionReads = 0
+        override fun calendarPosts(source: ru.enzolu.invest.domain.port.CalendarSource) =
+            if (source == ru.enzolu.invest.domain.port.CalendarSource.ROSSTAT && moexReads > 1) {
+                listOf(ru.enzolu.invest.domain.port.CalendarPost(1234, TEST_NOW,
+                    "100,11% – ИПЦ с 1 по 7 декабря 2026 года Подробнее #ИПЦ_неделя"))
+            } else emptyList()
         private val auction = Headline(106814,
             "О проведении 09 декабря 2026 года аукционов по размещению ОФЗ выпуска № 29030RMFS и выпуска № 29032RMFS",
             Instant.parse("2026-12-08T14:49:50Z"))
@@ -220,9 +227,12 @@ class DailyDigestIntegrationTest @Autowired constructor(
         delivered.joinToString("\n") shouldContain "Рынок акций &lt;тест&gt;"
         delivered.joinToString("\n") shouldContain "Ставка и действие совпадают"
         delivered.joinToString("\n") shouldContain "Следующее заседание ЦБ · 12.02.2027"
-        delivered.joinToString("\n") shouldContain "ИПЦ за неделю · 09.12.2026"
+        delivered.joinToString("\n") shouldContain "ИПЦ за неделю · 10.12.2026 · перенос с 09.12.2026"
         delivered.joinToString("\n") shouldContain "Аукционы ОФЗ · 09.12.2026 · объявлены · 29030 и 29032"
         delivered.joinToString("\n") shouldContain "Сбор заявок на бирже · 29030 12:00–12:30 · 29032 14:30–15:00"
+        val calendar = router.handle("/news macro history")
+        calendar shouldContain "09.12.2026 · объявлены · 29030 и 29032"
+        calendar shouldContain "https://www.moex.com/n106814"
         feed.auctionReads shouldBe 1
         delivered.joinToString("\n") shouldContain "Ключевая ставка · совпадает"
         feed.moexReads shouldBe 1
@@ -285,6 +295,8 @@ class DailyDigestIntegrationTest @Autowired constructor(
         router.handle(122L, "/digest test") shouldBe null
         router.handle(122L, "/digest test") shouldBe null
         sender.sent.last() shouldContain "Тестовая сводка"
+        sender.sent.last() shouldContain "ИПЦ 100,11%"
+        router.handle("/news macro history") shouldBe calendar
         sender.sent.last() shouldContain "Комментарий модели отключён."
         router.callback("121", "n1:digest")!!.invoke()!!.html shouldContain "Лимит"
         sender.sent.size shouldBe 4

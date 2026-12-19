@@ -157,6 +157,8 @@ class CommandRouterTest {
         bot.message(1, "/help", false)!!.html shouldNotContain "/news macro"
         bot.message(1, "/news macro", false)!!.html shouldContain "Неизвестная команда"
         bot.handle("/news macro SBER") shouldContain "/news macro"
+        bot.message(1, "/news macro history", false)!!.html shouldContain "Неизвестная команда"
+        bot.handle("/news macro history") shouldContain "История календаря недоступна"
         reads shouldBe 0
         val direct = bot.handle("/news macro")
         direct shouldContain "Решение от 23.10.2026"

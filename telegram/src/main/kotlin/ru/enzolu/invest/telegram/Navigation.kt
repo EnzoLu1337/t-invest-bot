@@ -86,7 +86,7 @@ class Navigation(digest: Boolean, corporate: Boolean, research: Boolean = false,
         append("\n/portfolio full · подробный отчёт по сохранённым снимкам")
         if (interactive && fundamentals) append("\n/news fundamentals · показатели акций у брокера")
         if (interactive && financialMonitor) append("\n/news changes · существенные изменения в отчётах")
-        if (interactive && macro) append("\n/news macro · ставка ЦБ и сверка курсов без ИИ\n/news web · Интерфакс без ИИ\n/news web index · сверка IMOEX с биржей\n/news web fx · сверка курсов с ЦБ")
+        if (interactive && macro) append("\n/news macro · ставка ЦБ и сверка курсов без ИИ\n/news macro history · история ИПЦ и аукционов ОФЗ\n/news web · Интерфакс без ИИ\n/news web index · сверка IMOEX с биржей\n/news web fx · сверка курсов с ЦБ")
         if (interactive && webSearch) append("\n/news web search · поиск через OmniRoute")
         if (interactive && eventResearch) append("\n/news events · новости по событиям в портфеле")
         if (interactive && Action.POSITION in enabled) append("\nМожно спросить «Сколько у меня SBER?» или «Какая моя позиция по SBER TQBR?»")
