@@ -51,6 +51,8 @@ data class OmniRouteProperties(
     val ideasEnabled: Boolean = false,
     val ideasModel: String = "",
     val ideasReasoningEffort: String = "",
+    val maxCallsPerDay: Int = 80,
+    val prices: String = "",
 ) {
     val effectiveIdeasModel get() = ideasModel.ifBlank { model }
 

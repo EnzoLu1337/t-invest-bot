@@ -44,6 +44,8 @@ invest:
     research-enabled: ${DIGEST_RESEARCH_ENABLED:false}
     omniroute:
       enabled: ${DIGEST_OMNIROUTE_ENABLED:false}
+      prices: ${LLM_PRICES_USD_PER_MILLION:}
+      max-calls-per-day: ${LLM_MAX_CALLS_PER_DAY:80}
       ideas-enabled: ${IDEAS_OMNIROUTE_ENABLED:false}
       ideas-model: ${OMNIROUTE_IDEAS_MODEL:}
       ideas-reasoning-effort: ${OMNIROUTE_IDEAS_REASONING_EFFORT:}

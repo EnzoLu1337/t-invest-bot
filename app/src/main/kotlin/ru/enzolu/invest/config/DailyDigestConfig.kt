@@ -24,6 +24,8 @@ import ru.enzolu.invest.domain.port.DecisionPort
 import ru.enzolu.invest.domain.port.DigestRunStore
 import ru.enzolu.invest.domain.port.DigestSender
 import ru.enzolu.invest.domain.port.TradingCalendar
+import ru.enzolu.invest.domain.port.LlmLedger
+import ru.enzolu.invest.llm.CallMeter
 import ru.enzolu.invest.llm.OmniRouteDecisionAdapter
 import ru.enzolu.invest.storage.digest.JdbcDigestRunStore
 import ru.enzolu.invest.telegram.CorporateCommand
@@ -35,6 +37,10 @@ import ru.enzolu.invest.telegram.api.StrictTelegramDelivery
 @ConditionalOnBooleanProperty(name = ["invest.telegram.enabled"], matchIfMissing = true)
 @EnableConfigurationProperties(DailyDigestProperties::class, OmniRouteProperties::class)
 class DailyDigestConfig {
+    @Bean
+    fun callMeter(ledger: LlmLedger, clock: Clock, properties: OmniRouteProperties) =
+        CallMeter(ledger, clock, properties.maxCallsPerDay, properties.prices)
+
     @Bean
     fun digestSender(properties: TelegramProperties, corporate: ObjectProvider<CorporateCommand>): DigestSender {
         require(properties.botToken.isNotBlank()) { "TELEGRAM_BOT_TOKEN is not set" }
@@ -61,7 +67,7 @@ class DailyDigestConfig {
 
     @Bean
     @ConditionalOnBooleanProperty(name = ["invest.digest.omniroute.enabled"])
-    fun digestDecisionPort(properties: OmniRouteProperties): DecisionPort {
+    fun digestDecisionPort(properties: OmniRouteProperties, meter: CallMeter): DecisionPort {
         check(properties.enabled) { "OmniRoute port enabled without route setting" }
         val baseUrl = try {
             URI(properties.baseUrl)
@@ -69,7 +75,7 @@ class DailyDigestConfig {
             throw IllegalArgumentException("OmniRoute base URL is invalid")
         }
         return try {
-            OmniRouteDecisionAdapter(baseUrl, properties.apiKey, properties.model)
+            OmniRouteDecisionAdapter(baseUrl, properties.apiKey, properties.model, meter = meter)
         } catch (_: IllegalArgumentException) {
             throw IllegalArgumentException("OmniRoute configuration is invalid")
         }

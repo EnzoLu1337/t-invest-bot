@@ -361,6 +361,8 @@ class DailyDigestRenderer {
         NoCommentary.PROVIDER_FAILED -> "Не удалось получить комментарий модели."
         NoCommentary.TIMEOUT -> "Комментарий модели недоступен: истекло время ожидания."
         NoCommentary.NETWORK_ERROR -> "Комментарий модели недоступен: ошибка соединения."
+        NoCommentary.DAILY_LIMIT -> "Комментарий пропущен. Исчерпан суточный лимит запросов ИИ. Подробности в /cost."
+        NoCommentary.LEDGER_UNAVAILABLE -> "Комментарий пропущен. Сейчас учёт запросов недоступен."
         NoCommentary.RATE_LIMITED -> "Комментарий модели недоступен: сервис ограничил частоту запросов."
         NoCommentary.SERVER_ERROR -> "Комментарий модели недоступен: ошибка на стороне сервиса."
         NoCommentary.HTTP_ERROR -> "Комментарий модели недоступен: ошибка HTTP."

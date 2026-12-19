@@ -22,9 +22,10 @@ class OmniRouteDecisionAdapter internal constructor(
     model: String,
     timeout: Duration = MAX_TIMEOUT,
     builder: OkHttpClient.Builder,
+    meter: CallMeter? = null,
 ) : DecisionPort {
-    constructor(baseUrl: URI, apiKey: String, model: String, timeout: Duration = MAX_TIMEOUT) :
-        this(baseUrl, apiKey, model, timeout, OkHttpClient.Builder())
+    constructor(baseUrl: URI, apiKey: String, model: String, timeout: Duration = MAX_TIMEOUT, meter: CallMeter? = null) :
+        this(baseUrl, apiKey, model, timeout, OkHttpClient.Builder(), meter)
 
     private val endpointBase = validateBaseUrl(baseUrl)
     private val configuredKey = apiKey.takeIf(String::isNotBlank) ?: invalidConfiguration("API key is required")
@@ -34,7 +35,7 @@ class OmniRouteDecisionAdapter internal constructor(
     } ?: invalidConfiguration("Timeout must be between 1 millisecond and 2 minutes")
     private val promptText = resourceText("/digest/$DIGEST_PROMPT_VERSION.txt")
     private val schemaText = resourceText("/digest/$DIGEST_PROMPT_VERSION.schema.json")
-    private val chatModel: ChatModel = OmniRouteChatModel(endpointBase, configuredKey, durationMillis, builder)
+    private val chatModel: ChatModel = OmniRouteChatModel(endpointBase, configuredKey, durationMillis, builder, meter = meter)
 
     override fun decide(request: DecisionRequest): Commentary {
         val encoded = try {

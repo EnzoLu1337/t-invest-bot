@@ -288,6 +288,11 @@ class CorporateEventsRepositoryTest @Autowired constructor(
                         .query(Boolean::class.java).single()
                     fun excerpts() = schemaJdbc.sql("select to_regclass('candidate_excerpt') is not null")
                         .query(Boolean::class.java).single()
+                    fun calls() = schemaJdbc.sql("select to_regclass('llm_call') is not null")
+                        .query(Boolean::class.java).single()
+                    calls() shouldBe true
+                    liquibase.rollback(1, Contexts(), LabelExpression())
+                    calls() shouldBe false
                     excerpts() shouldBe true
                     liquibase.rollback(1, Contexts(), LabelExpression())
                     excerpts() shouldBe false

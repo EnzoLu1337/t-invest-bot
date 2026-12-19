@@ -11,6 +11,12 @@
   configuration: they log URLs and headers.
 - `application.yml` pins `io.grpc.netty.shaded.io.grpc.netty.NettyClientHandler` to INFO: at DEBUG it prints gRPC headers, including the T-Invest authorization token. Keep that pin.
 - The bot answers only `TELEGRAM_CHAT_ID`; other chats are logged by id, never by message text.
+- Wire the same CallMeter into digest, ideas, key-rate search and extraction. Reserve one
+  Moscow-day slot before each transport attempt. Do not retry on accounting failures.
+  Store only task, configured model, time, transport status, token counts, price and its
+  origin in llm_call. Never persist payloads, response headers, exception details, account
+  references or credentials there. /cost reads the local ledger in the private owner chat only.
+  Keep unknown prices distinct from explicit zero and use exact model names for estimated rates.
 - OmniRoute settings are optional and default off; never log their key, URL, model, request, response, or exception details.
   Enabling the adapter transfers compact portfolio facts to the configured provider. Keep its activation independent from automatic scheduling.
   In `digest-watch-v4`, the only added wire field is rechecked=true on an existing public

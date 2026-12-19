@@ -2,6 +2,7 @@ package ru.enzolu.invest.llm
 
 import ru.enzolu.invest.domain.digest.DIGEST_PROMPT_VERSION
 import ru.enzolu.invest.domain.digest.NoCommentary
+import ru.enzolu.invest.domain.port.LlmTask
 
 import java.io.IOException
 import java.net.SocketTimeoutException
@@ -51,6 +52,8 @@ internal class OmniRouteChatModel(
     builder: OkHttpClient.Builder,
     private val schemaName: String = DIGEST_PROMPT_VERSION.replace('-', '_'),
     private val reasoningEffort: String? = null,
+    private val meter: CallMeter? = null,
+    private val task: LlmTask = LlmTask.DIGEST,
 ) : ChatModel {
     private val endpoint = "${baseUrl.toString().trimEnd('/')}/chat/completions"
     // A canceled DNS lookup may still occupy a dispatcher worker. Bound outstanding calls as well as caller wait.
@@ -120,7 +123,9 @@ internal class OmniRouteChatModel(
                 .header("X-OmniRoute-No-Cache", "true")
                 .post(requestBody.toString().toRequestBody(JSON_MEDIA_TYPE))
                 .build()
-            val content = callWithinDeadline(client.newCall(request), attempt)
+            val content = meter.track(task, model) { measurement ->
+                callWithinDeadline(client.newCall(request), attempt, measurement)
+            }
             return ChatResponse(listOf(Generation(AssistantMessage(content))))
         } catch (e: OmniRouteCallException) {
             throw e
@@ -129,7 +134,7 @@ internal class OmniRouteChatModel(
         }
     }
 
-    private fun callWithinDeadline(call: Call, attempt: Attempt): String {
+    private fun callWithinDeadline(call: Call, attempt: Attempt, measurement: Measurement): String {
         if (Thread.currentThread().isInterrupted || !slots.tryAcquire()) throw OmniRouteCallException()
         val result = CompletableFuture<String>()
         try {
@@ -141,7 +146,7 @@ internal class OmniRouteChatModel(
 
                 override fun onResponse(call: Call, response: Response) {
                     try {
-                        result.complete(response.use(::readContent))
+                        result.complete(response.use { readContent(it, measurement) })
                     } catch (failure: OmniRouteCallException) {
                         result.completeExceptionally(failure)
                     } catch (failure: IOException) {
@@ -173,7 +178,8 @@ internal class OmniRouteChatModel(
         }
     }
 
-    private fun readContent(response: Response): String {
+    private fun readContent(response: Response, measurement: Measurement): String {
+        measurement.headers(response)
         when (response.code) {
             in 200..299 -> Unit
             429 -> throw OmniRouteCallException(NoCommentary.RATE_LIMITED)
@@ -182,18 +188,19 @@ internal class OmniRouteChatModel(
         }
         val body = response.body.byteStream().readNBytes(MAX_RESPONSE_BYTES + 1)
         if (body.size > MAX_RESPONSE_BYTES) throw OmniRouteCallException(NoCommentary.RESPONSE_TOO_LARGE)
-        return decodeEnvelope(decodeUtf8(body) ?: invalidEnvelope())
+        return decodeEnvelope(decodeUtf8(body) ?: invalidEnvelope(), measurement)
     }
 
     private fun invalidEnvelope(): Nothing = throw OmniRouteCallException(NoCommentary.INVALID_ENVELOPE)
 
-    private fun decodeEnvelope(text: String): String {
+    private fun decodeEnvelope(text: String, measurement: Measurement): String {
         // Jackson parser failures are not network failures, even when reading an HTTP response.
         val root = try {
             readStrict(text)
         } catch (_: Exception) {
             invalidEnvelope()
         } ?: invalidEnvelope()
+        measurement.tokens(root.get("usage"))
         val choices = root.get("choices")?.takeIf(JsonNode::isArray) ?: invalidEnvelope()
         if (choices.size() != 1) invalidEnvelope()
         val choice = choices.get(0)

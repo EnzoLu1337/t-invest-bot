@@ -13,6 +13,11 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Proxy
 import java.net.URI
+import java.time.Clock
+import ru.enzolu.invest.domain.port.LlmLedger
+import ru.enzolu.invest.domain.port.LlmTask
+import ru.enzolu.invest.domain.port.LlmUsage
+import ru.enzolu.invest.domain.port.LlmCall
 import java.nio.charset.StandardCharsets.UTF_8
 import java.time.Duration
 import java.time.Instant
@@ -455,6 +460,44 @@ class OmniRouteDecisionAdapterTest {
             failure.message shouldNotContain "synthetic-model"
             failure.message shouldNotContain "hidden"
         }
+    }
+
+    @Test
+    fun `all provider routes share reservations and rejected requests never reach HTTP`() {
+        val tasks = mutableListOf<LlmTask>()
+        val usage = mutableListOf<LlmUsage>()
+        val ledger = object : LlmLedger {
+            override fun reserve(at: Instant, task: LlmTask, model: String?, limit: Int): Long? {
+                if (tasks.size >= limit) return null
+                tasks.add(task)
+                return tasks.size.toLong()
+            }
+            override fun finish(id: Long, result: LlmUsage) { usage.add(result) }
+            override fun calls(day: LocalDate) = emptyList<LlmCall>()
+        }
+        val meter = CallMeter(ledger, Clock.systemUTC(), 4)
+        val data = envelope(candidate()).dropLast(1) +
+            ""","usage":{"prompt_tokens":42,"completion_tokens":9,"prompt_tokens_details":{"cached_tokens":21}}}"""
+        val endpoint = server { reply(it, 200, data, mapOf("X-OmniRoute-Response-Cost" to "0.001234567")) }
+        val adapter = OmniRouteDecisionAdapter(endpoint.baseUri, "test", "model", meter = meter)
+        adapter.decide(syntheticRequest)
+        usage.single() shouldBe LlmUsage(true, "0.001234567".toBigDecimal(), 42, 9, 21)
+        val denied = server { reply(it, 429, "private-error", mapOf("X-OmniRoute-Response-Cost" to "-1")) }
+        val ideas = OmniRouteIdeas(denied.baseUri, "test", "other", meter = meter)
+        val item = IdeaCase(IdeaKind.SHARE, setOf(IdeaSupport.TTM_PROFIT), setOf(IdeaRisk.EARNINGS_CYCLE))
+        ideas.review(emptyList())
+        ideas.review(listOf(item))
+        val key = OmniRouteKeyRate(denied.baseUri, "test", "model", meter)
+        key.findTable() shouldBe false
+        key.extract("test") shouldBe null
+        tasks shouldBe listOf(LlmTask.DIGEST, LlmTask.IDEAS, LlmTask.SEARCH, LlmTask.EXTRACTION)
+        usage.drop(1) shouldBe List(3) { LlmUsage(false) }
+        adapter.decide(syntheticRequest) shouldBe Commentary.Absent(NoCommentary.DAILY_LIMIT)
+        ideas.review(listOf(item)) shouldBe null
+        key.findTable() shouldBe false
+        key.extract("test") shouldBe null
+        endpoint.captured.size shouldBe 1
+        denied.captured.size shouldBe 2
     }
 
     private fun adapter(

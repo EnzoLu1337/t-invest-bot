@@ -7,6 +7,10 @@ import ru.enzolu.invest.digest.check.CheckService
 import java.net.http.HttpClient
 import java.net.URI
 import java.time.Clock
+import ru.enzolu.invest.digest.render.costReport
+import ru.enzolu.invest.domain.port.LlmLedger
+import ru.enzolu.invest.domain.time.moscowDate
+import ru.enzolu.invest.llm.CallMeter
 import ru.enzolu.invest.llm.OmniRouteKeyRate
 import ru.enzolu.invest.llm.OmniRouteIdeas
 import ru.enzolu.invest.domain.port.ResearchPages
@@ -114,7 +118,7 @@ class TelegramConfig {
         CandidateInsights(feeds, news, figures, clock, reports::recent, pages::mirror)
 
     @Bean
-    fun shareIdeas(route: OmniRouteProperties, insights: CandidateInsights, reviews: CandidateReviews, board: CandidateBoard,
+    fun shareIdeas(meter: CallMeter, route: OmniRouteProperties, insights: CandidateInsights, reviews: CandidateReviews, board: CandidateBoard,
         funds: FundScreens, fundScreen: FundScreener,
         bonds: BondScreens, bondScreen: BondScreener, store: MarketStore,
         sync: PortfolioSync, watchlist: Watchlist, analysis: PortfolioAnalysis,
@@ -128,7 +132,7 @@ class TelegramConfig {
         CandidateResearch(reviews, board, clock), insights,
         if (route.ideasEnabled) {
             try {
-                OmniRouteIdeas(URI(route.baseUrl), route.apiKey, route.effectiveIdeasModel, route.ideasReasoningEffort)
+                OmniRouteIdeas(URI(route.baseUrl), route.apiKey, route.effectiveIdeasModel, route.ideasReasoningEffort, meter)
             } catch (_: Exception) {
                 throw IllegalArgumentException("OmniRoute ideas configuration is invalid")
             }
@@ -145,7 +149,7 @@ class TelegramConfig {
         ideas: ShareIdeas, sync: PortfolioSync, analysis: PortfolioAnalysis, clock: Clock,
         fundamentals: FundamentalsMonitor, monitor: FinancialMonitor, events: CbrEvents, info: SecurityInfoRepository,
         market: MarketStore, ratings: IssueRatingHistory, checks: CorporateEventsRepository,
-        route: OmniRouteProperties, news: NewsSource, pages: ResearchPages, watchlist: Watchlist, broker: BrokerPort,
+        meter: CallMeter, route: OmniRouteProperties, news: NewsSource, pages: ResearchPages, watchlist: Watchlist, broker: BrokerPort,
         corporate: ObjectProvider<CorporateCommand>,
     ) = ResearchCommand(
         sync::latestStored, WatchCommand(watchlist, broker::watchInstrument),
@@ -154,7 +158,7 @@ class TelegramConfig {
             if (corporate.getIfAvailable() != null) checks::history else null, market, ratings),
         keySearch = if (route.enabled) {
             try {
-                OmniRouteKeyRate(URI(route.baseUrl), route.apiKey, route.model)
+                OmniRouteKeyRate(URI(route.baseUrl), route.apiKey, route.model, meter)
             } catch (_: Exception) {
                 throw IllegalArgumentException("OmniRoute configuration is invalid")
             }
@@ -163,7 +167,7 @@ class TelegramConfig {
     )
 
     @Bean
-    fun commandRouter(research: ResearchCommand, sync: PortfolioSync, analysis: PortfolioAnalysis, report: PortfolioReport,
+    fun commandRouter(ledger: LlmLedger, route: OmniRouteProperties, research: ResearchCommand, sync: PortfolioSync, analysis: PortfolioAnalysis, report: PortfolioReport,
         renderer: PortfolioRenderer, overview: MarketOverview, marketRenderer: MarketRenderer,
         checkService: CheckService, checkRenderer: CheckRenderer, clock: Clock,
         digest: ObjectProvider<DigestCommand>, corporate: ObjectProvider<CorporateCommand>,
@@ -182,6 +186,10 @@ class TelegramConfig {
         clock,
         checkService::suggestions,
         research,
+        cost = {
+            val day = clock.instant().moscowDate()
+            costReport(day, route.maxCallsPerDay, ledger.calls(day))
+        },
     )
 
     @Bean(initMethod = "start", destroyMethod = "close")

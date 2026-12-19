@@ -55,6 +55,15 @@ import ru.enzolu.invest.domain.time.MOSCOW
 @Import(PostgresTestcontainer::class, TelegramWiringTest.OptionalDigestPorts::class)
 class TelegramWiringTest @Autowired constructor(private val context: ApplicationContext) {
 
+    @Test
+    fun `cost works offline only in private chat and starts with an empty ledger`() {
+        val router = context.getBean(CommandRouter::class.java)
+        router.message(1, "/cost", false)!!.html shouldContain "Неизвестная команда"
+        router.handle("/cost") shouldContain "0 из 80"
+        router.handle("/help") shouldContain "/cost"
+        router.handle("/cost extra") shouldContain "Использование"
+    }
+
     @TestConfiguration(proxyBeanMethods = false)
     class OptionalDigestPorts {
         @Bean @Primary fun fakeCalendar(): TradingCalendar = TradingCalendar { MarketSession.Unknown }

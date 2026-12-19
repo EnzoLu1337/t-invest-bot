@@ -330,6 +330,8 @@ class DailyDigestRendererTest {
             NoCommentary.INVALID_RESPONSE to "ответ не прошёл проверку формата",
             NoCommentary.TIMEOUT to "истекло время ожидания",
             NoCommentary.NETWORK_ERROR to "ошибка соединения",
+            NoCommentary.DAILY_LIMIT to "суточный лимит",
+            NoCommentary.LEDGER_UNAVAILABLE to "учёт запросов недоступен",
             NoCommentary.RATE_LIMITED to "сервис ограничил частоту запросов",
             NoCommentary.SERVER_ERROR to "ошибка на стороне сервиса",
             NoCommentary.HTTP_ERROR to "ошибка HTTP",

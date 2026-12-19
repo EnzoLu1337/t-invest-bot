@@ -3,14 +3,27 @@
 ## Resume here
 
 Start with the [Stage 1 coverage map](docs/superpowers/plans/2026-12-19-stage-1-coverage.md)
-before picking a design item. Check the named tests and any newer changes. Shared daily
-provider accounting is the next proposed step. Per-report research caps and ranking exist.
+before picking a design item. Check the named tests and any newer changes. Per-report
+research caps, event ranking and daily OmniRoute accounting exist. Next research gap
+is durable per-instrument history for the ten-trading-day rotation trigger.
+
+Migration 036 adds llm_call. /cost reports today's local reservations in Moscow time.
+All configured routes use CallMeter, including /search. A missing result still counts.
+See README for optional per-model prices and .claude/rules/secrets.md for the persistence
+boundary. Provider management budget alerts and reconciliation are still pending.
 
 Read `AGENTS.md` and `CLAUDE.md`. Check `git status --short --branch` and `git log -3 --oneline` before starting. The integration target is local `main`. Preserve unrelated working tree changes; do not stage `.superpowers/`, `.idea/`, personal config or secrets. A Git checkout does not include local credentials, runtime overrides or the owner's database.
 
 The owner approved combining the period financial report with stage 6.1.5 daily reconstruction. The report is implemented and deployed locally. The owner authorized local testing in the bot chat. Review remaining coverage gaps below before making further changes. A manual check for the owner: `/income 01.12.2026 15.12.2026`, then «По бумагам» and a numbered ticker. Use only the authorized owner bot chat for live command checks. Do not request a new broker sync just to test.
 
 ## Live Telegram verification
+
+On 2026-12-19 the owner bot answered /cost in Telegram Web with 0 of 80 calls
+and an empty-day notice after migration 036. No paid request was made for this
+check. Loopback HTTP tests cover provider usage and prices. Disposable PostgreSQL
+granted exactly three reservations across ten concurrent attempts at a cap of three.
+All 1188 JVM tests including packaged startup and 23 ratings-browser tests passed.
+Local app health was UP and the running JAR matched the build.
 
 On 2026-12-19 Telegram Web /news events returned the event section after the TTM
 update. It flagged incomplete comparisons and no matching headlines. A positive

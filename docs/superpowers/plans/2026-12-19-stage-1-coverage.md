@@ -1,8 +1,8 @@
 # Stage 1 coverage and remaining work
 
 Use this map before choosing work from the [design](../specs/2026-10-29-invest-bot-digest-design.md).
-Baseline `ffdc7cd` plus the TTM event change in this revision. Checked against Kotlin sources,
-SQL migrations through 035 and executable tests. Entries name searchable classes and test suites.
+Baseline `18aa769` plus daily provider accounting. Checked against Kotlin sources,
+SQL migrations through 036 and executable tests. Entries name searchable classes and test suites.
 Coverage describes code paths. Provider access, live data availability and enabled flags vary.
 Keep the [handoff](../../../HANDOFF.md) for runtime evidence and known data gaps.
 
@@ -45,14 +45,14 @@ in [secrets.md](../../../.claude/rules/secrets.md).
 | 8.8 | ShareScreenerTest, BondScreenerTest, FundScreenerTest, ShareIdeasTest. Weekly cap shared across screens. Optional explicit /ideas ai. | Persist candidate follow-up and show new or changed ideas in official digests. |
 | 10 | IdeaTheses validates transient ideas. JdbcDigestRunStoreTest covers official and preview runs. | Versioned theses, recommendation transitions, execution matching, invalidation, review dates and evaluation inputs. Only official runs may mutate these. |
 | 11 | PolicyParserTest, PolicyCheckTest, ProFormaTest, CommissionCalculatorTest and CheckServiceTest. Policy and manual what-if checks exist. | Reuse for combined recommendation validation. |
-| 12, 14 | One-attempt adapters, compact request limits, manual cap, research caps and prompt versioning. DigestRunnerTest, KeyRateSearchTest, OmniRouteDecisionAdapterTest. | Shared daily provider cap, usage and cost ledger, /cost, budget warnings, tier routing and safe replay. A new manual run can repeat research. Recovery reuses saved parts. |
+| 12, 14 | One-attempt adapters, prompt versions, manual and research caps. CallMeterTest, LlmLedgerTest, OmniRouteDecisionAdapterTest and CostReportTest cover daily limits, transport usage, exact route estimates and private /cost. | Provider budget warnings, tier routing and safe replay. A new manual run can repeat research. Recovery reuses saved parts. |
 | 13 | CommandRouterTest, TelegramPollerTest and CheckDialogTest. Owner commands, guided checks, selected Russian questions, watches, news and position lookup. | General read-only tools, tool-call ceiling, chat memory, /deep, /why and /digest fresh. |
 | 15–17 | Liquibase, JdbcDigestRunStoreTest, DailyDigestIntegrationTest, DailyDigestRecoveryIntegrationTest and StrictTelegramDeliveryTest. Admission, locking, delivery, recovery and degradation. | Add stores for missing features. Preserve ambiguous delivery protection and deterministic fallback. |
 | 18–19, 22–23 | BootJarSmokeTest, adapter suites, disposable PostgreSQL, Compose health checks, README, policy and scoped rules. | Verify new integrations separately. Synthetic provider checks cannot establish routing costs or live model quality. |
 
 ## Development order
 
-1. Add shared daily call accounting and enforce limits before expanding paid research. Distinguish missing costs from zero and avoid storing sensitive payloads.
+1. Keep daily accounting in place for new routes. Provider budget alerts depend on confirmed management access and response semantics.
 2. Fill event gaps with dated sources. Add per-instrument research history, weekly budgets and query planning using existing ranking and limits.
 3. Persist official theses and recommendations. Validate combined decisions before activation. Connect lifecycle triggers and candidate follow-up.
 4. Expose read-only tools, evidence lookup and dialogue under the same budgets. Verify preview isolation and recovery with synthetic runs.

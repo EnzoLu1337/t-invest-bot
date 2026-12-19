@@ -1,0 +1,43 @@
+package ru.enzolu.invest.digest.render
+
+import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
+import java.time.LocalDate
+import org.junit.jupiter.api.Test
+import ru.enzolu.invest.domain.port.LlmCall
+import ru.enzolu.invest.domain.port.LlmTask
+import ru.enzolu.invest.domain.port.LlmUsage
+
+class CostReportTest {
+    private val today = LocalDate.parse("2026-12-19")
+
+    @Test
+    fun `daily report groups tasks and distinguishes unknown cost and incomplete calls from free calls`() {
+        val html = costReport(today, 4, listOf(
+            LlmCall(LlmTask.IDEAS, "test<&>", LlmUsage(true, "0.001234567".toBigDecimal(), 30, 20, 10, estimated = true)),
+            LlmCall(LlmTask.IDEAS, "test<&>", LlmUsage(false)),
+            LlmCall(LlmTask.SEARCH, null, LlmUsage(true, 0.toBigDecimal())),
+            LlmCall(LlmTask.EXTRACTION, "model", null),
+        ))
+        html shouldContain "19.12.2026"
+        html shouldContain "4 из 4"
+        html shouldContain "лимит исчерпан"
+        html shouldContain "Идеи · test&lt;&amp;&gt; · 2"
+        html shouldContain "0,001234567 USD"
+        html shouldContain "по тарифу"
+        html shouldContain "Без цены · 2"
+        html shouldContain "Без результата · 1"
+        html shouldContain "Ошибки · 1"
+        html shouldContain "вход 30"
+        html shouldContain "выход 20"
+        html shouldContain "кэш 10"
+    }
+
+    @Test
+    fun `missing prices never become a zero total`() {
+        val html = costReport(today, 80, listOf(LlmCall(LlmTask.DIGEST, "test", LlmUsage(true))))
+        html shouldContain "Стоимость неизвестна"
+        html shouldNotContain "0 USD"
+        html shouldNotContain "лимит исчерпан"
+    }
+}

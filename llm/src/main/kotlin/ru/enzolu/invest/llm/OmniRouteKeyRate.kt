@@ -14,10 +14,11 @@ import org.springframework.ai.chat.messages.UserMessage
 import org.springframework.ai.chat.prompt.Prompt
 import org.springframework.ai.model.tool.DefaultStructuredOutputChatOptions
 import ru.enzolu.invest.domain.port.KEY_TABLE
+import ru.enzolu.invest.domain.port.LlmTask
 import ru.enzolu.invest.domain.port.KeyRateSearch
 import ru.enzolu.invest.domain.port.RateExtraction
 
-class OmniRouteKeyRate(base: URI, private val key: String, private val model: String) : KeyRateSearch {
+class OmniRouteKeyRate(base: URI, private val key: String, private val model: String, private val meter: CallMeter? = null) : KeyRateSearch {
     private val url = validateBaseUrl(base).toString().trimEnd('/') + "/search"
     private val http = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
         .retryOnConnectionFailure(false).callTimeout(10, TimeUnit.SECONDS)
@@ -25,21 +26,25 @@ class OmniRouteKeyRate(base: URI, private val key: String, private val model: St
             val response = chain.proceed(chain.request())
             if (response.code == 503) response.newBuilder().removeHeader("Retry-After").build() else response
         }.build()
-    private val chat = OmniRouteChatModel(base, key, 30_000, OkHttpClient.Builder(), "cbr_key_rate")
+    private val chat = OmniRouteChatModel(base, key, 30_000, OkHttpClient.Builder(), "cbr_key_rate",
+        meter = meter, task = LlmTask.EXTRACTION)
     private class Options : DefaultStructuredOutputChatOptions.Builder<Options>()
 
     override fun findTable(): Boolean = try {
         val body = """{"query":"site:cbr.ru ключевая ставка Банк России","limit":3}"""
         val request = Request.Builder().url(url).header("Authorization", "Bearer $key")
             .post(body.toRequestBody("application/json".toMediaType())).build()
-        http.newCall(request).execute().use { response ->
-            if (!response.isSuccessful) return false
-            val bytes = response.body.byteStream().readNBytes(512_001)
-            if (bytes.size > 512_000) return false
-            val results = DecisionJson.parseStrict(bytes.decodeToString(throwOnInvalidSequence = true))
-                .jsonObject.getValue("results").jsonArray
-            results.take(10).any { row ->
-                row.jsonObject["url"]?.jsonPrimitive?.content?.trimEnd('/')?.equals(KEY_TABLE.trimEnd('/'), true) == true
+        meter.track(LlmTask.SEARCH, null) { measurement ->
+            http.newCall(request).execute().use { response ->
+                measurement.headers(response)
+                check(response.isSuccessful)
+                val bytes = response.body.byteStream().readNBytes(512_001)
+                check(bytes.size <= 512_000)
+                val results = DecisionJson.parseStrict(bytes.decodeToString(throwOnInvalidSequence = true))
+                    .jsonObject.getValue("results").jsonArray
+                results.take(10).any { row ->
+                    row.jsonObject["url"]?.jsonPrimitive?.content?.trimEnd('/')?.equals(KEY_TABLE.trimEnd('/'), true) == true
+                }
             }
         }
     } catch (_: Exception) { false }

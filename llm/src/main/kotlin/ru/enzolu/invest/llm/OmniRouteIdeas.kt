@@ -15,6 +15,7 @@ import org.springframework.ai.chat.messages.UserMessage
 import org.springframework.ai.chat.prompt.Prompt
 import org.springframework.ai.model.tool.DefaultStructuredOutputChatOptions
 import ru.enzolu.invest.domain.port.IdeaAction
+import ru.enzolu.invest.domain.port.LlmTask
 import ru.enzolu.invest.domain.port.IdeaAdvisor
 import ru.enzolu.invest.domain.port.IdeaCase
 import ru.enzolu.invest.domain.port.IdeaRisk
@@ -23,11 +24,11 @@ import ru.enzolu.invest.domain.port.IdeaThesis
 
 /** One bounded request. No identifiers, personal data, untrusted text or free-form output. */
 class OmniRouteIdeas(
-    baseUrl: URI, apiKey: String, model: String, reasoningEffort: String = "",
+    baseUrl: URI, apiKey: String, model: String, reasoningEffort: String = "", meter: CallMeter? = null,
 ) : IdeaAdvisor {
     private class Options : DefaultStructuredOutputChatOptions.Builder<Options>()
     private val chat = OmniRouteChatModel(validateBaseUrl(baseUrl), apiKey.also { require(it.isNotBlank()) },
-        120_000L, OkHttpClient.Builder(), "ideas_v1",
+        120_000L, OkHttpClient.Builder(), "ideas_v1", meter = meter, task = LlmTask.IDEAS,
         reasoningEffort = reasoningEffort.takeIf(String::isNotBlank)?.also {
             require(it in setOf("low", "medium", "high")) { "Invalid reasoning effort" }
         })

@@ -18,10 +18,11 @@ class CommandRouter(
     clock: Clock = Clock.systemUTC(),
     suggestions: () -> List<CheckSuggestion> = { emptyList() },
     private val research: ResearchCommand? = null,
+    private val cost: (() -> String)? = null,
 ) : TelegramHandler {
     private val navigation = Navigation(digest != null, corporate != null, research != null,
         research?.watch != null, research?.canResearchEvents == true, research?.canMonitor == true,
-        research?.canReadFundamentals == true, macro = research?.canCompareRates == true)
+        research?.canReadFundamentals == true, macro = research?.canCompareRates == true, cost = cost != null)
     private val dialog = CheckDialog(check, clock, suggestions)
     private var publications = emptyMap<String, Headline>()
     private var reviews = emptyMap<String, Lazy<String>>()
@@ -230,6 +231,7 @@ class CommandRouter(
                 return Reply(report.html, Markup.Inline(buttons.chunked(3) + actions + navigation.related(action).rows))
             }
             Action.POSITION -> return Reply(checkNotNull(research).position(args))
+            Action.COST -> return Reply(if (args.isBlank()) checkNotNull(cost).invoke() else "Использование /cost")
             Action.DIGEST -> {
                 val command = checkNotNull(digest)
                 val status = when {
