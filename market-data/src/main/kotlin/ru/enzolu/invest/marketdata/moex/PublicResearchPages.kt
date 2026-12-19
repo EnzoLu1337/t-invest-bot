@@ -15,6 +15,8 @@ import org.w3c.dom.Element
 import ru.enzolu.invest.domain.money.Money
 import ru.enzolu.invest.domain.port.AnnualFigures
 import ru.enzolu.invest.domain.port.AnnualReport
+import ru.enzolu.invest.domain.port.CalendarPost
+import ru.enzolu.invest.domain.port.CalendarSource
 import ru.enzolu.invest.domain.port.DividendIssuer
 import ru.enzolu.invest.domain.port.FetchedPage
 import ru.enzolu.invest.domain.port.Headline
@@ -150,6 +152,30 @@ class PublicResearchPages(
 
     override fun statements(issuer: ReportIssuer): List<ListedStatement> =
         statementIndex(issuer, rest.fetch(issuer.url), clock.instant().moscowDate())
+
+    override fun calendarPosts(source: CalendarSource): List<CalendarPost> {
+        val channel = source.channel
+        val document = rest.fetch("https://t.me/s/$channel?q=${source.query}")
+        val now = clock.instant()
+        return document.select(".tgme_widget_message[data-post]").groupBy { it.attr("data-post") }
+            .mapNotNull { (key, rows) ->
+                val row = rows.singleOrNull() ?: return@mapNotNull null
+                val id = key.substringAfter('/').toLongOrNull() ?: return@mapNotNull null
+                if (id <= 0 || key != "$channel/$id" || row.select("[class*=tgme_widget_message_forwarded]").isNotEmpty())
+                    return@mapNotNull null
+                val owner = row.select("a.tgme_widget_message_owner_name").singleOrNull()
+                if (owner?.attr("href") != "https://t.me/$channel") return@mapNotNull null
+                val link = row.select("a.tgme_widget_message_date").singleOrNull() ?: return@mapNotNull null
+                if (link.attr("href") != "https://t.me/$key") return@mapNotNull null
+                val time = link.select("time[datetime]").singleOrNull()?.attr("datetime") ?: return@mapNotNull null
+                val published = runCatching { OffsetDateTime.parse(time).toInstant() }.getOrNull() ?: return@mapNotNull null
+                if (published > now) return@mapNotNull null
+                val body = row.select(".tgme_widget_message_text").singleOrNull() ?: return@mapNotNull null
+                body.select("i.emoji").remove()
+                val text = body.text().takeIf { it.length in 1..1600 } ?: return@mapNotNull null
+                CalendarPost(id, published, text)
+            }
+    }
 
     override fun keyDecision(): FetchedPage? {
         val document = rest.fetch(KEY_DECISION)

@@ -13,6 +13,8 @@ import org.springframework.web.client.RestClient
 import ru.enzolu.invest.domain.money.CurrencyCode
 import ru.enzolu.invest.domain.money.Money
 import ru.enzolu.invest.domain.port.AnnualReport
+import ru.enzolu.invest.domain.port.CalendarPost
+import ru.enzolu.invest.domain.port.CalendarSource
 import ru.enzolu.invest.domain.port.DividendIssuer
 import ru.enzolu.invest.domain.port.ListedStatement
 import ru.enzolu.invest.domain.port.ReportIssuer
@@ -30,6 +32,23 @@ class ResearchPagesTest {
     private val moexBuilder = RestClient.builder()
     private val moexServer = MockRestServiceServer.bindTo(moexBuilder).build()
     private val client = PublicResearchPages(builder, moexBuilder, Clock.fixed(now, ZoneOffset.UTC))
+
+    @Test
+    fun `public calendar accepts only visible original messages with matching owner id and time`() {
+        val url = "https://t.me/s/rosstat_official?q=%D0%98%D0%9F%D0%A6"
+        val row = """<div class="tgme_widget_message" data-post="rosstat_official/4161">
+            <a class="tgme_widget_message_owner_name" href="https://t.me/rosstat_official">Росстат</a>
+            <div class="tgme_widget_message_text"><i class="emoji">🧮</i> 100,25% – <mark>ИПЦ</mark><br>#ИПЦ_неделя</div>
+            <a class="tgme_widget_message_date" href="https://t.me/rosstat_official/4161"><time datetime="$now"></time></a></div>"""
+        val bad = listOf(row.replace("rosstat_official", "other"), row.replace("/4161", "/04161"),
+            row.replace("href=\"https://t.me/rosstat_official/4161", "href=\"https://t.me/rosstat_official/8"),
+            row.replace("Росстат", "<i class='tgme_widget_message_forwarded_from_name'>other</i>"),
+            row.replace("$now", now.plusSeconds(1).toString()), row.replace("data-post", "hidden data-post"), row + row)
+        for (page in listOf(row) + bad) server.expect(requestTo(url)).andRespond(withSuccess().body(page))
+        client.calendarPosts(CalendarSource.ROSSTAT) shouldBe listOf(CalendarPost(4161, now, "100,25% – ИПЦ #ИПЦ_неделя"))
+        for (ignored in bad) client.calendarPosts(CalendarSource.ROSSTAT) shouldBe emptyList()
+        server.verify()
+    }
 
     @Test
     fun `business listing and article require exact links and dated publisher markup`() {

@@ -32,6 +32,9 @@ Reference checked 2026-12-14 at https://core.telegram.org/bots/api (documentatio
 - DIGEST_MANUAL_CAP defaults to three admitted manual runs per Moscow day, including failures.
   Zero disables only this cap. Set it in the ignored Compose override for local development.
   Preserve receipt deduplication, pending delivery recovery and the independent OmniRoute cap.
+  A manual DELIVERY_UNKNOWN blocks new manual admission for that Moscow date even
+  with cap zero. Later /digest requests return the existing status. Do not retry
+  ambiguous delivery or reset stored state for live verification.
 - `DigestRunner` delivers stored parts in ordinal order. `digest_manual_request` uses `request_key` alone for conflict handling, not the run date. Preserve the existing message key namespace across releases and keep distinct request sources disjoint.
 - Research actions are private-chat only. Keep watch mutations explicit, outside callback routing and free text.
   Resolve watch additions with unique supported UIDs, optionally narrowed by board. Do not reuse the board

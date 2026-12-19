@@ -24,7 +24,10 @@ subject to the remaining budget and capturedAt. No provider search or model inpu
 KeyRateReport now checks the next CBR meeting and Moscow publication time in the
 same release. /news macro, /news keyrate and private digest research share these
 rules. DigestMarketChecks caches failed attempts too. See .claude/rules/market-data.md.
-Inflation and OFZ auction schedules still require separate dated sources.
+WeeklyCalendar adds indicative CPI and OFZ slots to /news macro and private digest
+research. Check the two fixed public channel pages last, subject to the same budget.
+See .claude/rules/market-data.md. Coverage remains limited to explicit weekly CPI
+periods within one month and the recognized year-end OFZ cancellation format.
 See the coverage map before adding publishers or extending profile budgets.
 
 Migration 037 adds digest_headline_review. Rotation uses free slots in the same five-event
@@ -43,6 +46,15 @@ Read `AGENTS.md` and `CLAUDE.md`. Check `git status --short --branch` and `git l
 The owner approved combining the period financial report with stage 6.1.5 daily reconstruction. The report is implemented and deployed locally. The owner authorized local testing in the bot chat. Review remaining coverage gaps below before making further changes. A manual check for the owner: `/income 01.12.2026 15.12.2026`, then «По бумагам» and a numbered ticker. Use only the authorized owner bot chat for live command checks. Do not request a new broker sync just to test.
 
 ## Live Telegram verification
+
+On 2026-12-19 Telegram Web /news macro showed Rosstat post 4161 (weekly CPI
+100.25% for December 8 to 14), the indicative December 23 slot and cancellation
+of that day's OFZ auctions per Minfin post 9641. Direct agency homepages returned
+403 and 503. The saved /digest part included both items, but delivery was UNKNOWN.
+A later request returned that status without another send. Do not retry that part.
+Verify a fresh run on the next Moscow date. All 1227 JVM and 23 ratings-browser
+tests passed without skips, including synthetic digest delivery. Local app UP,
+running JAR matched the build.
 
 On 2026-12-19 Telegram Web /news macro and /digest both showed the next CBR meeting
 on 2027-02-12 with planned decision publication at 13:30 Moscow time. The digest

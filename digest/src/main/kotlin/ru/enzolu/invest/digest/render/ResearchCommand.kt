@@ -66,6 +66,7 @@ class ResearchCommand(
     val shareIdeas: ShareIdeas? = null,
     private val history: ResearchHistory? = null,
     private val macroSearch: (() -> List<Int>?)? = null,
+    private val weekly: WeeklyCalendar = WeeklyCalendar(),
     private val source: NewsSource,
 ) {
     private val time = DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm").withZone(MOSCOW)
@@ -125,7 +126,8 @@ class ResearchCommand(
 
     private fun macro(budget: ResearchBudget): String {
         val sources = pages ?: return "Сверка ставки и курсов недоступна."
-        return KeyRateReport(sources, clock).render(budget) + "\n\n" + compareRates(sources, clock, budget)
+        return KeyRateReport(sources, clock).render(budget) + "\n\n" + compareRates(sources, clock, budget) +
+            "\n\n" + weekly.render(sources, clock.instant(), budget)
     }
 
     val canReadFinancials get() = pages != null
@@ -215,7 +217,8 @@ class ResearchCommand(
                 .getOrDefault("Лента Интерфакса недоступна.")
         }
         val calendar = checks?.meeting(budget, input.sheet.capturedAt)
-        val extra = listOfNotNull(marketNews, calendar).flatMap { it.lines() }.filter { it.isNotBlank() }
+        val schedule = checks?.let { weekly.render(it, input.sheet.capturedAt, budget) }
+        val extra = listOfNotNull(marketNews, calendar, schedule).flatMap { it.lines() }.filter { it.isNotBlank() }
         val result = if (extra.isEmpty()) research else
             DigestResearch(research.lines + extra, research.verified, research.withheld)
         return input.copy(research = result, reviewed = review.reviewed)

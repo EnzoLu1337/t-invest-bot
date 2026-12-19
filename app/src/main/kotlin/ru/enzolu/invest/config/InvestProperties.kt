@@ -1,6 +1,8 @@
 package ru.enzolu.invest.config
 
 import java.nio.file.Path
+import java.time.DayOfWeek
+import java.time.LocalTime
 import org.springframework.boot.context.properties.ConfigurationProperties
 import ru.enzolu.invest.broker.tinvest.TinvestChannels
 import ru.enzolu.invest.digest.run.DigestTiming
@@ -32,6 +34,9 @@ data class MarketProperties(
     val cbrBaseUrl: String = "https://www.cbr.ru",
     /** Runs one market sync after startup; the first run backfills about 400 days of history. */
     val syncOnStartup: Boolean = true,
+    val cpiDay: DayOfWeek = DayOfWeek.WEDNESDAY,
+    val cpiTime: LocalTime = LocalTime.of(19, 0),
+    val auctionDay: DayOfWeek = DayOfWeek.WEDNESDAY,
 )
 
 @ConfigurationProperties("invest.policy")

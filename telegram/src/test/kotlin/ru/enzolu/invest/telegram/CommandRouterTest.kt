@@ -115,7 +115,7 @@ class CommandRouterTest {
     }
 
     @Test
-    fun `macro review uses four public pages once per report without provider or account calls`() {
+    fun `macro review uses six public pages once per report without provider or account calls`() {
         val at = Instant.parse("2026-12-16T04:30:00Z")
         var reads = 0
         var accounts = 0
@@ -124,6 +124,11 @@ class CommandRouterTest {
         val quote = "Совет директоров Банка России 23 октября 2026 года принял решение сохранить ключевую ставку на уровне 14,00% годовых."
         val pages = object : ResearchPages {
             override fun mirror(item: Headline) = null
+            override fun calendarPosts(source: ru.enzolu.invest.domain.port.CalendarSource): List<ru.enzolu.invest.domain.port.CalendarPost> {
+                reads++
+                if (fail) error("private")
+                return emptyList()
+            }
             override fun keyTable(): FetchedPage {
                 reads++
                 if (fail) error("private")
@@ -155,6 +160,10 @@ class CommandRouterTest {
         reads shouldBe 0
         val direct = bot.handle("/news macro")
         direct shouldContain "Решение от 23.10.2026"
+        direct shouldContain "ИПЦ за неделю · 16.12.2026"
+        direct shouldContain "данные ожидаются"
+        direct shouldContain "Аукционы ОФЗ · 16.12.2026"
+        direct shouldContain "расписание не подтверждено"
         direct shouldContain "Следующее заседание ЦБ · 12.02.2027"
         direct shouldContain "Архив"
         direct shouldContain "15.12.2026"
@@ -164,12 +173,12 @@ class CommandRouterTest {
         direct shouldNotContain "Расхождение"
         direct shouldNotContain "извлёк ИИ"
         accounts shouldBe 0
-        reads shouldBe 4
+        reads shouldBe 6
         fun button() = (bot.message(2, "/news")!!.markup as Markup.Inline).rows.flatten()
             .single { it.data.startsWith("macro:") }
         val key = button().data
         val action = bot.callback("q", key)!!
-        reads shouldBe 4
+        reads shouldBe 6
         fail = true
         val partial = action()!!.html
         partial shouldContain "Не удалось проверить строку"
@@ -178,11 +187,11 @@ class CommandRouterTest {
         partial shouldNotContain "private"
         fail = false
         bot.callback("again", key)!!.invoke()!!.html shouldBe partial
-        reads shouldBe 8
+        reads shouldBe 12
         button()
         bot.callback("old", key) shouldBe null
         bot.handle("/news macro") shouldBe direct
-        reads shouldBe 12
+        reads shouldBe 18
         model shouldBe 0
         liveCalls shouldBe 0
     }

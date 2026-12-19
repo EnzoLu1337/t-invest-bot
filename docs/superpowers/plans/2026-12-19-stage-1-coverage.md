@@ -1,7 +1,7 @@
 # Stage 1 coverage and remaining work
 
 Use this map before choosing work from the [design](../specs/2026-10-29-invest-bot-digest-design.md).
-Reviewed through `3d78851` plus the CBR meeting calendar. Checked against Kotlin sources,
+Reviewed through `a397e66` plus the weekly CPI and OFZ calendar. Checked against Kotlin sources,
 SQL migrations through 037 and executable tests. Entries name searchable classes and test suites.
 Coverage describes code paths. Provider access, live data availability and enabled flags vary.
 Keep the [handoff](../../../HANDOFF.md) for runtime evidence and known data gaps.
@@ -18,7 +18,7 @@ Keep the [handoff](../../../HANDOFF.md) for runtime evidence and known data gaps
 | RATING_CHANGE | RatingEventsTest covers held and watched issues, compatible grades and withdrawals. | Registry evidence is informational. Agency confirmation has separate rules. |
 | MACRO_MOVE | MarketEventsTest covers key rate, USD/RUB, RGBI and IMOEX with dated pairs. | Brent requires a reliable futures series and roll rule. |
 | MACRO_SCAN | HeadlinePlan, ResearchCommandTest, MarketEventsTest. Two public feeds, including quiet private digests with research enabled. MacroNewsTest, ResearchPagesTest and KeyRateSearchTest cover direct Interfax verification and optional fixed discovery via /news web search. DailyDigestIntegrationTest covers one additional Interfax article after stored checks. Matching CBR decision action and rate are compared locally for same-day publications only. MacroNewsTest also covers exact IMOEX closes and rounded daily changes from SNDX pairs, including /news web index and digest reuse. InterfaxFxCheck covers explicit single-unit FX fixings in /news web fx, general news and private digests. MacroNewsTest covers matching CBR dates, conflicts, year rollover and digest reuse. | Other claims remain single-source. No automatic provider search. |
-| MACRO_CALENDAR | MarketCalendar covers trading dates. KeyRateCalendarTest, ResearchPagesTest, CommandRouterTest, MacroNewsTest and DailyDigestIntegrationTest cover the next CBR meeting, Moscow release time, pending decisions and digest reuse. | Limited to the current CBR decision release. CPI and OFZ auction schedules, independent calendar history and routing as ranked events remain open. |
+| MACRO_CALENDAR | MarketCalendar covers trading dates. KeyRateCalendarTest, ResearchPagesTest, CommandRouterTest, MacroNewsTest and DailyDigestIntegrationTest cover the next CBR meeting, Moscow release time, pending decisions and digest reuse. WeeklyCalendarTest and ResearchPagesTest cover configurable weekly slots, dated Rosstat CPI posts and explicit Minfin cancellations. | Limited to recognized notices. Positive OFZ auction announcements and results, holiday changes, independent calendar history and routing as ranked events remain open. |
 | POLICY_BREACH, DRAWDOWN | PolicyCheckTest, TwrTest and PortfolioAnalysisTest cover calculations. | No event routing from these signals. |
 | CANDIDATE | CandidateResearch, CandidateInsights, ShareIdeasTest. Separate screens, reviews, public excerpts and cooldowns. | No shared daily ranking with holding events or promotion to recommendations. |
 | ROTATION | ResearchCommandTest, PortfolioAnalysisTest, DailyDigestIntegrationTest and JdbcDigestRunStoreTest cover per-UID headline checks, ten MOEX sessions, display limits and final official delivery. | Local headline scan only. No deep dive or history before migration 037. |

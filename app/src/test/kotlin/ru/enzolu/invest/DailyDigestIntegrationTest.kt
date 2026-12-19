@@ -202,6 +202,8 @@ class DailyDigestIntegrationTest @Autowired constructor(
         delivered.joinToString("\n") shouldContain "Рынок акций &lt;тест&gt;"
         delivered.joinToString("\n") shouldContain "Ставка и действие совпадают"
         delivered.joinToString("\n") shouldContain "Следующее заседание ЦБ · 12.02.2027"
+        delivered.joinToString("\n") shouldContain "ИПЦ за неделю · 09.12.2026"
+        delivered.joinToString("\n") shouldContain "Аукционы ОФЗ · 09.12.2026"
         delivered.joinToString("\n") shouldContain "Ключевая ставка · совпадает"
         feed.moexReads shouldBe 1
         feed.cbrReads shouldBe 1

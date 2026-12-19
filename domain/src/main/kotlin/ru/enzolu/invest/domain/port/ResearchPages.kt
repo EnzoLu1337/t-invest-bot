@@ -7,6 +7,13 @@ import java.time.format.DateTimeFormatter
 import ru.enzolu.invest.domain.money.Money
 import ru.enzolu.invest.domain.money.Ratio
 
+enum class CalendarSource(val channel: String, val query: String) {
+    ROSSTAT("rosstat_official", "ИПЦ"),
+    MINFIN("minfin", "ОФЗ"),
+}
+
+data class CalendarPost(val id: Long, val publishedAt: Instant, val text: String)
+
 enum class RateSource(val url: String) {
     CBR("https://www.cbr.ru/currency_base/daily/"),
     FINMARKET("https://www.finmarket.ru/currency/rates/"),
@@ -161,6 +168,7 @@ interface ResearchPages {
     /** Decision sentence, optionally followed by a newline and the local-only meeting notice. */
     fun keyDecision(): FetchedPage? = null
     fun keyTable(): FetchedPage? = null
+    fun calendarPosts(source: CalendarSource): List<CalendarPost> = emptyList()
     fun rates(source: RateSource): RateTable?
     fun mirror(item: Headline): FetchedPage?
 }

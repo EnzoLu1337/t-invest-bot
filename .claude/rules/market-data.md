@@ -319,10 +319,19 @@ Facts verified against the live services on 2026-11-01. Re-verify before relying
   check as one, and the key rate and FX tables as two separate lookups. Keep the two-article
   limit. A new explicit command has its own budget. CandidateInsights uses a separate run
   with a general feed and up to two candidate article lookups. Broker data is outside it.
-- /news macro reads only KEY_TABLE, KEY_DECISION and the two RateSource tables. Keep
+- /news macro reads KEY_TABLE, KEY_DECISION, both RateSource tables and the two calendar pages. Keep
   decision and effective dates separate. Verify the parsed decision sentence locally.
   Never call KeyRateSearch from macro. Only /news keyrate and its explicit AI button may
   pass a search adapter for the key rate. Cache the macro button result with the originating news report.
+- WeeklyCalendar uses fixed public Telegram previews for Rosstat (rosstat_official,
+  query ИПЦ) and Minfin (minfin, query ОФЗ). Charge one query and page per channel,
+  after higher-priority checks. No Bot API credentials, portfolio input or model calls.
+  Validate channel, owner, unique post ID, exact permalink and timestamp. Ignore forwarded
+  messages. Never follow embedded links. Use the digest cutoff even for later fetches.
+  The Moscow weekly schedule is indicative. Require an explicit weekly CPI index and
+  seven-day period, never substitute monthly data or interpret the index as a change.
+  Check both dates in the OFZ cancellation headline against the body. Missing evidence
+  cannot establish an auction. Do not treat other t.me channels as primary sources.
 - /news web uses one Interfax business index and up to two article pages. /news web search
   may add one metered, fixed public search to the same query. Never fetch returned URLs.
   Rebuild only canonical HTTPS business paths from positive decimal IDs. Match listing
