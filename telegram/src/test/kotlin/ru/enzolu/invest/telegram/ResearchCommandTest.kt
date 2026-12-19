@@ -11,6 +11,7 @@ import org.junit.jupiter.api.Test
 import ru.enzolu.invest.analytics.consistency.ConsistencyReport
 import ru.enzolu.invest.digest.collect.AccountSync
 import ru.enzolu.invest.digest.analysis.ResearchEvents
+import ru.enzolu.invest.domain.port.ResearchHistory
 import ru.enzolu.invest.domain.instrument.ShareType
 import ru.enzolu.invest.domain.market.Amortization
 import ru.enzolu.invest.domain.market.BondSchedule
@@ -78,6 +79,47 @@ class ResearchCommandTest {
     private val bond = share.copy(uid = InstrumentUid("bond"), ticker = "BOND1", isin = null,
         type = InstrumentType.BOND, classCode = "TQCB", nominal = rub)
     private val today = LocalDate.parse("2026-12-02")
+
+    @Test
+    fun `rotation uses ten Moscow sessions and only resolvable positive holdings once across accounts`() {
+        val other = share.copy(uid = InstrumentUid("other"), ticker = "DUPL", isin = null)
+        val duplicate = other.copy(uid = InstrumentUid("duplicate"))
+        val cash = other.copy(uid = InstrumentUid("currency"), type = InstrumentType.CURRENCY, ticker = "RUB")
+        val short = account(bond).let { sync ->
+            sync.copy(snapshot = sync.snapshot.copy(positions = listOf(
+                sync.snapshot.positions.single().copy(quantity = "-1".toBigDecimal()))))
+        }
+        var previous = LocalDate.parse("2026-11-19")
+        var requests = 0
+        val command = ResearchCommand({ listOf(account(share), account(share), account(other), account(duplicate), account(cash), short) },
+            clock = fixed, history = ResearchHistory { ids, through ->
+                ids shouldBe setOf(share.uid)
+                through shouldBe today
+                mapOf(share.uid to previous)
+            }) {
+            requests++
+            NewsPage(emptyList(), false)
+        }
+        command.events() shouldContain "Нет событий для поиска"
+        previous = LocalDate.parse("2026-11-18")
+        command.events().split("SBER · плановая проверка заголовков").size shouldBe 2
+        requests shouldBe 1
+    }
+
+    @Test
+    fun `unseen holdings go first and only recent unambiguous headlines match rotation`() {
+        val command = ResearchCommand({ listOf(account(share), account(bond)) }, clock = fixed,
+            history = ResearchHistory { _, _ -> mapOf(share.uid to today.minusDays(30)) },
+            cbr = CbrEvents { NewsPage(listOf(
+                Headline(31, "SBER вне окна", now.minusSeconds(3 * 86400)),
+                Headline(32, "BOND1 выпуск", now), Headline(33, "SBER завтра", now.plusSeconds(5))), false) }
+        ) { NewsPage(emptyList(), false) }
+        val html = command.events()
+        (html.indexOf("BOND1") in 0 until html.indexOf("SBER")) shouldBe true
+        html shouldContain "BOND1 выпуск"
+        html shouldNotContain "завтра"
+        html shouldNotContain "вне окна"
+    }
 
     @Test
     fun `event scan uses fresh unique bond schedules and skips feeds when no event qualifies`() {

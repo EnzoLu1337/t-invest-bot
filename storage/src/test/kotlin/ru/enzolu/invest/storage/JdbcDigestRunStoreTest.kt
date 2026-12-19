@@ -23,6 +23,7 @@ import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.context.annotation.Import
 import org.springframework.dao.DataAccessException
 import ru.enzolu.invest.domain.digest.*
+import ru.enzolu.invest.domain.instrument.InstrumentUid
 import ru.enzolu.invest.domain.money.CurrencyCode
 import ru.enzolu.invest.domain.money.Ratio
 import ru.enzolu.invest.domain.policy.AssetClass
@@ -105,6 +106,31 @@ class JdbcDigestRunStoreTest @Autowired constructor(
         store().tryWithDate(date.plusDays(2)) { locked ->
             locked.claimManualRequest(receipt) shouldBe false
         }
+    }
+
+    @Test
+    fun `only fully delivered official research counts across recovery and as of the requested date`() {
+        val uid = InstrumentUid("held-$date")
+        val other = InstrumentUid("other-$date")
+        val history = JdbcResearchHistory(org.springframework.jdbc.core.simple.JdbcClient.create(dataSource))
+        val id = checkNotNull(store().tryWithDate(date) { locked ->
+            val run = locked.start(DigestRunKind.MANUAL, DigestRole.OFFICIAL, now, destination)
+            locked.rendered(run.id, archive().copy(reviewed = setOf(uid, other)), listOf("one", "two"))
+            locked.beginPart(run.id, 1, now)
+            locked.confirmPart(run.id, 1, 100, now)
+            run.id
+        })
+        history.latest(setOf(uid), date) shouldBe emptyMap()
+        store().tryWithDate(date) { locked ->
+            locked.beginPart(id, 2, now)
+            locked.confirmPart(id, 2, 101, now)
+            val preview = locked.start(DigestRunKind.MANUAL, DigestRole.PREVIEW, now, destination)
+            locked.rendered(preview.id, archive().copy(reviewed = setOf(InstrumentUid("preview-$date"))), listOf("preview"))
+            locked.beginPart(preview.id, 1, now)
+            locked.confirmPart(preview.id, 1, 102, now)
+        }
+        history.latest(setOf(uid), date.minusDays(1)) shouldBe emptyMap()
+        history.latest(setOf(uid, InstrumentUid("preview-$date")), date) shouldBe mapOf(uid to date)
     }
 
     @Test

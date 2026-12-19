@@ -13,6 +13,7 @@ import ru.enzolu.invest.domain.time.moscowDate
 import ru.enzolu.invest.llm.CallMeter
 import ru.enzolu.invest.llm.OmniRouteKeyRate
 import ru.enzolu.invest.llm.OmniRouteIdeas
+import ru.enzolu.invest.domain.port.ResearchHistory
 import ru.enzolu.invest.domain.port.ResearchPages
 import ru.enzolu.invest.digest.render.ResearchCommand
 import ru.enzolu.invest.domain.port.NewsSource
@@ -150,10 +151,11 @@ class TelegramConfig {
         fundamentals: FundamentalsMonitor, monitor: FinancialMonitor, events: CbrEvents, info: SecurityInfoRepository,
         market: MarketStore, ratings: IssueRatingHistory, checks: CorporateEventsRepository,
         meter: CallMeter, route: OmniRouteProperties, news: NewsSource, pages: ResearchPages, watchlist: Watchlist, broker: BrokerPort,
-        corporate: ObjectProvider<CorporateCommand>,
+        corporate: ObjectProvider<CorporateCommand>, history: ResearchHistory,
     ) = ResearchCommand(
         sync::latestStored, WatchCommand(watchlist, broker::watchInstrument),
         shareIdeas = ideas, fundamentals = fundamentals, monitor = monitor, cbr = events, clock = clock, moves = analysis::priceMoves, pages = pages, source = news,
+        history = history,
         events = ResearchEvents(market.bondSchedules::findBySecids,
             if (corporate.getIfAvailable() != null) checks::history else null, market, ratings),
         keySearch = if (route.enabled) {

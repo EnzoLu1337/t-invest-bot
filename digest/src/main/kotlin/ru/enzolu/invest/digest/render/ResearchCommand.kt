@@ -9,7 +9,9 @@ import ru.enzolu.invest.digest.analysis.ClaimVerifier
 import ru.enzolu.invest.digest.analysis.EvidenceCollector
 import ru.enzolu.invest.digest.analysis.EvidenceRecord
 import ru.enzolu.invest.digest.analysis.Verification
+import ru.enzolu.invest.digest.analysis.MarketCalendar
 import ru.enzolu.invest.digest.analysis.EventScan
+import ru.enzolu.invest.domain.port.ResearchHistory
 import ru.enzolu.invest.digest.analysis.FinancialMonitor
 import ru.enzolu.invest.digest.analysis.FundamentalsMonitor
 import ru.enzolu.invest.digest.analysis.PriceScan
@@ -62,6 +64,7 @@ class ResearchCommand(
     private val monitor: FinancialMonitor? = null,
     private val fundamentals: FundamentalsMonitor? = null,
     val shareIdeas: ShareIdeas? = null,
+    private val history: ResearchHistory? = null,
     private val source: NewsSource,
 ) {
     private val time = DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm").withZone(MOSCOW)
@@ -141,7 +144,7 @@ class ResearchCommand(
 
     fun news(): String = report().html
 
-    val canResearchEvents get() = moves != null || events != null || monitor != null || canReadFundamentals
+    val canResearchEvents get() = history != null || moves != null || events != null || monitor != null || canReadFundamentals
     val canMonitor get() = monitor != null
 
     val canReadFundamentals get() = fundamentals != null
@@ -177,19 +180,20 @@ class ResearchCommand(
 
     fun events(): String {
         val now = clock.instant()
-        return reviewEvents(stored(), now, digest = false)
+        return reviewEvents(stored(), now, digest = false).text
     }
 
     /** Use only the admitted run's account snapshots. No refresh, model extraction or chat state. */
     fun digest(input: DigestInput): DigestInput {
         val budget = ResearchBudget(maxExtractions = 0)
         val checks = pages?.let { DigestMarketChecks(it, clock) }
-        val lines = try {
+        val review = try {
             reviewEvents(input.analyses.values.map { it.sync }, input.sheet.capturedAt, true, budget, checks)
-                .lines().filter { it.isNotBlank() }.also { require(it.all { line -> line.length <= 4096 }) }
+                .also { require(it.text.lineSequence().all { line -> line.length <= 4096 }) }
         } catch (_: Exception) {
-            listOf("Обзор событий недоступен. Подробности в /news")
+            Review("Обзор событий недоступен. Подробности в /news")
         }
+        val lines = review.text.lines().filter { it.isNotBlank() }
         val research = try {
             checks?.finish(input.sheet, lines, budget)
         } catch (_: Exception) {
@@ -197,21 +201,25 @@ class ResearchCommand(
         } ?: DigestResearch(lines + "Сверка рыночных данных недоступна.", withheld = input.sheet.facts.filter {
             it.metric in setOf(FactMetric.FX, FactMetric.KEY_RATE, FactMetric.INDEX_CLOSE)
         }.toSet())
-        return input.copy(research = research)
+        return input.copy(research = research, reviewed = review.reviewed)
     }
+
+    private data class Review(val text: String, val reviewed: Set<InstrumentUid> = emptySet())
 
     private fun reviewEvents(
         accounts: List<AccountSync>, now: Instant, digest: Boolean,
         budget: ResearchBudget = ResearchBudget(maxExtractions = 0), eventPages: ResearchPages? = pages,
-    ): String {
+    ): Review {
         val scan = try { moves?.invoke(accounts, now) } catch (_: RuntimeException) { null }
         val watched = watch?.entries().orEmpty()
-        val plan = eventPlan(accounts, now, scan, watched)
+        val codes = securities(accounts, watched)
+        val eligible = rotationHoldings(accounts, codes)
+        val plan = eventPlan(accounts, now, scan, watched, eligible)
         val changes = savedChanges(now)
         if (!digest && plan.events.isEmpty()) {
-            return eventNews(plan, events?.sharesEnabled == true, false, emptyMap(), now, eventPages, changes = changes, verify = ::detail)
+            return Review(eventNews(plan, events?.sharesEnabled == true, false, emptyMap(), now, eventPages,
+                changes = changes, verify = ::detail))
         }
-        val codes = securities(accounts, watched)
         val (page, feed) = feeds(budget.query(), now)
         val headlines = page?.items.orEmpty().associateWith { codesIn(it, codes) }
         val titles = feed?.items.orEmpty().associateWith { codesIn(it, codes) }
@@ -223,11 +231,14 @@ class ResearchCommand(
             headlines, now, eventPages, central, changes, articles, budget) {
             detail(it, codes, budget, compact = digest)
         }
-        if (!digest) return review
+        if (!digest) return Review(review)
         val linked = central?.linksFor(articles.shown).orEmpty()
         val overview = marketOverview(headlines.keys - articles.selected.toSet(), titles.keys - linked.toSet(), now)
         val heading = if (plan.events.isEmpty()) "<b>События портфеля и рынка</b>" else ""
-        return listOf(heading, review, overview).filter { it.isNotEmpty() }.joinToString("\n")
+        val reviewed = if (page?.partial == false && feed?.partial == false) {
+            articles.shown.mapNotNull { it.uid }.intersect(eligible.keys)
+        } else emptySet()
+        return Review(listOf(heading, review, overview).filter { it.isNotEmpty() }.joinToString("\n"), reviewed)
     }
 
     private fun marketOverview(exchange: Set<Headline>, central: Set<Headline>, now: Instant): String {
@@ -243,7 +254,18 @@ class ResearchCommand(
         return if (links.isEmpty()) "" else links.joinToString("\n", prefix = "<b>Обзор рынка · заголовки за три дня</b>\n")
     }
 
-    private fun eventPlan(accounts: List<AccountSync>, now: Instant, scan: PriceScan?, watched: List<Watched>): EventScan {
+    private fun rotationHoldings(accounts: List<AccountSync>, codes: Map<String, List<Security>>): Map<InstrumentUid, String> {
+        val unique = codes.filterKeys { securityToken.matches(it) }.values.mapNotNull { it.singleOrNull()?.uid }.toSet()
+        return accounts.flatMap { sync ->
+            sync.snapshot.positions.filter { it.quantity.signum() > 0 && it.instrumentUid in unique }
+                .mapNotNull { sync.instruments[it.instrumentUid] }
+        }.filter { it.type != InstrumentType.CURRENCY }.associate { it.uid to it.ticker }
+    }
+
+    private fun eventPlan(
+        accounts: List<AccountSync>, now: Instant, scan: PriceScan?, watched: List<Watched>,
+        eligible: Map<InstrumentUid, String>,
+    ): EventScan {
         val schedule = events?.scan(accounts, now, watched)
         val changes = try {
             fundamentals?.events(accounts, watched, now).orEmpty()
@@ -257,9 +279,24 @@ class ResearchCommand(
         }
         val partial = schedule?.incomplete == true || (moves != null && scan == null) ||
             (scan != null && scan.checked < scan.total)
-        val missing = schedule?.missing.orEmpty()
-        return if (changes == null) EventScan(triggers, true, missing + Topic.FUNDAMENTALS)
-        else EventScan(triggers, partial, missing)
+        val missing = schedule?.missing.orEmpty() + if (changes == null) setOf(Topic.FUNDAMENTALS) else emptySet()
+        val base = EventScan(triggers, partial || changes == null, missing)
+        if (history == null) return base
+        val candidates = eligible - triggers.mapNotNull { it.uid }.toSet()
+        if (candidates.isEmpty()) return base
+        val today = now.moscowDate()
+        val last = try {
+            history.latest(candidates.keys, today)
+        } catch (_: Exception) {
+            return base.copy(incomplete = true, missing = missing + Topic.ROTATION)
+        }
+        val due = candidates.keys.filter { uid ->
+            val previous = last[uid]
+            previous == null || MarketCalendar.tradingDaysBetween(previous, today) >= 10
+        }.sortedWith(compareBy<InstrumentUid> { last[it] }.thenBy { it.value })
+        return base.copy(events = triggers + due.map {
+            ResearchEvent(it, candidates.getValue(it), today, Topic.ROTATION)
+        })
     }
 
     fun report(): NewsReport = report(ResearchBudget())
@@ -293,7 +330,7 @@ class ResearchCommand(
                 else -> 2
             }
         }
-        val plan = if (canResearchEvents) eventPlan(syncs, now, scan, watched) else null
+        val plan = if (canResearchEvents) eventPlan(syncs, now, scan, watched, rotationHoldings(syncs, codes)) else null
         val exchange = page?.items.orEmpty().sortedBy(::priority)
         val central = events?.items.orEmpty().sortedBy(::priority)
         val selection = HeadlinePlan(

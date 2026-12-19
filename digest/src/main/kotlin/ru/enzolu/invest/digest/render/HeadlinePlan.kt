@@ -45,6 +45,7 @@ internal fun matchTitles(
             when {
                 event.uid == null -> day == event.date && terms.getValue(event.topic).containsMatchIn(item.title)
                 event.topic == Topic.MOVE -> exact && day == event.date
+                event.topic == Topic.ROTATION -> exact && day in recent
                 event.evidence is FundamentalChange -> exact && day in recent &&
                     event.evidence.metrics.any { metricTerms.getValue(it).containsMatchIn(item.title) }
                 event.evidence is RegistryChange -> exact && day >= event.date && day in recent && rating.containsMatchIn(item.title)
@@ -55,8 +56,9 @@ internal fun matchTitles(
 }
 
 internal fun EventScan.priorities(matched: (ResearchEvent) -> Boolean): List<ResearchEvent> {
-    val ranked = events.sortedWith(compareByDescending<ResearchEvent> { it.score }.thenByDescending(matched))
-    return (ranked.distinctBy { it.uid ?: it.topic } + ranked).distinct()
+    val (rotation, urgent) = events.partition { it.topic == Topic.ROTATION }
+    val ranked = urgent.sortedWith(compareByDescending<ResearchEvent> { it.score }.thenByDescending(matched))
+    return (ranked.distinctBy { it.uid ?: it.topic } + ranked).distinct() + rotation
 }
 
 private val marketTopics = mapOf(

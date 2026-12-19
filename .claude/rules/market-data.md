@@ -235,6 +235,13 @@ Facts verified against the live services on 2026-11-01. Re-verify before relying
 
 ## On-demand /news events
 
+- ROTATION fills unused event slots for positive non-currency holdings identifiable by
+  an unambiguous ticker or ISIN. Deduplicate by UID across accounts. Skip UIDs with a
+  stronger trigger. Check unseen holdings first, then the oldest checks after ten MOEX
+  sessions in (last, today]. Use the existing three-Moscow-date headline window.
+  Keep /news and previews read-only. Save displayed UIDs alongside official rendered
+  parts only when both feeds are complete. Read through SENT runs only so recovery
+  activates the same history on final confirmation. A scan does not verify an article.
 - Use fresh MOEX bond schedules (under seven days, never future) for held bonds. Check for
   offers and positive amortization or maturity through Moscow today + 14 inclusive. Ordinary coupon
   dates do not prove resets. For eligible shares use EventHistory only when the calendar is enabled.

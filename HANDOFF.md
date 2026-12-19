@@ -4,8 +4,15 @@
 
 Start with the [Stage 1 coverage map](docs/superpowers/plans/2026-12-19-stage-1-coverage.md)
 before picking a design item. Check the named tests and any newer changes. Per-report
-research caps, event ranking and daily OmniRoute accounting exist. Next research gap
-is durable per-instrument history for the ten-trading-day rotation trigger.
+research caps, event ranking, daily OmniRoute accounting and holding rotation exist.
+The weekly agency budget already exists in migration 021. Keep the candidate count
+separate. See the coverage map before extending profile budgets and query planning.
+
+Migration 037 adds digest_headline_review. Rotation uses free slots in the same five-event
+plan, with no new feed requests in the digest. The history starts empty. A completed
+two-feed title scan counts even without a match. Only displayed holdings in SENT official
+runs advance the ten-session clock. /news events, /news buttons and previews cannot advance it.
+See .claude/rules/market-data.md for the matching and delivery boundaries.
 
 Migration 036 adds llm_call. /cost reports today's local reservations in Moscow time.
 All configured routes use CallMeter, including /search. A missing result still counts.
@@ -17,6 +24,12 @@ Read `AGENTS.md` and `CLAUDE.md`. Check `git status --short --branch` and `git l
 The owner approved combining the period financial report with stage 6.1.5 daily reconstruction. The report is implemented and deployed locally. The owner authorized local testing in the bot chat. Review remaining coverage gaps below before making further changes. A manual check for the owner: `/income 01.12.2026 15.12.2026`, then «По бумагам» and a numbered ticker. Use only the authorized owner bot chat for live command checks. Do not request a new broker sync just to test.
 
 ## Live Telegram verification
+
+On 2026-12-19 Telegram Web /news events showed the new planned headline check
+after migration 037. It flagged incomplete event data without a feed outage notice.
+Official history, recovery, partial feeds and ten-session timing were tested with
+synthetic data. All 1192 JVM tests and 23 ratings-browser tests passed without skips.
+The local app returned UP and its JAR matched the build.
 
 On 2026-12-19 the owner bot answered /cost in Telegram Web with 0 of 80 calls
 and an empty-day notice after migration 036. No paid request was made for this

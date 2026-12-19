@@ -150,7 +150,7 @@ class DigestRunner(
             }
             parts = render(input, role, commentary)
             require(parts.isNotEmpty()) { "Digest renderer returned no parts" }
-            archive = DigestArchive(input.sheet, DIGEST_PROMPT_VERSION.takeIf { request != null }, commentary)
+            archive = DigestArchive(input.sheet, DIGEST_PROMPT_VERSION.takeIf { request != null }, commentary, input.reviewed)
         } catch (_: Exception) {
             try {
                 date.failBeforeRender(run.id, clock.instant())

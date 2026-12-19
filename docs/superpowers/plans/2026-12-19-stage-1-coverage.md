@@ -1,8 +1,8 @@
 # Stage 1 coverage and remaining work
 
 Use this map before choosing work from the [design](../specs/2026-10-29-invest-bot-digest-design.md).
-Baseline `18aa769` plus daily provider accounting. Checked against Kotlin sources,
-SQL migrations through 036 and executable tests. Entries name searchable classes and test suites.
+Baseline `4a6a5ee` plus holding rotation. Checked against Kotlin sources,
+SQL migrations through 037 and executable tests. Entries name searchable classes and test suites.
 Coverage describes code paths. Provider access, live data availability and enabled flags vary.
 Keep the [handoff](../../../HANDOFF.md) for runtime evidence and known data gaps.
 
@@ -21,15 +21,18 @@ Keep the [handoff](../../../HANDOFF.md) for runtime evidence and known data gaps
 | MACRO_CALENDAR | MarketCalendar covers trading dates. | Missing verified meeting, inflation and auction calendar and pending-release handling. |
 | POLICY_BREACH, DRAWDOWN | PolicyCheckTest, TwrTest and PortfolioAnalysisTest cover calculations. | No event routing from these signals. |
 | CANDIDATE | CandidateResearch, CandidateInsights, ShareIdeasTest. Separate screens, reviews, public excerpts and cooldowns. | No shared daily ranking with holding events or promotion to recommendations. |
-| ROTATION | Stored feeds and weekly samples have their own dates. | Missing per-UID research history and ten-trading-day trigger. |
+| ROTATION | ResearchCommandTest, PortfolioAnalysisTest, DailyDigestIntegrationTest and JdbcDigestRunStoreTest cover per-UID headline checks, ten MOEX sessions, display limits and final official delivery. | Local headline scan only. No deep dive or history before migration 037. |
 | REC_NEAR_TRIGGER, REC_TRIGGERED, REC_INVALIDATED, REC_EXPIRING, THESIS_REVIEW_DUE | DigestRole and manual watch entries already exist. | Require persistent recommendation and thesis state (§10). |
 
 ResearchEvent.score, HeadlinePlan and ArticlePlan already rank events and limit article checks.
 ResearchBudgetTest covers 10 queries, 30 pages, 10 extractions and 2 candidate queries.
 Private digest research allows zero extractions. CandidateInsights has a separate budget.
 KeyRateSearchTest covers a fixed public query and constrained extraction. ClaimVerifierTest
-and EvidenceCollectorTest cover local evidence. Missing work includes multi-query planning
-across triggers, two-query deep dives, a weekly profile budget, and wider extraction with
+and EvidenceCollectorTest cover local evidence. Migration 021 and IssueRatingRepositoryTest
+already enforce ten weekly agency confirmations through IssueRatingSync. ShareIdeas limits
+new candidates separately. FundScreener checks up to 15 public listing descriptions before
+applying private filters. It does not reserve agency slots. Missing work includes multi-query planning
+across triggers, two-query deep dives, shared limits for additional profile research, and wider extraction with
 verified publishers, dates and units. Keep local matching first and preserve provider boundaries
 in [secrets.md](../../../.claude/rules/secrets.md).
 
@@ -53,6 +56,6 @@ in [secrets.md](../../../.claude/rules/secrets.md).
 ## Development order
 
 1. Keep daily accounting in place for new routes. Provider budget alerts depend on confirmed management access and response semantics.
-2. Fill event gaps with dated sources. Add per-instrument research history, weekly budgets and query planning using existing ranking and limits.
+2. Fill event gaps with dated sources. Coordinate query planning using existing ranking and limits. Reuse migration 021 for additional profile research. Preserve public screening independence from private holdings.
 3. Persist official theses and recommendations. Validate combined decisions before activation. Connect lifecycle triggers and candidate follow-up.
 4. Expose read-only tools, evidence lookup and dialogue under the same budgets. Verify preview isolation and recovery with synthetic runs.

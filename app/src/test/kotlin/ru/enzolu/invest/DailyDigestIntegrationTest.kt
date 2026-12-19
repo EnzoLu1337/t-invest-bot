@@ -51,6 +51,7 @@ import ru.enzolu.invest.domain.port.KEY_TABLE
 import ru.enzolu.invest.domain.port.Headline
 import ru.enzolu.invest.domain.port.NewsPage
 import ru.enzolu.invest.domain.port.NewsSource
+import ru.enzolu.invest.domain.port.ResearchHistory
 import ru.enzolu.invest.domain.port.RateSource
 import ru.enzolu.invest.domain.port.ResearchPages
 import ru.enzolu.invest.domain.port.CbrPort
@@ -103,6 +104,7 @@ class DailyDigestIntegrationTest @Autowired constructor(
     private val bars: MarketBarRepository,
     private val keyRates: KeyRateRepository,
     private val dataSource: DataSource,
+    private val history: ResearchHistory,
     private val feed: DigestFeed,
     private val broker: NoCallBroker,
     private val noCallMoex: NoCallMoex,
@@ -123,6 +125,7 @@ class DailyDigestIntegrationTest @Autowired constructor(
         override fun events(now: Instant): NewsPage {
             now shouldBe TEST_NOW
             cbrReads++
+            if (cbrReads == 1) return NewsPage(listOf(Headline(321, "Обзор", TEST_NOW)), false)
             throw java.io.IOException("private RSS error")
         }
         override fun rates(source: RateSource) = null
@@ -170,7 +173,8 @@ class DailyDigestIntegrationTest @Autowired constructor(
         delivered.joinToString("\n") shouldContain "Данные подтверждены."
         delivered.joinToString("\n") shouldContain "Комментарий модели"
         delivered.joinToString("\n") shouldContain "Фондовый рынок &amp; &lt;обзор&gt;"
-        delivered.joinToString("\n") shouldContain "Лента Банка России недоступна"
+        delivered.joinToString("\n") shouldContain "SYNTH · плановая проверка заголовков"
+        history.latest(setOf(UID), TEST_DATE) shouldBe mapOf(UID to TEST_DATE)
         delivered.joinToString("\n") shouldNotContain "private RSS error"
         delivered.joinToString("\n") shouldNotContain "по акциям"
         router.handle("/help") shouldNotContain "/calendar"
@@ -218,6 +222,9 @@ class DailyDigestIntegrationTest @Autowired constructor(
         router.callback("120", "n1:digest")!!.invoke() shouldBe null
         router.callback("120", "n1:digest")!!.invoke() shouldBe null
         sender.sent.size shouldBe 2
+        sender.sent.last() shouldNotContain "плановая проверка заголовков"
+        sender.sent.last() shouldContain "Лента Банка России недоступна"
+        sender.sent.last() shouldNotContain "private RSS error"
         decisionCalls.get() shouldBe 2
         val logger = LoggerFactory.getLogger(DigestRunner::class.java) as Logger
         val events = ListAppender<ILoggingEvent>()

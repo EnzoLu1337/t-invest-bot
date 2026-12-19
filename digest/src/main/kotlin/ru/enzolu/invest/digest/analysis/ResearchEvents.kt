@@ -29,7 +29,7 @@ import ru.enzolu.invest.domain.time.moscowDate
 
 internal enum class Topic(val weight: Int) {
     WITHDRAWAL(10), DOWNGRADE(9), KEY_RATE(8), MOVE(7), UPGRADE(6),
-    DIVIDEND(5), REPORT(5), FUNDAMENTALS(5), OFFER(5), MATURITY(5), AMORTIZATION(5), USD(4), IMOEX(4), RGBI(4)
+    DIVIDEND(5), REPORT(5), FUNDAMENTALS(5), OFFER(5), MATURITY(5), AMORTIZATION(5), USD(4), IMOEX(4), RGBI(4), ROTATION(1)
 }
 
 internal data class ScheduledReport(

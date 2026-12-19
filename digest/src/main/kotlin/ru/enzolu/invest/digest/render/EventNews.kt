@@ -63,6 +63,7 @@ private fun Topic.label() = when (this) {
     Topic.MATURITY -> "погашение"
     Topic.AMORTIZATION -> "амортизация"
     Topic.MOVE -> "движение цены"
+    Topic.ROTATION -> "плановая проверка заголовков"
 }
 
 private fun MarketChange.compareWith(pages: ResearchPages, budget: ResearchBudget): String {

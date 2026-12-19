@@ -2,6 +2,7 @@ package ru.enzolu.invest.domain.digest
 
 import java.time.Instant
 import java.time.LocalDate
+import ru.enzolu.invest.domain.instrument.InstrumentUid
 
 enum class DigestRole { OFFICIAL, PREVIEW }
 
@@ -30,7 +31,12 @@ data class DigestPart(
     val notBefore: Instant?,
 )
 
-data class DigestArchive(val facts: FactSheet, val promptVersion: String?, val commentary: Commentary)
+data class DigestArchive(
+    val facts: FactSheet,
+    val promptVersion: String?,
+    val commentary: Commentary,
+    val reviewed: Set<InstrumentUid> = emptySet(),
+)
 
 sealed interface SendOutcome {
     data class Accepted(val messageId: Long) : SendOutcome

@@ -87,6 +87,12 @@ class JdbcDigestRunStore(
                         .param("archive", json).param("id", runId).param("date", date).update(),
                     "render run",
                 )
+                archive.reviewed.forEach { uid ->
+                    jdbc.sql("""
+                        insert into digest_headline_review (run_id, instrument_uid)
+                        select id, :uid from digest_run where id = :id and role = 'OFFICIAL'
+                    """.trimIndent()).param("id", runId).param("uid", uid.value).update()
+                }
                 parts.forEachIndexed { index, html ->
                     jdbc.sql(
                         "insert into digest_message_part(run_id, ordinal, html, status) values (:id, :ordinal, :html, 'PENDING')",

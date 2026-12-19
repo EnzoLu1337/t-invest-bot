@@ -11,6 +11,7 @@ import ru.enzolu.invest.domain.digest.FactSheet
 import ru.enzolu.invest.domain.digest.FactSource
 import ru.enzolu.invest.domain.digest.FactValue
 import ru.enzolu.invest.domain.digest.PolicyContext
+import ru.enzolu.invest.domain.instrument.InstrumentUid
 import ru.enzolu.invest.domain.policy.InvestmentPolicy
 
 /** Local analyses stay in digest and are not included in a provider or storage projection. */
@@ -19,6 +20,7 @@ data class DigestInput(
     val policy: InvestmentPolicy?,
     val analyses: Map<String, AccountAnalysis>,
     val research: DigestResearch = DigestResearch(),
+    internal val reviewed: Set<InstrumentUid> = emptySet(),
 )
 
 /** Exact observations bind verification to values and dates, even if a different sheet reuses IDs. */

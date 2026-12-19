@@ -1,6 +1,11 @@
 package ru.enzolu.invest.digest.analysis
 
 import ru.enzolu.invest.domain.policy.*
+import ru.enzolu.invest.digest.render.ResearchCommand
+import ru.enzolu.invest.digest.run.DigestRunFixture
+import ru.enzolu.invest.domain.port.CbrEvents
+import ru.enzolu.invest.domain.port.NewsPage
+import ru.enzolu.invest.domain.port.ResearchHistory
 import ru.enzolu.invest.domain.port.SnapshotFlags
 import ru.enzolu.invest.domain.portfolio.BrokerAccountType
 import io.kotest.assertions.withClue
@@ -118,6 +123,29 @@ class PortfolioAnalysisTest {
     )
 
     private val sync = AccountSync(account, snapshot, PortfolioConsistency.check(snapshot, known), known, 0)
+
+    @Test
+    fun `rotation records only the five displayed holdings and skips incomplete feeds`() {
+        val extra = (1..3).map { instrument(InstrumentUid("new-$it"), "NEW$it", "TQBR", InstrumentType.SHARE) }
+        val holdings = sync.copy(
+            snapshot = snapshot.copy(positions = snapshot.positions + extra.map { snapshot.positions.first().copy(instrumentUid = it.uid) }),
+            instruments = known + extra.associateBy { it.uid },
+        )
+        val fixture = DigestRunFixture().modelEligibleInput
+        val input = fixture.copy(sheet = fixture.sheet.copy(capturedAt = now), analyses = mapOf(
+            "A1" to analysis.analyze(sync).copy(sync = holdings)))
+        var partial = false
+        var failed = false
+        val command = ResearchCommand({ error("unexpected reload") }, history = ResearchHistory { _, _ -> emptyMap() },
+            cbr = CbrEvents { if (failed) error("offline") else NewsPage(emptyList(), partial) }
+        ) { NewsPage(emptyList(), false) }
+        command.digest(input).reviewed shouldBe holdings.instruments.keys.sortedBy { it.value }.take(5).toSet()
+        partial = true
+        command.digest(input).reviewed shouldBe emptySet()
+        partial = false
+        failed = true
+        command.digest(input).reviewed shouldBe emptySet()
+    }
 
     private val fetchedAt = Instant.parse("2026-10-30T10:00:00Z")
 
