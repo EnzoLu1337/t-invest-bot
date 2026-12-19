@@ -1,0 +1,58 @@
+# Stage 1 coverage and remaining work
+
+Use this map before choosing work from the [design](../specs/2026-10-29-invest-bot-digest-design.md).
+Baseline `ffdc7cd` plus the TTM event change in this revision. Checked against Kotlin sources,
+SQL migrations through 035 and executable tests. Entries name searchable classes and test suites.
+Coverage describes code paths. Provider access, live data availability and enabled flags vary.
+Keep the [handoff](../../../HANDOFF.md) for runtime evidence and known data gaps.
+
+## Event research (§8.3)
+
+| Trigger | Existing behavior and evidence | Gap |
+|---|---|---|
+| PRICE_MOVE | PriceMoves, PortfolioAnalysisTest, ResearchCommandTest. Consecutive closes, strict daily thresholds, split checks and same-day titles. | Stored holdings only. Thresholds are fixed. |
+| REPORT_DUE | ResearchEvents, EventHistoryTest, ResearchCommandTest. Previous through third next trading day when enabled. Direct listing checks for X5 and PHOR. | Other issuers lack direct listing verification. |
+| DIVIDEND_CHANGE | EventHistory, ResearchCommandTest. New, changed and cancelled records. Amount checks for X5, PHOR and LKOH. | Limited issuer coverage. Cancellation cannot be inferred from a missing row. |
+| FUNDAMENTALS_CHANGE | FundamentalsMonitorTest covers weekly broker samples, 20% changes, ranking and matching by changed metric. FinancialMonitorTest covers separate issuer observations for PHOR, YDEX, PLZL, GMKN, HYDR and MGNT. | Issuer changes still have separate summaries. Broker sample dates cannot establish publication dates. |
+| BOND_EVENT | ResearchEvents, ResearchCommandTest. Fresh schedules, offers, positive amortizations and maturities through day 14. | Need explicit reset and call evidence. Coupon dates alone are insufficient. |
+| RATING_CHANGE | RatingEventsTest covers held and watched issues, compatible grades and withdrawals. | Registry evidence is informational. Agency confirmation has separate rules. |
+| MACRO_MOVE | MarketEventsTest covers key rate, USD/RUB, RGBI and IMOEX with dated pairs. | Brent requires a reliable futures series and roll rule. |
+| MACRO_SCAN | HeadlinePlan, ResearchCommandTest, MarketEventsTest. Two public feeds, including quiet private digests with research enabled. | No general web query. |
+| MACRO_CALENDAR | MarketCalendar covers trading dates. | Missing verified meeting, inflation and auction calendar and pending-release handling. |
+| POLICY_BREACH, DRAWDOWN | PolicyCheckTest, TwrTest and PortfolioAnalysisTest cover calculations. | No event routing from these signals. |
+| CANDIDATE | CandidateResearch, CandidateInsights, ShareIdeasTest. Separate screens, reviews, public excerpts and cooldowns. | No shared daily ranking with holding events or promotion to recommendations. |
+| ROTATION | Stored feeds and weekly samples have their own dates. | Missing per-UID research history and ten-trading-day trigger. |
+| REC_NEAR_TRIGGER, REC_TRIGGERED, REC_INVALIDATED, REC_EXPIRING, THESIS_REVIEW_DUE | DigestRole and manual watch entries already exist. | Require persistent recommendation and thesis state (§10). |
+
+ResearchEvent.score, HeadlinePlan and ArticlePlan already rank events and limit article checks.
+ResearchBudgetTest covers 10 queries, 30 pages, 10 extractions and 2 candidate queries.
+Private digest research allows zero extractions. CandidateInsights has a separate budget.
+KeyRateSearchTest covers a fixed public query and constrained extraction. ClaimVerifierTest
+and EvidenceCollectorTest cover local evidence. Missing work includes multi-query planning
+across triggers, two-query deep dives, a weekly profile budget, and wider extraction with
+verified publishers, dates and units. Keep local matching first and preserve provider boundaries
+in [secrets.md](../../../.claude/rules/secrets.md).
+
+## Rest of the design
+
+| Sections | Existing behavior and evidence | Remaining work or boundary |
+|---|---|---|
+| 0–5, 20–21 | Read-only BrokerPort, nine modules in settings.gradle.kts, InvestApplicationTest. | General assistant pending. Trading, sandbox and evaluation reports belong to later stages. |
+| 6, 8.1–8.2 | StoredFactSheetTest, FreshnessTest, PortfolioSyncTest, MarketDataSyncTest, ClaimVerifierTest. Collection and stored digest reads are separate. | Claims and triggers lack a full structured run archive. Recommendation state absent. |
+| 7.1–7.2 | MarketOverviewTest, InstrumentStatsTest, CorporateCalendarTest. Indices, rates, G-curve, equity statistics, calendar and weekly financials. | Breadth, exchange CNY, commodity futures, consensus and broader macro evidence. |
+| 7.3–7.5 | BondMathTest, ProfileBuilderTest, IssueRatingIntegrationTest, PortfolioReportTest, IncomeReportTest. Bond metrics, exposure, policy, returns and cash reports. | Partial rating and fund coverage. Historical identity and price gaps remain explicit in income reports. |
+| 8.4–8.7, 9 | DecisionSet currently holds evidence statements and WatchEntry. DecisionValidatorTest, DailyDigestRendererTest, OmniRouteDecisionAdapterTest cover constrained commentary and fallback. | Trade decisions, sizing, combined pro-forma, per-decision blocking, repair and budget table. |
+| 8.8 | ShareScreenerTest, BondScreenerTest, FundScreenerTest, ShareIdeasTest. Weekly cap shared across screens. Optional explicit /ideas ai. | Persist candidate follow-up and show new or changed ideas in official digests. |
+| 10 | IdeaTheses validates transient ideas. JdbcDigestRunStoreTest covers official and preview runs. | Versioned theses, recommendation transitions, execution matching, invalidation, review dates and evaluation inputs. Only official runs may mutate these. |
+| 11 | PolicyParserTest, PolicyCheckTest, ProFormaTest, CommissionCalculatorTest and CheckServiceTest. Policy and manual what-if checks exist. | Reuse for combined recommendation validation. |
+| 12, 14 | One-attempt adapters, compact request limits, manual cap, research caps and prompt versioning. DigestRunnerTest, KeyRateSearchTest, OmniRouteDecisionAdapterTest. | Shared daily provider cap, usage and cost ledger, /cost, budget warnings, tier routing and safe replay. A new manual run can repeat research. Recovery reuses saved parts. |
+| 13 | CommandRouterTest, TelegramPollerTest and CheckDialogTest. Owner commands, guided checks, selected Russian questions, watches, news and position lookup. | General read-only tools, tool-call ceiling, chat memory, /deep, /why and /digest fresh. |
+| 15–17 | Liquibase, JdbcDigestRunStoreTest, DailyDigestIntegrationTest, DailyDigestRecoveryIntegrationTest and StrictTelegramDeliveryTest. Admission, locking, delivery, recovery and degradation. | Add stores for missing features. Preserve ambiguous delivery protection and deterministic fallback. |
+| 18–19, 22–23 | BootJarSmokeTest, adapter suites, disposable PostgreSQL, Compose health checks, README, policy and scoped rules. | Verify new integrations separately. Synthetic provider checks cannot establish routing costs or live model quality. |
+
+## Development order
+
+1. Add shared daily call accounting and enforce limits before expanding paid research. Distinguish missing costs from zero and avoid storing sensitive payloads.
+2. Fill event gaps with dated sources. Add per-instrument research history, weekly budgets and query planning using existing ranking and limits.
+3. Persist official theses and recommendations. Validate combined decisions before activation. Connect lifecycle triggers and candidate follow-up.
+4. Expose read-only tools, evidence lookup and dialogue under the same budgets. Verify preview isolation and recovery with synthetic runs.

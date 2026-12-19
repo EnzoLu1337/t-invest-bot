@@ -2,14 +2,22 @@ package ru.enzolu.invest.digest.render
 
 import java.time.Instant
 import ru.enzolu.invest.digest.analysis.EventScan
+import ru.enzolu.invest.digest.analysis.FundamentalChange
 import ru.enzolu.invest.digest.analysis.RegistryChange
 import ru.enzolu.invest.digest.analysis.ResearchEvent
 import ru.enzolu.invest.digest.analysis.Topic
 import ru.enzolu.invest.domain.instrument.InstrumentUid
 import ru.enzolu.invest.domain.port.Headline
+import ru.enzolu.invest.domain.port.Ttm
 import ru.enzolu.invest.domain.time.moscowDate
 
 private val rating = Regex("""(?iuU)\bрейтинг\p{L}*""")
+private val metricTerms = mapOf(
+    Ttm.REVENUE to Regex("""(?iuU)\bвыручк\p{L}*\b"""),
+    Ttm.PROFIT to Regex("""(?iuU)\b(?:прибыл(?:ь|и|ью|ей|ям|ями|ях)|убыт(?:ок|к(?:а|и|у|ом|е|ов|ам|ами|ах)))\b"""),
+    Ttm.EBITDA to Regex("""(?iuU)\bEBITDA\b"""),
+    Ttm.FCF to Regex("""(?iuU)\b(?:FCF|свободн\p{L}* денежн\p{L}* поток\p{L}*)\b"""),
+)
 private val terms = mapOf(
     Topic.DOWNGRADE to rating, Topic.UPGRADE to rating, Topic.WITHDRAWAL to rating,
     Topic.KEY_RATE to Regex("""(?iuU)\bключев\p{L}* ставк\p{L}*\b"""),
@@ -37,6 +45,8 @@ internal fun matchTitles(
             when {
                 event.uid == null -> day == event.date && terms.getValue(event.topic).containsMatchIn(item.title)
                 event.topic == Topic.MOVE -> exact && day == event.date
+                event.evidence is FundamentalChange -> exact && day in recent &&
+                    event.evidence.metrics.any { metricTerms.getValue(it).containsMatchIn(item.title) }
                 event.evidence is RegistryChange -> exact && day >= event.date && day in recent && rating.containsMatchIn(item.title)
                 else -> exact && day in recent && terms.getValue(event.topic).containsMatchIn(item.title)
             }

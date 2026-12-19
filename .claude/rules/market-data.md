@@ -249,6 +249,10 @@ Facts verified against the live services on 2026-11-01. Re-verify before relying
   and TBND issue on a compatible scale. A withdrawal needs a previous grade. UP and DG must agree with
   CreditRating ordering. Never bridge a failed or ambiguous check. Keep registry events informational.
   Ignore titles preceding the release. The reader does not trigger a refresh or spend agency queries.
+- For TTM events use the current Moscow week's stored FundamentalsMonitor comparison once.
+  Group changed metrics by listing UID. Use the broker check date, never infer a release date.
+  Match only unambiguous listing codes and changed metric terms in the last three Moscow dates.
+  Do not refresh, send broker figures to a model or reserve extra article slots.
 - Rank by Topic weight, doubled for portfolio and market events relative to watches. Prefer distinct
   instruments or macro topics before filling extra slots. Reuse PriceScan for moves.
   In /news use HeadlinePlan for both publishers. Rank event matches before broad market

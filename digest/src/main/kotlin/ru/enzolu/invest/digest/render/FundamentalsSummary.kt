@@ -6,7 +6,7 @@ import ru.enzolu.invest.domain.money.Ratio
 import ru.enzolu.invest.domain.port.Ttm
 import ru.enzolu.invest.domain.time.moscowDate
 
-private fun Ttm.label() = when (this) {
+internal fun Ttm.label() = when (this) {
     Ttm.REVENUE -> "Выручка"
     Ttm.PROFIT -> "Прибыль"
     Ttm.EBITDA -> "EBITDA"
@@ -62,17 +62,5 @@ internal fun fundamentalsSummary(rows: List<FundamentalReview>) = buildString {
         }
         val missing = Ttm.entries - data.amounts.keys
         if (missing.isNotEmpty()) append("\nНет данных · " + missing.joinToString { it.label() })
-    }
-}
-
-internal fun fundamentalEvents(rows: List<FundamentalReview>): String {
-    val changed = rows.filter { it.changes.isNotEmpty() }
-    if (changed.isEmpty()) return ""
-    return buildString {
-        append("<b>Изменения TTM у брокера</b> · /news fundamentals")
-        for (row in changed.take(3)) {
-            append("\n${safeText(row.ticker.take(32))} · ${row.changes.keys.joinToString { it.label() }}")
-        }
-        if (changed.size > 3) append("\nЕщё бумаг · ${changed.size - 3}")
     }
 }

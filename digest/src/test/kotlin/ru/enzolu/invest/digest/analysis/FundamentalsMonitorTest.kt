@@ -9,7 +9,10 @@ import java.time.ZoneOffset
 import org.junit.jupiter.api.Test
 import ru.enzolu.invest.analytics.consistency.ConsistencyReport
 import ru.enzolu.invest.digest.collect.AccountSync
+import ru.enzolu.invest.digest.facts.modelRequest
 import ru.enzolu.invest.digest.render.ResearchCommand
+import ru.enzolu.invest.digest.render.matchTitles
+import ru.enzolu.invest.digest.run.DigestRunFixture
 import ru.enzolu.invest.domain.instrument.Instrument
 import ru.enzolu.invest.domain.instrument.InstrumentType
 import ru.enzolu.invest.domain.portfolio.Account
@@ -21,6 +24,11 @@ import ru.enzolu.invest.domain.instrument.InstrumentUid
 import ru.enzolu.invest.domain.money.CurrencyCode
 import ru.enzolu.invest.domain.money.Money
 import ru.enzolu.invest.domain.port.AssetFigures
+import ru.enzolu.invest.domain.port.CbrEvents
+import ru.enzolu.invest.domain.port.Headline
+import ru.enzolu.invest.domain.port.NewsPage
+import ru.enzolu.invest.domain.port.NewsSource
+import ru.enzolu.invest.domain.port.Publication
 import ru.enzolu.invest.domain.port.FundamentalSample
 import ru.enzolu.invest.domain.port.FundamentalsHistory
 import ru.enzolu.invest.domain.port.FundamentalsSource
@@ -48,6 +56,94 @@ class FundamentalsMonitorTest {
         AssetFigures("asset", mapOf(Ttm.REVENUE to Money.of(revenue, currency),
             Ttm.PROFIT to Money.of(profit, currency)), "6.4".toBigDecimal())
     private var calls = 0
+    private val articles = mutableListOf<Int>()
+    private var feeds = 0
+    private fun news(): ResearchCommand {
+        watched[0] = watched.first().copy(ticker = "TEST")
+        val clock = Clock.fixed(now, ZoneOffset.UTC)
+        val page = NewsPage(listOf(
+            Headline(1, "TEST чистая прибыль", now),
+            Headline(2, "TEST дивиденды", now),
+            Headline(3, "OTHER выручка", now),
+            Headline(4, "TEST выручка", now.plusSeconds(1)),
+            Headline(5, "TEST выручка", now.minusSeconds(3 * 86400)),
+            Headline(6, "TEST рост выручки", now.minusSeconds(60)),
+        ), false)
+        return ResearchCommand({ emptyList() }, watch, clock = clock,
+            fundamentals = FundamentalsMonitor({ throw AssertionError("broker refresh") }, history, clock),
+            cbr = CbrEvents { feeds++; page },
+            source = object : NewsSource {
+                override fun headlines() = page.also { feeds++ }
+                override fun article(expected: Headline): Publication {
+                    articles += expected.id
+                    return Publication("Сообщение", now)
+                }
+            })
+    }
+
+    @Test
+    fun `a stored revenue change alone finds recent matching titles and keeps broker data local`() {
+        val cmd = news()
+        rows += FundamentalSample(uid, now.minusSeconds(1), figures("100", "1"))
+        cmd.events()
+        feeds shouldBe 0
+        rows += FundamentalSample(uid, now, figures("120", "1"))
+        val review = cmd.events()
+        feeds shouldBe 2
+        review shouldContain "TEST (наблюдение)"
+        review shouldContain "Выручка"
+        review shouldContain "14.12.2026"
+        review shouldContain "press/event/?id=6"
+        articles shouldBe listOf(6)
+        val fixture = DigestRunFixture().modelEligibleInput
+        val input = fixture.copy(sheet = fixture.sheet.copy(capturedAt = now))
+        val result = cmd.digest(input)
+        result.research.lines.joinToString("\n") shouldContain "press/event/?id=6"
+        articles shouldBe listOf(6, 6)
+        result.modelRequest()!! shouldBe input.modelRequest()
+    }
+
+    @Test
+    fun `news ranks the changed metric before generic titles and freezes the review on first display`() {
+        val cmd = news()
+        rows += FundamentalSample(uid, now.minusSeconds(1), figures("100", "1"))
+        rows += FundamentalSample(uid, now, figures("120", "1"))
+        val report = cmd.report()
+        report.items.first().id shouldBe 6
+        articles shouldBe emptyList()
+        rows.clear()
+        watched.clear()
+        repeat(2) { report.eventReview!!.value shouldContain "press/event/?id=6" }
+        articles shouldBe listOf(6)
+        feeds shouldBe 2
+    }
+
+    @Test
+    fun `profit matches reported losses but not arrival verbs or adjacent metrics`() {
+        rows += FundamentalSample(uid, now.minusSeconds(1), figures("100", "1"))
+        rows += FundamentalSample(uid, now, figures("100", "-1"))
+        val monitor = FundamentalsMonitor({ error("no refresh") }, history, Clock.fixed(now, ZoneOffset.UTC))
+        val events = monitor.events(emptyList(), watched, now)
+        val titles = listOf("прибыл в Москву", "прибыльность", "падение выручки", "рост убытка")
+            .mapIndexed { index, text -> Headline(index + 1, text, now.minusSeconds(index.toLong())) }
+        val matches = matchTitles(EventScan(events, false), titles.associateWith { setOf(uid) }, now)
+        matches.values.single()?.id shouldBe 4
+    }
+
+    @Test
+    fun `ambiguous ticker and immaterial changes do not link articles`() {
+        val cmd = news()
+        rows += FundamentalSample(uid, now.minusSeconds(1), figures("100", "1"))
+        rows += FundamentalSample(uid, now, figures("119", "1"))
+        cmd.events()
+        feeds shouldBe 0
+        rows[1] = FundamentalSample(uid, now, figures("120", "1"))
+        watched += Watched(InstrumentUid("other"), "TEST", "OTHER", null)
+        cmd.events() shouldNotContain "press/event/"
+        feeds shouldBe 2
+        articles shouldBe emptyList()
+    }
+
     private var fail = false
     private fun command(at: Instant = now): ResearchCommand {
         val clock = Clock.fixed(at, ZoneOffset.UTC)

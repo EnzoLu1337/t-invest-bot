@@ -11,9 +11,13 @@ import ru.enzolu.invest.domain.port.FinancialObservation
 import ru.enzolu.invest.domain.port.FundamentalSample
 import ru.enzolu.invest.domain.port.FundamentalsHistory
 import ru.enzolu.invest.domain.port.FundamentalsSource
+import ru.enzolu.invest.domain.port.Ttm
 import ru.enzolu.invest.domain.port.Watched
+import ru.enzolu.invest.domain.time.moscowDate
 
 private val materialChange = Ratio.ofPercent("20")
+
+internal data class FundamentalChange(val metrics: Set<Ttm>) : EventEvidence
 
 internal class FundamentalReview(val ticker: String, val current: FundamentalSample?, val prior: FundamentalSample?) {
     val comparable = current != null && prior != null && current.figures.assetUid == prior.figures.assetUid &&
@@ -73,6 +77,17 @@ class FundamentalsMonitor(
             }
         }
         return remaining
+    }
+
+    internal fun events(accounts: List<AccountSync>, watched: List<Watched>, at: Instant): List<ResearchEvent> {
+        val held = accounts.flatMap { it.snapshot.positions }.filter { it.quantity.signum() != 0 }
+            .mapTo(mutableSetOf()) { it.instrumentUid }
+        return stored(accounts, watched, at).mapNotNull { review ->
+            val sample = review.current ?: return@mapNotNull null
+            if (review.changes.isEmpty()) return@mapNotNull null
+            ResearchEvent(sample.uid, review.ticker, sample.checkedAt.moscowDate(), Topic.FUNDAMENTALS,
+                FundamentalChange(review.changes.keys), watched = sample.uid !in held)
+        }
     }
 
     internal fun stored(accounts: List<AccountSync>, watched: List<Watched>, at: Instant): List<FundamentalReview> {

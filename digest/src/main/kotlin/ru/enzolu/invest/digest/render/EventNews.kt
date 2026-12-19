@@ -5,6 +5,7 @@ import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import ru.enzolu.invest.digest.analysis.DividendChange
 import ru.enzolu.invest.digest.analysis.EventScan
+import ru.enzolu.invest.digest.analysis.FundamentalChange
 import ru.enzolu.invest.digest.analysis.MarketChange
 import ru.enzolu.invest.digest.analysis.RegistryChange
 import ru.enzolu.invest.digest.analysis.ResearchBudget
@@ -33,6 +34,10 @@ private fun ResearchEvent.description(): String {
             "Ключевая ставка ЦБ · ${RuFormat.rate(fact.saved.previous)} → ${RuFormat.rate(fact.saved.current)}"
         } else (if (topic == Topic.USD) "USD/RUB ЦБ" else name) + " · " + RuFormat.performance(fact.change)
         is DividendChange -> if (fact.cancelled) "$name · отмена дивидендов замечена" else "$name · ${topic.label()}"
+        is FundamentalChange -> {
+            val listing = if (watched) "$name (наблюдение)" else name
+            "$listing · изменения TTM у брокера · ${fact.metrics.joinToString { it.label() }} · проверка"
+        }
         is RegistryChange -> buildString {
             append(name)
             if (watched) append(" (наблюдение)")
@@ -53,6 +58,7 @@ private fun Topic.label() = when (this) {
     Topic.IMOEX, Topic.RGBI -> name
     Topic.DIVIDEND -> "изменение дивидендов замечено"
     Topic.REPORT -> "отчёт по графику"
+    Topic.FUNDAMENTALS -> "показатели TTM у брокера"
     Topic.OFFER -> "оферта"
     Topic.MATURITY -> "погашение"
     Topic.AMORTIZATION -> "амортизация"
@@ -199,6 +205,7 @@ internal fun eventNews(
             }
         }
         if (shown.size < triggers.size) append("\nЕщё событий: ${triggers.size - shown.size}.")
+        if (triggers.any { it.topic == Topic.FUNDAMENTALS }) append("\nВсе показатели · /news fundamentals")
         append(outages)
         if (selected.isNotEmpty() || links.isNotEmpty()) append("\nСовпадение заголовка не подтверждает событие или причину движения цены.")
         else if (!feedIncomplete || headlines.isNotEmpty() || cbr?.available == true) append("\nВ доступных заголовках совпадений нет.")

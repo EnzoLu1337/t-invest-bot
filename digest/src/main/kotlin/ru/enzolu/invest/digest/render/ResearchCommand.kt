@@ -160,18 +160,10 @@ class ResearchCommand(
         return financialSummary(service.stored(clock.instant()))
     }
 
-    private fun savedChanges(now: Instant, accounts: List<AccountSync>, watched: List<Watched>): String {
-        val issuers = try {
-            monitor?.eventSummary(now).orEmpty()
-        } catch (_: Exception) {
-            "Проверка финансовых отчётов недоступна."
-        }
-        val broker = try {
-            fundamentals?.let { fundamentalEvents(it.stored(accounts, watched, now)) }.orEmpty()
-        } catch (_: Exception) {
-            "Проверка показателей брокера недоступна."
-        }
-        return listOf(issuers, broker).filter { it.isNotEmpty() }.joinToString("\n\n")
+    private fun savedChanges(now: Instant): String = try {
+        monitor?.eventSummary(now).orEmpty()
+    } catch (_: Exception) {
+        "Проверка финансовых отчётов недоступна."
     }
 
     private fun feeds(query: ResearchBudget.Query?, now: Instant): Pair<NewsPage?, NewsPage?> {
@@ -215,7 +207,7 @@ class ResearchCommand(
         val scan = try { moves?.invoke(accounts, now) } catch (_: RuntimeException) { null }
         val watched = watch?.entries().orEmpty()
         val plan = eventPlan(accounts, now, scan, watched)
-        val changes = savedChanges(now, accounts, watched)
+        val changes = savedChanges(now)
         if (!digest && plan.events.isEmpty()) {
             return eventNews(plan, events?.sharesEnabled == true, false, emptyMap(), now, eventPages, changes = changes, verify = ::detail)
         }
@@ -253,13 +245,21 @@ class ResearchCommand(
 
     private fun eventPlan(accounts: List<AccountSync>, now: Instant, scan: PriceScan?, watched: List<Watched>): EventScan {
         val schedule = events?.scan(accounts, now, watched)
+        val changes = try {
+            fundamentals?.events(accounts, watched, now).orEmpty()
+        } catch (_: Exception) {
+            null
+        }
         val triggers = buildList {
             addAll(schedule?.events.orEmpty())
+            addAll(changes.orEmpty())
             if (scan != null) scan.moves.forEach { add(ResearchEvent(it.uid, it.ticker, scan.date, Topic.MOVE)) }
         }
         val partial = schedule?.incomplete == true || (moves != null && scan == null) ||
             (scan != null && scan.checked < scan.total)
-        return EventScan(triggers, partial, schedule?.missing.orEmpty())
+        val missing = schedule?.missing.orEmpty()
+        return if (changes == null) EventScan(triggers, true, missing + Topic.FUNDAMENTALS)
+        else EventScan(triggers, partial, missing)
     }
 
     fun report(): NewsReport = report(ResearchBudget())
@@ -371,7 +371,7 @@ class ResearchCommand(
         }
         val eventReview = if (plan == null || articles == null) null else {
             val partial = page == null || page.partial
-            val changes = savedChanges(now, syncs, watched)
+            val changes = savedChanges(now)
             lazy { eventNews(plan, this.events?.sharesEnabled == true, partial, offered, now, pages, cbrReview, changes, articles, budget, ::verify) }
         }
         return NewsReport(html, selected, review, eventReview, pages?.let { lazy { macro(budget) } })

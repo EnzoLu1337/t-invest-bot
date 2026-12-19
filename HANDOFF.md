@@ -2,11 +2,21 @@
 
 ## Resume here
 
+Start with the [Stage 1 coverage map](docs/superpowers/plans/2026-12-19-stage-1-coverage.md)
+before picking a design item. Check the named tests and any newer changes. Shared daily
+provider accounting is the next proposed step. Per-report research caps and ranking exist.
+
 Read `AGENTS.md` and `CLAUDE.md`. Check `git status --short --branch` and `git log -3 --oneline` before starting. The integration target is local `main`. Preserve unrelated working tree changes; do not stage `.superpowers/`, `.idea/`, personal config or secrets. A Git checkout does not include local credentials, runtime overrides or the owner's database.
 
 The owner approved combining the period financial report with stage 6.1.5 daily reconstruction. The report is implemented and deployed locally. The owner authorized local testing in the bot chat. Review remaining coverage gaps below before making further changes. A manual check for the owner: `/income 01.12.2026 15.12.2026`, then «По бумагам» and a numbered ticker. Use only the authorized owner bot chat for live command checks. Do not request a new broker sync just to test.
 
 ## Live Telegram verification
+
+On 2026-12-19 Telegram Web /news events returned the event section after the TTM
+update. It flagged incomplete comparisons and no matching headlines. A positive
+TTM match was tested with synthetic data only. Local app health was UP and the
+running JAR matched the build. All 1181 JVM tests including packaged startup
+and 23 ratings-browser tests passed without skips.
 
 On 2026-12-19 Telegram Web /digest showed the new check section and a matching
 2026-12-18 key rate. The saved USD, EUR and CNY rates from 2026-12-18 lacked
@@ -155,7 +165,9 @@ After the catalogue-fallback change, the rebuilt local app passed a fresh AyuGra
   Compare rolling revenue, net income, EBITDA and FCF to the previous available observation only
   with the same listing, asset and currency. Require at least 20% of the absolute prior amount.
   Price-sensitive P/E is context only. A partial nonempty snapshot counts for the week. Both event
-  reviews read saved changes only. The separate share screen never writes to the TTM history.
+  reviews read saved changes only. FundamentalsMonitor.events now routes material TTM changes
+  into the same ranked feed checks as the private digest. The separate issuer report summary
+  remains independent. The share screen never writes to the TTM history.
   A packaged read-only probe on 2026-12-17 matched six fixed public examples with P/E and four
   complete sets of TTM amounts. No inference of reporting dates or market-wide coverage.
 - The six private financials buttons on `/news` read public issuer data on demand after callback acknowledgement. The individual reports remain independent of the weekly cache. No broker, portfolio, calendar or model calls for these actions. Use the fixed HTTPS indexes and construct only canonical report URLs. Do not follow arbitrary page links. Unsupported or incomplete data yields a source link, never silent substitution of an older period. See .claude/rules/market-data.md.
