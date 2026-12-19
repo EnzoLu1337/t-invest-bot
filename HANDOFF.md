@@ -2,6 +2,13 @@
 
 ## Resume here
 
+See [Plan 7](docs/superpowers/plans/2026-12-19-plan-7-recommendations.md).
+Migration 040 stores a non-trading decision journal. JdbcRecommendationHistory
+projects active versions from delivered official issues only. BondWatch uses
+eligible dated offer and maturity facts in the next 14 days. The renderer
+distinguishes unchanged, updated and due entries. No model or broker refresh
+is required. /why addresses the separate model commentary archive from 039.
+
 TradePlan and TrackedTrade are pure analytical building blocks. The digest does
 not yet issue trade recommendations. Pass a reconciled account, trusted local
 instrument facts and eligible evidence. Use actual main-session extrema for range
@@ -71,6 +78,13 @@ Read `AGENTS.md` and `CLAUDE.md`. Check `git status --short --branch` and `git l
 The owner approved combining the period financial report with stage 6.1.5 daily reconstruction. The report is implemented and deployed locally. The owner authorized local testing in the bot chat. Review remaining coverage gaps below before making further changes. A manual check for the owner: `/income 01.12.2026 15.12.2026`, then «По бумагам» and a numbered ticker. Use only the authorized owner bot chat for live command checks. Do not request a new broker sync just to test.
 
 ## Live Telegram verification
+
+On 2026-12-19 Telegram Web /digest test returned a fresh labelled preview through
+the footer with model disabled. The new bond section was absent in this live issue.
+BondWatchTest and JdbcDigestRunStoreTest cover eligible events and archive semantics
+on synthetic data. Full build passed 1275 JVM and 23 ratings-browser tests without
+skips. Docker app UP, packaged JAR matched, migration 040 applied. Next connect
+verified valuation evidence, execution inputs and combined sizing to issued decisions.
 
 On 2026-12-19 Telegram Web /why 1 returned a prior official observation with
 arguments, uncertainty and evidence. /digest fresh respected a prior unknown

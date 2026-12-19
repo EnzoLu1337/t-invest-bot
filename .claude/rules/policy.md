@@ -41,6 +41,10 @@
   ProfileSource.MOEX_ISS here. Numeric overrides, names and tickers cannot establish legal identity.
   Keep unclassified financial holdings visible. Do not infer indirect exposure via funds or holdings.
   Verify new IDs using MOEX ISS securities description and record the security and date in the mapping.
+- Digest recommendations use the immutable facts of the issuing run. Stage journal rows
+  together with the archive under the date lock. Only fully delivered OFFICIAL runs contribute
+  to history. Blocked rows retain prior state. Never join evidence across runs by fact id.
+  BondWatch is a dated non-trading reminder and must not change user watches or imply exercise.
 - Combined plans require one decision per UID. The long-only concentration search and
   lowest-priority cash trimming assume independent sale proceeds. Never accept overrides
   directly from a proposed trade. TradePlan needs filtered local evidence and a reconciled

@@ -1,8 +1,8 @@
 # Stage 1 coverage and remaining work
 
 Use this map before choosing work from the [design](../specs/2026-10-29-invest-bot-digest-design.md).
-Reviewed through `0cc2b8f` plus holiday moves and macro history. Checked against Kotlin sources,
-SQL migrations through 038 and executable tests. Entries name searchable classes and test suites.
+Reviewed through `f48f1a8` plus the official bond observation journal. Checked against Kotlin sources,
+SQL migrations through 040 and executable tests. Entries name searchable classes and test suites.
 Coverage describes code paths. Provider access, live data availability and enabled flags vary.
 Keep the [handoff](../../../HANDOFF.md) for runtime evidence and known data gaps.
 
@@ -22,7 +22,7 @@ Keep the [handoff](../../../HANDOFF.md) for runtime evidence and known data gaps
 | POLICY_BREACH, DRAWDOWN | PolicyCheckTest, TwrTest and PortfolioAnalysisTest cover calculations. | No event routing from these signals. |
 | CANDIDATE | CandidateResearch, CandidateInsights, ShareIdeasTest. Separate screens, reviews, public excerpts and cooldowns. | No shared daily ranking with holding events or promotion to recommendations. |
 | ROTATION | ResearchCommandTest, PortfolioAnalysisTest, DailyDigestIntegrationTest and JdbcDigestRunStoreTest cover per-UID headline checks, ten MOEX sessions, display limits and final official delivery. | Local headline scan only. No deep dive or history before migration 037. |
-| REC_NEAR_TRIGGER, REC_TRIGGERED, REC_INVALIDATED, REC_EXPIRING, THESIS_REVIEW_DUE | DigestRole and manual watch entries already exist. | Require persistent recommendation and thesis state (§10). |
+| REC_NEAR_TRIGGER, REC_TRIGGERED, REC_INVALIDATED, REC_EXPIRING, THESIS_REVIEW_DUE | BondWatchTest and JdbcDigestRunStoreTest cover official observations and review dates. RecommendationTrackingTest covers currency-per-piece ranges and execution replay. | Persist trade states and route lifecycle alerts (§10). |
 
 ResearchEvent.score and HeadlinePlan rank events. EventQueryPlan schedules primary checks
 and matching articles in priority order. Only the two leaders may request both. See
@@ -43,13 +43,13 @@ in [secrets.md](../../../.claude/rules/secrets.md).
 | Sections | Existing behavior and evidence | Remaining work or boundary |
 |---|---|---|
 | 0–5, 20–21 | Read-only BrokerPort, nine modules in settings.gradle.kts, InvestApplicationTest. | General assistant pending. Trading, sandbox and evaluation reports belong to later stages. |
-| 6, 8.1–8.2 | StoredFactSheetTest, FreshnessTest, PortfolioSyncTest, MarketDataSyncTest, ClaimVerifierTest. Collection and stored digest reads are separate. | Claims and triggers lack a full structured run archive. Recommendation state absent. |
+| 6, 8.1–8.2 | StoredFactSheetTest, FreshnessTest, PortfolioSyncTest, MarketDataSyncTest, ClaimVerifierTest. Collection and stored digest reads are separate. | Claims and triggers lack a full structured run archive. No persisted trade state. |
 | 7.1–7.2 | MarketOverviewTest, InstrumentStatsTest, CorporateCalendarTest. Indices, rates, G-curve, equity statistics, calendar and weekly financials. | Breadth, exchange CNY, commodity futures, consensus and broader macro evidence. |
 | 7.3–7.5 | BondMathTest, ProfileBuilderTest, IssueRatingIntegrationTest, PortfolioReportTest, IncomeReportTest. Bond metrics, exposure, policy, returns and cash reports. | Partial rating and fund coverage. Historical identity and price gaps remain explicit in income reports. |
 | 8.4–8.7, 9 | DecisionSet currently holds evidence statements and WatchEntry. DecisionValidatorTest, DailyDigestRendererTest, OmniRouteDecisionAdapterTest cover constrained commentary and fallback. | Trade decisions, sizing, combined pro-forma, per-decision blocking, repair and budget table. |
 | 8.8 | ShareScreenerTest, BondScreenerTest, FundScreenerTest, ShareIdeasTest. Weekly cap shared across screens. Optional explicit /ideas ai. | Persist candidate follow-up and show new or changed ideas in official digests. |
-| 10 | IdeaTheses validates transient ideas. JdbcDigestRunStoreTest covers official and preview runs. | Versioned theses, recommendation transitions, execution matching, invalidation, review dates and evaluation inputs. Only official runs may mutate these. |
-| 11 | PolicyParserTest, PolicyCheckTest, ProFormaTest, CommissionCalculatorTest and CheckServiceTest. Policy and manual what-if checks exist. | Reuse for combined recommendation validation. |
+| 10 | IdeaTheses validates transient ideas. JdbcRecommendationHistory reconstructs versioned non-trading decisions from delivered official archives. | Add trade transitions, execution replay, invalidation and evaluation inputs to the journal. Only official runs may mutate these. |
+| 11 | PolicyParserTest, PolicyCheckTest, ProFormaTest, CommissionCalculatorTest and CheckServiceTest. Policy and manual what-if checks exist. | TradePlan validates joint proposals on trusted inputs. Wire validated trades and overrides to the digest. |
 | 12, 14 | One-attempt adapters, prompt versions, manual and research caps. CallMeterTest, LlmLedgerTest, OmniRouteDecisionAdapterTest and CostReportTest cover daily limits, transport usage, exact route estimates and private /cost. | Provider budget warnings, tier routing and safe replay. Ordinary previews can reuse matching research in memory. Persisted replay remains open. Recovery reuses saved parts. |
 | 13 | CommandRouterTest, TelegramPollerTest and CheckDialogTest. Owner commands, guided checks, selected Russian questions, watches, news and position lookup. | General read-only tools, tool-call ceiling, chat memory, /deep and trade explanations. Private /why reads official watch evidence. /digest fresh repeats research. |
 | 15–17 | Liquibase, JdbcDigestRunStoreTest, DailyDigestIntegrationTest, DailyDigestRecoveryIntegrationTest and StrictTelegramDeliveryTest. Admission, locking, delivery, recovery, opt-in private test previews and a bounded TLS reconnect before POST. | Add stores for missing features. Preserve ambiguous delivery protection and deterministic fallback. |

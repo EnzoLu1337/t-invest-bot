@@ -77,3 +77,5 @@ databaseChangeLog:
       file: db/changelog/changes/038-macro-calendar-event.sql
   - include:
       file: db/changelog/changes/039-digest-observation.sql
+  - include:
+      file: db/changelog/changes/040-digest-recommendation.sql

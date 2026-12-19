@@ -22,6 +22,7 @@ import ru.enzolu.invest.domain.digest.PartStatus
 import ru.enzolu.invest.domain.port.DigestRunStore
 import ru.enzolu.invest.domain.port.LockedDigestDate
 import ru.enzolu.invest.storage.json.DigestArchiveJson
+import ru.enzolu.invest.storage.stageRecommendations
 
 class JdbcDigestRunStore(
     private val dataSource: DataSource,
@@ -87,6 +88,7 @@ class JdbcDigestRunStore(
                         .param("archive", json).param("id", runId).param("date", date).update(),
                     "render run",
                 )
+                stageRecommendations(jdbc, runId, archive)
                 val observations = (archive.commentary as? ru.enzolu.invest.domain.digest.Commentary.Valid)?.value?.watch.orEmpty()
                 observations.forEachIndexed { index, entry ->
                     val uid = archive.instrumentUids[entry.instrumentRef] ?: return@forEachIndexed

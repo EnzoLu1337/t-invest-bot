@@ -58,6 +58,24 @@ class DailyDigestRenderer {
             lines += "Обзор событий на ${REQUEST_TIME.format(it)} МСК. Обновить обзор · /digest fresh"
         }
         lines += input.research.lines
+        if (input.recommendations.isNotEmpty()) {
+            lines += "<b>Что проверить по облигациям</b>"
+            for (item in input.recommendations) {
+                val code = escapeHtml(boundSingleLine(item.code, LABEL_LIMIT))
+                val previous = input.previousRecommendations.singleOrNull { it.draft.uid == item.uid }
+                val status = when {
+                    previous == null -> "Новое наблюдение"
+                    previous.draft.validUntil != item.validUntil -> "Дата изменилась"
+                    previous.draft.thesis != item.thesis -> "Условия изменились"
+                    previous.reviewBy <= sheet.date -> "Пересмотр"
+                    else -> null
+                }
+                lines += "<b>$code</b> · ${RuFormat.date(item.validUntil)} · Мосбиржа · ${status ?: "Без изменений"}"
+                if (status == null) continue
+                lines += escapeHtml(item.reason)
+                lines += escapeHtml(item.counterArgument)
+            }
+        }
         renderCommentary(input, outcome, lines, role)
         lines += "Подробности: /portfolio · /market"
         return packDigestLines(lines)

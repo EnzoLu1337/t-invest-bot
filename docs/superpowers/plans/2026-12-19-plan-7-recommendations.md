@@ -12,10 +12,10 @@ Keep broker access read-only. Do not send a new category of private data to a pr
 2. [x] Validate joint sizing and tactical constraints on synthetic account facts.
    Bound running time for large lots. Replay entry conditions, partial fills,
    invalidation and expiry from dated observations. This is pure analytics only.
-3. [ ] Persist thesis versions and recommendation transitions with snapshots of evidence.
+3. [x] Persist non-trading thesis versions and transitions with original archive evidence.
    Test reconfirmation, changed terms, expiry, blocked proposals, duplicate publication,
    preview isolation and recovery after partial delivery against disposable PostgreSQL.
-4. [ ] Bind validated decisions to the digest. Collect current positions, instrument-specific
+4. [ ] Bind validated decisions to the digest. Bond offer and maturity WATCH are wired. Trade activation is open. Collect current positions, instrument-specific
    valuation evidence, compatible price units, benchmark snapshots and recent operations.
    Recheck previous terms against dated evidence. Render accepted lots, commission-inclusive
    budgets, remaining cash, blocked reasons, review alerts and sources. Reuse /why.

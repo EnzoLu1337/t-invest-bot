@@ -8,6 +8,7 @@ import java.time.LocalDate
 import java.util.HexFormat
 import org.slf4j.LoggerFactory
 import ru.enzolu.invest.digest.decision.DecisionValidator
+import ru.enzolu.invest.digest.decision.bondWatch
 import ru.enzolu.invest.digest.facts.DigestInput
 import ru.enzolu.invest.digest.facts.modelRequest
 import ru.enzolu.invest.domain.digest.Commentary
@@ -54,6 +55,7 @@ class DigestRunner(
     private val sender: DigestSender,
     private val manualCap: Int = DigestTiming.DEFAULT_MANUAL_CAP,
     private val research: ((DigestInput) -> DigestInput)? = null,
+    private val history: ru.enzolu.invest.domain.port.RecommendationHistory? = null,
 ) {
     init { require(manualCap >= 0) { "Manual digest cap must be non-negative" } }
 
@@ -165,7 +167,11 @@ class DigestRunner(
         val parts: List<String>
         val archive: DigestArchive
         try {
-            input = prepare(build(now), role, test, fresh)
+            val prepared = prepare(build(now), role, test, fresh)
+            val watches = prepared.bondWatch()
+            val previous = if (watches.isEmpty() || history == null) prepared.previousRecommendations else
+                history.latest(watches.map { it.uid }.toSet(), prepared.sheet.date)
+            input = prepared.copy(recommendations = watches, previousRecommendations = previous)
             val model = decide.takeUnless { test }
             val request = model?.let { input.modelRequest() }
             val started = System.nanoTime()
@@ -188,7 +194,9 @@ class DigestRunner(
             }
             parts = render(input, role, commentary)
             require(parts.isNotEmpty()) { "Digest renderer returned no parts" }
-            archive = DigestArchive(input.sheet, DIGEST_PROMPT_VERSION.takeIf { request != null }, commentary, input.reviewed, input.instrumentUids)
+            archive = DigestArchive(input.sheet, DIGEST_PROMPT_VERSION.takeIf { request != null }, commentary,
+                input.reviewed, input.instrumentUids,
+                if (role == DigestRole.OFFICIAL) input.recommendations else emptyList())
         } catch (_: Exception) {
             try {
                 date.failBeforeRender(run.id, clock.instant())

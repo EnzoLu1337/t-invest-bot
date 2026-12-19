@@ -52,6 +52,64 @@ class JdbcDigestRunStoreTest @Autowired constructor(
     private fun <T> external(block: (Connection) -> T): T = openConnection().use(block)
 
     @Test
+    fun `official publication versions the thesis while blocked or undelivered changes preserve the last decision`() {
+        val history = JdbcRecommendationHistory(org.springframework.jdbc.core.simple.JdbcClient.create(dataSource))
+        val uid = InstrumentUid("thesis-$date")
+        val view = InvestmentThesis(Stance.NEUTRAL, "Стабильный спрос", null, 60)
+        val initial = RecommendationDraft(uid, "SYNTH", Advice.WATCH, view, date.plusDays(90),
+            listOf("F1"), "Ожидаем отчёт", "Возможен спад", "Нет оценки")
+        fun issue(offset: Long, draft: RecommendationDraft?, role: DigestRole = DigestRole.OFFICIAL,
+                  finish: Boolean = true): Long {
+            val day = date.plusDays(offset)
+            return checkNotNull(store().tryWithDate(day) { locked ->
+                val run = locked.start(DigestRunKind.MANUAL, role, now.plusSeconds(offset * 86400), destination)
+                val base = archive()
+                locked.rendered(run.id, base.copy(facts = base.facts.copy(date = day),
+                    recommendations = listOfNotNull(draft)), listOf("one", "two"))
+                locked.beginPart(run.id, 1, now)
+                locked.confirmPart(run.id, 1, 100, now)
+                if (finish) {
+                    locked.beginPart(run.id, 2, now)
+                    locked.confirmPart(run.id, 2, 101, now)
+                }
+                run.id
+            })
+        }
+        fun current() = history.latest(setOf(uid), date.plusDays(10)).singleOrNull()
+        issue(0, initial, DigestRole.PREVIEW)
+        current() shouldBe null
+        val first = issue(0, initial, finish = false)
+        current() shouldBe null
+        store().tryWithDate(date) {
+            it.beginPart(first, 2, now)
+            it.confirmPart(first, 2, 101, now)
+        }
+        val original = checkNotNull(current())
+        original.version shouldBe 1
+        original.reviewBy shouldBe date.plusDays(15)
+        original.createdRunId shouldBe first
+        original.draft shouldBe initial
+        val second = issue(1, initial)
+        val repeated = checkNotNull(current())
+        repeated.createdRunId shouldBe first
+        repeated.lastReviewedRunId shouldBe second
+        repeated.version shouldBe 1
+        repeated.reviewBy shouldBe date.plusDays(16)
+        val next = initial.copy(thesis = view.copy(stance = Stance.NEGATIVE), action = Advice.AVOID)
+        issue(2, next.copy(blocks = setOf("STALE")))
+        current() shouldBe repeated
+        val third = issue(3, next)
+        val changed = checkNotNull(current())
+        changed.version shouldBe 2
+        changed.createdRunId shouldBe third
+        changed.previousRunId shouldBe first
+        changed.reviewBy shouldBe date.plusDays(18)
+        history.latest(setOf(uid), date.plusDays(2)).single() shouldBe repeated
+        history.latest(setOf(uid), date.plusDays(90)).single().draft.action shouldBe Advice.AVOID
+        history.latest(setOf(uid), date.plusDays(91)) shouldBe emptyList()
+    }
+
+    @Test
     fun `observation history follows delivered official UIDs even across recovery and ticker collisions`() {
         val history = JdbcObservationHistory(org.springframework.jdbc.core.simple.JdbcClient.create(dataSource))
         val statement = EvidenceStatement("Проверить [F1]", listOf("F1"))

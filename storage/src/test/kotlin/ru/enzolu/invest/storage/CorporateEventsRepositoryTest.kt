@@ -294,6 +294,11 @@ class CorporateEventsRepositoryTest @Autowired constructor(
                         .query(Boolean::class.java).single()
                     fun digestObservations() = schemaJdbc.sql("select to_regclass('digest_observation') is not null")
                         .query(Boolean::class.java).single()
+                    fun recommendations() = schemaJdbc.sql("select to_regclass('digest_recommendation') is not null")
+                        .query(Boolean::class.java).single()
+                    recommendations() shouldBe true
+                    liquibase.rollback(1, Contexts(), LabelExpression())
+                    recommendations() shouldBe false
                     digestObservations() shouldBe true
                     liquibase.rollback(1, Contexts(), LabelExpression())
                     digestObservations() shouldBe false
