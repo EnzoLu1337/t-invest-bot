@@ -43,6 +43,7 @@ internal fun matchTitles(
             val day = item.publishedAt.moscowDate()
             val exact = event.uid != null && event.uid in headlines.getValue(item)
             when {
+                event.topic == Topic.POLICY_BREACH || event.topic == Topic.DRAWDOWN -> false
                 event.uid == null -> day == event.date && terms.getValue(event.topic).containsMatchIn(item.title)
                 event.topic == Topic.MOVE -> exact && day == event.date
                 event.topic == Topic.ROTATION -> exact && day in recent

@@ -19,6 +19,9 @@ import ru.enzolu.invest.digest.analysis.FundamentalsMonitor
 import ru.enzolu.invest.digest.analysis.PriceScan
 import ru.enzolu.invest.digest.analysis.ResearchBudget
 import ru.enzolu.invest.digest.analysis.ResearchEvent
+import ru.enzolu.invest.digest.analysis.PolicyResearchSignal
+import ru.enzolu.invest.digest.analysis.toResearchEvent
+import ru.enzolu.invest.digest.analysis.AccountAnalysis
 import ru.enzolu.invest.digest.analysis.ResearchEvents
 import ru.enzolu.invest.digest.analysis.Topic
 import ru.enzolu.invest.domain.port.YANDEX_RELEASES
@@ -70,6 +73,7 @@ class ResearchCommand(
     private val macroSearch: (() -> List<Int>?)? = null,
     private val archive: MacroCalendar? = null,
     private val weekly: WeeklyCalendar = WeeklyCalendar(),
+    private val policySignals: ((List<AccountAnalysis>, Instant) -> List<PolicyResearchSignal>)? = null,
     private val source: NewsSource,
 ) {
     private val time = DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm").withZone(MOSCOW)
@@ -213,7 +217,8 @@ class ResearchCommand(
         val budget = ResearchBudget(maxExtractions = 0)
         val checks = pages?.let { DigestMarketChecks(it, clock) }
         val review = try {
-            reviewEvents(input.analyses.values.map { it.sync }, input.sheet.capturedAt, true, budget, checks)
+            reviewEvents(input.analyses.values.map { it.sync }, input.sheet.capturedAt, true, budget, checks,
+                input.analyses.values.toList())
                 .also { require(it.text.lineSequence().all { line -> line.length <= 4096 }) }
         } catch (_: Exception) {
             Review("Обзор событий недоступен. Подробности в /news")
@@ -249,6 +254,7 @@ class ResearchCommand(
     private fun reviewEvents(
         accounts: List<AccountSync>, now: Instant, digest: Boolean,
         budget: ResearchBudget = ResearchBudget(maxExtractions = 0), eventPages: ResearchPages? = pages,
+        analyses: List<AccountAnalysis>? = null,
     ): Review {
         val scan = try { moves?.invoke(accounts, now) } catch (_: RuntimeException) { null }
         val watched = watch?.entries().orEmpty()
@@ -275,7 +281,9 @@ class ResearchCommand(
         val linked = central?.linksFor(articles.shown).orEmpty()
         val overview = marketOverview(headlines.keys - articles.selected.toSet(), titles.keys - linked.toSet(), now)
         val rankingCandidates = try { shareIdeas?.rankingCandidates(now).orEmpty() } catch (_: Exception) { emptyList() }
-        val ranking = renderResearchRanking(plan.events, rankingCandidates)
+        val rankingPolicy = try { policySignals?.invoke(analyses.orEmpty(), now).orEmpty().map(PolicyResearchSignal::toResearchEvent) }
+            catch (_: Exception) { emptyList() }
+        val ranking = renderResearchRanking(plan.events + rankingPolicy, rankingCandidates)
         val heading = if (plan.events.isEmpty()) "<b>События портфеля и рынка</b>" else ""
         val reviewed = if (page?.partial == false && feed?.partial == false) {
             articles.shown.mapNotNull { it.uid }.intersect(eligible.keys)

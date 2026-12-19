@@ -69,4 +69,17 @@ class ResearchRankingTest {
 
         text shouldBe "<b>Приоритеты исследования</b>\n1. &lt;SBER&gt; · 19.12.2026 · балл 10 · событие · отчётность"
     }
+
+    @Test
+    fun `policy breaches and drawdowns rank as local research signals`() {
+        val events = listOf(
+            ResearchEvent(null, "Портфель", day, Topic.DRAWDOWN),
+            ResearchEvent(InstrumentUid("sber"), "SBER", day, Topic.POLICY_BREACH),
+            ResearchEvent(InstrumentUid("move"), "GAZP", day, Topic.MOVE),
+        )
+
+        rankResearch(events, emptyList()).map { it.detail } shouldBe listOf(
+            "нарушение политики", "просадка", "движение цены",
+        )
+    }
 }

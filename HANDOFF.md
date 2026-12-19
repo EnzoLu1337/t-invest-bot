@@ -2,6 +2,15 @@
 
 ## Latest continuation
 
+Connected local `POLICY_BREACH` and `DRAWDOWN` signals to the shared digest
+research ranking. `AccountAnalysis.policyResearchSignals` derives them from
+already calculated policy deviations and drawdown alerts. `ResearchCommand`
+adds the signals only while assembling the local digest ranking. Headline
+matching skips these account-level signals, and they never consume the weekly
+candidate budget, become recommendations or enter provider input. Added
+mapping, ordering and digest integration tests. Updated the stage 1 coverage
+map.
+
 Extended CandidateLifecycle with a canonical local fingerprint. Weekly ranking now
 detects ticker, ISIN, screening-reason and category-specific evidence changes even
 when score stays equal. Share, bond and fund fingerprints include the fields that
@@ -32,6 +41,14 @@ Candidate rows remain research context only. Candidate notices show transition l
 in the existing official research ranking. Excluded and held rows are filtered before
 lifecycle persistence. Identity, reason and category-specific evidence diffs are
 included in the local fingerprint.
+
+Final verification on 2026-12-20 used Colima with sequential Gradle workers:
+`./gradlew build --offline` passed, the three opt-in `BootJarSmokeTest` cases passed,
+and the full `:app:test` suite passed. The rebuilt Docker app is `healthy`, its
+`/actuator/health` response is `UP`, and host/container `app.jar` SHA-256 is
+`b1b2457e36789dc7a4ea3945d7caefff1d1b65347cbe1d5666e683920f4d31f7`. Telegram
+polling still logs the known sanitized `ResourceAccessException`; no new digest
+delivery was attempted.
 
 Current verification for this continuation: `DOCKER_HOST=unix://$HOME/.colima/default/docker.sock
 TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE=/var/run/docker.sock ./gradlew build --offline`

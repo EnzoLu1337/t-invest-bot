@@ -48,6 +48,8 @@ private fun ResearchEvent.description(): String {
 }
 
 private fun Topic.label() = when (this) {
+    Topic.POLICY_BREACH -> "нарушение политики"
+    Topic.DRAWDOWN -> "просадка"
     Topic.DOWNGRADE -> "понижение рейтинга"
     Topic.UPGRADE -> "повышение рейтинга"
     Topic.WITHDRAWAL -> "отзыв рейтинга"

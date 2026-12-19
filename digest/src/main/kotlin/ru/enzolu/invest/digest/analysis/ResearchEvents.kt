@@ -4,6 +4,14 @@ import java.time.Instant
 import java.time.LocalDate
 import ru.enzolu.invest.analytics.corporate.EventHistory
 import ru.enzolu.invest.analytics.corporate.RevisionKind
+import ru.enzolu.invest.analytics.policy.CorporateIssuerBreach
+import ru.enzolu.invest.analytics.policy.DrawdownAlert
+import ru.enzolu.invest.analytics.policy.ForbiddenFeatureHeld
+import ru.enzolu.invest.analytics.policy.IlliquidHeld
+import ru.enzolu.invest.analytics.policy.LimitBreach
+import ru.enzolu.invest.analytics.policy.QualifiedOnlyHeld
+import ru.enzolu.invest.analytics.policy.RatingBelowMinimum
+import ru.enzolu.invest.analytics.policy.RatingUnknownHeld
 import ru.enzolu.invest.digest.collect.AccountSync
 import ru.enzolu.invest.digest.collect.MarketDataSync
 import ru.enzolu.invest.digest.collect.MarketStore
@@ -28,7 +36,7 @@ import ru.enzolu.invest.domain.money.Money
 import ru.enzolu.invest.domain.time.moscowDate
 
 internal enum class Topic(val weight: Int) {
-    WITHDRAWAL(10), DOWNGRADE(9), KEY_RATE(8), MOVE(7), UPGRADE(6),
+    POLICY_BREACH(11), DRAWDOWN(10), WITHDRAWAL(10), DOWNGRADE(9), KEY_RATE(8), MOVE(7), UPGRADE(6),
     DIVIDEND(5), REPORT(5), FUNDAMENTALS(5), OFFER(5), MATURITY(5), AMORTIZATION(5), USD(4), IMOEX(4), RGBI(4), ROTATION(1)
 }
 
@@ -61,6 +69,45 @@ internal data class ResearchEvent(
 }
 internal data class EventScan(
     val events: List<ResearchEvent>, val incomplete: Boolean, val missing: Set<Topic> = emptySet(),
+)
+
+enum class PolicySignalKind { POLICY_BREACH, DRAWDOWN }
+
+data class PolicyResearchSignal(
+    val uid: InstrumentUid?,
+    val ticker: String,
+    val date: LocalDate,
+    val kind: PolicySignalKind,
+)
+
+/** Convert already calculated local policy deviations into ranking-only research signals. */
+fun AccountAnalysis.policyResearchSignals(): List<PolicyResearchSignal> {
+    val policy = policy ?: return emptyList()
+    val date = analyzedAt.moscowDate()
+    val tickers = positions.associate { it.position.instrumentUid to (it.instrument?.ticker ?: it.position.instrumentUid.value) }
+    fun uidOf(deviation: ru.enzolu.invest.analytics.policy.PolicyDeviation): InstrumentUid? = when (deviation) {
+        is ForbiddenFeatureHeld -> deviation.uid
+        is IlliquidHeld -> deviation.uid
+        is QualifiedOnlyHeld -> deviation.uid
+        is RatingBelowMinimum -> deviation.uid
+        is RatingUnknownHeld -> deviation.uid
+        is LimitBreach -> deviation.subject.takeIf { subject -> tickers.keys.any { it.value == subject } }?.let(::InstrumentUid)
+        is CorporateIssuerBreach -> null
+        else -> null
+    }
+    return policy.deviations.mapNotNull { deviation ->
+        when (deviation) {
+            is DrawdownAlert -> PolicyResearchSignal(null, "Портфель", date, PolicySignalKind.DRAWDOWN)
+            else -> {
+                val uid = uidOf(deviation)
+                PolicyResearchSignal(uid, uid?.let(tickers::get) ?: "Портфель", date, PolicySignalKind.POLICY_BREACH)
+            }
+        }
+    }.distinctBy { "${it.kind}:${it.uid?.value ?: it.ticker}:$date" }
+}
+
+internal fun PolicyResearchSignal.toResearchEvent() = ResearchEvent(
+    uid, ticker, date, if (kind == PolicySignalKind.DRAWDOWN) Topic.DRAWDOWN else Topic.POLICY_BREACH,
 )
 
 /** Only read saved schedules. The caller supplies the same snapshot used for headline identity. */

@@ -12,6 +12,7 @@ import io.kotest.assertions.withClue
 import io.kotest.matchers.collections.shouldContainAll
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.types.shouldBeInstanceOf
 import java.math.BigDecimal
 import java.math.MathContext
@@ -713,6 +714,34 @@ class PortfolioAnalysisTest {
             type = OperationType.BROKER_FEE, amount = rub("-10"))))
         val withFee = analysis.analyze(sync)
         withFee.policy!!.commission!!.fees shouldBe rub("10")
+    }
+
+    @Test
+    fun `policy deviations become local breach and drawdown signals`() {
+        given()
+        val result = analysis.analyze(sync)
+        val policy = result.policy!!.copy(deviations = listOf(
+            ru.enzolu.invest.analytics.policy.QualifiedOnlyHeld(SBER),
+            ru.enzolu.invest.analytics.policy.DrawdownAlert(Ratio.ofPercent("-20"), Ratio.ofPercent("15")),
+        ))
+
+        result.copy(policy = policy).policyResearchSignals() shouldContainExactly listOf(
+            PolicyResearchSignal(SBER, "SBER", now.atZone(ZoneOffset.UTC).toLocalDate(), PolicySignalKind.POLICY_BREACH),
+            PolicyResearchSignal(null, "Портфель", now.atZone(ZoneOffset.UTC).toLocalDate(), PolicySignalKind.DRAWDOWN),
+        )
+    }
+
+    @Test
+    fun `digest ranking consumes policy signals locally`() {
+        given()
+        val fixture = DigestRunFixture().modelEligibleInput
+        val input = fixture.copy(sheet = fixture.sheet.copy(capturedAt = now), analyses = mapOf("A1" to analysis.analyze(sync)))
+        val command = ResearchCommand({ error("unexpected reload") }, policySignals = { analyses, _ ->
+            analyses shouldBe listOf(input.analyses.getValue("A1"))
+            listOf(PolicyResearchSignal(null, "Портфель", now.atZone(ZoneOffset.UTC).toLocalDate(), PolicySignalKind.DRAWDOWN))
+        }) { NewsPage(emptyList(), false) }
+
+        command.digest(input).research.lines.joinToString("\n") shouldContain "просадка"
     }
 
     @Test

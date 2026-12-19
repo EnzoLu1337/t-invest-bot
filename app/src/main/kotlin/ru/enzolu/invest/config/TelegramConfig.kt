@@ -42,6 +42,7 @@ import org.springframework.http.client.JdkClientHttpRequestFactory
 import org.springframework.web.client.RestClient
 import ru.enzolu.invest.digest.analysis.MarketOverview
 import ru.enzolu.invest.digest.analysis.PortfolioAnalysis
+import ru.enzolu.invest.digest.analysis.policyResearchSignals
 import ru.enzolu.invest.digest.analysis.ResearchEvents
 import ru.enzolu.invest.digest.collect.MarketStore
 import ru.enzolu.invest.domain.port.IssueRatingHistory
@@ -176,6 +177,7 @@ class TelegramConfig {
         return ResearchCommand(
             sync::latestStored, WatchCommand(watchlist, broker::watchInstrument),
             shareIdeas = ideas, fundamentals = fundamentals, monitor = monitor, cbr = events, clock = clock, moves = analysis::priceMoves, pages = pages, source = news,
+            policySignals = { analyses, _ -> analyses.flatMap { it.policyResearchSignals() } },
             history = history,
             archive = archive,
             weekly = WeeklyCalendar(schedule.cpiDay, schedule.cpiTime, schedule.auctionDay,

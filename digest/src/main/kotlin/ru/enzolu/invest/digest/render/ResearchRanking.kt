@@ -107,6 +107,8 @@ internal fun rankResearch(
 
 private val Topic.label: String
     get() = when (this) {
+        Topic.POLICY_BREACH -> "нарушение политики"
+        Topic.DRAWDOWN -> "просадка"
         Topic.WITHDRAWAL -> "отзыв рейтинга"
         Topic.DOWNGRADE -> "снижение рейтинга"
         Topic.KEY_RATE -> "ключевая ставка"
