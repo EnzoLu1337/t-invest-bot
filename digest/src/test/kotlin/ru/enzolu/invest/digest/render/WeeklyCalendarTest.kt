@@ -3,7 +3,10 @@ package ru.enzolu.invest.digest.render
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
+import java.time.Clock
 import java.time.DayOfWeek
+import java.time.LocalDate
+import java.time.ZoneOffset
 import java.time.Instant
 import java.time.LocalTime
 import org.junit.jupiter.api.Test
@@ -11,10 +14,33 @@ import ru.enzolu.invest.digest.analysis.ResearchBudget
 import ru.enzolu.invest.domain.port.CalendarPost
 import ru.enzolu.invest.domain.port.CalendarSource
 import ru.enzolu.invest.domain.port.Headline
+import ru.enzolu.invest.domain.port.NewsPage
+import ru.enzolu.invest.domain.port.NewsSource
 import ru.enzolu.invest.domain.port.RateSource
 import ru.enzolu.invest.domain.port.ResearchPages
 
 class WeeklyCalendarTest {
+    private val notice = Headline(106814,
+        "О проведении 09 декабря 2026 года аукционов по размещению ОФЗ выпуска № 29030RMFS и выпуска № 29032RMFS",
+        Instant.parse("2026-12-08T14:49:50Z"))
+    private var feed = NewsPage(listOf(notice), false)
+    private var listings = 0
+    private var details = 0
+    private var verified = true
+    private val exchange = object : NewsSource {
+        override fun headlines() = feed.also { listings++ }
+        override fun confirmsOfzAuction(expected: Headline, date: LocalDate, issues: Set<String>): Boolean {
+            details++
+            expected shouldBe notice
+            date shouldBe LocalDate.parse("2026-12-09")
+            issues shouldBe setOf("29030", "29032")
+            return verified
+        }
+    }
+
+    private fun command(at: Instant = notice.publishedAt) =
+        ResearchCommand({ emptyList() }, pages = pages, clock = Clock.fixed(at, ZoneOffset.UTC), source = exchange)
+
     private val price = CalendarPost(4161, Instant.parse("2026-12-16T16:10:22Z"),
         "100,25% – ИПЦ с 8 по 14 декабря 2026 года Подробнее #ИПЦ_неделя")
     private val cancelled = CalendarPost(9641, Instant.parse("2026-12-09T14:55:18Z"),
@@ -40,6 +66,69 @@ class WeeklyCalendarTest {
 
     private fun report(at: String, limit: Int = 2) =
         WeeklyCalendar().render(pages, Instant.parse(at), ResearchBudget(limit, 0))
+
+    @Test
+    fun `direct macro checks ISS identity and deferred macro reuses feed and verified outcome`() {
+        val direct = command().macro()
+        direct shouldContain "Аукционы ОФЗ · 09.12.2026 · объявлены"
+        direct shouldContain "29030 и 29032"
+        direct shouldContain "https://www.moex.com/n106814"
+        listings shouldBe 1
+        details shouldBe 1
+        val review = checkNotNull(command().report().macroReview)
+        listings shouldBe 2
+        details shouldBe 1
+        review.value shouldContain "29030 и 29032"
+        verified = false
+        review.value shouldContain "29030 и 29032"
+        listings shouldBe 2
+        details shouldBe 2
+        command().macro() shouldContain "расписание не подтверждено"
+        details shouldBe 3
+    }
+
+    @Test
+    fun `ambiguous future stale and unrelated announcements cannot trigger an article lookup`() {
+        auctions = emptyList()
+        val unknown = "расписание не подтверждено"
+        command(notice.publishedAt.minusSeconds(1)).macro() shouldContain unknown
+        command(Instant.parse("2026-12-09T21:00:00Z")).macro() shouldContain unknown
+        for (invalid in listOf(
+            feed.copy(partial = true), NewsPage(listOf(notice, notice.copy(id = 9)), false),
+            NewsPage(listOf(notice.copy(title = notice.title.replace("29032", "29030"))), false),
+            NewsPage(listOf(notice.copy(title = notice.title + " <other>")), false),
+            NewsPage(listOf(notice.copy(title = notice.title.replace("09 декабря", "10 декабря"))), false),
+        )) {
+            feed = invalid
+            command().macro() shouldContain unknown
+        }
+        details shouldBe 0
+    }
+
+    @Test
+    fun `skip unnecessary reads before publication window and when event articles already took priority`() {
+        command(Instant.parse("2026-12-07T10:00:00Z")).macro() shouldContain "расписание не подтверждено"
+        val target = LocalDate.parse("2026-12-09")
+        val reserved = listOf(notice.copy(id = 3), notice.copy(id = 4))
+        OfzAnnouncements(exchange, reserved).check(target, notice.publishedAt, ResearchBudget()) shouldBe null
+        listings shouldBe 0
+        details shouldBe 0
+    }
+
+    @Test
+    fun `explicit cancellation prevents a new lookup and tight budget cannot verify an issue`() {
+        command(Instant.parse("2026-12-15T12:00:00Z")).macro() shouldContain "отменены"
+        listings shouldBe 0
+        auctions = listOf(cancelled.copy(publishedAt = notice.publishedAt,
+            text = cancelled.text.replace("16 и 23 декабря", "9 декабря")))
+        command().macro() shouldContain "отменены"
+        listings shouldBe 0
+        auctions = emptyList()
+        val review = command().report(ResearchBudget(7, 0)).macroReview
+        checkNotNull(review).value shouldNotContain "объявлены"
+        listings shouldBe 1
+        details shouldBe 0
+    }
 
     @Test
     fun `use the publication timestamp and the exact CPI week not the monthly figure`() {

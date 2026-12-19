@@ -6,6 +6,7 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.temporal.ChronoUnit
 import org.jsoup.Jsoup
+import org.jsoup.nodes.Element
 import org.springframework.web.client.RestClient
 import ru.enzolu.invest.domain.market.Amortization
 import ru.enzolu.invest.domain.market.BondSchedule
@@ -95,6 +96,22 @@ class MoexIssClient(builder: RestClient.Builder, baseUrl: String, private val cl
     override fun candidateArticle(expected: Headline) = publication(expected, true)
 
     private fun publication(expected: Headline, candidate: Boolean): Publication? = call("publication") {
+        val body = publicationBody(expected) ?: return@call null
+        val text = body.text()
+        if (text.isBlank() || text.any { it.isISOControl() || it.category == CharCategory.FORMAT }) return@call null
+        if (candidate) return@call Publication.candidate(text, now())
+        val prefix = text.take(300)
+        val quote = if (text.length <= 300) text else prefix.substringBeforeLast(' ', "").trimEnd()
+        if (quote.isEmpty()) null else Publication(quote, now())
+    }
+
+    override fun confirmsOfzAuction(expected: Headline, date: LocalDate, issues: Set<String>): Boolean =
+        call("OFZ notice") {
+            val body = publicationBody(expected) ?: return@call false
+            matchesOfzTables(body, date, issues)
+        }
+
+    private fun publicationBody(expected: Headline): Element? {
         require(expected.id > 0)
         val table = news.get().uri("/iss/sitenews/{id}.json?iss.meta=off", expected.id)
             .exchange { _, response ->
@@ -103,20 +120,15 @@ class MoexIssClient(builder: RestClient.Builder, baseUrl: String, private val cl
                 require(bytes.size <= 2_000_000)
                 IssTable.parse(bytes.decodeToString(throwOnInvalidSequence = true)).getValue("content")
             }
-        val row = table.rows.singleOrNull() ?: return@call null
-        val timestamp = table.string(row, "published_at") ?: return@call null
+        val row = table.rows.singleOrNull() ?: return null
+        val timestamp = table.string(row, "published_at") ?: return null
         val published = LocalDateTime.parse(timestamp.replace(' ', 'T')).atZone(MOSCOW).toInstant()
         if (table.int(row, "id") != expected.id || table.string(row, "title")?.trim() != expected.title ||
-            published != expected.publishedAt || published > now()) return@call null
+            published != expected.publishedAt || published > now()) return null
 
-        val body = Jsoup.parseBodyFragment(table.string(row, "body") ?: return@call null).body()
+        val body = Jsoup.parseBodyFragment(table.string(row, "body") ?: return null).body()
         body.select("script,style,noscript,template,iframe,svg,form,[hidden],[aria-hidden=true]").remove()
-        val text = body.text()
-        if (text.isBlank() || text.any { it.isISOControl() || it.category == CharCategory.FORMAT }) return@call null
-        if (candidate) return@call Publication.candidate(text, now())
-        val prefix = text.take(300)
-        val quote = if (text.length <= 300) text else prefix.substringBeforeLast(' ', "").trimEnd()
-        if (quote.isEmpty()) null else Publication(quote, now())
+        return body
     }
 
     override fun history(market: MoexMarket, board: String, secid: String, from: LocalDate, till: LocalDate): List<DailyBar> =

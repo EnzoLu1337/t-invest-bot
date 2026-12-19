@@ -133,9 +133,18 @@ class DailyDigestIntegrationTest @Autowired constructor(
         }
         var moexReads = 0
         var cbrReads = 0
+        var auctionReads = 0
+        private val auction = Headline(106814,
+            "О проведении 09 декабря 2026 года аукционов по размещению ОФЗ выпуска № 29030RMFS и выпуска № 29032RMFS",
+            Instant.parse("2026-12-08T14:49:50Z"))
+        override fun confirmsOfzAuction(expected: Headline, date: LocalDate, issues: Set<String>): Boolean {
+            auctionReads++
+            return expected == auction && date == TEST_DATE.plusDays(1) && issues == setOf("29030", "29032")
+        }
+
         override fun headlines(): NewsPage {
             moexReads++
-            return NewsPage(listOf(Headline(123, "Фондовый рынок & <обзор>", TEST_NOW)), false)
+            return NewsPage(listOf(Headline(123, "Фондовый рынок & <обзор>", TEST_NOW), auction), false)
         }
         override fun events(now: Instant): NewsPage {
             now shouldBe TEST_NOW
@@ -205,7 +214,8 @@ class DailyDigestIntegrationTest @Autowired constructor(
         delivered.joinToString("\n") shouldContain "Ставка и действие совпадают"
         delivered.joinToString("\n") shouldContain "Следующее заседание ЦБ · 12.02.2027"
         delivered.joinToString("\n") shouldContain "ИПЦ за неделю · 09.12.2026"
-        delivered.joinToString("\n") shouldContain "Аукционы ОФЗ · 09.12.2026"
+        delivered.joinToString("\n") shouldContain "Аукционы ОФЗ · 09.12.2026 · объявлены · 29030 и 29032"
+        feed.auctionReads shouldBe 1
         delivered.joinToString("\n") shouldContain "Ключевая ставка · совпадает"
         feed.moexReads shouldBe 1
         feed.cbrReads shouldBe 1

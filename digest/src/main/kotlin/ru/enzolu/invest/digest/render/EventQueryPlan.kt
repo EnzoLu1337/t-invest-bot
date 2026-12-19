@@ -32,10 +32,10 @@ internal class EventQueryPlan(
         else -> false
     }
 
-    private companion object {
-        const val EVENT_LIMIT = 5
-        const val DEEP_LIMIT = 2
+    companion object {
+        private const val EVENT_LIMIT = 5
+        private const val DEEP_LIMIT = 2
         const val ARTICLE_LIMIT = 2
-        const val MARKET_LIMIT = 2
+        private const val MARKET_LIMIT = 2
     }
 }

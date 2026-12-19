@@ -1,6 +1,7 @@
 package ru.enzolu.invest.domain.port
 
 import java.time.Instant
+import java.time.LocalDate
 
 data class Headline(val id: Int, val title: String, val publishedAt: Instant)
 data class NewsPage(val items: List<Headline>, val partial: Boolean)
@@ -23,6 +24,7 @@ data class Publication(val quote: String, val fetchedAt: Instant) {
 
 fun interface NewsSource {
     fun headlines(): NewsPage
+    fun confirmsOfzAuction(expected: Headline, date: LocalDate, issues: Set<String>): Boolean = false
     fun article(expected: Headline): Publication? = null
     fun candidateArticle(expected: Headline): Publication? = article(expected)
 }

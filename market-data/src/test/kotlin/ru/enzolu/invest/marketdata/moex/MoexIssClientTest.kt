@@ -71,6 +71,36 @@ class MoexIssClientTest {
     }
 
     @Test
+    fun `auction notice reconciles issue sets and both placement date labels against real ISS tables`() {
+        val reader = MoexIssClient(builder, base, Clock.fixed(Instant.parse("2026-12-09T12:00:00Z"), ZoneOffset.UTC))
+        fun prepare(id: Int, day: String, at: String, first: String, second: String): () -> Unit {
+            val item = Headline(id, "О проведении $day декабря 2026 года аукционов по размещению ОФЗ " +
+                "выпуска № ${first}RMFS и выпуска № ${second}RMFS", Instant.parse(at))
+            val url = "$base/iss/sitenews/$id.json?iss.meta=off"
+            val json = checkNotNull(javaClass.getResource("/moex/ofz-$id.json")).readText()
+            val target = date("2026-12-$day")
+            val issues = setOf(first, second)
+            val bad = listOf(
+                json.replaceFirst("Министерство финансов Российской Федерации", "Другой эмитент"),
+                json.replaceFirst("SU$first", "SU99999"), json.replaceFirst("PACT", "TQOB"),
+                json.replaceFirst(">${day.toInt()} декабря 2026 г.", ">1 декабря 2026 г."),
+                json.replaceFirst("${first}RMFS от", "${second}RMFS от"),
+                json.replaceFirst("О проведении", "Об отмене"),
+            )
+            expect(url, json)
+            bad.forEach { expect(url, it) }
+            return {
+                reader.confirmsOfzAuction(item, target, issues) shouldBe true
+                repeat(bad.size) { reader.confirmsOfzAuction(item, target, issues) shouldBe false }
+            }
+        }
+        val floating = prepare(106814, "09", "2026-12-08T14:49:50Z", "29030", "29032")
+        val mixed = prepare(106566, "02", "2026-12-01T15:46:15Z", "52006", "26218")
+        floating()
+        mixed()
+    }
+
+    @Test
     fun `article checks all identity fields and returns only visible text`() {
         val headline = Headline(107103, "Публикация", Instant.parse("2026-11-01T10:00:00Z"))
         val url = "$base/iss/sitenews/107103.json?iss.meta=off"

@@ -334,6 +334,14 @@ Facts verified against the live services on 2026-11-01. Re-verify before relying
   publication and both endpoints match the same seven-day interval across rollovers.
   Check both dates in the OFZ cancellation headline against the body. Missing evidence
   cannot establish an auction. Do not treat other t.me channels as primary sources.
+  A matching Minfin cancellation takes precedence over MOEX. Check announcements
+  only on the Moscow date of the slot or the preceding day. Direct /news macro can
+  spend one remaining query on the ISS list and detail. The button and digest
+  reuse the original list, including failures, and respect both event article slots.
+  Reject a partial list, conflicting notices or a publication past the admission cutoff.
+  MOEX ISS 106566 and 106814 use two PACT tables. Match each issuer, trading code,
+  RMFS number and either Дата начала размещения or Дата проведения аукциона.
+  Table order can differ from title order. Never infer execution from an announcement.
   OfzResults reads the same Minfin page. Use the newest unique result headline
   within 14 days. Label publication date separately from the next scheduled slot.
   Cross-check issue IDs against the footer even in reverse order. Compare sold face

@@ -59,7 +59,9 @@ class WeeklyCalendar(
         return post.publishedAt.moscowDate() <= start && start <= end && (target == start || target == end)
     }
 
-    internal fun render(pages: ResearchPages, at: Instant, budget: ResearchBudget): String {
+    internal fun render(
+        pages: ResearchPages, at: Instant, budget: ResearchBudget, announcements: OfzAnnouncements? = null,
+    ): String {
         val now = at.atZone(MOSCOW)
         val today = now.toLocalDate()
         val cpi = today.with(nextOrSame(cpiDay))
@@ -72,7 +74,7 @@ class WeeklyCalendar(
             .filter { it.publishedAt.moscowDate() in cpi.minusDays(7)..today && (cpi != today || it.publishedAt.moscowDate() == today) }
             .mapNotNull(::price).singleOrNull()
         val minfin = posts(CalendarSource.MINFIN)
-        val notice = minfin.singleOrNull { cancelled(it, auction) }
+        val notices = minfin.filter { cancelled(it, auction) }
         return buildString {
             append("ИПЦ за неделю · ${RuFormat.date(cpi)} · ориентир $cpiTime МСК")
             if (cpi == today && actual == null) {
@@ -81,8 +83,13 @@ class WeeklyCalendar(
             }
             if (actual != null) append("\n$actual")
             append("\nАукционы ОФЗ · ${RuFormat.date(auction)} · ")
-            if (notice == null) append("расписание не подтверждено")
-            else append("""отменены · <a href="https://t.me/minfin/${notice.id}">Минфин</a>""")
+            val notice = notices.singleOrNull()
+            val status = when {
+                notice != null -> """отменены · <a href="https://t.me/minfin/${notice.id}">Минфин</a>"""
+                notices.isEmpty() -> announcements?.check(auction, at, budget)
+                else -> null
+            }
+            append(status ?: "расписание не подтверждено")
             OfzResults.render(minfin, today)?.let { append("\n$it") }
         }
     }

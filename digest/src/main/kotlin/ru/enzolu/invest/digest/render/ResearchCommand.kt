@@ -124,10 +124,10 @@ class ResearchCommand(
 
     fun macro(): String = macro(ResearchBudget())
 
-    private fun macro(budget: ResearchBudget): String {
+    private fun macro(budget: ResearchBudget, announcements: OfzAnnouncements = OfzAnnouncements(source)): String {
         val sources = pages ?: return "Сверка ставки и курсов недоступна."
         return KeyRateReport(sources, clock).render(budget) + "\n\n" + compareRates(sources, clock, budget) +
-            "\n\n" + weekly.render(sources, clock.instant(), budget)
+            "\n\n" + weekly.render(sources, clock.instant(), budget, announcements)
     }
 
     val canReadFinancials get() = pages != null
@@ -217,14 +217,16 @@ class ResearchCommand(
                 .getOrDefault("Лента Интерфакса недоступна.")
         }
         val calendar = checks?.meeting(budget, input.sheet.capturedAt)
-        val schedule = checks?.let { weekly.render(it, input.sheet.capturedAt, budget) }
+        val schedule = checks?.let { weekly.render(it, input.sheet.capturedAt, budget, review.announcements) }
         val extra = listOfNotNull(marketNews, calendar, schedule).flatMap { it.lines() }.filter { it.isNotBlank() }
         val result = if (extra.isEmpty()) research else
             DigestResearch(research.lines + extra, research.verified, research.withheld)
         return input.copy(research = result, reviewed = review.reviewed)
     }
 
-    private data class Review(val text: String, val reviewed: Set<InstrumentUid> = emptySet())
+    private data class Review(
+        val text: String, val reviewed: Set<InstrumentUid> = emptySet(), val announcements: OfzAnnouncements? = null,
+    )
 
     private fun reviewEvents(
         accounts: List<AccountSync>, now: Instant, digest: Boolean,
@@ -258,7 +260,8 @@ class ResearchCommand(
         val reviewed = if (page?.partial == false && feed?.partial == false) {
             articles.shown.mapNotNull { it.uid }.intersect(eligible.keys)
         } else emptySet()
-        return Review(listOf(heading, review, overview).filter { it.isNotEmpty() }.joinToString("\n"), reviewed)
+        return Review(listOf(heading, review, overview).filter { it.isNotEmpty() }.joinToString("\n"),
+            reviewed, OfzAnnouncements(source, articles.selected) { page })
     }
 
     private fun marketOverview(exchange: Set<Headline>, central: Set<Headline>, now: Instant): String {
@@ -433,7 +436,8 @@ class ResearchCommand(
             val changes = savedChanges(now)
             lazy { eventNews(plan, this.events?.sharesEnabled == true, partial, offered, now, pages, cbrReview, changes, articles, budget, ::verify) }
         }
-        return NewsReport(html, selected, review, eventReview, pages?.let { lazy { macro(budget) } })
+        val announcements = OfzAnnouncements(source, articles?.selected.orEmpty()) { page }
+        return NewsReport(html, selected, review, eventReview, pages?.let { lazy { macro(budget, announcements) } })
     }
 
     private fun movementSummary(scan: PriceScan?): String = buildString {

@@ -29,7 +29,10 @@ research. Check the two fixed public channel pages last, subject to the same bud
 See .claude/rules/market-data.md. Weekly CPI supports cross-month periods.
 OfzResults separates Minfin publication dates from the next indicative auction.
 It reads the same page and recognizes a subset of PD, PK, additional placement
-and failed indexed issue notices. Auction announcements remain separate work.
+and failed indexed issue notices. OfzAnnouncements verifies two-issue MOEX notices
+against ISS placement tables on the slot date and preceding day. A matching Minfin
+cancellation wins. The direct command can read the latest 50 items, while the
+button and private digest reuse the report feed. No pagination or provider calls.
 See the coverage map before adding publishers or extending profile budgets.
 
 Migration 037 adds digest_headline_review. Rotation uses free slots in the same five-event
@@ -48,6 +51,15 @@ Read `AGENTS.md` and `CLAUDE.md`. Check `git status --short --branch` and `git l
 The owner approved combining the period financial report with stage 6.1.5 daily reconstruction. The report is implemented and deployed locally. The owner authorized local testing in the bot chat. Review remaining coverage gaps below before making further changes. A manual check for the owner: `/income 01.12.2026 15.12.2026`, then «По бумагам» and a numbered ticker. Use only the authorized owner bot chat for live command checks. Do not request a new broker sync just to test.
 
 ## Live Telegram verification
+
+On 2026-12-19 after the MOEX announcement update, Telegram Web /news macro and
+/digest test showed the December 23 cancellation, December 9 placement results
+and weekly CPI. Polling recovered after connection failures. The first ordinary
+reply failed, so only /news macro was repeated. Both parts of the single test
+preview were SENT. No current positive notice was available. Saved ISS notices
+106566 and 106814 covered the tables, and a synthetic feed covered the digest.
+Local app UP with matching JAR. All 1245 JVM and 23 ratings-browser tests passed
+without skips.
 
 On 2026-12-19 Telegram Web /news macro and /digest test both showed Minfin post
 9642 with the two floating issues, exact face amounts and weighted prices, plus
