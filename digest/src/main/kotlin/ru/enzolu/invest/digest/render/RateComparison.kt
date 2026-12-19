@@ -8,6 +8,7 @@ import ru.enzolu.invest.digest.analysis.ClaimVerifier
 import ru.enzolu.invest.digest.analysis.ResearchBudget
 import ru.enzolu.invest.digest.analysis.Verification
 import ru.enzolu.invest.domain.port.RateSource
+import ru.enzolu.invest.domain.port.RateTable
 import ru.enzolu.invest.domain.port.ResearchPages
 
 private val currencies = listOf("USD", "EUR", "CNY")
@@ -17,6 +18,10 @@ internal fun verifiedRates(pages: ResearchPages, clock: Clock, query: ResearchBu
         val table = try { query.page { pages.rates(source) } } catch (_: Exception) { null }
         table?.takeIf { it.page.url == source.url }
     }
+    return verifiedRateRows(tables, clock)
+}
+
+internal fun verifiedRateRows(tables: List<RateTable>, clock: Clock): List<Claim> {
     val inputs = tables.flatMap { table ->
         currencies.mapNotNull { code ->
             val row = table.rows.singleOrNull { it.code == code } ?: return@mapNotNull null

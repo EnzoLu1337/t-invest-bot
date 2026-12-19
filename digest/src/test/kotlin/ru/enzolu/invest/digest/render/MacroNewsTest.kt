@@ -16,7 +16,9 @@ import ru.enzolu.invest.domain.port.KEY_DECISION
 import ru.enzolu.invest.domain.port.MarketSeries
 import ru.enzolu.invest.domain.port.MarketValues
 import ru.enzolu.invest.domain.port.MarketWindow
+import ru.enzolu.invest.domain.port.RateRow
 import ru.enzolu.invest.domain.port.RateSource
+import ru.enzolu.invest.domain.port.RateTable
 import ru.enzolu.invest.domain.port.ResearchPages
 
 class MacroNewsTest {
@@ -34,8 +36,18 @@ class MacroNewsTest {
     private var reads = 0
     private val windows = mutableListOf<MarketWindow>()
     private var prices: MarketValues? = MarketValues("2196.08".toBigDecimal(), "2176.04".toBigDecimal())
+    private val fxHeadline = headline.copy(title = "Рубль в пятницу почти не изменился к юаню",
+        publishedAt = Instant.parse("2026-12-18T16:26:00Z"))
+    private val fixing = "ЦБ РФ поднял официальный курс доллара с 19 декабря на 16,06 копейки, до 83,4458 руб./\$1, " +
+        "и увеличил курс евро на 23,03 копейки, до 89,3788 руб./EUR1."
+    private val fxRows = listOf("USD" to "83,4458", "EUR" to "89,3788", "CNY" to "12,3702")
+        .map { (code, raw) -> RateRow(code, raw, "$code 1 $raw") }
+    private val official = RateTable(FetchedPage(RateSource.CBR.url, fxRows.joinToString(" ") { it.quote }, now),
+        LocalDate.parse("2026-12-19"), fxRows)
+    private var fxTable: RateTable? = official
+    private val rateReads = mutableListOf<RateSource>()
     private val pages = object : ResearchPages {
-        override fun rates(source: RateSource) = error("rates")
+        override fun rates(source: RateSource) = fxTable.also { rateReads += source }
         override fun mirror(item: Headline) = error("mirror")
         override fun observations(window: MarketWindow): MarketValues? {
             windows += window
@@ -59,6 +71,81 @@ class MacroNewsTest {
         index = listOf(item)
         val row = article(item)
         load = { row.copy(page = row.page.copy(text = text)) }
+    }
+
+    @Test
+    fun `official USD and EUR target rates share a dated CBR lookup and ignore the live yuan quote`() {
+        marketArticle("Курс юаня в 19:00 составил 12,396 руб.\n$fixing", fxHeadline)
+        val html = report()
+        html shouldContain "Курсы ЦБ с 19.12.2026"
+        html shouldContain RateSource.CBR.url
+        html shouldContain "USD · 83,4458 ₽ · совпадает"
+        html shouldContain "EUR · 89,3788 ₽ · совпадает"
+        html shouldNotContain "CNY ·"
+        rateReads shouldBe listOf(RateSource.CBR)
+        calls shouldBe listOf(1)
+        marketArticle(fixing.replace("83,4458", "83,4459"), fxHeadline)
+        val conflict = report()
+        conflict shouldContain "USD · расхождение"
+        conflict shouldContain "83,4459"
+        conflict shouldContain "83,4458"
+        conflict shouldContain "EUR · 89,3788 ₽ · совпадает"
+    }
+
+    @Test
+    fun `focused FX skips newer equity news and labels next year rates before they take effect`() {
+        val at = Instant.parse("2026-12-31T16:30:00Z")
+        val item = fxHeadline.copy(publishedAt = at.minusSeconds(1))
+        index = listOf(headline.copy(id = 2, publishedAt = at), item)
+        load = { InterfaxArticle(item, article(item).page.copy(fetchedAt = at, text = fixing.replace("19 декабря", "1 января"))) }
+        fxTable = official.copy(date = LocalDate.parse("2027-01-01"), page = official.page.copy(fetchedAt = at))
+        val clock = Clock.fixed(at, ZoneOffset.UTC)
+        val html = macroNews(pages, clock, null, mode = WebMode.FX)
+        html shouldContain "Курсы ЦБ с 01.01.2027"
+        html shouldContain "ещё не действуют"
+        html shouldContain "USD · 83,4458 ₽ · совпадает"
+        calls shouldBe listOf(1)
+        rateReads shouldBe listOf(RateSource.CBR)
+        macroNews(pages, clock, null, ResearchBudget(2, 0), mode = WebMode.FX) shouldContain "USD · нет данных"
+        rateReads shouldBe listOf(RateSource.CBR)
+    }
+
+    @Test
+    fun `dates units unique rows and quoted values must agree before matching`() {
+        marketArticle("Рубль.\n$fixing", fxHeadline)
+        for (invalid in listOf(official.copy(date = official.date.minusDays(1)),
+            official.copy(page = official.page.copy(url = RateSource.FINMARKET.url)),
+            official.copy(page = official.page.copy(fetchedAt = now.plusSeconds(1))),
+            official.copy(rows = fxRows + fxRows.first()), official.copy(page = official.page.copy(text = "missing")), null)) {
+            fxTable = invalid
+            val html = report()
+            html shouldNotContain "USD · 83,4458 ₽ · совпадает"
+            html shouldNotContain "USD · расхождение"
+            html shouldContain "USD · нет данных"
+        }
+        rateReads.clear()
+        for (invalid in listOf(fixing.replace("19 декабря", "31 февраля"), fixing.replace("19 декабря", "20 декабря"),
+            fixing.replace("официальный ", ""), fixing.replace("EUR1", "EUR10"), fixing.replace("\$1", "CNY1"),
+            "$fixing\n$fixing", "Прогноз. $fixing")) {
+            marketArticle(invalid, fxHeadline)
+            report() shouldNotContain "совпадает"
+        }
+        rateReads.size shouldBe 0
+    }
+
+    @Test
+    fun `digest reuses the CBR table including failed attempts for an explicit yuan fixing`() {
+        val clock = Clock.fixed(now, ZoneOffset.UTC)
+        marketArticle("Рубль.\nЦБ РФ снизил официальный курс юаня с 19 декабря на 1,02 копейки, до 12,3702 руб./CNY1.", fxHeadline)
+        for (table in listOf(official, null)) {
+            fxTable = table
+            rateReads.clear()
+            val checks = DigestMarketChecks(pages, clock)
+            checks.rates(RateSource.CBR)
+            val html = macroNews(checks, clock, null, ResearchBudget(2, 0), now)
+            html shouldContain if (table == null) "CNY · нет данных" else "CNY · 12,3702 ₽ · совпадает"
+            rateReads shouldBe listOf(RateSource.CBR)
+        }
     }
 
     @Test
@@ -113,7 +200,7 @@ class MacroNewsTest {
         val clock = Clock.fixed(now, ZoneOffset.UTC)
         marketArticle(lead.replace("19 декабря", "18 декабря") + "\n$session")
         decision = { release.copy(text = release.text.replace("19 декабря", "18 декабря")) }
-        macroNews(pages, clock, null, indexOnly = true) shouldContain "Расхождение по IMOEX"
+        macroNews(pages, clock, null, mode = WebMode.INDEX) shouldContain "Расхождение по IMOEX"
         reads shouldBe 0
         windows shouldBe listOf(window)
         val checks = DigestMarketChecks(pages, clock)

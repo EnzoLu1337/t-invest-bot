@@ -116,9 +116,9 @@ class ResearchCommand(
 
     val canSearchMacro get() = pages != null && macroSearch != null
 
-    fun web(search: Boolean, indexOnly: Boolean = false): String {
+    fun web(search: Boolean, mode: WebMode = WebMode.GENERAL): String {
         if (pages == null || search && macroSearch == null) return "Поиск новостей отключён."
-        return macroNews(pages, clock, if (search) macroSearch else null, indexOnly = indexOnly)
+        return macroNews(pages, clock, if (search) macroSearch else null, mode = mode)
     }
 
     fun macro(): String = macro(ResearchBudget())

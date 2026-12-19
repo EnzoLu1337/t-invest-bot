@@ -339,6 +339,13 @@ Facts verified against the live services on 2026-11-01. Re-verify before relying
   date at or after 19:00 MSK. Compare the close exactly and compute the signed change
   from consecutive closes, rounding once to the precision printed by Interfax.
   A matching rounded percentage cannot confirm an exact closing value.
+- /news web fx uses the Interfax index, one currency article and the CBR daily table.
+  Require one complete official fixing paragraph in the first two visible paragraphs,
+  a matching currency name and single-unit suffix, and an effective date on the Moscow
+  publication day or the next day. Compare exact rubles per unit only against verified
+  rows for that date. Exclude market quotes and changes in kopecks. Reuse any CBR
+  table attempt within the same digest, including failures. Do not promote the article
+  or change the verification status of stored facts.
 
 - Keep research on fixed HTTPS endpoints without redirects or portfolio parameters. Bound each HTML body
   to 2 MB plus one overflow byte and use a 10 s read timeout. PublicResearchPages uses JDK default trust

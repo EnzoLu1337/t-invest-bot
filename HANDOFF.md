@@ -15,6 +15,10 @@ only the reported action and final rate to the official release on the same Mosc
 /news web index reserves that slot for an IMOEX close pair. Default news and digests can
 check the same main-session statement if the rate is absent or the digest already tried
 the exact pair. Keep point and percentage outcomes independent.
+/news web fx checks official USD, EUR and CNY targets from the newest currency article.
+Default news and private digests also check them if that article comes first.
+Reuse a previous CBR table attempt within the same digest, even after failure.
+See .claude/rules/market-data.md for date, quote and unit constraints.
 Private digest research adds at most one Interfax article after event and market checks,
 subject to the remaining budget and capturedAt. No provider search or model input changes.
 See the coverage map before adding publishers or extending profile budgets.
@@ -35,6 +39,13 @@ Read `AGENTS.md` and `CLAUDE.md`. Check `git status --short --branch` and `git l
 The owner approved combining the period financial report with stage 6.1.5 daily reconstruction. The report is implemented and deployed locally. The owner authorized local testing in the bot chat. Review remaining coverage gaps below before making further changes. A manual check for the owner: `/income 01.12.2026 15.12.2026`, then «По бумагам» and a numbered ticker. Use only the authorized owner bot chat for live command checks. Do not request a new broker sync just to test.
 
 ## Live Telegram verification
+
+On 2026-12-19 Telegram Web /news web fx and /digest both matched Interfax 1137595
+against the 2026-12-19 CBR daily table (USD 83.4458 and EUR 89.3788). The live
+yuan quote was excluded. The full digest arrived with the local manual cap set to
+zero. Conflicts and official CNY used synthetic fixtures. All 1218 JVM tests including
+packaged startup and 23 ratings-browser tests passed without skips. The local app
+returned UP and its JAR matched the build.
 
 On 2026-12-19 Telegram Web /news web index flagged the 2026-12-18 discrepancy
 between Interfax 1137593 (2176.36) and SNDX/IMOEX (2176.04). The ISS change

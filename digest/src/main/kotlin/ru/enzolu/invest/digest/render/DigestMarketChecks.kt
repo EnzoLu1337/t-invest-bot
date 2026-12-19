@@ -15,6 +15,7 @@ import ru.enzolu.invest.domain.port.MarketSeries
 import ru.enzolu.invest.domain.port.MarketValues
 import ru.enzolu.invest.domain.port.MarketWindow
 import ru.enzolu.invest.domain.port.RateSource
+import ru.enzolu.invest.domain.port.RateTable
 import ru.enzolu.invest.domain.port.ResearchPages
 import ru.enzolu.invest.domain.price.PriceBasis
 
@@ -24,6 +25,16 @@ internal class DigestMarketChecks(
     private val clock: Clock,
 ) : ResearchPages by pages {
     private val pairs = mutableMapOf<MarketWindow, MarketValues?>()
+
+    private val tables = mutableMapOf<RateSource, RateTable?>()
+
+    fun attempted(source: RateSource) = source in tables
+
+    override fun rates(source: RateSource): RateTable? {
+        if (source in tables) return tables[source]
+        tables[source] = null
+        return pages.rates(source).also { tables[source] = it }
+    }
 
     fun attempted(window: MarketWindow) = window in pairs
 
@@ -38,7 +49,7 @@ internal class DigestMarketChecks(
         val withheld = mutableSetOf<Fact>()
         val summary = mutableListOf<String>()
         val recent = sheet.date.minusDays(2)..sheet.date
-        val rates by lazy { budget.query()?.let { verifiedRates(pages, clock, it) }.orEmpty() }
+        val rates by lazy { budget.query()?.let { verifiedRates(this, clock, it) }.orEmpty() }
         val table by lazy { budget.query()?.let { KeyRateReport(pages, clock).readTable(it) } }
         for (fact in sheet.facts) {
             if (fact.accountRef != null || fact.instrumentRef != null) continue

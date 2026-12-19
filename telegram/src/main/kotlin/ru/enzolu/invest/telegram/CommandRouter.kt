@@ -3,6 +3,7 @@ package ru.enzolu.invest.telegram
 import java.time.Clock
 import java.util.UUID
 import ru.enzolu.invest.digest.render.ResearchCommand
+import ru.enzolu.invest.digest.render.WebMode
 import ru.enzolu.invest.digest.check.CheckSuggestion
 import ru.enzolu.invest.domain.port.Headline
 import ru.enzolu.invest.telegram.api.Button
@@ -174,7 +175,9 @@ class CommandRouter(
                 if (args == "events" && command.canResearchEvents) return Reply(command.events(), navigation.related(action))
                 if (args == "web" && command.canCompareRates) return Reply(command.web(false), navigation.related(action))
                 if (args == "web index" && command.canCompareRates)
-                    return Reply(command.web(false, indexOnly = true), navigation.related(action))
+                    return Reply(command.web(false, WebMode.INDEX), navigation.related(action))
+                if (args == "web fx" && command.canCompareRates)
+                    return Reply(command.web(false, WebMode.FX), navigation.related(action))
                 if (args == "web search" && command.canSearchMacro) return Reply(command.web(true), navigation.related(action))
                 if (args == "keyrate") return Reply(command.keyRate(), navigation.related(action))
                 if (args == "macro" && command.canCompareRates) return Reply(command.macro(), navigation.related(action))
@@ -202,7 +205,7 @@ class CommandRouter(
                 }
                 if (args.isNotBlank()) return Reply("Мосбиржа и Банк России · /news" +
                     (if (command.canReadFundamentals) "\nПоказатели акций · /news fundamentals" else "") +
-                    (if (command.canCompareRates) "\nСтавка и курсы · /news macro\nИнтерфакс · /news web\nПроверка IMOEX · /news web index" else "") +
+                    (if (command.canCompareRates) "\nСтавка и курсы · /news macro\nИнтерфакс · /news web\nПроверка IMOEX · /news web index\nПроверка курсов ЦБ · /news web fx" else "") +
                     (if (command.canSearchMacro) "\nПоиск через OmniRoute · /news web search" else "") +
                     (if (command.canMonitor) "\nИзменения в отчётах · /news changes" else "") +
                     (if (command.canResearchEvents) "\nПо событиям в портфеле · /news events" else "") +
