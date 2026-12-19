@@ -308,9 +308,14 @@ class CorporateEventsRepositoryTest @Autowired constructor(
                     fun dividendYield() = schemaJdbc.sql("select count(*) from information_schema.columns " +
                         "where table_schema = current_schema() and table_name = 'fundamentals' and column_name = 'dividend_yield'")
                         .query(Int::class.java).single()
+                    fun marketBreadth() = schemaJdbc.sql("select to_regclass('market_breadth') is not null")
+                        .query(Boolean::class.java).single()
                     dialogues() shouldBe true
                     candidateLifecycle() shouldBe true
                     candidateLifecycleFingerprint() shouldBe 1
+                    dividendYield() shouldBe 1
+                    liquibase.rollback(1, Contexts(), LabelExpression())
+                    marketBreadth() shouldBe false
                     dividendYield() shouldBe 1
                     liquibase.rollback(1, Contexts(), LabelExpression())
                     dividendYield() shouldBe 0

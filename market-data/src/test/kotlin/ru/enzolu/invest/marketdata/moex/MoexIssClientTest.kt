@@ -25,6 +25,7 @@ import ru.enzolu.invest.domain.market.Coupon
 import ru.enzolu.invest.domain.market.DailyBar
 import ru.enzolu.invest.domain.market.GCurvePoint
 import ru.enzolu.invest.domain.market.MoexMarket
+import ru.enzolu.invest.domain.market.MarketBreadth
 import ru.enzolu.invest.domain.market.Offer
 import ru.enzolu.invest.domain.market.QuoteUnit
 import ru.enzolu.invest.domain.money.CurrencyCode
@@ -39,6 +40,23 @@ class MoexIssClientTest {
     private val server = MockRestServiceServer.bindTo(builder).build()
     private val clock = Clock.fixed(Instant.parse("2026-11-01T10:15:30.123456789Z"), ZoneOffset.UTC)
     private val client = MoexIssClient(builder, base, clock)
+
+    @Test
+    fun `TQBR breadth counts valid close pairs and sums traded value`() {
+        val url = "$base/iss/history/engines/stock/markets/shares/boards/TQBR/securities.json" +
+            "?iss.meta=off&iss.only=history,history.cursor&history.columns=SECID,BOARDID,TRADEDATE,LEGALCLOSEPRICE,PREVLEGALCLOSEPRICE,VALUE" +
+            "&from=2026-12-08&till=2026-12-08&start=0"
+        expect(url, """
+            {"history":{"columns":["SECID","BOARDID","TRADEDATE","LEGALCLOSEPRICE","PREVLEGALCLOSEPRICE","VALUE"],"data":[
+              ["SBER","TQBR","2026-12-08",100,90,100],
+              ["GAZP","TQBR","2026-12-08",80,90,20],
+              ["LKOH","TQBR","2026-12-08",70,70,10],
+              ["VOID","TQBR","2026-12-08",null,70,999]]},
+             "history.cursor":{"columns":["INDEX","TOTAL","PAGESIZE"],"data":[[0,4,4]]}}
+        """.trimIndent())
+
+        client.breadth(date("2026-12-08")) shouldBe MarketBreadth(date("2026-12-08"), 1, 1, 1, BigDecimal("130"))
+    }
 
     @Test
     fun `main session prices require session one and exact date board ticker and bounded legal close`() {

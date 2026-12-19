@@ -11,6 +11,7 @@ import java.time.ZoneOffset
 import org.junit.jupiter.api.Test
 import ru.enzolu.invest.analytics.instrument.InstrumentStats
 import ru.enzolu.invest.digest.collect.MarketDataSync
+import ru.enzolu.invest.digest.collect.InMemoryMarketBreadth
 import ru.enzolu.invest.digest.collect.inMemoryMarketStore
 import ru.enzolu.invest.domain.market.DailyBar
 import ru.enzolu.invest.domain.market.GCurvePoint
@@ -24,7 +25,8 @@ import ru.enzolu.invest.domain.money.Ratio
 class MarketOverviewTest {
     // Friday 2026-10-30 19:05 MSK.
     private val now = Instant.parse("2026-10-30T16:05:00Z")
-    private val store = inMemoryMarketStore()
+    private val breadth = InMemoryMarketBreadth()
+    private val store = inMemoryMarketStore(breadth)
     private val overview = MarketOverview(store, Clock.fixed(now, ZoneOffset.UTC))
 
     private fun date(text: String) = LocalDate.parse(text)
@@ -121,6 +123,16 @@ class MarketOverviewTest {
             InstrumentStats.of(store.bars.findRange("CNYRUB_TOM", "CETS", date("2026-10-29"), date("2026-10-30"))),
             Freshness.FRESH,
         )
+    }
+
+    @Test
+    fun `market breadth is read from the latest stored TQBR observation`() {
+        val value = ru.enzolu.invest.domain.market.MarketBreadth(
+            date("2026-10-30"), advancers = 120, decliners = 80, unchanged = 35, tradedValue = BigDecimal("1234567890"),
+        )
+        breadth.save(value)
+
+        overview.snapshot().breadth shouldBe value
     }
 
     @Test

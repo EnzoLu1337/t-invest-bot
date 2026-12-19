@@ -5,6 +5,7 @@ import ru.enzolu.invest.domain.market.BondSchedule
 import ru.enzolu.invest.domain.market.DailyBar
 import ru.enzolu.invest.domain.market.GCurvePoint
 import ru.enzolu.invest.domain.market.KeyRate
+import ru.enzolu.invest.domain.market.MarketBreadth
 import ru.enzolu.invest.domain.market.OfficialFx
 import ru.enzolu.invest.domain.market.SecurityInfo
 import ru.enzolu.invest.domain.port.BondScheduleRepository
@@ -12,6 +13,7 @@ import ru.enzolu.invest.domain.port.FxRateRepository
 import ru.enzolu.invest.domain.port.GCurveRepository
 import ru.enzolu.invest.domain.port.KeyRateRepository
 import ru.enzolu.invest.domain.port.MarketBarRepository
+import ru.enzolu.invest.domain.port.MarketBreadthRepository
 import ru.enzolu.invest.domain.port.SecurityInfoRepository
 
 class InMemoryBars : MarketBarRepository {
@@ -85,6 +87,16 @@ class InMemoryBondSchedules : BondScheduleRepository {
     override fun findBySecids(secids: Collection<String>) = secids.mapNotNull { rows[it] }
 }
 
-fun inMemoryMarketStore() = MarketStore(
-    InMemoryBars(), InMemoryKeyRates(), InMemoryFxRates(), InMemoryGCurve(), InMemorySecurityInfo(), InMemoryBondSchedules(),
+class InMemoryMarketBreadth : MarketBreadthRepository {
+    private val rows = mutableMapOf<LocalDate, MarketBreadth>()
+
+    override fun save(breadth: MarketBreadth) {
+        rows[breadth.date] = breadth
+    }
+
+    override fun latest() = rows.values.maxByOrNull { it.date }
+}
+
+fun inMemoryMarketStore(breadth: MarketBreadthRepository? = null) = MarketStore(
+    InMemoryBars(), InMemoryKeyRates(), InMemoryFxRates(), InMemoryGCurve(), InMemorySecurityInfo(), InMemoryBondSchedules(), breadth,
 )

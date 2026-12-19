@@ -5,6 +5,7 @@ import ru.enzolu.invest.domain.market.BondSchedule
 import ru.enzolu.invest.domain.market.DailyBar
 import ru.enzolu.invest.domain.market.GCurvePoint
 import ru.enzolu.invest.domain.market.KeyRate
+import ru.enzolu.invest.domain.market.MarketBreadth
 import ru.enzolu.invest.domain.market.MoexMarket
 import ru.enzolu.invest.domain.market.OfficialFx
 import ru.enzolu.invest.domain.market.SecurityInfo
@@ -16,6 +17,7 @@ interface MoexPort {
     fun gCurve(date: LocalDate): List<GCurvePoint>
     fun bondSchedule(secid: String): BondSchedule
     fun securityInfo(secid: String): SecurityInfo?
+    fun breadth(date: LocalDate): MarketBreadth? = null
 }
 
 /** Bank of Russia, read-only. Every failure is a [MarketDataException]. */

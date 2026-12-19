@@ -28,6 +28,7 @@ import ru.enzolu.invest.domain.port.GCurveRepository
 import ru.enzolu.invest.domain.port.InstrumentRepository
 import ru.enzolu.invest.domain.port.KeyRateRepository
 import ru.enzolu.invest.domain.port.MarketBarRepository
+import ru.enzolu.invest.domain.port.MarketBreadthRepository
 import ru.enzolu.invest.domain.port.MoexPort
 import ru.enzolu.invest.domain.port.OperationRepository
 import ru.enzolu.invest.domain.port.PortfolioSnapshotRepository
@@ -45,8 +46,9 @@ class DigestConfig {
 
     @Bean
     fun marketStore(bars: MarketBarRepository, keyRates: KeyRateRepository, fxRates: FxRateRepository,
-        gCurve: GCurveRepository, securityInfo: SecurityInfoRepository, bondSchedules: BondScheduleRepository) =
-        MarketStore(bars, keyRates, fxRates, gCurve, securityInfo, bondSchedules)
+        gCurve: GCurveRepository, securityInfo: SecurityInfoRepository, bondSchedules: BondScheduleRepository,
+        breadth: MarketBreadthRepository) =
+        MarketStore(bars, keyRates, fxRates, gCurve, securityInfo, bondSchedules, breadth)
 
     @Bean
     fun marketDataSync(moex: MoexPort, cbr: CbrPort, store: MarketStore, accounts: AccountRepository,

@@ -27,6 +27,7 @@ import ru.enzolu.invest.domain.port.GCurveRepository
 import ru.enzolu.invest.domain.port.InstrumentRepository
 import ru.enzolu.invest.domain.port.KeyRateRepository
 import ru.enzolu.invest.domain.port.MarketBarRepository
+import ru.enzolu.invest.domain.port.MarketBreadthRepository
 import ru.enzolu.invest.domain.port.MarketDataException
 import ru.enzolu.invest.domain.port.MoexPort
 import ru.enzolu.invest.domain.port.OperationRepository
@@ -42,6 +43,7 @@ data class MarketStore(
     val gCurve: GCurveRepository,
     val securityInfo: SecurityInfoRepository,
     val bondSchedules: BondScheduleRepository,
+    val breadth: MarketBreadthRepository? = null,
 )
 
 /** A MOEX series the bot keeps daily bars for. */
@@ -76,6 +78,12 @@ class MarketDataSync(
         val now = clock.instant()
         val today = now.moscowDate()
         val warnings = mutableListOf<String>()
+
+        store.breadth?.let { repository ->
+            attempt(warnings) {
+                moex.breadth(today)?.takeIf { it.date == today }?.let(repository::save)
+            }
+        }
 
         val heldSeries = heldInstruments().mapNotNull { instrument -> seriesOf(instrument)?.let { instrument to it } }
         var savedBars = 0

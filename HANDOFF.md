@@ -2,6 +2,19 @@
 
 ## Latest continuation
 
+Added read-only market breadth for TQBR. The MOEX ISS adapter validates board,
+date, ticker, cursor and pagination, counts valid close pairs as advancers,
+decliners and unchanged rows, and sums traded value only when every valid row
+contains `VALUE`. `MarketDataSync` persists one observation per date through
+Liquibase migration `052-market-breadth`; `/market` renders the stored breadth
+and turnover without broker or write access. Added domain, adapter, digest and
+PostgreSQL regression coverage. Full `./gradlew build --offline` passed, all
+three opt-in `BootJarSmokeTest` cases passed, Docker health is `UP`, host and
+container JAR SHA-256 are both
+`94eaca9f108dcec908ea2d61717aa4bcd071ad00b0c09d9d41bfe801204c1bfa`, and
+Liquibase is at `052-market-breadth`. No Telegram digest request, broker write,
+remote deployment or environment-file change was made.
+
 Extended the CNY block to MOEX `CNYRUB_TOM` on `CETS`. The read-only market sync
 stores this currency series, `/market` exposes its close and daily change beside
 the CBR rates, and the snapshot keeps it separate from index rows. Added sync,

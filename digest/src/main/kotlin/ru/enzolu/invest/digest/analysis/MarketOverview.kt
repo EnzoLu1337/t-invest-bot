@@ -10,6 +10,7 @@ import ru.enzolu.invest.digest.collect.MarketDataSync
 import ru.enzolu.invest.digest.collect.MarketSeries
 import ru.enzolu.invest.digest.collect.MarketStore
 import ru.enzolu.invest.domain.market.OfficialFx
+import ru.enzolu.invest.domain.market.MarketBreadth
 import ru.enzolu.invest.domain.money.CurrencyCode
 import ru.enzolu.invest.domain.money.Pp
 import ru.enzolu.invest.domain.money.Ratio
@@ -39,6 +40,7 @@ data class MarketSnapshot(
     val curveDate: LocalDate?,
     val curve: List<CurveTenor>,
     val exchangeCny: IndexQuote? = null,
+    val breadth: MarketBreadth? = null,
 )
 
 /** Spec §7.1 market and macro overview from stored market data. */
@@ -65,6 +67,7 @@ class MarketOverview(private val store: MarketStore, private val clock: Clock) {
             exchangeCny = exchangeStats?.let {
                 IndexQuote(MarketDataSync.CNY_RUB, it, MarketCalendar.freshness(it.lastDate, now, bond = false))
             },
+            breadth = store.breadth?.latest(),
         )
     }
 

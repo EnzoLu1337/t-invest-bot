@@ -26,6 +26,7 @@ class MarketRenderer {
         lines += "Ключевая ставка: " + (snapshot.keyRate?.let { keyRate(it) } ?: NO_DATA)
         lines += if (snapshot.fx.isEmpty()) "Курсы ЦБ: $NO_DATA" else fx(snapshot.fx)
         snapshot.exchangeCny?.let { lines += exchangeCny(it) }
+        snapshot.breadth?.let { lines += breadth(it) }
         val curveDate = snapshot.curveDate
         if (curveDate == null || snapshot.curve.isEmpty()) {
             lines += "Кривая ОФЗ: $NO_DATA"
@@ -73,6 +74,11 @@ class MarketRenderer {
         val change = stats.dayChange?.let { " (${RuFormat.change(it)})" } ?: ""
         val stale = if (quote.freshness == Freshness.FRESH) "" else " · закрытие ${RuFormat.date(stats.lastDate)}"
         return "CNY/RUB TOM ${RuFormat.number(stats.lastClose, 4)} ₽$change$stale"
+    }
+
+    private fun breadth(value: ru.enzolu.invest.domain.market.MarketBreadth): String {
+        val turnover = value.tradedValue?.let { " · оборот ${RuFormat.number(it, 0)} ₽" }.orEmpty()
+        return "Ширина TQBR · рост ${value.advancers} · падение ${value.decliners} · без изменения ${value.unchanged}$turnover"
     }
 
     private fun tenor(tenor: CurveTenor): String {

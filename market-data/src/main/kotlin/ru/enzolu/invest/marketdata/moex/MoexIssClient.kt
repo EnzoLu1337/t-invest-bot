@@ -1,5 +1,6 @@
 package ru.enzolu.invest.marketdata.moex
 
+import java.math.BigDecimal
 import java.time.Clock
 import java.time.Instant
 import java.time.LocalDate
@@ -13,6 +14,7 @@ import ru.enzolu.invest.domain.market.BondSchedule
 import ru.enzolu.invest.domain.market.Coupon
 import ru.enzolu.invest.domain.market.DailyBar
 import ru.enzolu.invest.domain.market.GCurvePoint
+import ru.enzolu.invest.domain.market.MarketBreadth
 import ru.enzolu.invest.domain.market.MoexMarket
 import ru.enzolu.invest.domain.market.Offer
 import ru.enzolu.invest.domain.market.SecurityInfo
@@ -176,6 +178,64 @@ class MoexIssClient(builder: RestClient.Builder, baseUrl: String, private val cl
             }
             bars
         }
+
+    override fun breadth(date: LocalDate): MarketBreadth? = call("TQBR breadth") {
+        val columns = listOf("SECID", "BOARDID", "TRADEDATE", "LEGALCLOSEPRICE", "PREVLEGALCLOSEPRICE", "VALUE")
+        val seen = mutableSetOf<String>()
+        var start = 0
+        var total = 0
+        var advancers = 0
+        var decliners = 0
+        var unchanged = 0
+        var turnover = BigDecimal.ZERO
+        var missingTurnover = false
+        do {
+            val blocks = get(
+                "/iss/history/engines/stock/markets/shares/boards/TQBR/securities.json" +
+                    "?iss.meta=off&iss.only=history,history.cursor&history.columns=${columns.joinToString(",")}" +
+                    "&from={date}&till={date}&start={start}", date, date, start,
+            )
+            val history = blocks.getValue("history")
+            val cursor = blocks.getValue("history.cursor")
+            require(history.hasColumns(columns))
+            val page = cursor.rows.single()
+            val index = requireNotNull(cursor.int(page, "INDEX"))
+            val pageSize = requireNotNull(cursor.int(page, "PAGESIZE"))
+            val count = requireNotNull(cursor.int(page, "TOTAL"))
+            if (count == 0) return@call null
+            require(index == start && pageSize > 0 && count in 1..10_000)
+            require(total == 0 || count == total)
+            total = count
+            require(history.rows.size == minOf(pageSize, total - start))
+            with(history) {
+                rows.forEach { row ->
+                    val ticker = requireNotNull(string(row, "SECID"))
+                    require(ticker.matches(Regex("[A-Z0-9._-]{1,32}")) && string(row, "BOARDID") == "TQBR" &&
+                        date(row, "TRADEDATE") == date && seen.add(ticker))
+                    val close = decimal(row, "LEGALCLOSEPRICE")
+                    val previous = decimal(row, "PREVLEGALCLOSEPRICE")
+                    if (close == null || previous == null) return@forEach
+                    require(close.signum() > 0 && previous.signum() > 0)
+                    when (close.compareTo(previous)) {
+                        1 -> advancers++
+                        -1 -> decliners++
+                        else -> unchanged++
+                    }
+                    val value = decimal(row, "VALUE")
+                    if (value == null) missingTurnover = true
+                    else {
+                        require(value.signum() >= 0)
+                        turnover += value
+                    }
+                }
+            }
+            val next = Math.addExact(index, pageSize)
+            if (next >= total) break
+            start = next
+        } while (true)
+        if (advancers + decliners + unchanged == 0) null
+        else MarketBreadth(date, advancers, decliners, unchanged, turnover.takeUnless { missingTurnover })
+    }
 
     override fun mainSession(secid: String, date: LocalDate): ru.enzolu.invest.domain.market.SessionPrices? =
         call("TQBR main session") {

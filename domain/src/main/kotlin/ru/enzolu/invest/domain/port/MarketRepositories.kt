@@ -5,6 +5,7 @@ import ru.enzolu.invest.domain.market.BondSchedule
 import ru.enzolu.invest.domain.market.DailyBar
 import ru.enzolu.invest.domain.market.GCurvePoint
 import ru.enzolu.invest.domain.market.KeyRate
+import ru.enzolu.invest.domain.market.MarketBreadth
 import ru.enzolu.invest.domain.market.OfficialFx
 import ru.enzolu.invest.domain.market.SecurityInfo
 
@@ -35,4 +36,8 @@ interface SecurityInfoRepository {
 interface BondScheduleRepository {
     fun upsert(schedule: BondSchedule)
     fun findBySecids(secids: Collection<String>): List<BondSchedule>
+}
+interface MarketBreadthRepository {
+    fun save(breadth: MarketBreadth)
+    fun latest(): MarketBreadth?
 }
