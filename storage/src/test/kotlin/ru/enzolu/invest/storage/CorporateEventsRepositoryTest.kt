@@ -300,6 +300,12 @@ class CorporateEventsRepositoryTest @Autowired constructor(
                         .query(Boolean::class.java).single()
                     fun dialogues() = schemaJdbc.sql("select to_regclass('assistant_dialogue') is not null")
                         .query(Boolean::class.java).single()
+                    fun candidateLifecycle() = schemaJdbc.sql("select to_regclass('candidate_lifecycle') is not null")
+                        .query(Boolean::class.java).single()
+                    dialogues() shouldBe true
+                    candidateLifecycle() shouldBe true
+                    liquibase.rollback(1, Contexts(), LabelExpression())
+                    candidateLifecycle() shouldBe false
                     dialogues() shouldBe true
                     liquibase.rollback(1, Contexts(), LabelExpression())
                     dialogues() shouldBe false

@@ -22,6 +22,10 @@ import ru.enzolu.invest.domain.port.IdeaSupport
 import ru.enzolu.invest.domain.port.BoardQuote
 import ru.enzolu.invest.domain.port.CandidateReview
 import ru.enzolu.invest.domain.port.CandidateReviews
+import ru.enzolu.invest.domain.port.CandidateKind
+import ru.enzolu.invest.domain.port.CandidateLifecycle
+import ru.enzolu.invest.domain.port.CandidateLifecycleEntry
+import ru.enzolu.invest.domain.port.CandidateTransition
 import ru.enzolu.invest.domain.port.Exclusion
 import ru.enzolu.invest.domain.market.MoexMarket
 import ru.enzolu.invest.domain.port.CandidateFeeds
@@ -170,6 +174,15 @@ class ShareIdeasTest {
             .take(20).map { DailyBar(code, "TQBR", it, 1.toBigDecimal(), QuoteUnit.CURRENCY, 50000000.toBigDecimal()) }.toList()
     })
     private val reviews = mutableListOf<CandidateReview>()
+    private val lifecycleRows = mutableListOf<CandidateLifecycleEntry>()
+    private val lifecycle = object : CandidateLifecycle {
+        override fun save(entry: CandidateLifecycleEntry): Boolean {
+            if (lifecycleRows.any { it.week == entry.week && it.uid == entry.uid && it.kind == entry.kind }) return false
+            lifecycleRows += entry
+            return true
+        }
+        override fun find(week: LocalDate) = lifecycleRows.filter { it.week == week }
+    }
     private val feeds = mutableListOf<MoexMarket>()
     private var failedMarket: MoexMarket? = null
     private var nominal = "SUR"
@@ -251,7 +264,7 @@ class ShareIdeasTest {
         bondRepo, bondScreen, { codes -> codes.map { code ->
             BondSchedule(code, CurrencyCode.RUB, emptyList(), listOf(Amortization(
                 snapshot.tradingDate.plusDays(maturity), 100.toBigDecimal(), true)), emptyList(), now)
-        } }, fundRepo, fundScreen, research, insights, advisor)
+        } }, fundRepo, fundScreen, research, insights, advisor, lifecycle)
 
     @Test
     fun `shared ranking reads saved candidates without publishing blocked or excluded rows`() {
@@ -290,6 +303,25 @@ class ShareIdeasTest {
 
         previousStored = null
         service.rankingCandidates(now).single().status shouldBe "новая идея"
+    }
+
+    @Test
+    fun `official lifecycle persists visible transitions and remains duplicate safe`() {
+        val week = FinancialObservation.weekOf(now)
+        stored = ShareScreen(week, shareDay, ShareNeed.UNDERWEIGHT, 1, 1, 1, listOf(
+            ScreenCandidate(InstrumentUid("ABC"), "ABC", "ABC", "financial", "issuer", false,
+                1.toBigDecimal(), 5.toBigDecimal(), 100.toBigDecimal(), null, setOf("PE")),
+        ))
+
+        service.recordOfficialLifecycle(now)
+        lifecycleRows.single().let {
+            it.week shouldBe week
+            it.uid shouldBe InstrumentUid("ABC")
+            it.kind shouldBe CandidateKind.SHARE
+            it.status shouldBe CandidateTransition.NEW
+        }
+        service.recordOfficialLifecycle(now)
+        lifecycleRows.size shouldBe 1
     }
 
     @Test fun `only explicit refresh schedules work and weekly list is rechecked on read`() {

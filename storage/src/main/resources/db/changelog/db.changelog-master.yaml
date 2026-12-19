@@ -95,3 +95,5 @@ databaseChangeLog:
       file: db/changelog/changes/047-llm-assistant.sql
   - include:
       file: db/changelog/changes/048-assistant-dialogue.sql
+  - include:
+      file: db/changelog/changes/049-candidate-lifecycle.sql

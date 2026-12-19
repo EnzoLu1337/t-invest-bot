@@ -46,6 +46,10 @@ import ru.enzolu.invest.domain.port.ShareNeed
 import ru.enzolu.invest.domain.port.ShareScreen
 import ru.enzolu.invest.domain.port.ShareScreens
 import ru.enzolu.invest.domain.port.Watched
+import ru.enzolu.invest.domain.port.CandidateKind
+import ru.enzolu.invest.domain.port.CandidateLifecycle
+import ru.enzolu.invest.domain.port.CandidateLifecycleEntry
+import ru.enzolu.invest.domain.port.CandidateTransition
 import ru.enzolu.invest.domain.portfolio.BrokerAccountType
 import ru.enzolu.invest.domain.time.moscowDate
 
@@ -66,6 +70,7 @@ class ShareIdeas(
     private val research: CandidateResearch,
     private val insights: CandidateInsights,
     advisor: IdeaAdvisor? = null,
+    private val lifecycle: CandidateLifecycle? = null,
 ) {
     private val running = AtomicBoolean()
     @Volatile private var retryAfter = Instant.MIN
@@ -115,15 +120,16 @@ class ShareIdeas(
         fun allowed(uid: String, ticker: String, isin: String) =
             uid !in blocked && ticker.uppercase() !in blocked && isin !in blocked &&
                 !reviews.excluded(ru.enzolu.invest.domain.instrument.InstrumentUid(uid), isin)
-        val previousScores = buildMap<String, Int> {
+        val previousScores = buildMap<Pair<CandidateKind, String>, Int> {
             runCatching { history.find(week.minusDays(7)) }.getOrNull()?.candidates.orEmpty()
-                .forEach { put(it.uid.value, it.reasons.size) }
+                .forEach { put(CandidateKind.SHARE to it.uid.value, it.reasons.size) }
             runCatching { bonds.find(week.minusDays(7)) }.getOrNull()?.candidates.orEmpty()
-                .forEach { put(it.uid.value, it.score) }
+                .forEach { put(CandidateKind.BOND to it.uid.value, it.score) }
             runCatching { funds.find(week.minusDays(7)) }.getOrNull()?.candidates.orEmpty()
-                .forEach { put(it.listing.uid.value, it.score) }
+                .forEach { put(CandidateKind.FUND to it.listing.uid.value, it.score) }
+            lifecycle?.find(week.minusDays(7)).orEmpty().forEach { put(it.kind to it.uid.value, it.score) }
         }
-        fun status(uid: InstrumentUid, score: Int): String = when (previousScores[uid.value]) {
+        fun status(kind: CandidateKind, uid: InstrumentUid, score: Int): String = when (previousScores[kind to uid.value]) {
             null -> "новая идея"
             score -> "сохранённый отбор"
             else -> "изменённый отбор"
@@ -133,7 +139,8 @@ class ShareIdeas(
                 screen.candidates.forEach { candidate ->
                     if (allowed(candidate.uid.value, candidate.ticker, candidate.isin)) add(
                         ResearchCandidate(candidate.uid, candidate.ticker, CandidateCategory.SHARE,
-                            candidate.reasons.size, screen.asOf, status(candidate.uid, candidate.reasons.size)),
+                            candidate.reasons.size, screen.asOf,
+                            status(CandidateKind.SHARE, candidate.uid, candidate.reasons.size)),
                     )
                 }
             }
@@ -141,7 +148,7 @@ class ShareIdeas(
                 screen.candidates.forEach { candidate ->
                     if (allowed(candidate.uid.value, candidate.ticker, candidate.isin)) add(
                         ResearchCandidate(candidate.uid, candidate.ticker, CandidateCategory.BOND,
-                            candidate.score, screen.asOf, status(candidate.uid, candidate.score)),
+                            candidate.score, screen.asOf, status(CandidateKind.BOND, candidate.uid, candidate.score)),
                     )
                 }
             }
@@ -150,11 +157,30 @@ class ShareIdeas(
                     val listing = candidate.listing
                     if (allowed(listing.uid.value, listing.ticker, listing.isin)) add(
                         ResearchCandidate(listing.uid, listing.ticker, CandidateCategory.FUND,
-                            candidate.score, screen.asOf, status(listing.uid, candidate.score)),
+                            candidate.score, screen.asOf, status(CandidateKind.FUND, listing.uid, candidate.score)),
                     )
                 }
             }
         }.distinctBy { it.category to it.uid }
+    }
+
+    /** Persist candidate transitions only after an official digest rendered successfully. */
+    fun recordOfficialLifecycle(now: Instant) {
+        val store = lifecycle ?: return
+        val week = FinancialObservation.weekOf(now)
+        rankingCandidates(now).forEach { candidate ->
+            val kind = when (candidate.category) {
+                CandidateCategory.SHARE -> CandidateKind.SHARE
+                CandidateCategory.BOND -> CandidateKind.BOND
+                CandidateCategory.FUND -> CandidateKind.FUND
+            }
+            val status = when (candidate.status) {
+                "новая идея" -> CandidateTransition.NEW
+                "изменённый отбор" -> CandidateTransition.CHANGED
+                else -> CandidateTransition.UNCHANGED
+            }
+            store.save(CandidateLifecycleEntry(week, candidate.uid, kind, candidate.score, status, "weekly-screen", now))
+        }
     }
 
     private fun report(start: Boolean, ai: IdeaTheses?): String {

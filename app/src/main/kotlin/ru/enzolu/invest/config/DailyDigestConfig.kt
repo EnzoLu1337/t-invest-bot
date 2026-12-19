@@ -19,6 +19,7 @@ import ru.enzolu.invest.digest.corporate.CorporateCalendar
 import ru.enzolu.invest.digest.facts.StoredFactSheet
 import ru.enzolu.invest.digest.render.DailyDigestRenderer
 import ru.enzolu.invest.digest.render.ResearchCommand
+import ru.enzolu.invest.digest.render.ShareIdeas
 import ru.enzolu.invest.digest.run.DigestRunner
 import ru.enzolu.invest.domain.digest.DigestRole
 import ru.enzolu.invest.domain.port.DecisionPort
@@ -101,6 +102,7 @@ class DailyDigestConfig {
         telegram: TelegramProperties,
         sender: DigestSender,
         corporateCalendar: CorporateCalendar?,
+        ideas: ShareIdeas? = null,
         events: ru.enzolu.invest.domain.port.CorporateEventsRepository? = null,
     ): DigestRunner {
         val facts = StoredFactSheet(sync, analysis, overview, policy, overrides, corporateCalendar)
@@ -116,7 +118,10 @@ class DailyDigestConfig {
             decide = decisions.getIfAvailable(),
             render = { input, role, outcome ->
                 renderer.render(input, role, outcome).also {
-                    if (role == DigestRole.OFFICIAL) research.archiveOfficialCalendar(input)
+                    if (role == DigestRole.OFFICIAL) {
+                        ideas?.recordOfficialLifecycle(input.sheet.capturedAt)
+                        research.archiveOfficialCalendar(input)
+                    }
                 }
             },
             manualCap = properties.manualCap,

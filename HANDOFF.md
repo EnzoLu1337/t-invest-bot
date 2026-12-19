@@ -9,16 +9,28 @@ watches, current policy exclusions and persisted exclusions, and deduplicated by
 from the weekly candidate budget, escaped for Telegram HTML, and never becomes a
 recommendation or provider input. Added digest and app tests for ordering, tie-breaks,
 duplicate identities, HTML escaping, blocked/excluded rows and preview isolation.
+Migration 049 adds a duplicate-safe CandidateLifecycle history for visible weekly
+candidate transitions. Official digest rendering records NEW, UNCHANGED or CHANGED
+rows only after rendering succeeds. Preview rendering never writes lifecycle rows.
 Verified locally with `./gradlew build --offline`, then all three
 `BootJarSmokeTest` cases with `RUN_BOOT_JAR_SMOKE=true`. Docker app is healthy, its
-JAR SHA-256 matches `app/build/libs/app.jar`, and Liquibase is at 048. AyuGram shows
+JAR SHA-256 matches `app/build/libs/app.jar`, and Liquibase is at 049. AyuGram shows
 the existing test previews, but Telegram still reports DELIVERY_UNKNOWN for new
 `/digest test` attempts because long polling remains affected by the known network
 condition. No additional ambiguous preview was sent during this continuation.
 
-The coverage map now marks shared ranking as implemented. Candidate rows remain
-research context only. A durable candidate follow-up lifecycle and explicit new or
-changed candidate notices in official digests are still open.
+The coverage map now marks shared ranking and the minimal durable lifecycle as
+implemented. Candidate rows remain research context only. Candidate notices show
+transition labels in the existing official research ranking. Excluded and held rows
+are filtered before lifecycle persistence. Identity, reason and policy-field diffs
+beyond score remain open.
+
+Current verification for this continuation: `DOCKER_HOST=unix://$HOME/.colima/default/docker.sock
+TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE=/var/run/docker.sock ./gradlew build --offline`
+passed. The three `BootJarSmokeTest` cases passed with the same Colima settings.
+Docker app health is `UP`, host and `/app/app.jar` SHA-256 are both
+`045281a1e3500e838f3fd1cdc1e1a9f16552e084a50e4f9873c795ab476dd7ef`, and the local
+database is at `049-candidate-lifecycle`.
 
 ## Resume here
 
@@ -31,7 +43,7 @@ anything to the provider projection. Added renderer and PostgreSQL integration
 coverage. `./gradlew build --offline` passed with 1301 JVM tests and no test
 failures. The opt-in BootJarSmokeTest was then run explicitly with
 `RUN_BOOT_JAR_SMOKE=true` and all three smoke cases passed. Docker app is
-healthy with a matching packaged JAR and migrations through 048. Telegram Web
+healthy with a matching packaged JAR and migrations through 049. Telegram Web
 accepted `/digest test`, but this run did not receive a reply because the
 container's Telegram long poll continued to hit the known ResourceAccessException
 network condition. No environment file, broker write, or server deployment was
@@ -458,7 +470,7 @@ After the catalogue-fallback change, the rebuilt local app passed a fresh AyuGra
   digest-watch-v4 marks exact primary matches on existing facts with rechecked=true.
   See secrets.md for omissions and model scope. No storage migration or extra model
   invocation. /news events remains on demand.
-- Remaining spec work includes broader open-web extraction, remaining §8.3 triggers, additional query templates and shared profile limits, additional evidence beyond market observations, read-only dialogue tools, thesis and recommendation tracking, and candidate follow-up outside holdings. Keep diagnostic requests synthetic.
+- Remaining spec work includes broader open-web extraction, remaining §8.3 triggers, additional query templates and shared profile limits, additional evidence beyond market observations, read-only dialogue tools, thesis and recommendation tracking, and richer candidate identity/reason/policy diffs beyond the score-based lifecycle. Keep diagnostic requests synthetic.
 
 ## Last verification and local environment
 

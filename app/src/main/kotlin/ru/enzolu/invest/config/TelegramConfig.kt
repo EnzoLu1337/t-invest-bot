@@ -135,7 +135,8 @@ class TelegramConfig {
         bonds: BondScreens, bondScreen: BondScreener, store: MarketStore,
         sync: PortfolioSync, watchlist: Watchlist, analysis: PortfolioAnalysis,
         history: ShareScreens, index: BroadMarketIndex, metrics: ShareMetrics, market: MoexPort,
-        actions: InstrumentActionsSource, clock: Clock, overrides: OverridesSource) = ShareIdeas(sync::storedAccounts, watchlist::entries,
+        actions: InstrumentActionsSource, clock: Clock, overrides: OverridesSource,
+        lifecycle: ru.enzolu.invest.domain.port.CandidateLifecycle) = ShareIdeas(sync::storedAccounts, watchlist::entries,
         { analysis.analyze(it).policy }, history,
         ShareScreener(index, metrics, market::securityInfo, { code, from, till ->
             market.history(MoexMarket.SHARES, "TQBR", code, from, till)
@@ -148,7 +149,7 @@ class TelegramConfig {
             } catch (_: Exception) {
                 throw IllegalArgumentException("OmniRoute ideas configuration is invalid")
             }
-        } else null)
+        } else null, lifecycle)
 
     @Bean
     fun financialReviewJob(ideas: ShareIdeas, monitor: FinancialMonitor, fundamentals: FundamentalsMonitor,

@@ -39,12 +39,17 @@ import ru.enzolu.invest.domain.port.ScreenCandidate
 import ru.enzolu.invest.domain.port.ShareScreen
 import ru.enzolu.invest.domain.port.ShareScreens
 import ru.enzolu.invest.domain.port.ShareNeed
+import ru.enzolu.invest.domain.port.CandidateKind
+import ru.enzolu.invest.domain.port.CandidateLifecycle
+import ru.enzolu.invest.domain.port.CandidateLifecycleEntry
+import ru.enzolu.invest.domain.port.CandidateTransition
 
 @SpringBootTest(classes = [StorageTestApplication::class])
 @Import(PostgresTestcontainer::class)
 @Transactional
 class ShareScreensTest @Autowired constructor(private val history: ShareScreens, private val bonds: BondScreens,
-    private val funds: FundScreens, private val reviews: CandidateReviews, private val feeds: CandidateFeeds) {
+    private val funds: FundScreens, private val reviews: CandidateReviews, private val feeds: CandidateFeeds,
+    private val lifecycle: CandidateLifecycle) {
     @Test fun `one immutable weekly selection including the exact score breakdown`() {
         val week = LocalDate.parse("2026-12-14")
         val item = ScreenCandidate(InstrumentUid("a"), "ABC", "isin", "sector", "123", false,
@@ -130,5 +135,16 @@ class ShareScreensTest @Autowired constructor(private val history: ShareScreens,
         feeds.excerpts(at.minusSeconds(1)) shouldBe emptyList()
         feeds.excerpts(at) shouldBe listOf(iss, web)
         feeds.excerpts(at.plusSeconds(1)) shouldBe emptyList()
+    }
+
+    @Test fun `candidate lifecycle keeps one transition per week`() {
+        val week = LocalDate.parse("2026-12-14")
+        val at = Instant.parse("2026-12-17T20:59:59Z")
+        val entry = CandidateLifecycleEntry(week, InstrumentUid("candidate"), CandidateKind.SHARE, 3,
+            CandidateTransition.NEW, "weekly-screen", at)
+
+        lifecycle.save(entry) shouldBe true
+        lifecycle.save(entry.copy(score = 4, status = CandidateTransition.CHANGED)) shouldBe false
+        lifecycle.find(week) shouldBe listOf(entry)
     }
 }
