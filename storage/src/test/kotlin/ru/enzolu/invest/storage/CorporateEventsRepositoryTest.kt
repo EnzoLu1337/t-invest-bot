@@ -305,13 +305,21 @@ class CorporateEventsRepositoryTest @Autowired constructor(
                     fun candidateLifecycleFingerprint() = schemaJdbc.sql("select count(*) from information_schema.columns " +
                         "where table_schema = current_schema() and table_name = 'candidate_lifecycle' and column_name = 'fingerprint'")
                         .query(Int::class.java).single()
+                    fun dividendYield() = schemaJdbc.sql("select count(*) from information_schema.columns " +
+                        "where table_schema = current_schema() and table_name = 'fundamentals' and column_name = 'dividend_yield'")
+                        .query(Int::class.java).single()
                     dialogues() shouldBe true
                     candidateLifecycle() shouldBe true
                     candidateLifecycleFingerprint() shouldBe 1
+                    dividendYield() shouldBe 1
+                    liquibase.rollback(1, Contexts(), LabelExpression())
+                    dividendYield() shouldBe 0
+                    candidateLifecycle() shouldBe true
+                    candidateLifecycleFingerprint() shouldBe 1
+                    dialogues() shouldBe true
                     liquibase.rollback(1, Contexts(), LabelExpression())
                     candidateLifecycle() shouldBe true
                     candidateLifecycleFingerprint() shouldBe 0
-                    dialogues() shouldBe true
                     liquibase.rollback(1, Contexts(), LabelExpression())
                     candidateLifecycle() shouldBe false
                     liquibase.rollback(1, Contexts(), LabelExpression())

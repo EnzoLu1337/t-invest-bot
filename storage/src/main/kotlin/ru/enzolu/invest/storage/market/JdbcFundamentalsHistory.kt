@@ -20,12 +20,12 @@ class JdbcFundamentalsHistory(private val jdbc: JdbcClient) : FundamentalsHistor
         val data = sample.figures
         val insert = jdbc.sql("""
             insert into fundamentals (instrument_uid, asset_uid, week_start, checked_at, currency,
-                revenue, profit, ebitda, fcf, pe)
-            values (:uid, :asset, :week, :at, :currency, :revenue, :profit, :ebitda, :fcf, :pe)
+                revenue, profit, ebitda, fcf, pe, dividend_yield)
+            values (:uid, :asset, :week, :at, :currency, :revenue, :profit, :ebitda, :fcf, :pe, :dividendYield)
             on conflict (instrument_uid, week_start) do nothing
         """.trimIndent()).param("uid", sample.uid.value).param("asset", data.assetUid).param("week", sample.week)
             .param("at", sample.checkedAt.truncatedTo(MICROS).atOffset(UTC))
-            .param("currency", data.currency.code).param("pe", data.pe)
+            .param("currency", data.currency.code).param("pe", data.pe).param("dividendYield", data.dividendYield)
         for (metric in Ttm.entries) insert.param(metric.name.lowercase(), data.amounts[metric]?.amount)
         return insert.update() == 1
     }
@@ -45,7 +45,8 @@ class JdbcFundamentalsHistory(private val jdbc: JdbcClient) : FundamentalsHistor
                 }.toMap()
                 FundamentalSample(InstrumentUid(rs.getString("instrument_uid")),
                     rs.getObject("checked_at", OffsetDateTime::class.java).toInstant(),
-                    AssetFigures(rs.getString("asset_uid"), amounts, rs.getBigDecimal("pe")))
+                    AssetFigures(rs.getString("asset_uid"), amounts, rs.getBigDecimal("pe"),
+                        rs.getBigDecimal("dividend_yield")))
             }.list().groupBy { it.uid }
     }
 }

@@ -93,6 +93,7 @@ class TinvestFundamentals(channel: Channel) : FundamentalsSource, ShareMetrics, 
         }
         if (amounts.isEmpty()) return null
         val pe = peRatioTtm.takeIf { it.isFinite() && it != 0.0 }?.toBigDecimal()
-        return AssetFigures(assetUid, amounts, pe)
+        val dividendYield = dividendYieldDailyTtm.takeIf { it.isFinite() && it != 0.0 }?.toBigDecimal()
+        return AssetFigures(assetUid, amounts, pe, dividendYield)
     }
 }

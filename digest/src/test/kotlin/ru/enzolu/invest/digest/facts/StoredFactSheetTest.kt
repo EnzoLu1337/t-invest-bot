@@ -345,6 +345,27 @@ class StoredFactSheetTest {
             false, listOf(first.reason), emptyList(), emptyList(), listOf(buyWithPe),
         ))).recommendations.single()
         peRecommendation.blocks.contains("VALUATION") shouldBe false
+
+        val yieldFact = peFact.copy(
+            id = "F902", metric = FactMetric.DIVIDEND_YIELD,
+            value = FactValue.Decimal(BigDecimal("6.25"), FactUnit.PERCENT),
+        )
+        val withYield = input.copy(sheet = input.sheet.copy(
+            facts = input.sheet.facts + yieldFact,
+            accounts = input.sheet.accounts.map { account ->
+                account.copy(holdings = account.holdings.map { holding ->
+                    if (holding.instrumentRef == shareRef) holding.copy(factIds = holding.factIds + yieldFact.id) else holding
+                })
+            },
+        ))
+        val yieldRequest = requireNotNull(withYield.modelRequest())
+        val buyWithYield = first.copy(
+            side = ru.enzolu.invest.domain.policy.TradeSide.BUY,
+            valuation = EvidenceStatement("Дивидендная доходность [${yieldFact.id}]", listOf(yieldFact.id)),
+        )
+        withYield.assessTrades(yieldRequest, Commentary.Valid(DecisionSet(
+            false, listOf(first.reason), emptyList(), emptyList(), listOf(buyWithYield),
+        ))).recommendations.single().blocks.contains("VALUATION") shouldBe false
         check(first.copy(maxBudgetRub = BigDecimal("1200"))).recommendations.single().blocks shouldBe setOf("BUDGET")
         check(first, source = base).recommendations.single().blocks shouldBe setOf("PRICE")
         check(first.copy(reason = first.reason.copy(text = "<b>Срочно</b>"))).recommendations.single().blocks shouldBe setOf("EVIDENCE")
@@ -1660,6 +1681,27 @@ class StoredFactSheetTest {
         fact.value shouldBe FactValue.Decimal(BigDecimal("8.5"), FactUnit.RATIO)
         fact.date shouldBe now.atZone(java.time.ZoneId.of("Europe/Moscow")).toLocalDate()
         fact.observedAt shouldBe now
+        fact.fetchedAt shouldBe sample.checkedAt
+        input.modelRequest()!!.facts.any { it.id == fact.id } shouldBe true
+    }
+
+    @Test
+    fun `current weekly dividend yield becomes scoped share valuation fact`() {
+        val sample = FundamentalSample(share, now.minusSeconds(60), AssetFigures(
+            "asset-share", mapOf(Ttm.REVENUE to money("1000"), Ttm.PROFIT to money("100")), null,
+            BigDecimal("6.25"),
+        ))
+        val fundamentals = object : FundamentalsHistory {
+            override fun append(sample: FundamentalSample) = true
+            override fun recent(uids: Set<InstrumentUid>, at: Instant) = mapOf(share to listOf(sample))
+        }
+
+        val input = source(listOf(stored(account(1), snapshot(1))), fundamentalsHistory = fundamentals).build(now)
+
+        val fact = input.sheet.facts.single { it.metric == FactMetric.DIVIDEND_YIELD }
+        fact.instrumentRef shouldBe "I1"
+        fact.accountRef shouldBe "A1"
+        fact.value shouldBe FactValue.Decimal(BigDecimal("6.25"), FactUnit.PERCENT)
         fact.fetchedAt shouldBe sample.checkedAt
         input.modelRequest()!!.facts.any { it.id == fact.id } shouldBe true
     }

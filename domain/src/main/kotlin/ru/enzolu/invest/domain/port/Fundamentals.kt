@@ -8,7 +8,12 @@ import ru.enzolu.invest.domain.money.Money
 enum class Ttm { REVENUE, PROFIT, EBITDA, FCF }
 
 /** Rolling broker figures, independent of the issuer's reporting calendar. */
-data class AssetFigures(val assetUid: String, val amounts: Map<Ttm, Money>, val pe: BigDecimal?) {
+data class AssetFigures(
+    val assetUid: String,
+    val amounts: Map<Ttm, Money>,
+    val pe: BigDecimal?,
+    val dividendYield: BigDecimal? = null,
+) {
     init {
         require(assetUid.isNotBlank() && amounts.isNotEmpty())
         require(amounts.values.none { it.isZero() } && amounts.values.map { it.currency }.distinct().size == 1)

@@ -155,7 +155,7 @@ internal fun DigestInput.assessTrades(request: DecisionRequest?, commentary: Com
             fun newer(at: java.time.Instant?) = at != null && request.facts.any { fact ->
                 fact.id in idea.reason.evidence && fact.instrumentRef == idea.instrumentRef &&
                     (fact.accountRef == ref || fact.accountRef == null) && fact.date == sheet.date && fact.date > at.moscowDate() &&
-                    fact.metric in setOf(FactMetric.LIMIT_EXCESS, FactMetric.BOND_YIELD, FactMetric.CLOSE_TO,
+                    fact.metric in setOf(FactMetric.LIMIT_EXCESS, FactMetric.BOND_YIELD, FactMetric.DIVIDEND_YIELD, FactMetric.CLOSE_TO,
                         FactMetric.CLOSE_CHANGE, FactMetric.PRICE_CONTRIBUTION)
             }
             val block = when {
@@ -295,12 +295,15 @@ private fun DigestInput.resolve(
     val benchmark = index.value as? FactValue.Decimal ?: return null
     if (benchmark.unit != FactUnit.POINTS || benchmark.amount.signum() <= 0) return null
     val evidence = request.facts.filter {
-        (it.date == sheet.date || it.metric == FactMetric.PE_RATIO && it.date in sheet.date.minusDays(7)..sheet.date) &&
+        (it.date == sheet.date || it.metric in setOf(FactMetric.PE_RATIO, FactMetric.DIVIDEND_YIELD) &&
+            it.date in sheet.date.minusDays(7)..sheet.date) &&
             it.metric !in setOf(FactMetric.EFFECTIVE_DATE, FactMetric.RATE_UP_1PP, FactMetric.EVENT_AMOUNT)
     }.associate {
         it.id to TradeEvidence(it.date, (it.metric == FactMetric.BOND_YIELD && it.instrumentRef == idea.instrumentRef &&
             it.source == FactSource.MOEX_ISS && bond) || (it.metric == FactMetric.PE_RATIO &&
-            it.instrumentRef == idea.instrumentRef && it.source == FactSource.TINVEST && !bond))
+            it.instrumentRef == idea.instrumentRef && it.source == FactSource.TINVEST && !bond) ||
+            (it.metric == FactMetric.DIVIDEND_YIELD && it.instrumentRef == idea.instrumentRef &&
+                it.source == FactSource.TINVEST && !bond))
     }
     val lastBuy = account.tradeOperations.filter { it.accountId == snapshot.accountId && it.instrumentUid == uid &&
         it.state == OperationState.EXECUTED && it.type == OperationType.BUY }.maxOfOrNull { it.ts.moscowDate() }
@@ -319,7 +322,8 @@ private fun DigestInput.resolve(
     val valuation = idea.valuation?.evidence.orEmpty().toSet().takeIf { ids ->
         request.facts.any { it.id in ids &&
             ((it.metric == FactMetric.CURVE_YIELD && it.date == sheet.date) ||
-                (it.metric == FactMetric.PE_RATIO && it.date in sheet.date.minusDays(7)..sheet.date)) }
+                (it.metric in setOf(FactMetric.PE_RATIO, FactMetric.DIVIDEND_YIELD) &&
+                    it.date in sheet.date.minusDays(7)..sheet.date)) }
     }.orEmpty()
     val proposal = TradeProposal(trade, idea.maxBudgetRub, idea.confidence, idea.validUntil,
         (idea.business.evidence + idea.reason.evidence + idea.valuation?.evidence.orEmpty()).toSet(),

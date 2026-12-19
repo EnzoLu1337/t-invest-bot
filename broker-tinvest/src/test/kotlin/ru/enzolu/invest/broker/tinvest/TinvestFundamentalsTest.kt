@@ -41,7 +41,8 @@ class TinvestFundamentalsTest {
             observer: StreamObserver<GetAssetFundamentalsResponse>) {
             batches.add(request.assetsList)
             fun row(id: String) = StatisticResponse.newBuilder().setAssetUid(id).setCurrency("rub")
-                .setRevenueTtm(120.5).setEbitdaTtm(Double.NaN).setPeRatioTtm(5.5).setNetIncomeTtm(if (id == "a1") -25.0 else 25.0).setRoe(14.5)
+                .setRevenueTtm(120.5).setEbitdaTtm(Double.NaN).setPeRatioTtm(5.5)
+                .setDividendYieldDailyTtm(6.25).setNetIncomeTtm(if (id == "a1") -25.0 else 25.0).setRoe(14.5)
             val reply = GetAssetFundamentalsResponse.newBuilder().addFundamentals(row("unexpected"))
             for (id in request.assetsList.reversed()) {
                 when (id) {
@@ -72,6 +73,7 @@ class TinvestFundamentalsTest {
             first.amounts shouldBe mapOf(Ttm.REVENUE to Money.of("120.5", CurrencyCode.RUB),
                 Ttm.PROFIT to Money.of("-25", CurrencyCode.RUB))
             first.pe shouldBe "5.5".toBigDecimal()
+            first.dividendYield shouldBe "6.25".toBigDecimal()
         }
     }
 

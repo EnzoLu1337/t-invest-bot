@@ -431,6 +431,7 @@ class DailyDigestRenderer {
                 FactMetric.EVENT_DATE -> "Дата события"
                 FactMetric.EVENT_AMOUNT -> "Сумма выплаты"
                 FactMetric.PE_RATIO -> "P/E T-Invest"
+                FactMetric.DIVIDEND_YIELD -> "Дивидендная доходность T-Invest"
                 FactMetric.INDEX_CLOSE, FactMetric.KEY_RATE, FactMetric.FX, FactMetric.CURVE_YIELD -> marketLabel(fact)
                 else -> fact.metric.name
             }
@@ -476,6 +477,7 @@ class DailyDigestRenderer {
                 FactMetric.TWR, FactMetric.MCFTR_RETURN, FactMetric.POLICY_RETURN,
                 FactMetric.CURRENT_DRAWDOWN, FactMetric.MAX_DRAWDOWN -> RuFormat.performance(Ratio(value.amount))
                 FactMetric.PE_RATIO -> RuFormat.number(value.amount, 2)
+                FactMetric.DIVIDEND_YIELD -> RuFormat.percentValue(value.amount)
                 else -> RuFormat.percent(Ratio(value.amount))
             }
             FactUnit.YEARS -> RuFormat.number(value.amount, 2)

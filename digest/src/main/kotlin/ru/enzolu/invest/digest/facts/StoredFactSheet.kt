@@ -118,8 +118,10 @@ class StoredFactSheet internal constructor(
         val currentFundamentals = fundamentals?.recent(instrumentUids.toSet(), now).orEmpty().mapNotNull { (uid, samples) ->
             val sample = samples.firstOrNull()?.takeIf { it.checkedAt <= now && it.week == FinancialObservation.weekOf(now) }
                 ?: return@mapNotNull null
-            val pe = sample.figures.pe?.takeIf { it.signum() > 0 } ?: return@mapNotNull null
-            uid to (sample to pe)
+            val pe = sample.figures.pe?.takeIf { it.signum() > 0 }
+            val dividendYield = sample.figures.dividendYield?.takeIf { it.signum() > 0 }
+            if (pe == null && dividendYield == null) return@mapNotNull null
+            uid to sample
         }.toMap()
 
         val candidates = mutableListOf<Candidate>()
@@ -153,12 +155,21 @@ class StoredFactSheet internal constructor(
                 val fundamental = currentFundamentals[position.instrumentUid]
                 val ref = instrumentRefs[position.instrumentUid]
                 if (instrument?.type == ru.enzolu.invest.domain.instrument.InstrumentType.SHARE && fundamental != null && ref != null) {
-                    val (sample, pe) = fundamental
-                    candidates += Candidate(
-                        FactMetric.PE_RATIO, FactValue.Decimal(pe, FactUnit.RATIO), FactSource.TINVEST,
-                        date = sample.checkedAt.moscowDate(), observedAt = sync.snapshot.takenAt,
-                        accountRef = accountRow.ref, instrumentRef = ref, fetchedAt = sample.checkedAt,
-                    )
+                    val sample = fundamental
+                    sample.figures.pe?.takeIf { it.signum() > 0 }?.let { pe ->
+                        candidates += Candidate(
+                            FactMetric.PE_RATIO, FactValue.Decimal(pe, FactUnit.RATIO), FactSource.TINVEST,
+                            date = sample.checkedAt.moscowDate(), observedAt = sync.snapshot.takenAt,
+                            accountRef = accountRow.ref, instrumentRef = ref, fetchedAt = sample.checkedAt,
+                        )
+                    }
+                    sample.figures.dividendYield?.takeIf { it.signum() > 0 }?.let { yield ->
+                        candidates += Candidate(
+                            FactMetric.DIVIDEND_YIELD, FactValue.Decimal(yield, FactUnit.PERCENT), FactSource.TINVEST,
+                            date = sample.checkedAt.moscowDate(), observedAt = sync.snapshot.takenAt,
+                            accountRef = accountRow.ref, instrumentRef = ref, fetchedAt = sample.checkedAt,
+                        )
+                    }
                 }
             }
         }

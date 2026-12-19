@@ -159,6 +159,20 @@ class DailyDigestRendererTest {
     }
 
     @Test
+    fun `dividend yield facts render as percentage points`() {
+        val fact = decimalFact("F3", FactMetric.DIVIDEND_YIELD, "6.25", FactUnit.PERCENT,
+            currency = null, instrumentRef = "I1")
+        val reason = EvidenceStatement("Дивидендная доходность [F3]", listOf("F3"))
+        val watch = WatchEntry("I1", reason, reason, reason)
+        val item = ru.enzolu.invest.domain.port.DigestObservation(date, "TEST", watch, listOf(fact), null)
+
+        val html = renderer.explain(item)
+
+        html shouldContain "Дивидендная доходность T-Invest"
+        html shouldContain "6,25 %"
+    }
+
+    @Test
     fun `only official observations link to their dated explanation`() {
         val fact = decimalFact("F3", FactMetric.MARKET_VALUE, "150", instrumentRef = "I1")
         val reason = EvidenceStatement("Наблюдаем позицию [F3]", listOf("F3"))

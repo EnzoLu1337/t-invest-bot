@@ -32,7 +32,7 @@ class JdbcCandidateFeeds(private val jdbc: JdbcClient) : CandidateFeeds {
 
     @Serializable
     private data class Company(val uid: String, val ticker: String, val isin: String, val asset: String,
-        val currency: String, val amounts: Map<Ttm, String>, val pe: String?)
+        val currency: String, val amounts: Map<Ttm, String>, val pe: String?, val dividendYield: String? = null)
 
     override fun save(excerpt: CandidateExcerpt): Boolean = with(excerpt) {
         jdbc.sql("""
@@ -62,7 +62,7 @@ class JdbcCandidateFeeds(private val jdbc: JdbcClient) : CandidateFeeds {
         val rows = companies.rows.map { company ->
             with(company.figures) {
                 Company(company.uid.value, company.ticker, company.isin, assetUid, currency.code,
-                    amounts.mapValues { it.value.amount.toPlainString() }, pe?.toPlainString())
+                    amounts.mapValues { it.value.amount.toPlainString() }, pe?.toPlainString(), dividendYield?.toPlainString())
             }
         }
         return insert("TINVEST_TTM", FinancialObservation.weekOf(companies.checkedAt), companies.checkedAt,
@@ -78,7 +78,8 @@ class JdbcCandidateFeeds(private val jdbc: JdbcClient) : CandidateFeeds {
         WeeklyFigures(time, Json.decodeFromString<List<Company>>(payload).map {
             val currency = CurrencyCode.of(it.currency)
             val amounts = it.amounts.mapValues { entry -> Money.of(entry.value, currency) }
-            CompanyFigures(InstrumentUid(it.uid), it.ticker, it.isin, AssetFigures(it.asset, amounts, it.pe?.toBigDecimal()))
+            CompanyFigures(InstrumentUid(it.uid), it.ticker, it.isin,
+                AssetFigures(it.asset, amounts, it.pe?.toBigDecimal(), it.dividendYield?.toBigDecimal()))
         })
     }
 

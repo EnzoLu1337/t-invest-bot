@@ -99,3 +99,5 @@ databaseChangeLog:
       file: db/changelog/changes/049-candidate-lifecycle.sql
   - include:
       file: db/changelog/changes/050-candidate-lifecycle-state.sql
+  - include:
+      file: db/changelog/changes/051-fundamentals-dividend-yield.sql

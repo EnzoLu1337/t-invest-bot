@@ -1,18 +1,28 @@
-# Invest Bot handoff: 2026-12-19
+# Invest Bot handoff: 2026-12-20
 
 ## Latest continuation
 
 Verified share valuation is now wired into the digest. A positive current-week
-T-Invest fundamentals sample creates a scoped `FactMetric.PE_RATIO` fact for a held
-share. The fact keeps the portfolio snapshot time as `observedAt` and the broker
-fundamentals check time as `fetchedAt`. Samples outside the current Moscow week,
-non-positive P/E values, bonds and other instrument types create no P/E fact.
-Rendering shows P/E as a multiple such as `8,50`, not a percentage. Bond BUY keeps
-separate `BOND_YIELD` evidence.
+T-Invest fundamentals sample creates scoped `FactMetric.PE_RATIO` and/or
+`FactMetric.DIVIDEND_YIELD` facts for a held share. Both facts keep the portfolio
+snapshot time as `observedAt` and the broker fundamentals check time as `fetchedAt`.
+Samples outside the current Moscow week, non-positive valuation values, bonds and
+other instrument types create no share valuation fact. Rendering shows P/E as a
+multiple such as `8,50` and dividend yield as `6,25 %`. Share BUY accepts either
+fresh local valuation fact as evidence. Bond BUY keeps separate `BOND_YIELD`
+evidence. Migration 051 adds the optional dividend-yield column while preserving
+older fundamentals rows.
 
 Added regression coverage for scoped projection, weekly freshness, P/E rendering,
 share BUY valuation evidence and the bond boundary. The app integration test's
 manual digest-runner call now supplies `FundamentalsHistory`.
+
+Continuation verification on 2026-12-20 passed `./gradlew build --offline`, the
+focused broker, digest and PostgreSQL tests, and all three opt-in
+`BootJarSmokeTest` cases. The local Docker app was rebuilt and is healthy with
+`/actuator/health` `UP`; Liquibase is at `051-fundamentals-dividend-yield`, and
+host/container JAR hashes match. No new Telegram digest request was sent because
+the known long-poll `DELIVERY_UNKNOWN` condition remains unchanged.
 
 Closed Plan 7's remaining delivery and verification steps. The core binding of validated
 held-instrument decisions to the official digest is complete for supported evidence: local
@@ -24,9 +34,10 @@ Telegram reads and duplicate suppression. Preview runs remain isolated and do no
 trade rows. New Telegram `/digest` traffic was not generated because the known long-poll
 network condition still produces ambiguous delivery outcomes.
 
-Share BUY proposals without a verified valuation fact remain blocked. Positive current-week
-T-Invest P/E is now one supported valuation source. Broader share valuation sources remain
-an explicit later boundary and are not inferred from price movement or a daily close.
+Share BUY proposals without a verified valuation fact remain blocked. Positive
+current-week T-Invest P/E and dividend yield are supported valuation sources.
+Broader share valuation sources remain an explicit later boundary and are not
+inferred from price movement or a daily close.
 
 Connected local `POLICY_BREACH` and `DRAWDOWN` signals to the shared digest
 research ranking. `AccountAnalysis.policyResearchSignals` derives them from
