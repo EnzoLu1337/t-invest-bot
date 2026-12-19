@@ -105,3 +105,5 @@ databaseChangeLog:
       file: db/changelog/changes/052-market-breadth.sql
   - include:
       file: db/changelog/changes/053-market-commodity-futures.sql
+  - include:
+      file: db/changelog/changes/054-fundamentals-consensus.sql

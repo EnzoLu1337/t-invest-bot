@@ -11,6 +11,8 @@ import ru.enzolu.invest.domain.port.FinancialObservation
 import ru.enzolu.invest.domain.port.FundamentalSample
 import ru.enzolu.invest.domain.port.FundamentalsHistory
 import ru.enzolu.invest.domain.port.FundamentalsSource
+import ru.enzolu.invest.domain.port.ConsensusForecast
+import ru.enzolu.invest.domain.port.ConsensusSource
 import ru.enzolu.invest.domain.port.Ttm
 import ru.enzolu.invest.domain.port.Watched
 import ru.enzolu.invest.domain.time.moscowDate
@@ -35,6 +37,7 @@ class FundamentalsMonitor(
     private val source: FundamentalsSource,
     private val history: FundamentalsHistory,
     private val clock: Clock,
+    private val consensus: ConsensusSource? = null,
 ) {
     private val retryAfter = mutableMapOf<InstrumentUid, Instant>()
 
@@ -65,6 +68,7 @@ class FundamentalsMonitor(
         } catch (_: Exception) {
             emptyMap()
         }
+        val consensusRows = loadConsensus(fetched.keys)
         val checked = clock.instant()
         var remaining = missing.size
         for (uid in due) {
@@ -72,11 +76,24 @@ class FundamentalsMonitor(
             if (data == null) {
                 retryAfter[uid] = checked.plusSeconds(3600)
             } else {
-                history.append(FundamentalSample(uid, checked, data))
+                val estimate = consensusRows[uid]?.takeIf { it.uid == uid && it.currency == data.currency }
+                history.append(FundamentalSample(uid, checked, data.copy(consensus = estimate)))
                 remaining--
             }
         }
         return remaining
+    }
+
+    private fun loadConsensus(uids: Set<InstrumentUid>): Map<InstrumentUid, ConsensusForecast> {
+        val provider = consensus ?: return emptyMap()
+        return try {
+            provider.load(uids)
+        } catch (e: InterruptedException) {
+            Thread.currentThread().interrupt()
+            throw e
+        } catch (_: Exception) {
+            emptyMap()
+        }
     }
 
     internal fun events(accounts: List<AccountSync>, watched: List<Watched>, at: Instant): List<ResearchEvent> {

@@ -5,6 +5,7 @@ import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
 import java.time.Clock
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneOffset
 import org.junit.jupiter.api.Test
 import ru.enzolu.invest.analytics.consistency.ConsistencyReport
@@ -24,6 +25,8 @@ import ru.enzolu.invest.domain.instrument.InstrumentUid
 import ru.enzolu.invest.domain.money.CurrencyCode
 import ru.enzolu.invest.domain.money.Money
 import ru.enzolu.invest.domain.port.AssetFigures
+import ru.enzolu.invest.domain.port.ConsensusForecast
+import ru.enzolu.invest.domain.port.ConsensusSource
 import ru.enzolu.invest.domain.port.CbrEvents
 import ru.enzolu.invest.domain.port.Headline
 import ru.enzolu.invest.domain.port.NewsPage
@@ -55,6 +58,20 @@ class FundamentalsMonitorTest {
     private fun figures(revenue: String, profit: String, currency: CurrencyCode = CurrencyCode.RUB) =
         AssetFigures("asset", mapOf(Ttm.REVENUE to Money.of(revenue, currency),
             Ttm.PROFIT to Money.of(profit, currency)), "6.4".toBigDecimal())
+
+    private fun consensus(forUid: InstrumentUid = uid) = ConsensusForecast(
+        uid = forUid,
+        createdAt = now.minusSeconds(60),
+        prognosisDate = LocalDate.of(2027, 6, 30),
+        currency = CurrencyCode.RUB,
+        targetPrice = "125.5".toBigDecimal(),
+        targetLow = "100".toBigDecimal(),
+        targetHigh = "150".toBigDecimal(),
+        buy = 3,
+        hold = 2,
+        sell = 1,
+        consensus = 1,
+    )
     private var calls = 0
     private val articles = mutableListOf<Int>()
     private var feeds = 0
@@ -237,6 +254,62 @@ class FundamentalsMonitorTest {
         monitor.refresh(accounts, watched) shouldBe 0
         monitor.refresh(accounts, watched) shouldBe 0
         requests.single() shouldBe setOf(uid, InstrumentUid("held"))
+    }
+
+    @Test
+    fun `consensus is loaded only for due fundamentals and is retained on the sample`() {
+        val secondUid = InstrumentUid("second")
+        watched += Watched(secondUid, "SECOND", "TQBR", null)
+        rows += FundamentalSample(uid, now, figures("100", "1"))
+        val requested = mutableListOf<Set<InstrumentUid>>()
+        val consensusSource = ConsensusSource { ids ->
+            requested += ids
+            ids.associateWith(::consensus)
+        }
+        val monitor = FundamentalsMonitor(
+            FundamentalsSource { ids -> ids.associateWith { figures("120", "2") } },
+            history,
+            Clock.fixed(now, ZoneOffset.UTC),
+            consensusSource,
+        )
+
+        monitor.refresh(emptyList(), watched) shouldBe 0
+
+        requested.single() shouldBe setOf(secondUid)
+        rows.single { it.uid == secondUid }.figures.consensus shouldBe consensus(secondUid)
+    }
+
+    @Test
+    fun `consensus provider failure does not discard a valid fundamentals sample`() {
+        val monitor = FundamentalsMonitor(
+            FundamentalsSource { ids -> ids.associateWith { figures("120", "2") } },
+            history,
+            Clock.fixed(now, ZoneOffset.UTC),
+            ConsensusSource { error("provider unavailable") },
+        )
+
+        monitor.refresh(emptyList(), watched) shouldBe 0
+
+        rows.single().figures.consensus shouldBe null
+    }
+
+    @Test
+    fun `consensus interruption restores the interrupt flag`() {
+        val monitor = FundamentalsMonitor(
+            FundamentalsSource { ids -> ids.associateWith { figures("120", "2") } },
+            history,
+            Clock.fixed(now, ZoneOffset.UTC),
+            ConsensusSource { throw InterruptedException("interrupted") },
+        )
+
+        try {
+            org.junit.jupiter.api.Assertions.assertThrows(InterruptedException::class.java) {
+                monitor.refresh(emptyList(), watched)
+            }
+            Thread.interrupted() shouldBe true
+        } finally {
+            Thread.interrupted()
+        }
     }
 
     @Test

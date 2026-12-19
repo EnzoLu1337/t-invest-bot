@@ -120,7 +120,7 @@ class StoredFactSheet internal constructor(
                 ?: return@mapNotNull null
             val pe = sample.figures.pe?.takeIf { it.signum() > 0 }
             val dividendYield = sample.figures.dividendYield?.takeIf { it.signum() > 0 }
-            if (pe == null && dividendYield == null) return@mapNotNull null
+            if (pe == null && dividendYield == null && sample.figures.consensus == null) return@mapNotNull null
             uid to sample
         }.toMap()
 
@@ -169,6 +169,29 @@ class StoredFactSheet internal constructor(
                             date = sample.checkedAt.moscowDate(), observedAt = sync.snapshot.takenAt,
                             accountRef = accountRow.ref, instrumentRef = ref, fetchedAt = sample.checkedAt,
                         )
+                    }
+                    sample.figures.consensus?.takeIf { forecast ->
+                        !forecast.createdAt.isAfter(sample.checkedAt) &&
+                            !forecast.prognosisDate.isBefore(forecast.createdAt.moscowDate())
+                    }?.let { forecast ->
+                        val forecastDate = forecast.createdAt.moscowDate()
+                        val fetchedAt = sample.checkedAt
+                        val observedAt = sync.snapshot.takenAt
+                        fun add(metric: FactMetric, value: FactValue) {
+                            candidates += Candidate(metric, value, FactSource.TINVEST, forecastDate, observedAt,
+                                accountRow.ref, ref, fetchedAt = fetchedAt)
+                        }
+                        forecast.targetPrice?.let { add(FactMetric.CONSENSUS_TARGET_PRICE,
+                            FactValue.Decimal(it, FactUnit.MONEY, forecast.currency)) }
+                        forecast.targetLow?.let { add(FactMetric.CONSENSUS_TARGET_LOW,
+                            FactValue.Decimal(it, FactUnit.MONEY, forecast.currency)) }
+                        forecast.targetHigh?.let { add(FactMetric.CONSENSUS_TARGET_HIGH,
+                            FactValue.Decimal(it, FactUnit.MONEY, forecast.currency)) }
+                        add(FactMetric.CONSENSUS_BUY_COUNT, FactValue.Decimal(forecast.buy.toBigDecimal(), FactUnit.PIECES))
+                        add(FactMetric.CONSENSUS_HOLD_COUNT, FactValue.Decimal(forecast.hold.toBigDecimal(), FactUnit.PIECES))
+                        add(FactMetric.CONSENSUS_SELL_COUNT, FactValue.Decimal(forecast.sell.toBigDecimal(), FactUnit.PIECES))
+                        add(FactMetric.CONSENSUS_RECOMMENDATION,
+                            FactValue.Decimal(forecast.consensus.toBigDecimal(), FactUnit.PIECES))
                     }
                 }
             }

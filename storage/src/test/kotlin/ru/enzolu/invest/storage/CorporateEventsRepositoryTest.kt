@@ -308,6 +308,9 @@ class CorporateEventsRepositoryTest @Autowired constructor(
                     fun dividendYield() = schemaJdbc.sql("select count(*) from information_schema.columns " +
                         "where table_schema = current_schema() and table_name = 'fundamentals' and column_name = 'dividend_yield'")
                         .query(Int::class.java).single()
+                    fun consensusColumn() = schemaJdbc.sql("select count(*) from information_schema.columns " +
+                        "where table_schema = current_schema() and table_name = 'fundamentals' and column_name = 'consensus'")
+                        .query(Int::class.java).single()
                     fun marketBreadth() = schemaJdbc.sql("select to_regclass('market_breadth') is not null")
                         .query(Boolean::class.java).single()
                     fun marketCommodity() = schemaJdbc.sql("select to_regclass('market_commodity_future') is not null")
@@ -316,8 +319,13 @@ class CorporateEventsRepositoryTest @Autowired constructor(
                     candidateLifecycle() shouldBe true
                     candidateLifecycleFingerprint() shouldBe 1
                     dividendYield() shouldBe 1
+                    consensusColumn() shouldBe 1
+                    liquibase.rollback(1, Contexts(), LabelExpression())
+                    consensusColumn() shouldBe 0
+                    marketCommodity() shouldBe true
                     liquibase.rollback(1, Contexts(), LabelExpression())
                     marketCommodity() shouldBe false
+                    marketBreadth() shouldBe true
                     liquibase.rollback(1, Contexts(), LabelExpression())
                     marketBreadth() shouldBe false
                     dividendYield() shouldBe 1

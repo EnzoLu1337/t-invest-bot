@@ -432,6 +432,13 @@ class DailyDigestRenderer {
                 FactMetric.EVENT_AMOUNT -> "Сумма выплаты"
                 FactMetric.PE_RATIO -> "P/E T-Invest"
                 FactMetric.DIVIDEND_YIELD -> "Дивидендная доходность T-Invest"
+                FactMetric.CONSENSUS_TARGET_PRICE -> "Целевая цена консенсуса (оценка)"
+                FactMetric.CONSENSUS_TARGET_LOW -> "Нижняя цель консенсуса (оценка)"
+                FactMetric.CONSENSUS_TARGET_HIGH -> "Верхняя цель консенсуса (оценка)"
+                FactMetric.CONSENSUS_BUY_COUNT -> "Покупать по консенсусу (оценка)"
+                FactMetric.CONSENSUS_HOLD_COUNT -> "Держать по консенсусу (оценка)"
+                FactMetric.CONSENSUS_SELL_COUNT -> "Продавать по консенсусу (оценка)"
+                FactMetric.CONSENSUS_RECOMMENDATION -> "Рекомендация консенсуса (код, оценка)"
                 FactMetric.INDEX_CLOSE, FactMetric.KEY_RATE, FactMetric.FX, FactMetric.CURVE_YIELD -> marketLabel(fact)
                 else -> fact.metric.name
             }

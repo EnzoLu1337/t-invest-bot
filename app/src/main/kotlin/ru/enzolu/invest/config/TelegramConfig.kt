@@ -76,6 +76,7 @@ import ru.enzolu.invest.domain.port.ShareMetrics
 import ru.enzolu.invest.domain.port.ShareScreens
 import ru.enzolu.invest.domain.port.FundamentalsHistory
 import ru.enzolu.invest.domain.port.FundamentalsSource
+import ru.enzolu.invest.domain.port.ConsensusSource
 import ru.enzolu.invest.schedule.FinancialReviewJob
 import ru.enzolu.invest.domain.port.CorporateEventsRepository
 import ru.enzolu.invest.digest.collect.PortfolioSync
@@ -108,8 +109,8 @@ class TelegramConfig {
         FinancialMonitor(pages, history, clock)
 
     @Bean
-    fun fundamentalsMonitor(source: FundamentalsSource, history: FundamentalsHistory, clock: Clock) =
-        FundamentalsMonitor(source, history, clock)
+    fun fundamentalsMonitor(source: FundamentalsSource, history: FundamentalsHistory, clock: Clock,
+        consensus: ConsensusSource) = FundamentalsMonitor(source, history, clock, consensus)
 
     @Bean
     fun bondScreener(catalogue: BondCatalogue, board: BondBoard, descriptions: ListingDescriptions, market: MoexPort,

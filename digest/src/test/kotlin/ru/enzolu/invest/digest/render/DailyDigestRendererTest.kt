@@ -173,6 +173,24 @@ class DailyDigestRendererTest {
     }
 
     @Test
+    fun `consensus facts render as estimates with typed values`() {
+        val target = decimalFact("F3", FactMetric.CONSENSUS_TARGET_PRICE, "125.5", FactUnit.MONEY,
+            currency = rub, instrumentRef = "I1")
+        val buys = decimalFact("F4", FactMetric.CONSENSUS_BUY_COUNT, "3", FactUnit.PIECES,
+            currency = null, instrumentRef = "I1")
+        val reason = EvidenceStatement("Цель [F3], покупки [F4]", listOf("F3", "F4"))
+        val watch = WatchEntry("I1", reason, reason, reason)
+        val item = ru.enzolu.invest.domain.port.DigestObservation(date, "TEST", watch, listOf(target, buys), null)
+
+        val html = renderer.explain(item)
+
+        html shouldContain "Целевая цена консенсуса (оценка)"
+        html shouldContain "125,50 ₽"
+        html shouldContain "Покупать по консенсусу (оценка)"
+        html shouldContain "3"
+    }
+
+    @Test
     fun `only official observations link to their dated explanation`() {
         val fact = decimalFact("F3", FactMetric.MARKET_VALUE, "150", instrumentRef = "I1")
         val reason = EvidenceStatement("Наблюдаем позицию [F3]", listOf("F3"))

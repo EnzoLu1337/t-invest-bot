@@ -13,6 +13,7 @@ data class AssetFigures(
     val amounts: Map<Ttm, Money>,
     val pe: BigDecimal?,
     val dividendYield: BigDecimal? = null,
+    val consensus: ConsensusForecast? = null,
 ) {
     init {
         require(assetUid.isNotBlank() && amounts.isNotEmpty())

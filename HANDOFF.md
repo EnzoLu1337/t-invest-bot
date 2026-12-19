@@ -6,8 +6,24 @@ Added a bounded read-only T-Invest consensus adapter. `TinvestConsensus` pages
 `GetConsensusForecasts` with a fixed limit, validates timestamps, currency,
 target ranges and recommendation counts, keeps the newest unambiguous row per
 instrument and exposes typed analyst estimates through `ConsensusSource`.
-The provider bean is wired but no automatic request is made. Invalid rows are
+The provider bean is wired into the due fundamentals refresh. Invalid rows are
 discarded and consensus remains estimate-only evidence.
+
+Completed the consensus path through storage and digest projection. `FundamentalsMonitor`
+requests consensus only for successfully loaded due fundamentals, rejects identity and
+currency mismatches, preserves valid fundamentals when the optional provider fails and
+restores the interrupt flag on interruption. Migration `054-fundamentals-consensus`
+stores typed consensus JSONB in `fundamentals`; PostgreSQL round-trip and Liquibase
+rollback tests cover it. `StoredFactSheet` emits target price, target range,
+recommendation counts and recommendation code as scoped T-Invest estimate facts. Future
+or invalid forecast dates are omitted, and the trading-evidence whitelist remains
+unchanged. Added monitor, fact projection and renderer regression tests. No Telegram
+digest request, broker write, remote deployment or environment-file change was made.
+Full `./gradlew build --offline` passed with 1259 JVM tests and zero failures. The
+opt-in BootJar smoke suite passed all three cases. Docker app was rebuilt and recreated,
+`/actuator/health` is `UP`, host and container JAR SHA-256 are both
+`cd88cbe5471f2ef05a82a0a2646451cd7a24ebdb9f88f53fe4e004f658573181`, and Liquibase is
+at `054-fundamentals-consensus`.
 
 Added read-only FORTS front-month commodity observations for Brent (`BR`), Gold
 (`GOLD`) and Natural Gas (`NG`). The adapter validates the public security

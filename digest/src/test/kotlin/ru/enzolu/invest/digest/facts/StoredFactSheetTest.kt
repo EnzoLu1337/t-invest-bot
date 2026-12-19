@@ -98,6 +98,7 @@ import ru.enzolu.invest.domain.policy.InvestmentPolicy
 import ru.enzolu.invest.domain.policy.PolicyStatus
 import ru.enzolu.invest.domain.port.CorporateEventsRepository
 import ru.enzolu.invest.domain.port.AssetFigures
+import ru.enzolu.invest.domain.port.ConsensusForecast
 import ru.enzolu.invest.domain.port.FundamentalSample
 import ru.enzolu.invest.domain.port.FundamentalsHistory
 import ru.enzolu.invest.domain.port.SnapshotFlags
@@ -1704,6 +1705,36 @@ class StoredFactSheetTest {
         fact.value shouldBe FactValue.Decimal(BigDecimal("6.25"), FactUnit.PERCENT)
         fact.fetchedAt shouldBe sample.checkedAt
         input.modelRequest()!!.facts.any { it.id == fact.id } shouldBe true
+    }
+
+    @Test
+    fun `current weekly consensus becomes scoped estimate facts`() {
+        val forecast = ConsensusForecast(share, now.minusSeconds(60), today.plusDays(180), rub,
+            "125.5".toBigDecimal(), "100".toBigDecimal(), "150".toBigDecimal(), 3, 2, 1, 1)
+        val sample = FundamentalSample(share, now.minusSeconds(30), AssetFigures(
+            "asset-share", mapOf(Ttm.REVENUE to money("1000"), Ttm.PROFIT to money("100")), null, null, forecast,
+        ))
+        val fundamentals = object : FundamentalsHistory {
+            override fun append(sample: FundamentalSample) = true
+            override fun recent(uids: Set<InstrumentUid>, at: Instant) = mapOf(share to listOf(sample))
+        }
+
+        val input = source(listOf(stored(account(1), snapshot(1))), fundamentalsHistory = fundamentals).build(now)
+
+        val facts = input.sheet.facts.filter { it.metric.name.startsWith("CONSENSUS_") }
+        facts.map { it.metric } shouldBe listOf(
+            FactMetric.CONSENSUS_BUY_COUNT, FactMetric.CONSENSUS_HOLD_COUNT, FactMetric.CONSENSUS_RECOMMENDATION,
+            FactMetric.CONSENSUS_SELL_COUNT, FactMetric.CONSENSUS_TARGET_HIGH, FactMetric.CONSENSUS_TARGET_LOW,
+            FactMetric.CONSENSUS_TARGET_PRICE,
+        )
+        facts.forEach {
+            it.instrumentRef shouldBe "I1"
+            it.accountRef shouldBe "A1"
+            it.source shouldBe FactSource.TINVEST
+            it.fetchedAt shouldBe sample.checkedAt
+            it.date shouldBe today
+        }
+        input.modelRequest()!!.facts.map { it.metric }.count { it.name.startsWith("CONSENSUS_") } shouldBe 7
     }
 
     @Test
