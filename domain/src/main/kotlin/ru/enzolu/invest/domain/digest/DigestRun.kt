@@ -40,6 +40,7 @@ data class DigestArchive(
     val recommendations: List<RecommendationDraft> = emptyList(),
     val tradeCloses: List<TradeClose> = emptyList(),
     val tradeTriggers: List<TradeTrigger> = emptyList(),
+    val tradeReviews: List<TradeReview> = emptyList(),
 )
 
 sealed interface SendOutcome {

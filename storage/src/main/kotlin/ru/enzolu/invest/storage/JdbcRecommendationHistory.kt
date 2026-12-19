@@ -20,10 +20,31 @@ import ru.enzolu.invest.domain.port.RecommendationHistory
 /** The SENT transition publishes all rows atomically, including after recovery. */
 @Repository
 class JdbcRecommendationHistory(private val jdbc: JdbcClient) : RecommendationHistory {
+    override fun executedBuys(uids: Set<InstrumentUid>, through: LocalDate): List<ru.enzolu.invest.domain.digest.ExecutedBuy> {
+        if (uids.isEmpty()) return emptyList()
+        return jdbc.sql("""
+            select distinct on (d.instrument_uid, d.trade_terms ->> 'accountId')
+                d.instrument_uid, d.trade_terms ->> 'accountId' as account_id, c.closed_at, d.reason
+            from digest_trade_close c join digest_run f on f.id = c.run_id
+            join digest_recommendation d on d.run_id = c.issued_run_id and d.instrument_uid = c.instrument_uid
+            join digest_run i on i.id = d.run_id
+            where d.instrument_uid in (:uids) and d.action = 'BUY' and c.reason = 'EXECUTED'
+              and f.run_date <= :through and f.role = 'OFFICIAL' and f.status = 'SENT'
+              and i.role = 'OFFICIAL' and i.status = 'SENT'
+            order by d.instrument_uid, d.trade_terms ->> 'accountId', c.closed_at desc, d.run_id desc
+        """.trimIndent()).param("uids", uids.map { it.value }).param("through", through).query { row, _ ->
+            ru.enzolu.invest.domain.digest.ExecutedBuy(row.getLong("account_id"), InstrumentUid(row.getString("instrument_uid")),
+                row.getTimestamp("closed_at").toInstant(), row.getString("reason"))
+        }.list()
+    }
+
     override fun unsettled(through: LocalDate): List<Recommendation> {
         val uids = jdbc.sql("""
             select distinct d.instrument_uid from digest_recommendation d join digest_run r on r.id = d.run_id
             where d.trade_terms is not null and r.run_date <= :through and r.role = 'OFFICIAL' and r.status = 'SENT'
+              and not exists (select 1 from digest_trade_review v join digest_run f on f.id = v.run_id
+                  where v.issued_run_id = d.run_id and v.instrument_uid = d.instrument_uid and v.kind <> 'UNCHANGED'
+                  and f.run_date <= :through and f.role = 'OFFICIAL' and f.status = 'SENT')
               and not exists (select 1 from digest_trade_close c join digest_run f on f.id = c.run_id
                   where c.issued_run_id = d.run_id and c.instrument_uid = d.instrument_uid
                   and f.run_date <= :through and f.role = 'OFFICIAL' and f.status = 'SENT')
@@ -38,7 +59,8 @@ class JdbcRecommendationHistory(private val jdbc: JdbcClient) : RecommendationHi
         if (uids.isEmpty()) return emptyList()
         val current = linkedMapOf<InstrumentUid, Recommendation>()
         jdbc.sql("""
-            select d.*, r.run_date, r.finished_at,
+            select d.*, r.run_date, r.finished_at, review.kind as review_kind,
+                review.id as reviewed_id, review.run_date as reviewed_date,
                 (select min(t.confirmed_at) from digest_trade_trigger t join digest_run f on f.id = t.run_id
                     where t.issued_run_id = d.run_id and t.instrument_uid = d.instrument_uid
                     and f.run_date <= :through and f.role = 'OFFICIAL' and f.status = 'SENT') as triggered_at,
@@ -46,12 +68,18 @@ class JdbcRecommendationHistory(private val jdbc: JdbcClient) : RecommendationHi
                     where c.issued_run_id = d.run_id and c.instrument_uid = d.instrument_uid
                     and f.run_date <= :through and f.role = 'OFFICIAL' and f.status = 'SENT') as closed
             from digest_recommendation d join digest_run r on r.id = d.run_id
+            left join lateral (
+                select v.kind, f.id, f.run_date from digest_trade_review v join digest_run f on f.id = v.run_id
+                where v.issued_run_id = d.run_id and v.instrument_uid = d.instrument_uid
+                  and f.run_date <= :through and f.role = 'OFFICIAL' and f.status = 'SENT'
+                order by f.run_date desc limit 1
+            ) review on true
             where d.instrument_uid in (:uids) and r.run_date <= :through
               and r.role = 'OFFICIAL' and r.status = 'SENT' and d.blocks = '[]'::jsonb
             order by r.run_date, d.instrument_uid
         """.trimIndent()).param("uids", uids.map { it.value }).param("through", through).query { rs, _ ->
             val uid = InstrumentUid(rs.getString("instrument_uid"))
-            if (rs.getBoolean("closed")) {
+            if (rs.getBoolean("closed") || rs.getString("review_kind") == "CANCELLED") {
                 current.remove(uid)
                 return@query Unit
             }
@@ -61,11 +89,14 @@ class JdbcRecommendationHistory(private val jdbc: JdbcClient) : RecommendationHi
             val thesis = draft.thesis
             val previous = current[uid]
             // Fact ids are local to an issue. A renumbering must not create another version.
-            val same = previous != null && previous.draft.validUntil >= day &&
+            val same = draft.trade == null && previous != null && previous.draft.validUntil >= day &&
                 previous.draft.copy(evidence = draft.evidence, code = draft.code) == draft
             val version = (previous?.version ?: 0) + if (previous?.draft?.thesis == thesis) 0 else 1
-            current[uid] = Recommendation(draft, if (same) previous!!.createdRunId else runId, runId,
-                if (same) previous!!.previousRunId else previous?.createdRunId, version, thesis.reviewBy(day),
+            val reviewed = rs.getString("review_kind") == "UNCHANGED"
+            val confirmed = if (reviewed) rs.getObject("reviewed_date", LocalDate::class.java) else day
+            current[uid] = Recommendation(draft, if (same) previous!!.createdRunId else runId,
+                if (reviewed) rs.getLong("reviewed_id") else runId,
+                if (same) previous!!.previousRunId else previous?.createdRunId, version, thesis.reviewBy(confirmed),
                 rs.getTimestamp("finished_at").toInstant().takeIf { draft.trade != null },
                 rs.getTimestamp("triggered_at")?.toInstant())
         }.list()
@@ -75,13 +106,31 @@ class JdbcRecommendationHistory(private val jdbc: JdbcClient) : RecommendationHi
 
 /** Called only inside the same locked transaction as the archive and message parts. */
 internal fun stageRecommendations(jdbc: JdbcClient, runId: Long, archive: DigestArchive) {
+    val known = archive.facts.facts.mapTo(hashSetOf()) { it.id }
+    for (review in archive.tradeReviews) {
+        require(review.evidence.isNotEmpty() && review.evidence.all { it in known })
+        require(archive.tradeCloses.none { it.uid == review.uid })
+        require((review.kind == ru.enzolu.invest.domain.digest.ReviewKind.MODIFIED) ==
+            archive.recommendations.any { it.uid == review.uid && it.trade != null })
+        jdbc.sql("""
+            insert into digest_trade_review (run_id, issued_run_id, instrument_uid, kind, reason, evidence)
+            select r.id, d.run_id, d.instrument_uid, :kind, :reason, cast(:evidence as jsonb)
+            from digest_run r join digest_recommendation d on d.run_id = :issued and d.instrument_uid = :uid
+            join digest_run i on i.id = d.run_id
+            where r.id = :id and r.role = 'OFFICIAL' and d.trade_terms is not null
+              and i.role = 'OFFICIAL' and i.status = 'SENT' and i.run_date < r.run_date
+        """.trimIndent()).param("id", runId).param("issued", review.issuedRunId).param("uid", review.uid.value)
+            .param("kind", review.kind.name).param("reason", review.reason)
+            .param("evidence", Json.encodeToString(review.evidence)).update()
+    }
     for (trigger in archive.tradeTriggers) {
         jdbc.sql("""
             insert into digest_trade_trigger (run_id, issued_run_id, instrument_uid, confirmed_at)
             select r.id, d.run_id, d.instrument_uid, :at
             from digest_run r join digest_recommendation d on d.run_id = :issued and d.instrument_uid = :uid
             join digest_run i on i.id = d.run_id
-            where r.id = :id and r.role = 'OFFICIAL' and d.trade_terms -> 'levels' ->> 'min' is not null
+            where r.id = :id and r.role = 'OFFICIAL' and (d.trade_terms -> 'levels' ->> 'min' is not null
+                or d.trade_terms ->> 'onEvent' is not null)
               and i.role = 'OFFICIAL' and i.status = 'SENT' and i.run_date < r.run_date
               and i.finished_at < :at
         """.trimIndent()).param("id", runId).param("issued", trigger.issuedRunId).param("uid", trigger.uid.value)
@@ -100,7 +149,6 @@ internal fun stageRecommendations(jdbc: JdbcClient, runId: Long, archive: Digest
             .param("average", event.averageRub, Types.NUMERIC).param("reason", event.reason.name).update()
     }
     if (archive.recommendations.isEmpty()) return
-    val known = archive.facts.facts.mapTo(hashSetOf()) { it.id }
     for (row in archive.recommendations) {
         require(row.blocks.isNotEmpty() || (row.evidence.all { it in known } && row.validUntil >= archive.facts.date))
         jdbc.sql("""

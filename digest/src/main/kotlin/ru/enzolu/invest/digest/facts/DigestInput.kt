@@ -30,6 +30,10 @@ data class DigestInput(
     internal val tradeCloses: List<ru.enzolu.invest.domain.digest.TradeClose> = emptyList(),
     internal val tradeTriggers: List<ru.enzolu.invest.domain.digest.TradeTrigger> = emptyList(),
     internal val tradeSessions: Map<InstrumentUid, List<ru.enzolu.invest.analytics.policy.MainSessionRange>> = emptyMap(),
+    internal val tradeReviews: List<ru.enzolu.invest.domain.digest.TradeReview> = emptyList(),
+    internal val executedBuys: List<ru.enzolu.invest.domain.digest.ExecutedBuy> = emptyList(),
+    internal val dividendCoverage: Set<InstrumentUid> = emptySet(),
+    internal val tradeEvents: Map<InstrumentUid, List<ru.enzolu.invest.analytics.policy.ConfirmedEvent>> = emptyMap(),
     internal val tradeNotices: List<String> = emptyList(),
     internal val calendarEvents: List<MacroEvent> = emptyList(),
 )

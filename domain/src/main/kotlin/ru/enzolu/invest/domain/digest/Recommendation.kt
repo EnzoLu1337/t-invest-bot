@@ -31,9 +31,12 @@ data class TradeTerms(
     val benchmark: String, val benchmarkValue: BigDecimal, val confidence: Confidence, val draft: Boolean,
     val bond: Boolean,
     val levels: PriceLevels? = null,
+    val onEvent: DividendSignal? = null,
+    val invalidateOn: DividendSignal? = null,
 ) {
     init {
-        require(!bond || levels == null)
+        require(!bond || (levels == null && onEvent == null && invalidateOn == null))
+        require(onEvent == null || (levels?.min == null && onEvent != invalidateOn))
         require(ordinal in 4..6 && lots in 1..requestedLots && lotSize > 0)
         require(referenceRub.signum() > 0 && benchmarkValue.signum() > 0)
     }
@@ -58,6 +61,13 @@ data class RecommendationDraft(
         require((blocks.isNotEmpty() || evidence.isNotEmpty()) && evidence.none(String::isBlank))
     }
 }
+
+enum class ReviewKind { UNCHANGED, MODIFIED, CANCELLED }
+
+data class TradeReview(val issuedRunId: Long, val uid: InstrumentUid, val kind: ReviewKind,
+    val reason: String, val evidence: List<String>)
+
+data class ExecutedBuy(val accountId: Long, val uid: InstrumentUid, val at: Instant, val reason: String)
 
 enum class CloseReason { EXECUTED, EXPIRED, INVALIDATED }
 

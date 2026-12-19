@@ -72,7 +72,10 @@
           "priceMin",
           "priceMax",
           "below",
-          "above"
+          "above",
+          "onEvent",
+          "invalidateOn",
+          "review"
         ],
         "additionalProperties": false,
         "properties": {
@@ -153,6 +156,42 @@
             "type": [
               "string",
               "null"
+            ]
+          },
+          "onEvent": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "CUT",
+              "RAISED",
+              "CANCELLED",
+              null
+            ]
+          },
+          "invalidateOn": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "CUT",
+              "RAISED",
+              "CANCELLED",
+              null
+            ]
+          },
+          "review": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "MODIFIED",
+              "UNCHANGED",
+              "CANCELLED",
+              null
             ]
           }
         }

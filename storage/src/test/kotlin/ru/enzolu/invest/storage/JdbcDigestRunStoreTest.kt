@@ -71,17 +71,21 @@ class JdbcDigestRunStoreTest @Autowired constructor(
         val next = date.plusDays(1)
         fun open() = history.unsettled(next).singleOrNull { it.createdRunId == first }
         open()?.draft shouldBe draft
-        val trigger = ru.enzolu.invest.domain.digest.TradeTrigger(first, uid, now.plusSeconds(3))
+        val trigger = TradeTrigger(first, uid, now.plusSeconds(3))
+        val review = TradeReview(first, uid, ReviewKind.UNCHANGED, "Сохраняем", listOf("F1"))
         val published = requireNotNull(store().tryWithDate(next) {
             val run = it.start(DigestRunKind.MANUAL, DigestRole.OFFICIAL, now.plusSeconds(3), destination)
-            it.rendered(run.id, archive().copy(tradeTriggers = listOf(trigger)), listOf("trigger"))
+            it.rendered(run.id, archive().copy(tradeTriggers = listOf(trigger), tradeReviews = listOf(review)), listOf("trigger"))
             run.id
         })
+        open()?.lastReviewedRunId shouldBe first
         open()?.triggeredAt shouldBe null
         store().tryWithDate(next) {
             it.beginPart(published, 1, now.plusSeconds(3))
             it.confirmPart(published, 1, 101, now.plusSeconds(4))
         }
+        open()?.lastReviewedRunId shouldBe published
+        open()?.createdRunId shouldBe first
         open()?.triggeredAt shouldBe trigger.at
         val last = next.plusDays(1)
         val close = TradeClose(first, uid, now.plusSeconds(5), "1".toBigDecimal(), "201".toBigDecimal())
@@ -98,6 +102,48 @@ class JdbcDigestRunStoreTest @Autowired constructor(
         history.unsettled(last).none { it.createdRunId == first } shouldBe true
         history.latest(setOf(uid), date).single().draft shouldBe draft
         history.latest(setOf(uid), last) shouldBe emptyList()
+    }
+
+    @Test
+    fun `delivered changes replace only linked terms and matching buys become visible after settlement`() {
+        val history = JdbcRecommendationHistory(org.springframework.jdbc.core.simple.JdbcClient.create(dataSource))
+        val uid = InstrumentUid("revisions-$date")
+        val terms = TradeTerms(4, 1, "A1", 1, 1, 1, "500".toBigDecimal(), "201".toBigDecimal(),
+            "249".toBigDecimal(), "200".toBigDecimal(), now, "MCFTR", "4000".toBigDecimal(),
+            ru.enzolu.invest.domain.policy.Confidence.HIGH, true, false,
+            onEvent = DividendSignal.RAISED, invalidateOn = DividendSignal.CUT)
+        val draft = RecommendationDraft(uid, "SYNTH", Advice.BUY, InvestmentThesis(Stance.POSITIVE, "Рост", null, 90),
+            date.plusDays(10), listOf("F1"), "Доходность", "Риск", "Нет оценки", trade = terms)
+        fun issue(offset: Long, row: RecommendationDraft?, review: TradeReview? = null, close: TradeClose? = null,
+                  sent: Boolean = true): Long = requireNotNull(store().tryWithDate(date.plusDays(offset)) {
+            val run = it.start(DigestRunKind.MANUAL, DigestRole.OFFICIAL, now.plusSeconds(offset), destination)
+            it.rendered(run.id, archive().copy(recommendations = listOfNotNull(row), tradeReviews = listOfNotNull(review),
+                tradeCloses = listOfNotNull(close)), listOf("one"))
+            if (sent) {
+                it.beginPart(run.id, 1, now.plusSeconds(offset))
+                it.confirmPart(run.id, 1, 100, now.plusSeconds(offset))
+            }
+            run.id
+        })
+        val first = issue(0, draft)
+        val update = TradeReview(first, uid, ReviewKind.MODIFIED, "Новые данные", listOf("F1"))
+        val second = issue(1, draft.copy(validUntil = date.plusDays(9)), update)
+        val latest = history.unsettled(date.plusDays(1)).single { it.draft.uid == uid }
+        latest.createdRunId shouldBe second
+        latest.previousRunId shouldBe first
+        latest.draft.trade shouldBe terms
+        issue(2, null, update.copy(issuedRunId = second, kind = ReviewKind.CANCELLED))
+        history.unsettled(date.plusDays(2)).none { it.draft.uid == uid } shouldBe true
+        history.latest(setOf(uid), date.plusDays(2)) shouldBe emptyList()
+        val third = issue(3, draft.copy(trade = terms.copy(onEvent = null, invalidateOn = null)))
+        val close = TradeClose(third, uid, now.plusSeconds(4), "1".toBigDecimal(), "203".toBigDecimal())
+        val settlement = issue(4, null, close = close, sent = false)
+        history.executedBuys(setOf(uid), date.plusDays(4)) shouldBe emptyList()
+        store().tryWithDate(date.plusDays(4)) {
+            it.beginPart(settlement, 1, now.plusSeconds(5))
+            it.confirmPart(settlement, 1, 101, now.plusSeconds(6))
+        }
+        history.executedBuys(setOf(uid), date.plusDays(4)) shouldBe listOf(ExecutedBuy(1L, uid, close.at, draft.reason))
     }
 
     @Test

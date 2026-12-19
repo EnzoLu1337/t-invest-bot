@@ -10,6 +10,7 @@ import org.slf4j.LoggerFactory
 import ru.enzolu.invest.digest.decision.DecisionValidator
 import ru.enzolu.invest.digest.decision.assessTrades
 import ru.enzolu.invest.digest.decision.loadSessions
+import ru.enzolu.invest.digest.decision.loadDividendSignals
 import ru.enzolu.invest.digest.facts.DigestInput
 import ru.enzolu.invest.digest.facts.modelRequest
 import ru.enzolu.invest.domain.digest.Commentary
@@ -58,6 +59,7 @@ class DigestRunner(
     private val research: ((DigestInput) -> DigestInput)? = null,
     private val history: ru.enzolu.invest.domain.port.RecommendationHistory? = null,
     private val bars: ru.enzolu.invest.domain.port.MarketBarRepository? = null,
+    private val events: ru.enzolu.invest.domain.port.CorporateEventsRepository? = null,
 ) {
     init { require(manualCap >= 0) { "Manual digest cap must be non-negative" } }
 
@@ -195,14 +197,20 @@ class DigestRunner(
                 val elapsedMs = (System.nanoTime() - started) / 1_000_000
                 logger.warn("Digest commentary unavailable: reason={} elapsedMs={}", commentary.reason.name, elapsedMs)
             }
-            input = prepared.copy(previousRecommendations = previous).loadSessions(bars).assessTrades(request, commentary)
+            val buyUids = (commentary as? Commentary.Valid)?.value?.trades.orEmpty()
+                .filter { it.side == ru.enzolu.invest.domain.policy.TradeSide.BUY }
+                .mapNotNull { prepared.instrumentUids[it.instrumentRef] }.toSet()
+            val buys = history?.executedBuys(buyUids, prepared.sheet.date) ?: prepared.executedBuys
+            input = prepared.copy(previousRecommendations = previous, executedBuys = buys).loadSessions(bars)
+                .loadDividendSignals(events, commentary).assessTrades(request, commentary)
             parts = render(input, role, commentary)
             require(parts.isNotEmpty()) { "Digest renderer returned no parts" }
             archive = DigestArchive(input.sheet, DIGEST_PROMPT_VERSION.takeIf { request != null }, commentary,
                 input.reviewed, input.instrumentUids,
                 if (role == DigestRole.OFFICIAL) input.recommendations else emptyList(),
                 if (role == DigestRole.OFFICIAL) input.tradeCloses else emptyList(),
-                if (role == DigestRole.OFFICIAL) input.tradeTriggers else emptyList())
+                if (role == DigestRole.OFFICIAL) input.tradeTriggers else emptyList(),
+                if (role == DigestRole.OFFICIAL) input.tradeReviews else emptyList())
         } catch (_: Exception) {
             try {
                 date.failBeforeRender(run.id, clock.instant())

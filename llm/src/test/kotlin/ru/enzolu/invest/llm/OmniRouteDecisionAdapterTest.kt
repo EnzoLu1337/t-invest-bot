@@ -87,10 +87,13 @@ class OmniRouteDecisionAdapterTest {
         val trade = """{"accountRef":"A1","instrumentRef":"I1","side":"SELL","lots":2,"maxBudgetRub":"700.01",
             "confidence":"HIGH","validUntil":"2026-12-11","horizonDays":90,"business":$fact,"valuation":null,
             "reason":$fact,"counterArgument":$fact,"uncertainty":$fact,
-            "priceMin":"200.01","priceMax":"215","below":"190","above":null}"""
+            "priceMin":"200.01","priceMax":"215","below":"190","above":null,"onEvent":null,"invalidateOn":"CANCELLED","review":"MODIFIED"}"""
         val json = """{"noMaterialChange":false,"headline":[$fact],"changes":[],"watch":[],"trades":[$trade]}"""
         DecisionJson.decode(json).trades.single().maxBudgetRub.toPlainString() shouldBe "700.01"
         DecisionJson.decode(json).trades.single().levels?.min?.toPlainString() shouldBe "200.01"
+        DecisionJson.decode(json).trades.single().review?.name shouldBe "MODIFIED"
+        DecisionJson.decode(json).trades.single().invalidateOn?.name shouldBe "CANCELLED"
+        runCatching { DecisionJson.decode(json.replace("CANCELLED", "MISSING")) }.isFailure shouldBe true
         for (bad in listOf("0", "999", "200E5", "-1", "200.0000000001")) {
             runCatching { DecisionJson.decode(json.replace("200.01", bad)) }.isFailure shouldBe true
         }
@@ -173,7 +176,7 @@ class OmniRouteDecisionAdapterTest {
         val format = request.body.jsonObject.getValue("response_format").jsonObject
         format.getValue("type").jsonPrimitive.content shouldBe "json_schema"
         val schema = format.getValue("json_schema").jsonObject
-        schema.getValue("name").jsonPrimitive.content shouldBe "digest_decisions_v6"
+        schema.getValue("name").jsonPrimitive.content shouldBe "digest_decisions_v7"
         schema.getValue("strict").jsonPrimitive.content shouldBe "true"
         val rootSchema = schema.getValue("schema").jsonObject
         rootSchema.getValue("type").jsonPrimitive.content shouldBe "object"

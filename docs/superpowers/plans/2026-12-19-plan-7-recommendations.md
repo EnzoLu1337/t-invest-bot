@@ -17,8 +17,9 @@ Keep broker access read-only. Do not send a new category of private data to a pr
    preview isolation and recovery after partial delivery against disposable PostgreSQL.
 4. [ ] Bind validated decisions to the digest. NOW for held RUB instruments, joint sizing,
    /why 4–6, operation replay and expiry are wired in 041–042. TQBR entry ranges, price invalidation and
-   delivered triggers use 043–045. Event conditions, evidence-backed modification,
-   explicit cancellation and repeated-buy review are open. Collect current positions, instrument-specific
+   delivered triggers use 043–045. Dividend changes, explicit cancellation, reconfirmation,
+   modification and repeated-buy checks use DividendSignals, DigestTrades and
+   migration 046. More valuation sources and prior-term display remain open. Collect current positions, instrument-specific
    valuation evidence, compatible price units, benchmark snapshots and recent operations.
    Recheck previous terms against dated evidence. Render accepted lots, commission-inclusive
    budgets, remaining cash, blocked reasons, review alerts and sources. Reuse /why.

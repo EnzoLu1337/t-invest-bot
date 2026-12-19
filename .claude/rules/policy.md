@@ -50,6 +50,13 @@
   main sessions through expiry, including sold-out positions. The 19:00 MSK
   observation is a confirmation boundary, never an intraday execution price.
   A missing session delays reconciliation. Use only delivered trigger rows.
+  Conditional dividend events require successful, unambiguous exact-UID calendar
+  checks. Use EventHistory revisions at detected time for same-record-date
+  regular RUB changes and explicit cancellations only. A missing row is not a cancellation.
+  Stage TradeReview with the issuing run id resolved locally. Publish it only with
+  the final SENT transition. Recalculate account cash after excluding invalid reviews.
+  Reconfirmation preserves original issue time and execution history. Repeated BUY
+  needs a newer scoped observation and a different normalized rationale.
   A sale needs instrument-specific LIMIT_EXCESS. A purchase needs same-day fixed
   BOND_YIELD and CURVE_YIELD evidence. Apply per-piece accrued interest exactly once.
   Match operations strictly after the official run finished_at, including sold-out UIDs.

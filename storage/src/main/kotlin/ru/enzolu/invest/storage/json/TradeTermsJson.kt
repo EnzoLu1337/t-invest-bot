@@ -23,6 +23,8 @@ internal object TradeTermsJson {
             put("confidence", confidence.name)
             put("draft", draft)
             put("bond", bond)
+            onEvent?.let { put("onEvent", it.name) }
+            invalidateOn?.let { put("invalidateOn", it.name) }
             levels?.let { prices ->
                 putJsonObject("levels") {
                     prices.min?.let { put("min", it.toPlainString()) }
@@ -45,6 +47,7 @@ internal object TradeTermsJson {
             get("draft").boolean, get("bond").boolean, fields["levels"]?.jsonObject?.let { levels ->
                 fun price(key: String) = levels[key]?.jsonPrimitive?.content?.toBigDecimal()
                 ru.enzolu.invest.domain.digest.PriceLevels(price("min"), price("max"), price("below"), price("above"))
-            })
+            }, fields["onEvent"]?.jsonPrimitive?.content?.let(ru.enzolu.invest.domain.digest.DividendSignal::valueOf),
+            fields["invalidateOn"]?.jsonPrimitive?.content?.let(ru.enzolu.invest.domain.digest.DividendSignal::valueOf))
     }
 }

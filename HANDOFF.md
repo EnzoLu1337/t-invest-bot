@@ -3,7 +3,7 @@
 ## Resume here
 
 See [Plan 7](docs/superpowers/plans/2026-12-19-plan-7-recommendations.md).
-Digest-decisions-v6 accepts up to three proposals for existing RUB holdings.
+Digest-decisions-v7 accepts up to three proposals for existing RUB holdings.
 PriceLevels are response-only and require TQBR for range or invalidation.
 The local reference remains the issuing snapshot. Budget at the adverse bound.
 Recheck buys without conditional sales before validating the complete plan.
@@ -34,8 +34,19 @@ and the Telegram Web footer after the update. Polling still had intermittent
 network failures. A temporary end-to-end TLS relay used host IPv6.
 Earlier DELIVERY_UNKNOWN preview was not resent. Range and /why 4 were
 tested on synthetic holdings with DailyDigestIntegrationTest only.
-Next address event conditions, evidence-backed changes and repeated purchases.
-An active trade blocks repeats. BondWatch cannot replace it. See the coverage map.
+DividendSignals maps same-UID broker dividend revisions to CUT, RAISED
+and CANCELLED at check completion. A failed check blocks event replay.
+Migration 046 stores linked reviews without changing the model input.
+Do not reset delivery time on UNCHANGED or stage MODIFIED if sizing failed.
+Compare subsequent BUY rationale without fact numbering and require newer facts.
+Only local checks can bind a proposal to prior terms. The model cannot see
+those terms. Review behavior is tested with synthetic proposals. See the map.
+Verified v7 on 2026-12-19 with 1286 JVM tests and 23 ratings-browser tests,
+zero skips, including Boot JAR startup on disposable PostgreSQL. Local Docker
+app UP with matching JAR and migration 046. Owner /digest test reached
+PREVIEW SENT. Confirmed header and footer in Telegram Web. Research still
+reported a warning and intermittent polling errors persisted. No live trades
+or generated review evidence inferred from the preview.
 
 Start with the [Stage 1 coverage map](docs/superpowers/plans/2026-12-19-stage-1-coverage.md)
 before picking a design item. Check the named tests and any newer changes. Per-report

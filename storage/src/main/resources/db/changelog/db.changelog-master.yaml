@@ -89,3 +89,5 @@ databaseChangeLog:
       file: db/changelog/changes/044-digest-close-reason.sql
   - include:
       file: db/changelog/changes/045-digest-trade-trigger.sql
+  - include:
+      file: db/changelog/changes/046-digest-trade-review.sql

@@ -33,6 +33,8 @@ data class PriceLevels(
     }
 }
 
+enum class DividendSignal { CUT, RAISED, CANCELLED }
+
 /** Untrusted proposal. Prices, identity, lot size and constraints are resolved locally. */
 data class TradeIdea(
     val accountRef: String, val instrumentRef: String, val side: TradeSide,
@@ -41,6 +43,9 @@ data class TradeIdea(
     val business: EvidenceStatement, val valuation: EvidenceStatement?,
     val reason: EvidenceStatement, val counterArgument: EvidenceStatement, val uncertainty: EvidenceStatement,
     val levels: PriceLevels? = null,
+    val onEvent: DividendSignal? = null,
+    val invalidateOn: DividendSignal? = null,
+    val review: ReviewKind? = null,
 ) {
     val statements get() = listOfNotNull(business, valuation, reason, counterArgument, uncertainty)
 }
@@ -89,4 +94,4 @@ sealed interface Commentary {
     data class Absent(val reason: NoCommentary) : Commentary
 }
 
-const val DIGEST_PROMPT_VERSION = "digest-decisions-v6"
+const val DIGEST_PROMPT_VERSION = "digest-decisions-v7"

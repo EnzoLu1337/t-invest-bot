@@ -69,7 +69,7 @@ internal object DecisionJson {
 
     private fun trade(value: JsonElement): ru.enzolu.invest.domain.digest.TradeIdea {
         val fields = value.objectWithKeys(setOf("accountRef", "instrumentRef", "side", "lots", "maxBudgetRub",
-            "priceMin", "priceMax", "below", "above",
+            "priceMin", "priceMax", "below", "above", "onEvent", "invalidateOn", "review",
             "confidence", "validUntil", "horizonDays", "business", "valuation", "reason", "counterArgument", "uncertainty"))
         fun text(key: String) = fields.getValue(key).stringValue()
         fun integer(key: String) = (fields.getValue(key) as? JsonPrimitive)?.takeUnless { it.isString }
@@ -77,6 +77,8 @@ internal object DecisionJson {
         val budget = text("maxBudgetRub").takeIf { it.matches(Regex("[0-9]{1,15}([.][0-9]{1,9})?")) } ?: invalid()
         fun amount(key: String) = fields.getValue(key).takeUnless { it == kotlinx.serialization.json.JsonNull }
             ?.stringValue()?.let { if (it.matches(Regex("[0-9]{1,15}([.][0-9]{1,9})?"))) it.toBigDecimal() else invalid() }
+        fun signal(key: String) = fields.getValue(key).takeUnless { it == kotlinx.serialization.json.JsonNull }
+            ?.stringValue()?.let(ru.enzolu.invest.domain.digest.DividendSignal::valueOf)
         val levels = listOf("priceMin", "priceMax", "below", "above").map(::amount)
         return ru.enzolu.invest.domain.digest.TradeIdea(
             text("accountRef"), text("instrumentRef"), enumValueOf(text("side")), integer("lots"),
@@ -87,6 +89,9 @@ internal object DecisionJson {
             statement(fields.getValue("uncertainty")),
             if (levels.all { it == null }) null else ru.enzolu.invest.domain.digest.PriceLevels(
                 levels[0], levels[1], levels[2], levels[3]),
+            signal("onEvent"), signal("invalidateOn"),
+            fields.getValue("review").takeUnless { it == kotlinx.serialization.json.JsonNull }
+                ?.stringValue()?.let(ru.enzolu.invest.domain.digest.ReviewKind::valueOf),
         )
     }
 

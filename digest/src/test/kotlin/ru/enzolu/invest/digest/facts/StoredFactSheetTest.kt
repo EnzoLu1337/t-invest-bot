@@ -51,6 +51,7 @@ import ru.enzolu.invest.digest.run.RunReply
 import ru.enzolu.invest.domain.digest.Commentary
 import ru.enzolu.invest.digest.decision.assessTrades
 import ru.enzolu.invest.digest.decision.loadSessions
+import ru.enzolu.invest.digest.decision.loadDividendSignals
 import ru.enzolu.invest.domain.digest.TradeIdea
 import ru.enzolu.invest.domain.digest.DecisionSet
 import ru.enzolu.invest.domain.digest.DigestRole
@@ -251,7 +252,7 @@ class StoredFactSheetTest {
         marketStore.bars.saveAll(listOf("SAME", "SECOND").map {
             DailyBar(it, "TQBR", today, BigDecimal("200"), QuoteUnit.CURRENCY, null)
         })
-        val stock = instrument(share).copy(lot = 2)
+        val stock = corporateShare(share, "SAME").copy(lot = 2)
         val current = snapshot(1, total = money("2050"), positions = listOf(position(), position(otherShare)))
         val base = analytical(current, mapOf(share to stock, otherShare to instrument(otherShare, "SECOND")))
         val index = ru.enzolu.invest.domain.digest.Fact("F900", FactMetric.INDEX_CLOSE,
@@ -312,13 +313,58 @@ class StoredFactSheetTest {
         check(first.copy(maxBudgetRub = BigDecimal("1200"))).recommendations.single().blocks shouldBe setOf("BUDGET")
         check(first, source = base).recommendations.single().blocks shouldBe setOf("PRICE")
         check(first.copy(reason = first.reason.copy(text = "<b>Срочно</b>"))).recommendations.single().blocks shouldBe setOf("EVIDENCE")
+        val event = ru.enzolu.invest.domain.digest.DividendSignal.CANCELLED
+        val onEvent = first.copy(onEvent = event)
+        check(onEvent).recommendations.single().blocks shouldBe setOf("EVENT")
+        val declaration = dividend(today.plusDays(5))
+        this.check(share, CorporateKind.DIVIDEND, 1, declaration, at = now.minusSeconds(86400))
+        val eventProposal = Commentary.Valid(DecisionSet(false, listOf(first.reason), emptyList(), emptyList(), listOf(onEvent)))
+        val enabled = input.loadDividendSignals(checks, eventProposal)
+        enabled.dividendCoverage shouldBe setOf(share)
+        val conditional = check(onEvent, source = enabled).recommendations.single()
+        conditional.trade?.onEvent shouldBe event
+        val issuedEvent = pending.copy(draft = conditional)
+        val withoutEvent = enabled.copy(previousRecommendations = listOf(issuedEvent))
+        check(source = withoutEvent).tradeTriggers shouldBe emptyList()
+        val known = ru.enzolu.invest.analytics.policy.ConfirmedEvent(share, event.name, now.minusSeconds(15))
+        this.check(share, CorporateKind.DIVIDEND, 2, declaration.copy(type = "Cancelled"), at = known.at)
+        val withEvent = withoutEvent.loadDividendSignals(checks, Commentary.Absent(NoCommentary.DISABLED))
+        withEvent.tradeEvents[share] shouldBe listOf(known)
+        this.check(share, CorporateKind.DIVIDEND, 3, at = now, failure = CorporateFailure.UNAVAILABLE)
+        check(source = withoutEvent.loadDividendSignals(checks, eventProposal)).tradeTriggers shouldBe emptyList()
+        check(source = withEvent).tradeTriggers.single().at shouldBe known.at
+        check(source = withEvent).tradeNotices.single() shouldContain "отмену дивиденда"
+        check(first.copy(invalidateOn = event), source = enabled).recommendations.single().trade?.invalidateOn shouldBe event
         val previousTrade = ru.enzolu.invest.domain.digest.Recommendation(rows.single { it.uid == share },
             2, 2, null, 1, today.plusDays(1), now.minusSeconds(30))
         val prior = input.copy(previousRecommendations = listOf(previousTrade))
         check(first, source = prior).recommendations.single().blocks shouldBe setOf("ACTIVE")
+        val earlier = prior.copy(previousRecommendations = listOf(previousTrade.copy(deliveredAt = now.minusSeconds(86400))))
+        val change = first.copy(review = ru.enzolu.invest.domain.digest.ReviewKind.MODIFIED, lots = 1)
+        check(change, source = prior).recommendations.single().blocks shouldBe setOf("REVIEW")
+        val revised = check(change, source = earlier)
+        revised.recommendations.single().trade?.lots shouldBe 1
+        revised.tradeReviews.single().issuedRunId shouldBe previousTrade.createdRunId
+        val cancel = first.copy(review = ru.enzolu.invest.domain.digest.ReviewKind.CANCELLED)
+        check(cancel, source = earlier).tradeReviews.single().kind.name shouldBe "CANCELLED"
+        check(cancel, source = earlier).recommendations shouldBe emptyList()
+        check(change.copy(maxBudgetRub = BigDecimal.ONE), source = earlier).tradeReviews shouldBe emptyList()
+        val confirm = first.copy(review = ru.enzolu.invest.domain.digest.ReviewKind.UNCHANGED)
+        check(confirm, source = earlier).tradeReviews.single().kind.name shouldBe "UNCHANGED"
+        check(confirm, source = earlier).recommendations shouldBe emptyList()
+        check(confirm.copy(lots = 1), source = earlier).tradeReviews shouldBe emptyList()
+        val mixed = check(confirm.copy(lots = 1), second, source = earlier)
+        val isolated = check(second).recommendations.single().trade
+        mixed.recommendations.single { it.uid == otherShare }.trade?.cashAfterRub shouldBe isolated?.cashAfterRub
         val fill = Operation("synthetic", 1, null, now.minusSeconds(10), OperationType.SELL, "SELL",
             OperationState.EXECUTED, share, BigDecimal.ONE, money("200"), money("200"))
+        val afterEvent = withEvent.copy(analyses = withEvent.analyses.mapValues { it.value.copy(tradeOperations = listOf(fill)) })
+        check(source = afterEvent).tradeCloses.single().reason.name shouldBe "EXECUTED"
+        val invalid = check(first.copy(invalidateOn = event), source = enabled).recommendations.single()
+        check(source = afterEvent.copy(previousRecommendations = listOf(pending.copy(draft = invalid))))
+            .tradeCloses.single().reason.name shouldBe "INVALIDATED"
         val matched = prior.copy(analyses = prior.analyses.mapValues { it.value.copy(tradeOperations = listOf(fill)) })
+        check(change, source = matched).tradeReviews shouldBe emptyList()
         check(source = matched).tradeNotices.single() shouldContain "найдена операция"
         check(source = matched).tradeCloses.single().quantity shouldBe BigDecimal.ONE
         check(source = matched).tradeCloses.single().averageRub?.compareTo(BigDecimal("200")) shouldBe 0
@@ -359,6 +405,14 @@ class StoredFactSheetTest {
         fun result(trade: TradeIdea) = source.assessTrades(request, Commentary.Valid(DecisionSet(false, listOf(reason),
             emptyList(), emptyList(), listOf(trade)))).recommendations.single()
         result(idea).blocks shouldBe emptySet()
+        val priorBuy = ru.enzolu.invest.domain.digest.ExecutedBuy(1L, share, now.minusSeconds(86400), reason.text)
+        fun repeat(proposed: TradeIdea, prior: ru.enzolu.invest.domain.digest.ExecutedBuy) =
+            source.copy(executedBuys = listOf(prior)).assessTrades(request, Commentary.Valid(
+                DecisionSet(false, listOf(reason), emptyList(), emptyList(), listOf(proposed)))).recommendations.single()
+        repeat(idea, priorBuy).blocks shouldBe setOf("REPEAT")
+        val changed = idea.copy(reason = reason.copy(text = "Новая оценка доходности выпуска"))
+        repeat(changed, priorBuy.copy(at = now.minusSeconds(10))).blocks shouldBe setOf("REPEAT")
+        repeat(changed, priorBuy).blocks shouldBe emptySet()
         requireNotNull(result(idea).trade).amountRub.compareTo(BigDecimal("404.1616")) shouldBe 0
         result(idea.copy(maxBudgetRub = BigDecimal("404"))).blocks shouldBe setOf("BUDGET")
         result(idea.copy(valuation = reason.copy(text = "Доходность", evidence = listOf(yield.id)))).blocks shouldBe setOf("VALUATION")

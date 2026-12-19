@@ -18,7 +18,7 @@ import ru.enzolu.invest.domain.time.moscowDate
 
 private data class Candidate(
     val draft: RecommendationDraft, val proposal: TradeProposal, val local: TradeContext,
-    val index: Fact, val ordinal: Int, val reference: BigDecimal, val levels: PriceLevels?,
+    val index: Fact, val ordinal: Int, val reference: BigDecimal, val idea: TradeIdea,
 )
 
 /** Load only the exact board and issue window, including positions since sold out. */
@@ -43,6 +43,8 @@ internal fun DigestInput.assessTrades(request: DecisionRequest?, commentary: Com
     val ideas = (commentary as? Commentary.Valid)?.value?.trades.orEmpty()
     val previous = previousRecommendations.associateBy { it.draft.uid }
     val notices = mutableListOf<String>()
+    val reviews = mutableListOf<TradeReview>()
+    val reconciled = mutableSetOf<ru.enzolu.invest.domain.instrument.InstrumentUid>()
     val closes = mutableListOf<TradeClose>()
     val triggers = mutableListOf<TradeTrigger>()
     val rows = mutableListOf<RecommendationDraft>()
@@ -59,9 +61,14 @@ internal fun DigestInput.assessTrades(request: DecisionRequest?, commentary: Com
             continue
         }
         val levels = terms.levels
-        val entry = levels?.min?.let { Entry.Range(it, requireNotNull(levels.max)) } ?: Entry.Now
+        val entry = terms.onEvent?.let { Entry.Event(it.name) }
+            ?: levels?.min?.let { Entry.Range(it, requireNotNull(levels.max)) } ?: Entry.Now
         val uid = recommendation.draft.uid
         val code = recommendation.draft.code
+        if ((terms.onEvent != null || terms.invalidateOn != null) && uid !in dividendCoverage) {
+            notices += "$code · нет свежей сверки дивидендов для проверки условий"
+            continue
+        }
         val end = minOf(MarketCalendar.expectedCloseDate(snapshot.takenAt), recommendation.draft.validUntil)
         val sessions = tradeSessions[uid].orEmpty().filter {
             it.uid == uid && it.currency == CurrencyCode.RUB && it.endedAt.moscowDate() > issued.moscowDate() &&
@@ -74,18 +81,20 @@ internal fun DigestInput.assessTrades(request: DecisionRequest?, commentary: Com
         }
         val signal = TrackedTrade(terms.accountId, recommendation.draft.uid, TradeSide.valueOf(recommendation.draft.action.name),
             issued, recommendation.draft.validUntil, CurrencyCode.RUB, terms.lots.toBigDecimal() * terms.lotSize.toBigDecimal(),
-            entry, levels?.below, levels?.above)
+            entry, levels?.below, levels?.above, setOfNotNull(terms.invalidateOn?.name))
         if (!terms.bond && analysis.tradeActions?.splits(recommendation.draft.uid)
                 ?.crosses(issued, snapshot.takenAt) != false) {
             notices += "${recommendation.draft.code} · нужна проверка дроблений перед сверкой операций"
             continue
         }
-        val result = signal.track(snapshot.takenAt, sessions, analysis.tradeOperations)
+        val result = signal.track(snapshot.takenAt, sessions, analysis.tradeOperations, tradeEvents[uid].orEmpty())
         if (recommendation.triggeredAt != null && result.triggeredAt != recommendation.triggeredAt) {
             notices += "$code · данные сессии изменились, нужна проверка условий"
             continue
         }
-        val triggered = result.triggeredAt?.takeIf { entry is Entry.Range && recommendation.triggeredAt == null }
+        if (result.closedAt == null && snapshot.takenAt.moscowDate() == sheet.date && snapshot.takenAt <= sheet.capturedAt)
+            reconciled += uid
+        val triggered = result.triggeredAt?.takeIf { entry != Entry.Now && recommendation.triggeredAt == null }
         if (triggered != null) triggers += TradeTrigger(recommendation.createdRunId, uid, triggered)
         result.closedAt?.let { at ->
             // Bond trades may be reported in points. Do not equate them to dirty RUB prices.
@@ -100,7 +109,15 @@ internal fun DigestInput.assessTrades(request: DecisionRequest?, commentary: Com
         when {
             result.status == SignalStatus.EXECUTED -> notices +=
                 "$code · найдена операция по рекомендации, шт. ${result.executedQuantity?.stripTrailingZeros()?.toPlainString()}"
-            result.status == SignalStatus.CANCELLED -> notices += "$code · рекомендация отменена по уровню цены"
+            result.status == SignalStatus.CANCELLED -> {
+                val event = terms.invalidateOn?.takeIf { condition ->
+                    tradeEvents[uid].orEmpty().any { it.key == condition.name && it.at == result.closedAt }
+                }
+                notices += if (event == null) "$code · рекомендация отменена по уровню цены"
+                    else "$code · рекомендация отменена. Брокер подтвердил ${event.label()}"
+            }
+            triggered != null && result.status == SignalStatus.TRIGGERED && terms.onEvent != null ->
+                notices += "$code · брокер подтвердил ${requireNotNull(terms.onEvent).label()}, исполнение не подтверждено"
             triggered != null && result.status == SignalStatus.TRIGGERED ->
                 notices += "$code · основная сессия затронула диапазон входа, исполнение не подтверждено"
             result.nearTrigger -> notices += "$code · цена в пределах 2 % от контрольного уровня"
@@ -132,12 +149,28 @@ internal fun DigestInput.assessTrades(request: DecisionRequest?, commentary: Com
                 idea.reason.text, idea.counterArgument.text, idea.uncertainty.text, setOf("PENDING"))
             else RecommendationDraft(uid, code, action, InvestmentThesis(Stance.NEUTRAL, "Нет подтверждения", null, 1),
                 sheet.date, emptyList(), "Нет подтверждения", "Нет подтверждения", "Нет подтверждения", setOf("EVIDENCE"))
+            val prior = previous[uid]?.takeIf { it.draft.trade != null }
+            val terms = prior?.draft?.trade
+            val lastBuy = executedBuys.singleOrNull { it.uid == uid && it.accountId == account?.sync?.snapshot?.accountId }
+            fun newer(at: java.time.Instant?) = at != null && request.facts.any { fact ->
+                fact.id in idea.reason.evidence && fact.instrumentRef == idea.instrumentRef &&
+                    (fact.accountRef == ref || fact.accountRef == null) && fact.date == sheet.date && fact.date > at.moscowDate() &&
+                    fact.metric in setOf(FactMetric.LIMIT_EXCESS, FactMetric.BOND_YIELD, FactMetric.CLOSE_TO,
+                        FactMetric.CLOSE_CHANGE, FactMetric.PRICE_CONTRIBUTION)
+            }
             val block = when {
                 counts[uid] != 1 -> "DUPLICATE"
                 !valid -> "EVIDENCE"
-                !buy && request.facts.none { it.id in idea.reason.evidence && it.metric == FactMetric.LIMIT_EXCESS &&
+                idea.review != null && (prior == null || uid !in reconciled || prior.draft.action != action ||
+                    terms?.accountId != account?.sync?.snapshot?.accountId || !newer(prior.deliveredAt)) -> "REVIEW"
+                idea.review == null && terms != null -> "ACTIVE"
+                buy && idea.review != ReviewKind.CANCELLED && lastBuy != null &&
+                    (!newer(lastBuy.at) || lastBuy.reason.normalized() == idea.reason.text.normalized()) -> "REPEAT"
+                !buy && idea.review != ReviewKind.CANCELLED && request.facts.none { it.id in idea.reason.evidence && it.metric == FactMetric.LIMIT_EXCESS &&
                     it.instrumentRef == idea.instrumentRef && it.accountRef == ref } -> "EVIDENCE"
-                previous[uid]?.draft?.trade != null -> "ACTIVE"
+                (idea.onEvent != null || idea.invalidateOn != null) && (uid !in dividendCoverage ||
+                    idea.validUntil <= sheet.date || idea.onEvent != null &&
+                    (idea.levels?.min != null || idea.onEvent == idea.invalidateOn)) -> "EVENT"
                 account == null || state == null || !account.sync.snapshot.operationsSynced ||
                     state.totalRub.signum() <= 0 || state.holdings.any { it.pieces.signum() <= 0 || it.valueRub.signum() < 0 } ||
                     sheet.accounts.none { it.ref == ref && it.issues.isEmpty() && it.snapshotDate == sheet.date } -> "ACCOUNT"
@@ -147,24 +180,32 @@ internal fun DigestInput.assessTrades(request: DecisionRequest?, commentary: Com
                 rows += draft.copy(blocks = setOf(block))
                 continue
             }
+            if (idea.review == ReviewKind.CANCELLED) {
+                reviews += TradeReview(requireNotNull(prior).createdRunId, uid, ReviewKind.CANCELLED,
+                    idea.reason.text, idea.reason.evidence)
+                continue
+            }
             val candidate = resolve(requireNotNull(account), request, idea, draft, order)
             if (candidate == null) rows += draft.copy(blocks = setOf("PRICE"))
             else candidates += candidate
         }
         if (candidates.isEmpty()) continue
         val snapshot = requireNotNull(account).sync.snapshot
-        val contexts = candidates.associate { it.draft.uid to it.local }
         val portfolio = requireNotNull(state)
-        // Conditional proceeds cannot fund another decision or free concentration limits in advance.
-        val independent = candidates.filterNot { it.levels?.min != null && it.proposal.trade.side == TradeSide.SELL }
-        val caps = if (independent.size == candidates.size || independent.none { it.proposal.trade.side == TradeSide.BUY })
-            emptyMap() else TradePlan.validate(sheet.date, policy, portfolio, contexts, independent.map { it.proposal })
-            .decisions.filter { it.proposal.trade.side == TradeSide.BUY && it.outcome != null }
-            .associate { it.proposal.trade.uid to requireNotNull(it.outcome).lots }
-        val checked = TradePlan.validate(sheet.date, policy, portfolio, contexts, candidates.map { item ->
-            val proposal = item.proposal
-            caps[item.draft.uid]?.let { proposal.copy(trade = proposal.trade.copy(lots = it)) } ?: proposal
-        })
+        var checked = validateAccount(candidates, portfolio)
+        // Each pass removes at least one invalid review. No rejected sale may contribute proceeds.
+        while (true) {
+            val rejected = candidates.zip(checked.decisions).mapNotNull { (item, check) ->
+                val outcome = check.outcome ?: return@mapNotNull null
+                item.takeIf { item.idea.review != null && check.blocks.isEmpty() &&
+                    item.mismatches(previous.getValue(item.draft.uid), outcome) }
+            }
+            if (rejected.isEmpty()) break
+            rows += rejected.map { it.draft.copy(blocks = setOf("REVIEW")) }
+            candidates.removeAll(rejected.toSet())
+            if (candidates.isEmpty()) break
+            checked = validateAccount(candidates, portfolio)
+        }
         for ((item, check) in candidates.zip(checked.decisions)) {
             val outcome = check.outcome
             if (check.blocks.isNotEmpty() || outcome == null) {
@@ -176,13 +217,58 @@ internal fun DigestInput.assessTrades(request: DecisionRequest?, commentary: Com
                 item.proposal.maxBudgetRub, outcome.amountRub, checked.plan.after.cashRub, item.reference,
                 snapshot.takenAt, requireNotNull(item.index.dimension), (item.index.value as FactValue.Decimal).amount,
                 item.proposal.confidence, policy.status == PolicyStatus.DRAFT, trade.instrumentType == InstrumentType.BOND,
-                item.levels)
+                item.idea.levels, item.idea.onEvent, item.idea.invalidateOn)
+            val review = item.idea.review
+            if (review != null) {
+                val prior = previous.getValue(item.draft.uid)
+                reviews += TradeReview(prior.createdRunId, item.draft.uid, review,
+                    item.idea.reason.text, item.idea.reason.evidence)
+                if (review == ReviewKind.UNCHANGED) continue
+            }
             rows += item.draft.copy(blocks = emptySet(), trade = terms, evidence = (item.draft.evidence + item.index.id).distinct())
         }
     }
     val reserved = (rows.map { it.uid } + active.map { it.draft.uid }).toSet()
     return copy(recommendations = rows.distinctBy { it.uid } + bondWatch().filterNot { it.uid in reserved },
-        tradeNotices = notices, tradeCloses = closes, tradeTriggers = triggers)
+        tradeNotices = notices, tradeCloses = closes, tradeTriggers = triggers, tradeReviews = reviews)
+}
+
+private fun DigestInput.validateAccount(candidates: List<Candidate>, portfolio: PortfolioState): CheckedPlan {
+    val contexts = candidates.associate { it.draft.uid to it.local }
+    // Conditional proceeds cannot fund another decision or free concentration limits in advance.
+    val independent = candidates.filterNot { (it.idea.levels?.min != null || it.idea.onEvent != null) &&
+        it.proposal.trade.side == TradeSide.SELL }
+    val caps = if (independent.size == candidates.size || independent.none { it.proposal.trade.side == TradeSide.BUY })
+        emptyMap() else TradePlan.validate(sheet.date, requireNotNull(policy), portfolio, contexts, independent.map { it.proposal })
+        .decisions.filter { it.proposal.trade.side == TradeSide.BUY && it.outcome != null }
+        .associate { it.proposal.trade.uid to requireNotNull(it.outcome).lots }
+    return TradePlan.validate(sheet.date, requireNotNull(policy), portfolio, contexts, candidates.map { item ->
+        val proposal = item.proposal
+        caps[item.draft.uid]?.let { proposal.copy(trade = proposal.trade.copy(lots = it)) } ?: proposal
+    })
+}
+
+private fun Candidate.mismatches(prior: Recommendation, outcome: TradeOutcome): Boolean {
+    val old = requireNotNull(prior.draft.trade)
+    val same = old.lots == outcome.lots && old.requestedLots == idea.lots &&
+        old.lotSize == outcome.trade.lotSize && old.maxBudgetRub.compareTo(idea.maxBudgetRub) == 0 &&
+        old.confidence == idea.confidence && old.levels.equivalent(idea.levels) &&
+        old.onEvent == idea.onEvent && old.invalidateOn == idea.invalidateOn &&
+        prior.draft.validUntil == draft.validUntil && prior.draft.thesis.equivalent(draft.thesis)
+    return same != (idea.review == ReviewKind.UNCHANGED)
+}
+
+private fun String.normalized() = replace(Regex("""\[F[0-9]+]"""), "").lowercase()
+    .replace(Regex("""[^\p{L}]+"""), " ").trim()
+
+private fun InvestmentThesis.equivalent(other: InvestmentThesis) =
+    stance == other.stance && horizonDays == other.horizonDays &&
+        businessView.normalized() == other.businessView.normalized() &&
+        valuationView?.normalized() == other.valuationView?.normalized()
+
+private fun PriceLevels?.equivalent(other: PriceLevels?): Boolean {
+    fun PriceLevels?.values() = this?.let { listOf(min, max, below, above).map { it?.stripTrailingZeros() } }
+    return values() == other.values()
 }
 
 private fun DigestInput.resolve(
@@ -233,5 +319,5 @@ private fun DigestInput.resolve(
     val proposal = TradeProposal(trade, idea.maxBudgetRub, idea.confidence, idea.validUntil,
         (idea.business.evidence + idea.reason.evidence + idea.valuation?.evidence.orEmpty()).toSet(),
         (idea.counterArgument.evidence + idea.uncertainty.evidence).toSet(), valuation)
-    return Candidate(draft, proposal, local, index, 4 + order, reference, levels)
+    return Candidate(draft, proposal, local, index, 4 + order, reference, idea)
 }

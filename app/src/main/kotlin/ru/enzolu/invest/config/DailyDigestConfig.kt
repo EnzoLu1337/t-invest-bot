@@ -101,6 +101,7 @@ class DailyDigestConfig {
         telegram: TelegramProperties,
         sender: DigestSender,
         corporateCalendar: CorporateCalendar?,
+        events: ru.enzolu.invest.domain.port.CorporateEventsRepository? = null,
     ): DigestRunner {
         val facts = StoredFactSheet(sync, analysis, overview, policy, overrides, corporateCalendar)
         return DigestRunner(
@@ -110,6 +111,7 @@ class DailyDigestConfig {
             build = facts::build,
             history = history,
             bars = bars,
+            events = events.takeIf { corporateCalendar != null },
             research = if (properties.researchEnabled && telegram.chatId > 0) research::digest else null,
             decide = decisions.getIfAvailable(),
             render = { input, role, outcome ->

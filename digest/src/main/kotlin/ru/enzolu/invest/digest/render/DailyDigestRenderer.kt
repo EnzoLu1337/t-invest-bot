@@ -1,6 +1,8 @@
 package ru.enzolu.invest.digest.render
 
 import java.time.format.DateTimeFormatter
+import ru.enzolu.invest.digest.decision.label
+import ru.enzolu.invest.domain.digest.ReviewKind
 import ru.enzolu.invest.domain.digest.Advice
 import ru.enzolu.invest.domain.digest.EvidenceStatement
 import ru.enzolu.invest.domain.digest.RecommendationDraft
@@ -64,6 +66,17 @@ class DailyDigestRenderer {
         lines += input.research.lines
         lines += input.tradeNotices.map(::escapeHtml)
         val facts = sheet.facts.associateBy { it.id }
+        for (review in input.tradeReviews) {
+            val original = input.previousRecommendations.single { it.draft.uid == review.uid }
+            val status = when (review.kind) {
+                ReviewKind.UNCHANGED -> "Условия подтверждены"
+                ReviewKind.MODIFIED -> "Условия изменены"
+                ReviewKind.CANCELLED -> "Рекомендация отменена"
+            }
+            lines += "<b>${escapeHtml(original.draft.code)}</b> · $status"
+            if (review.kind != ReviewKind.MODIFIED)
+                lines += expandStatement(EvidenceStatement(review.reason, review.evidence), facts)
+        }
         for (row in input.recommendations) {
             if (row.blocks.isNotEmpty()) {
                 lines += "<b>${escapeHtml(row.code)}</b> · решение отложено. " +
@@ -322,6 +335,9 @@ class DailyDigestRenderer {
         "CATALYST" -> "Не выполнены условия покупки перед событием"
         "AVERAGING" -> "Не подтверждены условия усреднения"
         "POLICY" -> "Ограничения портфеля или недостаток лотов"
+        "EVENT" -> "Условие по дивидендам не подтверждено или несовместимо с условиями входа"
+        "REVIEW" -> "Нет совпадения с прежними условиями или свежего обоснования пересмотра"
+        "REPEAT" -> "По прошлой рекомендации уже была покупка, для повтора нужно новое основание"
         "ACTIVE" -> "По бумаге уже есть рекомендация, повтор исключён"
         "ACCOUNT" -> "Состояние счёта или история операций не подтверждены"
         else -> "Недостаточно подтверждённых оснований"
@@ -338,6 +354,8 @@ class DailyDigestRenderer {
         add("<b>$action · ${escapeHtml(row.code)}$mark</b>")
         add("Счёт ${escapeHtml(terms.accountRef)} · ${terms.lots} лот.$reduced по ${terms.lotSize} шт. · до ${RuFormat.date(row.validUntil)}")
         add("Цена снимка$accrued · ${rub(terms.referenceRub)} за шт. · ${REQUEST_TIME.format(terms.referenceAt)} МСК")
+        terms.onEvent?.let { add("Вход, если брокер подтвердит ${it.label()}") }
+        terms.invalidateOn?.let { add("Отмена, если брокер подтвердит ${it.label()}") }
         terms.levels?.let { levels ->
             fun price(value: java.math.BigDecimal) = value.stripTrailingZeros().toPlainString().replace('.', ',')
             levels.min?.let {
