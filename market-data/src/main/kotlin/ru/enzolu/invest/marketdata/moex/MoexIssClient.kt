@@ -17,15 +17,16 @@ import ru.enzolu.invest.domain.market.MoexMarket
 import ru.enzolu.invest.domain.market.Offer
 import ru.enzolu.invest.domain.market.SecurityInfo
 import ru.enzolu.invest.domain.money.CurrencyCode
-import ru.enzolu.invest.domain.port.ListingDescriptions
 import ru.enzolu.invest.domain.port.BondBoard
 import ru.enzolu.invest.domain.port.BondClose
 import ru.enzolu.invest.domain.port.BroadMarketIndex
 import ru.enzolu.invest.domain.port.Headline
+import ru.enzolu.invest.domain.port.ListingDescriptions
 import ru.enzolu.invest.domain.port.MarketDataException
 import ru.enzolu.invest.domain.port.MoexPort
 import ru.enzolu.invest.domain.port.NewsPage
 import ru.enzolu.invest.domain.port.NewsSource
+import ru.enzolu.invest.domain.port.OfzAuction
 import ru.enzolu.invest.domain.port.Publication
 import ru.enzolu.invest.domain.time.MOSCOW
 
@@ -105,10 +106,10 @@ class MoexIssClient(builder: RestClient.Builder, baseUrl: String, private val cl
         if (quote.isEmpty()) null else Publication(quote, now())
     }
 
-    override fun confirmsOfzAuction(expected: Headline, date: LocalDate, issues: Set<String>): Boolean =
+    override fun ofzAuction(expected: Headline, date: LocalDate, issues: Set<String>): OfzAuction? =
         call("OFZ notice") {
-            val body = publicationBody(expected) ?: return@call false
-            matchesOfzTables(body, date, issues)
+            val body = publicationBody(expected) ?: return@call null
+            parseOfzTables(body, date, issues)
         }
 
     private fun publicationBody(expected: Headline): Element? {

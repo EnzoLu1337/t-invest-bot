@@ -8,6 +8,7 @@ import java.math.BigDecimal
 import java.time.Clock
 import java.time.Instant
 import java.time.LocalDate
+import java.time.LocalTime
 import java.time.ZoneOffset
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
@@ -27,8 +28,10 @@ import ru.enzolu.invest.domain.market.MoexMarket
 import ru.enzolu.invest.domain.market.Offer
 import ru.enzolu.invest.domain.market.QuoteUnit
 import ru.enzolu.invest.domain.money.CurrencyCode
-import ru.enzolu.invest.domain.port.MarketDataException
+import ru.enzolu.invest.domain.port.BidWindow
 import ru.enzolu.invest.domain.port.Headline
+import ru.enzolu.invest.domain.port.MarketDataException
+import ru.enzolu.invest.domain.port.OfzAuction
 
 class MoexIssClientTest {
     private val base = "https://iss.test"
@@ -71,6 +74,34 @@ class MoexIssClientTest {
     }
 
     @Test
+    fun `October notices bind collection windows to issue codes and never substitute acceptance times`() {
+        val single = Headline(104876, "О проведении 07 октября 2026 года аукциона по размещению ОФЗ выпуска №26252RMFS",
+            Instant.parse("2026-10-06T13:27:59Z"))
+        val pair = Headline(105076,
+            "О проведении 14 октября 2026 года аукциона по размещению ОФЗ выпуска №26245RMFS и выпуска №26251RMFS",
+            Instant.parse("2026-10-13T13:11:39Z"))
+        val json = checkNotNull(javaClass.getResource("/moex/ofz-104876.json")).readText()
+        val url = "$base/iss/sitenews/104876.json?iss.meta=off"
+        val invalid = listOf("12:31 - 12:30", "12:00 - 12:00", "24:00 - 12:30", "12:00 - 13:15", "не указано")
+        expect(url, json)
+        invalid.forEach { expect(url, json.replace("12:00 - 12:30", it)) }
+        expect(url, json)
+        val two = checkNotNull(javaClass.getResource("/moex/ofz-105076.json")).readText()
+        val pairUrl = "$base/iss/sitenews/105076.json?iss.meta=off"
+        expect(pairUrl, two)
+        expect(pairUrl, two)
+        val noon = BidWindow(LocalTime.NOON, LocalTime.of(12, 30))
+        fun read() = client.ofzAuction(single, date("2026-10-07"), setOf("26252"))
+        read() shouldBe OfzAuction(mapOf("26252" to noon))
+        repeat(invalid.size) { read() shouldBe OfzAuction() }
+        client.ofzAuction(single, date("2026-10-07"), setOf("26252", "26251")) shouldBe null
+        client.ofzAuction(pair, date("2026-10-14"), setOf("26245", "26251")) shouldBe OfzAuction(mapOf(
+            "26245" to BidWindow(LocalTime.of(14, 30), LocalTime.of(15, 0)), "26251" to noon,
+        ))
+        client.ofzAuction(pair, date("2026-10-14"), setOf("26245")) shouldBe null
+    }
+
+    @Test
     fun `auction notice reconciles issue sets and both placement date labels against real ISS tables`() {
         val reader = MoexIssClient(builder, base, Clock.fixed(Instant.parse("2026-12-09T12:00:00Z"), ZoneOffset.UTC))
         fun prepare(id: Int, day: String, at: String, first: String, second: String): () -> Unit {
@@ -90,8 +121,13 @@ class MoexIssClientTest {
             expect(url, json)
             bad.forEach { expect(url, it) }
             return {
-                reader.confirmsOfzAuction(item, target, issues) shouldBe true
-                repeat(bad.size) { reader.confirmsOfzAuction(item, target, issues) shouldBe false }
+                val morning = if (id == 106566) "26218" else "29030"
+                val afternoon = if (id == 106566) "52006" else "29032"
+                reader.ofzAuction(item, target, issues) shouldBe OfzAuction(mapOf(
+                    morning to BidWindow(LocalTime.NOON, LocalTime.of(12, 30)),
+                    afternoon to BidWindow(LocalTime.of(14, 30), LocalTime.of(15, 0)),
+                ))
+                repeat(bad.size) { reader.ofzAuction(item, target, issues) shouldBe null }
             }
         }
         val floating = prepare(106814, "09", "2026-12-08T14:49:50Z", "29030", "29032")

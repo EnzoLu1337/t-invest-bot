@@ -339,9 +339,12 @@ Facts verified against the live services on 2026-11-01. Re-verify before relying
   spend one remaining query on the ISS list and detail. The button and digest
   reuse the original list, including failures, and respect both event article slots.
   Reject a partial list, conflicting notices or a publication past the admission cutoff.
-  MOEX ISS 106566 and 106814 use two PACT tables. Match each issuer, trading code,
-  RMFS number and either Дата начала размещения or Дата проведения аукциона.
-  Table order can differ from title order. Never infer execution from an announcement.
+  MOEX ISS 104876 and 105076 both use аукциона and compact № codes for one
+  and two issues respectively. 106566 and 106814 use аукционов for two. Require
+  one PACT table per distinct issue. Match issuer, trading code, RMFS number and
+  either Дата начала размещения or Дата проведения аукциона. Table order can
+  differ from title order. Match период сбора заявок by issue within that table,
+  separately from период удовлетворения заявок. Never infer execution from a notice.
   OfzResults reads the same Minfin page. Use the newest unique result headline
   within 14 days. Label publication date separately from the next scheduled slot.
   Cross-check issue IDs against the footer even in reverse order. Compare sold face

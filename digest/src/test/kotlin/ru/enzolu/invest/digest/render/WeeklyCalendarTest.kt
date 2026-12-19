@@ -5,17 +5,19 @@ import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
 import java.time.Clock
 import java.time.DayOfWeek
-import java.time.LocalDate
-import java.time.ZoneOffset
 import java.time.Instant
+import java.time.LocalDate
 import java.time.LocalTime
+import java.time.ZoneOffset
 import org.junit.jupiter.api.Test
 import ru.enzolu.invest.digest.analysis.ResearchBudget
+import ru.enzolu.invest.domain.port.BidWindow
 import ru.enzolu.invest.domain.port.CalendarPost
 import ru.enzolu.invest.domain.port.CalendarSource
 import ru.enzolu.invest.domain.port.Headline
 import ru.enzolu.invest.domain.port.NewsPage
 import ru.enzolu.invest.domain.port.NewsSource
+import ru.enzolu.invest.domain.port.OfzAuction
 import ru.enzolu.invest.domain.port.RateSource
 import ru.enzolu.invest.domain.port.ResearchPages
 
@@ -27,14 +29,17 @@ class WeeklyCalendarTest {
     private var listings = 0
     private var details = 0
     private var verified = true
+    private var bids = emptyMap<String, BidWindow>()
+    private var expectedDate = LocalDate.parse("2026-12-09")
+    private var expectedIssues = setOf("29030", "29032")
     private val exchange = object : NewsSource {
         override fun headlines() = feed.also { listings++ }
-        override fun confirmsOfzAuction(expected: Headline, date: LocalDate, issues: Set<String>): Boolean {
+        override fun ofzAuction(expected: Headline, date: LocalDate, issues: Set<String>): OfzAuction? {
             details++
-            expected shouldBe notice
-            date shouldBe LocalDate.parse("2026-12-09")
-            issues shouldBe setOf("29030", "29032")
-            return verified
+            expected shouldBe feed.items.single()
+            date shouldBe expectedDate
+            issues shouldBe expectedIssues
+            return if (verified) OfzAuction(bids) else null
         }
     }
 
@@ -66,6 +71,48 @@ class WeeklyCalendarTest {
 
     private fun report(at: String, limit: Int = 2) =
         WeeklyCalendar().render(pages, Instant.parse(at), ResearchBudget(limit, 0))
+
+    @Test
+    fun `single auction with a compact number sign needs exactly one verified issue`() {
+        val single = Headline(104876, "О проведении 07 октября 2026 года аукциона по размещению ОФЗ выпуска №26252RMFS",
+            Instant.parse("2026-10-06T13:27:59Z"))
+        feed = NewsPage(listOf(single), false)
+        expectedDate = LocalDate.parse("2026-10-07")
+        expectedIssues = setOf("26252")
+        bids = mapOf("26252" to BidWindow(LocalTime.NOON, LocalTime.of(12, 30)))
+        val response = command(single.publishedAt).macro()
+        response shouldContain "Сбор заявок на бирже · 26252 12:00–12:30"
+        response shouldContain "Аукционы ОФЗ · 07.10.2026 · объявлен один выпуск · 26252"
+        response shouldContain "https://www.moex.com/n104876"
+        details shouldBe 1
+        verified = false
+        command(single.publishedAt).macro() shouldContain "расписание не подтверждено"
+        feed = NewsPage(listOf(single.copy(title = single.title.replace("аукциона ", "аукционов "))), false)
+        command(single.publishedAt).macro() shouldContain "расписание не подтверждено"
+        details shouldBe 2
+    }
+
+    @Test
+    fun `singular auction wording can name two issues in the same notice`() {
+        val pair = Headline(105076,
+            "О проведении 14 октября 2026 года аукциона по размещению ОФЗ выпуска №26245RMFS и выпуска №26251RMFS",
+            Instant.parse("2026-10-13T13:11:39Z"))
+        feed = NewsPage(listOf(pair), false)
+        expectedDate = LocalDate.parse("2026-10-14")
+        expectedIssues = setOf("26245", "26251")
+        bids = mapOf(
+            "26245" to BidWindow(LocalTime.of(14, 30), LocalTime.of(15, 0)),
+            "26251" to BidWindow(LocalTime.NOON, LocalTime.of(12, 30)),
+        )
+        val response = command(pair.publishedAt).macro()
+        response shouldContain "14.10.2026 · объявлены · 26245 и 26251"
+        response shouldContain "Сбор заявок на бирже · 26251 12:00–12:30 · 26245 14:30–15:00"
+        details shouldBe 1
+        bids = bids - "26251"
+        val partial = command(pair.publishedAt).macro()
+        partial shouldContain "объявлены · 26245 и 26251"
+        partial shouldNotContain "Сбор заявок"
+    }
 
     @Test
     fun `direct macro checks ISS identity and deferred macro reuses feed and verified outcome`() {

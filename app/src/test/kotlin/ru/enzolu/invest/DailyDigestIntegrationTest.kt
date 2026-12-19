@@ -16,6 +16,7 @@ import java.nio.file.Path
 import java.time.Clock
 import java.time.Instant
 import java.time.LocalDate
+import java.time.LocalTime
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.atomic.AtomicInteger
 import org.junit.jupiter.api.Test
@@ -43,28 +44,30 @@ import ru.enzolu.invest.domain.market.QuoteUnit
 import ru.enzolu.invest.domain.money.CurrencyCode
 import ru.enzolu.invest.domain.money.Money
 import ru.enzolu.invest.domain.port.AccountRepository
+import ru.enzolu.invest.domain.port.BidWindow
 import ru.enzolu.invest.domain.port.BrokerAccount
 import ru.enzolu.invest.domain.port.BrokerPort
 import ru.enzolu.invest.domain.port.CbrEvents
-import ru.enzolu.invest.domain.port.FetchedPage
-import ru.enzolu.invest.domain.port.KEY_TABLE
-import ru.enzolu.invest.domain.port.Headline
-import ru.enzolu.invest.domain.port.NewsPage
-import ru.enzolu.invest.domain.port.NewsSource
-import ru.enzolu.invest.domain.port.ResearchHistory
-import ru.enzolu.invest.domain.port.RateSource
-import ru.enzolu.invest.domain.port.InterfaxArticle
-import ru.enzolu.invest.domain.port.INTERFAX_BUSINESS
-import ru.enzolu.invest.domain.port.KEY_DECISION
-import ru.enzolu.invest.domain.port.ResearchPages
 import ru.enzolu.invest.domain.port.CbrPort
-import ru.enzolu.invest.domain.port.MoexPort
 import ru.enzolu.invest.domain.port.DecisionPort
 import ru.enzolu.invest.domain.port.DigestSender
+import ru.enzolu.invest.domain.port.FetchedPage
+import ru.enzolu.invest.domain.port.Headline
+import ru.enzolu.invest.domain.port.INTERFAX_BUSINESS
 import ru.enzolu.invest.domain.port.InstrumentRepository
+import ru.enzolu.invest.domain.port.InterfaxArticle
+import ru.enzolu.invest.domain.port.KEY_DECISION
+import ru.enzolu.invest.domain.port.KEY_TABLE
 import ru.enzolu.invest.domain.port.KeyRateRepository
 import ru.enzolu.invest.domain.port.MarketBarRepository
+import ru.enzolu.invest.domain.port.MoexPort
+import ru.enzolu.invest.domain.port.NewsPage
+import ru.enzolu.invest.domain.port.NewsSource
+import ru.enzolu.invest.domain.port.OfzAuction
 import ru.enzolu.invest.domain.port.PortfolioSnapshotRepository
+import ru.enzolu.invest.domain.port.RateSource
+import ru.enzolu.invest.domain.port.ResearchHistory
+import ru.enzolu.invest.domain.port.ResearchPages
 import ru.enzolu.invest.domain.port.TradingCalendar
 import ru.enzolu.invest.domain.portfolio.Account
 import ru.enzolu.invest.domain.portfolio.AccountKind
@@ -137,9 +140,13 @@ class DailyDigestIntegrationTest @Autowired constructor(
         private val auction = Headline(106814,
             "О проведении 09 декабря 2026 года аукционов по размещению ОФЗ выпуска № 29030RMFS и выпуска № 29032RMFS",
             Instant.parse("2026-12-08T14:49:50Z"))
-        override fun confirmsOfzAuction(expected: Headline, date: LocalDate, issues: Set<String>): Boolean {
+        override fun ofzAuction(expected: Headline, date: LocalDate, issues: Set<String>): OfzAuction? {
             auctionReads++
-            return expected == auction && date == TEST_DATE.plusDays(1) && issues == setOf("29030", "29032")
+            if (expected != auction || date != TEST_DATE.plusDays(1) || issues != setOf("29030", "29032")) return null
+            return OfzAuction(mapOf(
+                "29030" to BidWindow(LocalTime.NOON, LocalTime.of(12, 30)),
+                "29032" to BidWindow(LocalTime.of(14, 30), LocalTime.of(15, 0)),
+            ))
         }
 
         override fun headlines(): NewsPage {
@@ -215,6 +222,7 @@ class DailyDigestIntegrationTest @Autowired constructor(
         delivered.joinToString("\n") shouldContain "Следующее заседание ЦБ · 12.02.2027"
         delivered.joinToString("\n") shouldContain "ИПЦ за неделю · 09.12.2026"
         delivered.joinToString("\n") shouldContain "Аукционы ОФЗ · 09.12.2026 · объявлены · 29030 и 29032"
+        delivered.joinToString("\n") shouldContain "Сбор заявок на бирже · 29030 12:00–12:30 · 29032 14:30–15:00"
         feed.auctionReads shouldBe 1
         delivered.joinToString("\n") shouldContain "Ключевая ставка · совпадает"
         feed.moexReads shouldBe 1

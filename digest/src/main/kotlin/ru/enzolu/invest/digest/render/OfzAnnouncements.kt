@@ -25,20 +25,27 @@ internal class OfzAnnouncements(
                 "аукцион" in it.title && "ОФЗ" in it.title
         } ?: return null
         if (item.id <= 0 || reserved.any { it.id == item.id }) return null
-        val (day, first, second) = title.matchEntire(item.title)?.destructured ?: return null
+        val (day, form, first, second) = title.matchEntire(item.title)?.destructured ?: return null
         if (parseCalendarDate(day) != target || first == second) return null
-        val issues = linkedSetOf(first, second)
+        if (form == "аукционов" && second.isEmpty()) return null
+        val issues = if (second.isEmpty()) setOf(first) else linkedSetOf(first, second)
         val confirmed = try {
-            query.page { source.confirmsOfzAuction(item, target, issues) }
+            query.page { source.ofzAuction(item, target, issues) }
         } catch (_: Exception) { null }
-        if (confirmed != true) return null
-        return """объявлены · $first и $second · <a href="https://www.moex.com/n${item.id}">Мосбиржа</a>"""
+        if (confirmed == null) return null
+        val status = if (second.isEmpty()) "объявлен один выпуск · $first" else "объявлены · $first и $second"
+        val line = """$status · <a href="https://www.moex.com/n${item.id}">Мосбиржа</a>"""
+        if (confirmed.bids.keys != issues) return line
+        return confirmed.bids.entries.sortedBy { it.value.start }
+            .joinToString(" · ", prefix = "$line\nСбор заявок на бирже · ") { (id, bid) ->
+                "$id ${bid.start}–${bid.end}"
+            }
     }
 
     private companion object {
         val title = Regex(
-            """О проведении (\d{1,2} [а-я]+ \d{4}) года аукционов по размещению ОФЗ """ +
-                """выпуска № (\d{5})RMFS и выпуска № (\d{5})RMFS"""
+            """О проведении (\d{1,2} [а-я]+ \d{4}) года (аукциона|аукционов) по размещению ОФЗ """ +
+                """выпуска № ?(\d{5})RMFS(?: и выпуска № ?(\d{5})RMFS)?"""
         )
     }
 }

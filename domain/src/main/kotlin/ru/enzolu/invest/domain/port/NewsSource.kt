@@ -2,6 +2,7 @@ package ru.enzolu.invest.domain.port
 
 import java.time.Instant
 import java.time.LocalDate
+import java.time.LocalTime
 
 data class Headline(val id: Int, val title: String, val publishedAt: Instant)
 data class NewsPage(val items: List<Headline>, val partial: Boolean)
@@ -22,9 +23,14 @@ data class Publication(val quote: String, val fetchedAt: Instant) {
     }
 }
 
+data class BidWindow(val start: LocalTime, val end: LocalTime)
+
+/** A verified placement. The exchange may omit or change its bid time format. */
+data class OfzAuction(val bids: Map<String, BidWindow> = emptyMap())
+
 fun interface NewsSource {
     fun headlines(): NewsPage
-    fun confirmsOfzAuction(expected: Headline, date: LocalDate, issues: Set<String>): Boolean = false
+    fun ofzAuction(expected: Headline, date: LocalDate, issues: Set<String>): OfzAuction? = null
     fun article(expected: Headline): Publication? = null
     fun candidateArticle(expected: Headline): Publication? = article(expected)
 }
