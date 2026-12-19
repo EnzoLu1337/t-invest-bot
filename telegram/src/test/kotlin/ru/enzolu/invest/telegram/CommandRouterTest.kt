@@ -131,7 +131,7 @@ class CommandRouterTest {
             }
             override fun keyDecision(): FetchedPage {
                 reads++
-                return FetchedPage("https://www.cbr.ru/press/keypr/", if (fail) quote.replace("14,00", "99,00") else quote, at)
+                return FetchedPage("https://www.cbr.ru/press/keypr/", if (fail) quote.replace("14,00", "99,00") else "$quote\nСледующее заседание Совета директоров Банка России, на котором будет рассматриваться вопрос об уровне ключевой ставки, запланировано на 12 февраля 2027 года. Время публикации пресс-релиза о решении Совета директоров Банка России и среднесрочного прогноза – 13:30 по московскому времени.", at)
             }
             override fun rates(source: RateSource): RateTable {
                 reads++
@@ -155,6 +155,7 @@ class CommandRouterTest {
         reads shouldBe 0
         val direct = bot.handle("/news macro")
         direct shouldContain "Решение от 23.10.2026"
+        direct shouldContain "Следующее заседание ЦБ · 12.02.2027"
         direct shouldContain "Архив"
         direct shouldContain "15.12.2026"
         direct shouldContain "15,00%"
@@ -204,7 +205,7 @@ class CommandRouterTest {
         val pages = object : ResearchPages {
             override fun mirror(item: Headline) = null
             override fun rates(source: RateSource) = null
-            override fun keyDecision() = FetchedPage("https://www.cbr.ru/press/keypr/", quote, at)
+            override fun keyDecision() = FetchedPage("https://www.cbr.ru/press/keypr/", "$quote\nСледующее заседание Совета директоров Банка России, на котором будет рассматриваться вопрос об уровне ключевой ставки, запланировано на 12 февраля 2027 года. Время публикации пресс-релиза о решении Совета директоров Банка России и среднесрочного прогноза – 13:30 по московскому времени.", at)
             override fun keyTable() = FetchedPage("https://www.cbr.ru/hd_base/KeyRate/", "15.12.2026 14,00", at)
         }
         val command = ResearchCommand({ error("no holdings") }, pages = pages, keySearch = search,
@@ -215,6 +216,7 @@ class CommandRouterTest {
         calls shouldBe 0
         val reply = bot.handle("/news keyrate")
         reply shouldContain "Решение от 23.10.2026"
+        reply shouldContain "публикация решения в 13:30 МСК"
         reply shouldContain "Архив"
         reply shouldContain "15.12.2026"
         reply shouldContain "14,00%"

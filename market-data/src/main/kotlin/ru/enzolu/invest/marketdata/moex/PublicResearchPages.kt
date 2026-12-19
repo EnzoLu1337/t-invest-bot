@@ -152,11 +152,16 @@ class PublicResearchPages(
         statementIndex(issuer, rest.fetch(issuer.url), clock.instant().moscowDate())
 
     override fun keyDecision(): FetchedPage? {
-        val lead = rest.fetch(KEY_DECISION).select("p").map { it.text() }
-            .firstOrNull { it.startsWith("Совет директоров Банка России ") } ?: return null
+        val document = rest.fetch(KEY_DECISION)
+        val body = document.select("main#content .landing-text").singleOrNull()
+        val paragraphs = (body ?: document).select("p").eachText()
+        val lead = paragraphs.firstOrNull { it.startsWith("Совет директоров Банка России ") } ?: return null
         val end = lead.indexOf("годовых.")
         if (end < 0 || end + "годовых.".length > 300) return null
-        return FetchedPage(KEY_DECISION, lead.take(end + "годовых.".length), clock.instant())
+        val decision = lead.take(end + "годовых.".length)
+        val notice = paragraphs.singleOrNull { it.startsWith("Следующее заседание Совета директоров Банка России") }
+            ?.takeIf { body != null && it.length <= 300 && paragraphs.indexOf(it) > paragraphs.indexOf(lead) }
+        return FetchedPage(KEY_DECISION, listOfNotNull(decision, notice).joinToString("\n"), clock.instant())
     }
 
     private fun keyRows(): List<Pair<LocalDate, String>> {

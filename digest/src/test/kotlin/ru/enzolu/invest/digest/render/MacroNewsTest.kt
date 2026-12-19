@@ -213,6 +213,25 @@ class MacroNewsTest {
         cached shouldContain "Ставка и действие совпадают"
         cached shouldContain "Расхождение по IMOEX"
         windows shouldBe listOf(window, window)
+        reads shouldBe 1
+    }
+
+    @Test
+    fun `digest calendar shares the decision attempt even on failure and obeys remaining pages`() {
+        val clock = Clock.fixed(now, ZoneOffset.UTC)
+        val empty = ResearchBudget(0, 0)
+        val checks = DigestMarketChecks(pages, clock)
+        checks.meeting(empty, now) shouldBe null
+        reads shouldBe 0
+        checks.meeting(ResearchBudget(1, 0), now)!! shouldContain "Сегодня ЦБ опубликовал решение"
+        checks.meeting(empty, now.minusSeconds(600)) shouldBe null
+        reads shouldBe 1
+
+        val failed = DigestMarketChecks(pages, clock)
+        decision = { error("private") }
+        marketArticle(lead, headline)
+        macroNews(failed, clock, null, ResearchBudget(3, 0), now) shouldContain "Ставку сверить не удалось"
+        failed.meeting(ResearchBudget(), now) shouldBe null
         reads shouldBe 2
     }
 

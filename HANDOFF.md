@@ -21,6 +21,10 @@ Reuse a previous CBR table attempt within the same digest, even after failure.
 See .claude/rules/market-data.md for date, quote and unit constraints.
 Private digest research adds at most one Interfax article after event and market checks,
 subject to the remaining budget and capturedAt. No provider search or model input changes.
+KeyRateReport now checks the next CBR meeting and Moscow publication time in the
+same release. /news macro, /news keyrate and private digest research share these
+rules. DigestMarketChecks caches failed attempts too. See .claude/rules/market-data.md.
+Inflation and OFZ auction schedules still require separate dated sources.
 See the coverage map before adding publishers or extending profile budgets.
 
 Migration 037 adds digest_headline_review. Rotation uses free slots in the same five-event
@@ -39,6 +43,13 @@ Read `AGENTS.md` and `CLAUDE.md`. Check `git status --short --branch` and `git l
 The owner approved combining the period financial report with stage 6.1.5 daily reconstruction. The report is implemented and deployed locally. The owner authorized local testing in the bot chat. Review remaining coverage gaps below before making further changes. A manual check for the owner: `/income 01.12.2026 15.12.2026`, then «По бумагам» and a numbered ticker. Use only the authorized owner bot chat for live command checks. Do not request a new broker sync just to test.
 
 ## Live Telegram verification
+
+On 2026-12-19 Telegram Web /news macro and /digest both showed the next CBR meeting
+on 2027-02-12 with planned decision publication at 13:30 Moscow time. The digest
+arrived in full with research enabled and digest OmniRoute disabled. Pending states
+and /news keyrate extraction isolation used synthetic tests. All 1222 JVM tests and
+23 ratings-browser tests passed without skips. The local app returned UP and its
+JAR matched the build.
 
 On 2026-12-19 Telegram Web /news web fx and /digest both matched Interfax 1137595
 against the 2026-12-19 CBR daily table (USD 83.4458 and EUR 89.3788). The live

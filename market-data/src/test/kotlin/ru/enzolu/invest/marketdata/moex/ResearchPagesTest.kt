@@ -157,6 +157,21 @@ class ResearchPagesTest {
     }
 
     @Test
+    fun `key decision keeps only a unique visible meeting notice from the release body`() {
+        val lead = "Совет директоров Банка России 18 декабря 2026 года принял решение сохранить ключевую ставку на уровне 14,00% годовых."
+        val notice = "Следующее заседание Совета директоров Банка России, на котором будет рассматриваться вопрос об уровне ключевой ставки, запланировано на 12 февраля 2027 года. Время публикации пресс-релиза о решении Совета директоров Банка России и среднесрочного прогноза – 13:30 по московскому времени."
+        val linked = notice.replace("12 февраля", "<a href='/dkp/cal_mp/#t14'>12&nbsp;февраля</a>")
+        for (extra in listOf("<p hidden>$notice</p>", "<p>$notice</p>")) {
+            server.expect(requestTo("https://www.cbr.ru/press/keypr/")).andRespond(withSuccess().body(
+                """<main id="content"><div class="landing-text"><p><em>$lead Остальной текст.</em></p>
+                   <p>30 декабря 2026 года выйдет резюме.</p><p>$linked</p>$extra</div></main><p>$notice</p>"""))
+        }
+        client.keyDecision()!!.text shouldBe "$lead\n$notice"
+        client.keyDecision()!!.text shouldBe lead
+        server.verify()
+    }
+
+    @Test
     fun `key rate reads dated official release and most recent historical row`() {
         val lead = "Совет директоров Банка России 23 октября 2026 года принял решение сохранить ключевую ставку на уровне 14,00% годовых."
         server.expect(requestTo("https://www.cbr.ru/press/keypr/"))

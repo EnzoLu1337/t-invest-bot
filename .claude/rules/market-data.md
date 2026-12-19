@@ -354,7 +354,15 @@ Facts verified against the live services on 2026-11-01. Re-verify before relying
 - MOEX /n<ID> has h1.news_title, .news_date (Moscow minute precision), and .news_text. Compare only
   after validating the offered ID through ISS and matching the web title and minute. ISS and the public
   page share one publisher. Suppress event summaries on conflicting excerpts.
-- CBR /press/keypr/ carries the dated board decision in the lead paragraph. The independent page
+- CBR /press/keypr/ carries the dated board decision in the lead paragraph. Only that
+  sentence may reach KeyRateSearch. The optional second line of keyDecision() is a local
+  meeting notice from the same main#content .landing-text block. Require one notice,
+  a strict date after the decision and explicit Moscow publication time. Do not confuse
+  the earlier discussion summary date with the next meeting. An elapsed publication
+  time does not establish a new decision. In private digests reuse any Interfax decision
+  lookup, including failure, or spend at most one remaining query and page after news.
+  Evaluate the meeting status at capturedAt. Keep it out of model input and fact checks.
+- The independent page
   /hd_base/KeyRate/ lists daily rates in descending order. These dates have different semantics.
   Fetch the canonical table URL even when search misses it. If extracted decision rate differs from the table, label a conflict. Reject implausible extracted rates before rendering. Never request the URL supplied by a model.
 - CBR /currency_base/daily/ (UTF-8) gives the effective date in the h2 immediately before .table-wrapper.

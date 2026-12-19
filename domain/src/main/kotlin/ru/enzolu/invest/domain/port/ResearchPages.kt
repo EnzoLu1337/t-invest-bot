@@ -158,6 +158,7 @@ interface ResearchPages {
 
     /** Return both exact, adjacent observations in the requested series or no evidence. */
     fun observations(window: MarketWindow): MarketValues? = null
+    /** Decision sentence, optionally followed by a newline and the local-only meeting notice. */
     fun keyDecision(): FetchedPage? = null
     fun keyTable(): FetchedPage? = null
     fun rates(source: RateSource): RateTable?

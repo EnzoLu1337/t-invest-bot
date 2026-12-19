@@ -2,7 +2,9 @@ package ru.enzolu.invest.digest.render
 
 import java.math.BigDecimal
 import java.time.Clock
+import java.time.Instant
 import java.time.LocalDate
+import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 import java.time.format.ResolverStyle
 import java.util.Locale
@@ -17,6 +19,7 @@ import ru.enzolu.invest.domain.port.KEY_TABLE
 import ru.enzolu.invest.domain.port.KeyRateSearch
 import ru.enzolu.invest.domain.port.RateExtraction
 import ru.enzolu.invest.domain.port.ResearchPages
+import ru.enzolu.invest.domain.time.MOSCOW
 import ru.enzolu.invest.domain.time.moscowDate
 
 internal class KeyRateReport(private val pages: ResearchPages, private val clock: Clock) {
@@ -36,15 +39,55 @@ internal class KeyRateReport(private val pages: ResearchPages, private val clock
 
     data class TableRow(val day: LocalDate, val raw: String)
 
-    data class Decision(val page: FetchedPage, val day: LocalDate, val action: String, val rate: String)
+    private val meeting = Regex(
+        """Следующее заседание Совета директоров Банка России, на котором будет рассматриваться вопрос """ +
+            """об уровне ключевой ставки, запланировано на (\d{1,2} [а-я]+ \d{4}) года\. """ +
+            """Время публикации пресс-релиза о решении Совета директоров Банка России""" +
+            """(?: и среднесрочного прогноза)? [–-] (\d{2}:\d{2}) по московскому времени\."""
+    )
 
-    fun readDecision(query: ResearchBudget.Query): Decision? {
-        val page = runCatching { query.page(pages::keyDecision) }.getOrNull() ?: return null
-        if (page.url != KEY_DECISION || page.fetchedAt > clock.instant()) return null
-        val (rawDate, action, rate) = decision.matchEntire(page.text)?.destructured ?: return null
+    data class Meeting(val day: LocalDate, val publication: LocalTime)
+
+    data class Decision(
+        val page: FetchedPage, val day: LocalDate, val action: String, val rate: String, val next: Meeting?,
+    ) {
+        fun calendar(at: Instant, includeDecision: Boolean = true): String? {
+            val now = at.atZone(MOSCOW)
+            val today = now.toLocalDate()
+            if (day > today) return null
+            val lines = mutableListOf<String>()
+            if (includeDecision && day == today) lines += "Сегодня ЦБ опубликовал решение · $action ключевую ставку · $rate%"
+            if (next != null && next.day >= today) {
+                val time = next.publication
+                lines += when {
+                    next.day > today -> "Следующее заседание ЦБ · ${RuFormat.date(next.day)} · публикация решения в $time МСК"
+                    now.toLocalTime() < time -> "Сегодня заседание ЦБ · решение ожидается в $time МСК"
+                    else -> "Сегодня заседание ЦБ · публикация по плану в $time МСК. Решение за сегодня пока не подтверждено."
+                }
+            }
+            return lines.joinToString("\n").ifBlank { null }
+        }
+    }
+
+    private fun nextMeeting(notice: String, decided: LocalDate): Meeting? {
+        val (rawDay, rawTime) = meeting.matchEntire(notice)?.destructured ?: return null
+        val day = runCatching { LocalDate.parse(rawDay, date) }.getOrNull() ?: return null
+        val time = runCatching { LocalTime.parse(rawTime) }.getOrNull() ?: return null
+        return Meeting(day, time).takeIf { day > decided }
+    }
+
+    fun readDecision(query: ResearchBudget.Query): Decision? =
+        parseDecision(runCatching { query.page(pages::keyDecision) }.getOrNull())
+
+    fun parseDecision(page: FetchedPage?): Decision? {
+        if (page == null || page.url != KEY_DECISION || page.fetchedAt > clock.instant()) return null
+        // Only the validated decision sentence may enter the optional model request.
+        val sentence = page.text.substringBefore('\n')
+        val (rawDate, action, rate) = decision.matchEntire(sentence)?.destructured ?: return null
         val day = runCatching { LocalDate.parse(rawDate, date) }.getOrNull() ?: return null
         if (day > page.fetchedAt.moscowDate() || !validRate(rate)) return null
-        return Decision(page, day, action, rate)
+        val next = nextMeeting(page.text.substringAfter('\n', ""), day)
+        return Decision(page.copy(text = sentence), day, action, rate, next)
     }
 
     fun readTable(query: ResearchBudget.Query): TableRow? {
@@ -77,6 +120,7 @@ internal class KeyRateReport(private val pages: ResearchPages, private val clock
         }
         val (release, whenDecided, _, rate) = official
         append("\n«${escapeHtml(release.text)}»")
+        official.calendar(clock.instant(), includeDecision = false)?.let { append("\n$it") }
         val result = if (search == null) {
             RateExtraction(release.text, whenDecided.toString(), rate)
         } else runCatching { query.extract { search.extract(release.text) } }.getOrNull()

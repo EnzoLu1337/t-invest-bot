@@ -2,6 +2,7 @@ package ru.enzolu.invest.digest.render
 
 import java.math.BigDecimal
 import java.time.Clock
+import java.time.Instant
 import ru.enzolu.invest.digest.analysis.ResearchBudget
 import ru.enzolu.invest.digest.facts.DigestResearch
 import ru.enzolu.invest.domain.digest.Fact
@@ -10,6 +11,8 @@ import ru.enzolu.invest.domain.digest.FactSheet
 import ru.enzolu.invest.domain.digest.FactSource
 import ru.enzolu.invest.domain.digest.FactUnit
 import ru.enzolu.invest.domain.digest.FactValue
+import ru.enzolu.invest.domain.port.FetchedPage
+import ru.enzolu.invest.domain.port.KEY_DECISION
 import ru.enzolu.invest.domain.port.KEY_TABLE
 import ru.enzolu.invest.domain.port.MarketSeries
 import ru.enzolu.invest.domain.port.MarketValues
@@ -25,6 +28,16 @@ internal class DigestMarketChecks(
     private val clock: Clock,
 ) : ResearchPages by pages {
     private val pairs = mutableMapOf<MarketWindow, MarketValues?>()
+
+    private val release = lazy { runCatching { pages.keyDecision() }.getOrNull() }
+    override fun keyDecision(): FetchedPage? = release.value
+
+    fun meeting(budget: ResearchBudget, capturedAt: Instant): String? {
+        val report = KeyRateReport(this, clock)
+        val official = if (release.isInitialized()) report.parseDecision(release.value)
+            else budget.query()?.let(report::readDecision)
+        return official?.calendar(capturedAt)?.let { """<a href="$KEY_DECISION">Банк России</a> · $it""" }
+    }
 
     private val tables = mutableMapOf<RateSource, RateTable?>()
 

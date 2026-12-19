@@ -121,7 +121,8 @@ class DailyDigestIntegrationTest @Autowired constructor(
             FetchedPage(INTERFAX_BUSINESS + id, "Индекс вырос после решения Банка России сохранить ключевую ставку на уровне 16,5% годовых.", TEST_NOW)
         ).also { macroReads++ }
         override fun keyDecision() = FetchedPage(KEY_DECISION,
-            "Совет директоров Банка России 8 декабря 2026 года принял решение сохранить ключевую ставку на уровне 16,50% годовых.",
+            "Совет директоров Банка России 8 декабря 2026 года принял решение сохранить ключевую ставку на уровне 16,50% годовых.\n" +
+                "Следующее заседание Совета директоров Банка России, на котором будет рассматриваться вопрос об уровне ключевой ставки, запланировано на 12 февраля 2027 года. Время публикации пресс-релиза о решении Совета директоров Банка России и среднесрочного прогноза – 13:30 по московскому времени.",
             TEST_NOW).also { macroReads++ }
         var keyReads = 0
         override fun keyTable(): FetchedPage {
@@ -200,6 +201,7 @@ class DailyDigestIntegrationTest @Autowired constructor(
         feed.macroReads shouldBe 3
         delivered.joinToString("\n") shouldContain "Рынок акций &lt;тест&gt;"
         delivered.joinToString("\n") shouldContain "Ставка и действие совпадают"
+        delivered.joinToString("\n") shouldContain "Следующее заседание ЦБ · 12.02.2027"
         delivered.joinToString("\n") shouldContain "Ключевая ставка · совпадает"
         feed.moexReads shouldBe 1
         feed.cbrReads shouldBe 1

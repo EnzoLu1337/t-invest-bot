@@ -214,8 +214,10 @@ class ResearchCommand(
             runCatching { macroNews(it, clock, null, budget, input.sheet.capturedAt) }
                 .getOrDefault("Лента Интерфакса недоступна.")
         }
-        val result = if (marketNews.isNullOrBlank()) research else
-            DigestResearch(research.lines + marketNews.lines(), research.verified, research.withheld)
+        val calendar = checks?.meeting(budget, input.sheet.capturedAt)
+        val extra = listOfNotNull(marketNews, calendar).flatMap { it.lines() }.filter { it.isNotBlank() }
+        val result = if (extra.isEmpty()) research else
+            DigestResearch(research.lines + extra, research.verified, research.withheld)
         return input.copy(research = result, reviewed = review.reviewed)
     }
 
