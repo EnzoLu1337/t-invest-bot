@@ -12,6 +12,7 @@ import ru.enzolu.invest.digest.decision.assessTrades
 import ru.enzolu.invest.digest.decision.loadSessions
 import ru.enzolu.invest.digest.decision.loadDividendSignals
 import ru.enzolu.invest.digest.facts.DigestInput
+import ru.enzolu.invest.digest.facts.DigestResearch
 import ru.enzolu.invest.digest.facts.modelRequest
 import ru.enzolu.invest.domain.digest.Commentary
 import ru.enzolu.invest.domain.digest.DIGEST_PROMPT_VERSION
@@ -25,6 +26,7 @@ import ru.enzolu.invest.domain.digest.DigestRunStatus
 import ru.enzolu.invest.domain.digest.MarketSession
 import ru.enzolu.invest.domain.digest.NoCommentary
 import ru.enzolu.invest.domain.digest.PartStatus
+import ru.enzolu.invest.domain.digest.ResearchReplay
 import ru.enzolu.invest.domain.digest.SendOutcome
 import ru.enzolu.invest.domain.port.DecisionPort
 import ru.enzolu.invest.domain.port.DigestRunStore
@@ -140,14 +142,14 @@ class DigestRunner(
     // Admission serializes runs for a Moscow date. Keep only the last ordinary preview in memory.
     @Volatile private var preview: DigestInput? = null
 
-    private fun prepare(base: DigestInput, role: DigestRole, test: Boolean, fresh: Boolean): DigestInput {
+    private fun prepare(base: DigestInput, role: DigestRole, test: Boolean, fresh: Boolean, date: LockedDigestDate): DigestInput {
         val scan = research ?: return if (test) base.copy(testPreview = true) else base
         if (test) return scan(base).copy(testPreview = true)
         if (role == DigestRole.OFFICIAL) {
             preview = null
             return scan(base)
         }
-        val prior = preview
+        val prior = preview ?: date.researchReplay()?.let { replay -> replayInput(base, replay) }
         if (!fresh && prior != null && prior.sheet.capturedAt <= base.sheet.capturedAt &&
             prior.sheet.copy(capturedAt = base.sheet.capturedAt) == base.sheet &&
             prior.instrumentUids == base.instrumentUids && prior.policy == base.policy
@@ -171,7 +173,7 @@ class DigestRunner(
         val parts: List<String>
         val archive: DigestArchive
         try {
-            val prepared = prepare(build(now), role, test, fresh)
+            val prepared = prepare(build(now), role, test, fresh, date)
             val previous = if (history == null) prepared.previousRecommendations else {
                 val trades = history.unsettled(prepared.sheet.date)
                 val held = history.latest(prepared.instrumentUids.values.toSet(), prepared.sheet.date)
@@ -210,7 +212,8 @@ class DigestRunner(
                 if (role == DigestRole.OFFICIAL) input.recommendations else emptyList(),
                 if (role == DigestRole.OFFICIAL) input.tradeCloses else emptyList(),
                 if (role == DigestRole.OFFICIAL) input.tradeTriggers else emptyList(),
-                if (role == DigestRole.OFFICIAL) input.tradeReviews else emptyList())
+                if (role == DigestRole.OFFICIAL) input.tradeReviews else emptyList(),
+                input.researchReplay(role, research != null))
         } catch (_: Exception) {
             try {
                 date.failBeforeRender(run.id, clock.instant())
@@ -345,6 +348,39 @@ class DigestRunner(
 
     private fun withDate(date: LocalDate, block: (LockedDigestDate) -> RunReply): RunReply =
         store.tryWithDate(date, block) ?: RunReply.Busy
+
+    private fun replayInput(base: DigestInput, replay: ResearchReplay): DigestInput? {
+        if (replay.inputFingerprint != inputFingerprint(base) || replay.capturedAt > base.sheet.capturedAt) return null
+        val facts = base.sheet.facts.associateBy { it.id }
+        val verified = replay.verifiedFactIds.mapNotNull(facts::get).toSet()
+        val withheld = replay.withheldFactIds.mapNotNull(facts::get).toSet()
+        if (verified.size != replay.verifiedFactIds.size || withheld.size != replay.withheldFactIds.size) return null
+        return base.copy(
+            sheet = base.sheet.copy(capturedAt = replay.capturedAt),
+            research = DigestResearch(replay.lines, verified, withheld),
+            reusedResearchAt = replay.capturedAt,
+        )
+    }
+
+    private fun DigestInput.researchReplay(role: DigestRole, enabled: Boolean): ResearchReplay? {
+        if (!enabled || role != DigestRole.PREVIEW) return null
+        return ResearchReplay(
+            reusedResearchAt ?: sheet.capturedAt,
+            inputFingerprint(this),
+            research.lines,
+            research.verified.map { it.id }.toSet(),
+            research.withheld.map { it.id }.toSet(),
+        )
+    }
+
+    private fun inputFingerprint(input: DigestInput): String {
+        val canonical = buildString {
+            append(input.sheet.copy(capturedAt = Instant.EPOCH))
+            append('|').append(input.policy)
+            append('|').append(input.instrumentUids.toSortedMap())
+        }
+        return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(canonical.toByteArray(StandardCharsets.UTF_8)))
+    }
 
     private fun manualReceipt(destination: String, requestKey: String): String {
         val bytes = "$destination\u0000$requestKey".toByteArray(StandardCharsets.UTF_8)

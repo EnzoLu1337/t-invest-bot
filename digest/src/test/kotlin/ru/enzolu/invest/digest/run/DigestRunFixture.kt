@@ -153,11 +153,15 @@ internal class FakeDigestRunStore : DigestRunStore {
         val runs = mutableListOf<DigestRun>()
         val parts = mutableMapOf<Long, MutableList<DigestPart>>()
         var archive: DigestArchive? = null
+        val archives = mutableMapOf<Long, DigestArchive>()
         override fun runs(): List<DigestRun> = runs.toList()
         override fun parts(runId: Long): List<DigestPart> {
             beforeReadParts?.invoke()
             return parts[runId]?.toList().orEmpty()
         }
+        override fun researchReplay(): ResearchReplay? = runs.asSequence()
+            .filter { it.role == DigestRole.PREVIEW && it.status == DigestRunStatus.SENT }
+            .maxByOrNull { it.id }?.let { archives[it.id]?.researchReplay }
         override fun claimManualRequest(key: String): Boolean = synchronized(claims) {
             if (key in claims) false else { claims += key; true }
         }
@@ -170,6 +174,7 @@ internal class FakeDigestRunStore : DigestRunStore {
         override fun rendered(runId: Long, archive: DigestArchive, parts: List<String>) {
             events += "rendered:$runId"
             this.archive = archive
+            this.archives[runId] = archive
             this.parts[runId] = parts.mapIndexed { index, value -> DigestPart(index, value, PartStatus.PENDING, null, null) }.toMutableList()
             update(runId) { it.copy(status = DigestRunStatus.RENDERED) }
         }

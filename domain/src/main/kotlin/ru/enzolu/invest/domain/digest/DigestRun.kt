@@ -31,6 +31,15 @@ data class DigestPart(
     val notBefore: Instant?,
 )
 
+/** Local research result that may be reused by an ordinary preview after restart. */
+data class ResearchReplay(
+    val capturedAt: Instant,
+    val inputFingerprint: String,
+    val lines: List<String>,
+    val verifiedFactIds: Set<String> = emptySet(),
+    val withheldFactIds: Set<String> = emptySet(),
+)
+
 data class DigestArchive(
     val facts: FactSheet,
     val promptVersion: String?,
@@ -41,6 +50,7 @@ data class DigestArchive(
     val tradeCloses: List<TradeClose> = emptyList(),
     val tradeTriggers: List<TradeTrigger> = emptyList(),
     val tradeReviews: List<TradeReview> = emptyList(),
+    val researchReplay: ResearchReplay? = null,
 )
 
 sealed interface SendOutcome {

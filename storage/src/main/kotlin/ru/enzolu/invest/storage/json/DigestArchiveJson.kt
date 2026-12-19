@@ -28,14 +28,31 @@ import ru.enzolu.invest.domain.digest.EvidenceStatement
 import ru.enzolu.invest.domain.digest.Fact
 import ru.enzolu.invest.domain.digest.FactValue
 import ru.enzolu.invest.domain.digest.RecommendationDraft
+import ru.enzolu.invest.domain.digest.ResearchReplay
 import ru.enzolu.invest.domain.digest.ReviewKind
+import ru.enzolu.invest.domain.digest.TradeClose
+import ru.enzolu.invest.domain.digest.TradeReview
+import ru.enzolu.invest.domain.digest.TradeTrigger
 import ru.enzolu.invest.domain.digest.WatchEntry
+import ru.enzolu.invest.domain.instrument.InstrumentUid
 import ru.enzolu.invest.domain.money.Money
 
 internal object DigestArchiveJson {
+    fun researchReplay(json: String): ResearchReplay? {
+        val root = Json.parseToJsonElement(json).jsonObject
+        val row = root["researchReplay"]?.takeUnless { it is JsonNull }?.jsonObject ?: return null
+        return ResearchReplay(
+            Instant.parse(row.text("capturedAt")),
+            row.text("inputFingerprint"),
+            row["lines"]?.jsonArray?.map { it.jsonPrimitive.content }.orEmpty(),
+            row["verifiedFactIds"]?.jsonArray?.map { it.jsonPrimitive.content }?.toSet().orEmpty(),
+            row["withheldFactIds"]?.jsonArray?.map { it.jsonPrimitive.content }?.toSet().orEmpty(),
+        )
+    }
+
     fun observation(json: String, number: Int, day: LocalDate, previous: LocalDate?): DigestObservation? {
         val root = Json.parseToJsonElement(json).jsonObject
-        if (root.text("schemaVersion") !in setOf("1", "2")) return null
+        if (root.text("schemaVersion") !in setOf("1", "2", "3", "4")) return null
         val watch = root["commentary"]?.jsonObject?.get("decision")?.jsonObject?.get("watch")
             ?.jsonArray?.getOrNull(number - 1)?.jsonObject ?: return null
         val sheet = root.getValue("factSheet").jsonObject
@@ -105,13 +122,82 @@ internal object DigestArchiveJson {
     fun encode(archive: DigestArchive): String = Json.encodeToString(
         JsonObject(
             mapOf(
-                "schemaVersion" to JsonPrimitive(if (archive.facts.corporate == null) 1 else 2),
+                "schemaVersion" to JsonPrimitive(when {
+                    archive.hasStructuredState() -> 4
+                    archive.researchReplay != null -> 3
+                    archive.facts.corporate != null -> 2
+                    else -> 1
+                }),
                 "factSheet" to factSheet(archive),
                 "promptVersion" to archive.promptVersion.jsonOrNull(),
                 "commentary" to commentary(archive.commentary),
+                "researchReplay" to (archive.researchReplay?.let { research(it) as JsonElement } ?: JsonNull),
+                "runState" to if (archive.hasStructuredState()) runState(archive) else JsonNull,
             ),
         ),
     )
+
+    private fun DigestArchive.hasStructuredState() = recommendations.isNotEmpty() || tradeCloses.isNotEmpty() ||
+        tradeTriggers.isNotEmpty() || tradeReviews.isNotEmpty()
+
+    private fun runState(value: DigestArchive): JsonObject = buildJsonObject {
+        put("reviewed", strings(value.reviewed.map(InstrumentUid::value).sorted()))
+        put("instrumentUids", JsonObject(value.instrumentUids.toSortedMap().mapValues { JsonPrimitive(it.value.value) }))
+        put("recommendations", JsonArray(value.recommendations.map(::recommendation)))
+        put("tradeCloses", JsonArray(value.tradeCloses.map(::tradeClose)))
+        put("tradeTriggers", JsonArray(value.tradeTriggers.map(::tradeTrigger)))
+        put("tradeReviews", JsonArray(value.tradeReviews.map(::tradeReview)))
+    }
+
+    private fun recommendation(value: RecommendationDraft): JsonObject = buildJsonObject {
+        put("uid", value.uid.value)
+        put("code", value.code)
+        put("action", value.action.name)
+        put("thesis", buildJsonObject {
+            put("stance", value.thesis.stance.name)
+            put("businessView", value.thesis.businessView)
+            put("valuationView", value.thesis.valuationView.jsonOrNull())
+            put("horizonDays", value.thesis.horizonDays)
+        })
+        put("validUntil", value.validUntil.toString())
+        put("evidence", strings(value.evidence))
+        put("reason", value.reason)
+        put("counterArgument", value.counterArgument)
+        put("uncertainty", value.uncertainty)
+        put("blocks", strings(value.blocks.sorted()))
+        put("trade", value.trade?.let { Json.parseToJsonElement(TradeTermsJson.encode(it)) } ?: JsonNull)
+    }
+
+    private fun tradeClose(value: TradeClose): JsonObject = buildJsonObject {
+        put("issuedRunId", value.issuedRunId)
+        put("uid", value.uid.value)
+        put("closedAt", value.at.toString())
+        put("quantity", value.quantity?.toPlainString().jsonOrNull())
+        put("averageRub", value.averageRub?.toPlainString().jsonOrNull())
+        put("reason", value.reason.name)
+    }
+
+    private fun tradeTrigger(value: TradeTrigger): JsonObject = buildJsonObject {
+        put("issuedRunId", value.issuedRunId)
+        put("uid", value.uid.value)
+        put("confirmedAt", value.at.toString())
+    }
+
+    private fun tradeReview(value: TradeReview): JsonObject = buildJsonObject {
+        put("issuedRunId", value.issuedRunId)
+        put("uid", value.uid.value)
+        put("kind", value.kind.name)
+        put("reason", value.reason)
+        put("evidence", strings(value.evidence))
+    }
+
+    private fun research(value: ResearchReplay): JsonObject = buildJsonObject {
+        put("capturedAt", value.capturedAt.toString())
+        put("inputFingerprint", value.inputFingerprint)
+        put("lines", strings(value.lines))
+        put("verifiedFactIds", strings(value.verifiedFactIds.sorted()))
+        put("withheldFactIds", strings(value.withheldFactIds.sorted()))
+    }
 
     private fun factSheet(archive: DigestArchive): JsonObject {
         val sheet = archive.facts

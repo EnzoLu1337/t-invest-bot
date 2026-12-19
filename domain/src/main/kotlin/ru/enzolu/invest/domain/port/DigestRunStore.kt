@@ -9,6 +9,7 @@ import ru.enzolu.invest.domain.digest.DigestRun
 import ru.enzolu.invest.domain.digest.DigestRunKind
 import ru.enzolu.invest.domain.digest.DigestRole
 import ru.enzolu.invest.domain.digest.MarketSession
+import ru.enzolu.invest.domain.digest.ResearchReplay
 import ru.enzolu.invest.domain.digest.SendOutcome
 
 fun interface TradingCalendar {
@@ -28,6 +29,8 @@ interface DigestRunStore {
 interface LockedDigestDate {
     fun runs(): List<DigestRun>
     fun parts(runId: Long): List<DigestPart>
+    /** Latest fully delivered ordinary preview research, if present. */
+    fun researchReplay(): ResearchReplay?
     fun claimManualRequest(key: String): Boolean
     fun start(kind: DigestRunKind, role: DigestRole, now: Instant, destination: String): DigestRun
     fun rendered(runId: Long, archive: DigestArchive, parts: List<String>)

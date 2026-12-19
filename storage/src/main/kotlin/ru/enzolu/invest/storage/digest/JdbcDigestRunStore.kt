@@ -61,6 +61,14 @@ class JdbcDigestRunStore(
                 where p.run_id = :id and r.run_date = :date order by p.ordinal""",
         ).param("id", runId).param("date", date).query(PART).list()
 
+        override fun researchReplay(): ru.enzolu.invest.domain.digest.ResearchReplay? = jdbc.sql(
+            """select archive from digest_run
+                where run_date = :date and role = 'PREVIEW' and status = 'SENT' and archive is not null
+                  and jsonb_typeof(archive -> 'researchReplay') = 'object'
+                order by id desc limit 1""".trimIndent(),
+        ).param("date", date).query(String::class.java).optional()
+            .map(DigestArchiveJson::researchReplay).orElse(null)
+
         override fun claimManualRequest(key: String): Boolean = tx {
             jdbc.sql("insert into digest_manual_request(request_key, run_date) values (:key, :date) on conflict (request_key) do nothing")
                 .param("key", key).param("date", date).update() == 1

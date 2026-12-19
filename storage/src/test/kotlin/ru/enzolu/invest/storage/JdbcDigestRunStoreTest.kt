@@ -73,6 +73,21 @@ class JdbcDigestRunStoreTest @Autowired constructor(
     }
 
     @Test
+    fun `persisted preview research appears only after complete delivery`() {
+        val day = LocalDate.of(2199, 2, 2)
+        val replay = ResearchReplay(now, "fingerprint", listOf("local scan"), setOf("F1"), emptySet())
+        store().tryWithDate(day) { locked ->
+            val run = locked.start(DigestRunKind.MANUAL, DigestRole.PREVIEW, now, destination)
+            locked.rendered(run.id, archive().copy(researchReplay = replay), listOf("preview"))
+            locked.researchReplay() shouldBe null
+            locked.beginPart(run.id, 1, now)
+            locked.confirmPart(run.id, 1, 120, now)
+            locked.researchReplay() shouldBe replay
+            Unit
+        }
+    }
+
+    @Test
     fun `sold out holdings remain trackable until an official settlement is delivered`() {
         val history = JdbcRecommendationHistory(org.springframework.jdbc.core.simple.JdbcClient.create(dataSource))
         val uid = InstrumentUid("settlement-$date")

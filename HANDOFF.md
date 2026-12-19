@@ -2,6 +2,21 @@
 
 ## Latest continuation
 
+Ordinary digest previews now persist bounded research replay metadata in the existing
+archive JSON. After a process restart, the latest fully delivered preview can reuse its
+local research lines and verified/withheld fact IDs when the current snapshot, policy and
+instrument map match a SHA-256 fingerprint. The replay ignores capture-time drift, never
+reads a preview that is not `SENT`, and is bypassed by `fresh`, test previews and official
+runs. No raw page payload, provider request or response is persisted. Added digest unit,
+JSON round-trip and PostgreSQL delivery-boundary coverage. Archive schema version 3 is
+used only when replay metadata is present; older archives remain readable.
+
+The same archive JSON now preserves the complete structured local run state when present.
+That section includes reviewed UIDs, the run-local UID map, validated recommendation
+drafts and local trade close, trigger and review rows. Lifecycle rows remain excluded from
+provider requests and are still published to their normalized PostgreSQL tables in the
+same render transaction. Schema version 4 is used only for this structured state.
+
 Verified share valuation is now wired into the digest. A positive current-week
 T-Invest fundamentals sample creates scoped `FactMetric.PE_RATIO` and/or
 `FactMetric.DIVIDEND_YIELD` facts for a held share. Both facts keep the portfolio

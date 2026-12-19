@@ -59,6 +59,39 @@ class DigestRunnerTest {
     }
 
     @Test
+    fun `ordinary preview reuses persisted research after runner restart`() {
+        val fixture = DigestRunFixture()
+        fixture.now = fixture.now.minusSeconds(3600)
+        fixture.input = fixture.modelEligibleInput
+        var reads = 0
+        fixture.sender = { html -> fixture.sent += html; SendOutcome.Accepted(1) }
+        fixture.renderWith = { input, _, _ -> listOf(input.research.lines.single()) }
+        val first = fixture.runner(manualCap = 0, research = { input ->
+            reads++
+            input.copy(research = DigestResearch(listOf("persisted scan")))
+        })
+
+        first.manual("first") shouldBe RunReply.Delivered
+        reads shouldBe 1
+        val originalCapturedAt = fixture.input.sheet.capturedAt
+        fixture.input = fixture.input.copy(sheet = fixture.input.sheet.copy(capturedAt = fixture.input.sheet.capturedAt.plusSeconds(60)))
+
+        val restarted = fixture.runner(manualCap = 0, research = { error("persisted replay must avoid a new scan") })
+        restarted.manual("second") shouldBe RunReply.Delivered
+        reads shouldBe 1
+        fixture.sent.takeLast(2) shouldBe listOf("persisted scan", "persisted scan")
+        fixture.store.archives.last().researchReplay?.capturedAt shouldBe originalCapturedAt
+
+        val fresh = fixture.runner(manualCap = 0, research = { input ->
+            reads++
+            input.copy(research = DigestResearch(listOf("fresh scan")))
+        })
+        fresh.fresh("third") shouldBe RunReply.Delivered
+        reads shouldBe 2
+        fixture.sent.last() shouldBe "fresh scan"
+    }
+
+    @Test
     fun `test preview builds fresh facts after unknown preview without replay or model calls`() {
         val fixture = DigestRunFixture(parts = listOf("old"))
         fixture.now = Instant.parse("2026-12-08T10:00:00Z")

@@ -14,6 +14,9 @@ import ru.enzolu.invest.domain.digest.DigestAccount
 import ru.enzolu.invest.domain.digest.DigestArchive
 import ru.enzolu.invest.domain.digest.FactSheet
 import ru.enzolu.invest.domain.digest.NoCommentary
+import ru.enzolu.invest.domain.digest.ResearchReplay
+import ru.enzolu.invest.domain.digest.TradeTrigger
+import ru.enzolu.invest.domain.instrument.InstrumentUid
 import ru.enzolu.invest.domain.portfolio.BrokerAccountType
 
 class DigestArchiveJsonTest {
@@ -55,5 +58,37 @@ class DigestArchiveJsonTest {
         amount.isString shouldBe true
         amount.content shouldBe "10.000000001"
         row.getValue("inputs").jsonArray.isEmpty() shouldBe true
+    }
+
+    @Test
+    fun `archive stores bounded research replay metadata without raw source content`() {
+        val replay = ResearchReplay(now, "fingerprint", listOf("Проверено локально"), setOf("F1"), setOf("F2"))
+        val encoded = DigestArchiveJson.encode(archive.copy(researchReplay = replay))
+        val root = Json.parseToJsonElement(encoded).jsonObject
+        root.getValue("schemaVersion").jsonPrimitive.content shouldBe "3"
+        val row = root.getValue("researchReplay").jsonObject
+        row.getValue("capturedAt").jsonPrimitive.content shouldBe now.toString()
+        row.getValue("inputFingerprint").jsonPrimitive.content shouldBe "fingerprint"
+        row.getValue("lines").jsonArray.single().jsonPrimitive.content shouldBe "Проверено локально"
+        DigestArchiveJson.researchReplay(encoded) shouldBe replay
+        encoded.contains("https://") shouldBe false
+    }
+
+    @Test
+    fun `archive keeps structured local run state for trigger replay`() {
+        val uid = InstrumentUid("uid-1")
+        val structured = archive.copy(
+            reviewed = setOf(uid),
+            instrumentUids = mapOf("I1" to uid),
+            tradeTriggers = listOf(TradeTrigger(42, uid, now.plusSeconds(5))),
+        )
+        val root = Json.parseToJsonElement(DigestArchiveJson.encode(structured)).jsonObject
+        root.getValue("schemaVersion").jsonPrimitive.content shouldBe "4"
+        val state = root.getValue("runState").jsonObject
+        state.getValue("reviewed").jsonArray.single().jsonPrimitive.content shouldBe "uid-1"
+        state.getValue("instrumentUids").jsonObject.getValue("I1").jsonPrimitive.content shouldBe "uid-1"
+        val trigger = state.getValue("tradeTriggers").jsonArray.single().jsonObject
+        trigger.getValue("issuedRunId").jsonPrimitive.content shouldBe "42"
+        trigger.getValue("confirmedAt").jsonPrimitive.content shouldBe "2026-12-08T16:15:05Z"
     }
 }

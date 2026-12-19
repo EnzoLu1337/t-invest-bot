@@ -298,7 +298,7 @@ class DailyDigestIntegrationTest @Autowired constructor(
                     rows.next() shouldBe true
                     rows.getString("status") shouldBe "SENT"
                     rows.getString("prompt") shouldBe "digest-decisions-v7"
-                    rows.getString("version") shouldBe "1"
+                    rows.getString("version") shouldBe "4"
                     rows.getBoolean("corporate") shouldBe false
                     rows.getBoolean("linked") shouldBe true
                     rows.getBoolean("baseline") shouldBe true
