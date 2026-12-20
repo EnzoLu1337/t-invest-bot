@@ -2,6 +2,26 @@
 
 ## Final verification refresh
 
+## Fixed holiday labels in the weekly calendar
+
+`WeeklyCalendar` now names the fixed Russian public holidays shown when a
+weekly CPI slot falls on a holiday. It covers Defender of the Fatherland Day,
+International Women's Day, Spring and Labour Day, Victory Day, Russia Day,
+National Unity Day and the January New Year holidays. The calendar remains
+indicative and still does not infer a Rosstat publication date or move an OFZ
+auction automatically. `WeeklyCalendarTest` includes regressions for National
+Unity Day and the January holidays.
+
+The focused digest test run passed all 19 tests. The full offline Gradle build
+passed with the Colima Testcontainers socket settings. The local Compose app
+was rebuilt and recreated, and `invest-app-1` remained healthy with
+`/actuator/health` reporting `{"groups":["liveness","readiness"],"status":"UP"}`.
+A real AyuGram check sent `/news macro` after the rebuild and received a fresh
+macro-calendar response with the CBR rate and currency section. The current
+week did not contain a fixed holiday, so the new `праздник:` wording was
+validated by unit tests rather than that live response. No `.env` change,
+broker write, remote deployment or push was performed.
+
 ## Portfolio-yield dialogue verification
 
 The portfolio-yield regression now keeps `Какая доходность портфеля?` on the

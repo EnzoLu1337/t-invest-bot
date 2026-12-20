@@ -339,7 +339,7 @@ class WeeklyCalendarTest {
     @Test
     fun `holiday dates never imply an auction or an overdue CPI release`() {
         val day = report("2026-11-04T17:00:00Z")
-        day shouldContain "04.11.2026 · праздник"
+        day shouldContain "04.11.2026 · праздник: День народного единства"
         day shouldContain "04.11.2026 · нет основной сессии"
         day shouldNotContain "данные ожидаются"
         day shouldNotContain "05.11.2026"
@@ -348,6 +348,8 @@ class WeeklyCalendarTest {
         val actual = report("2026-11-07T05:01:01Z")
         actual shouldContain "пост от 07.11.2026"
         actual shouldContain "ИПЦ 99,96%"
+        prices = emptyList()
+        report("2027-01-06T16:00:00Z") shouldContain "праздник: новогодние каникулы"
     }
 
     @Test

@@ -29,8 +29,14 @@ class WeeklyCalendar(
     private val releases = WeeklySlot(cpiDay, cpiMoves)
     private val auctions = WeeklySlot(auctionDay, auctionMoves)
     // Fixed public holidays only. Exchange sessions do not determine Rosstat publication days.
-    private val holidays = setOf("02-23", "03-08", "05-01", "05-09", "06-12", "11-04")
-        .map { MonthDay.parse("--$it") }.toSet()
+    private val holidays = mapOf(
+        MonthDay.of(2, 23) to "День защитника Отечества",
+        MonthDay.of(3, 8) to "Международный женский день",
+        MonthDay.of(5, 1) to "Праздник Весны и Труда",
+        MonthDay.of(5, 9) to "День Победы",
+        MonthDay.of(6, 12) to "День России",
+        MonthDay.of(11, 4) to "День народного единства",
+    )
 
     private val period = """(\d{1,2})(?: ([а-я]+))? по (\d{1,2}) ([а-я]+)(?: (\d{4}) года)?"""
     private val weekly = Regex(
@@ -99,7 +105,10 @@ class WeeklyCalendar(
         val notices = cancellations[auction].orEmpty()
         val facts = (prices + cancellations.values.mapNotNull { it.singleOrNull() }).toMutableList()
         val closed = !MarketCalendar.isTradingDay(auction)
-        val holiday = (cpi.monthValue == 1 && cpi.dayOfMonth <= 8) || MonthDay.from(cpi) in holidays
+        val holiday = when {
+            cpi.monthValue == 1 && cpi.dayOfMonth <= 8 -> "новогодние каникулы"
+            else -> holidays[MonthDay.from(cpi)]
+        }
         val status = when {
             notices.size == 1 -> notices.single().publication()
             notices.isNotEmpty() -> null
@@ -109,8 +118,8 @@ class WeeklyCalendar(
         if (facts.isNotEmpty()) observe(facts)
         return buildString {
             append("ИПЦ за неделю · ${release.label()}")
-            if (holiday && (actual == null || cpi != today)) {
-                append(" · праздник · дата публикации не подтверждена")
+            if (holiday != null && (actual == null || cpi != today)) {
+                append(" · праздник: $holiday · дата публикации не подтверждена")
             } else {
                 append(" · ориентир $cpiTime МСК")
                 if (cpi == today && actual == null) {
