@@ -99,11 +99,6 @@ import ru.enzolu.invest.telegram.api.TelegramApi
 @ConditionalOnBooleanProperty(name = ["invest.telegram.enabled"], matchIfMissing = true)
 class TelegramConfig {
     @Bean
-    fun recommendationEvaluationReport(history: RecommendationHistory, instruments: InstrumentRepository,
-        market: MarketStore, clock: Clock, shadowOrders: ShadowOrderRepository) =
-        RecommendationEvaluationReport(history, instruments, market.bars, clock, shadowOrders)
-
-    @Bean
     fun telegramApi(properties: TelegramProperties): TelegramApi {
         val http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build()
         val requestFactory = JdkClientHttpRequestFactory(http).apply {
@@ -224,6 +219,7 @@ class TelegramConfig {
         checkService: CheckService, checkRenderer: CheckRenderer, clock: Clock,
         observations: ObservationHistory, daily: DailyDigestRenderer, evaluation: RecommendationEvaluationReport,
         digest: ObjectProvider<DigestCommand>, corporate: ObjectProvider<CorporateCommand>,
+        shadow: ObjectProvider<ShadowOrderService>,
     ) = CommandRouter(
         PortfolioCommand(
             live = sync::syncAll,
@@ -249,13 +245,15 @@ class TelegramConfig {
             costReport(day, route.maxCallsPerDay, ledger.calls(day), budgetSource.getIfAvailable()?.read())
         },
         evaluation = evaluation::render,
+        shadow = shadow.getIfAvailable()?.let { it::run },
     )
 
     @Bean(initMethod = "start", destroyMethod = "close")
-    fun telegramPoller(api: TelegramApi, router: CommandRouter, properties: TelegramProperties): TelegramPoller {
+    fun telegramPoller(api: TelegramApi, router: CommandRouter, properties: TelegramProperties,
+        web: WebAppProperties): TelegramPoller {
         require(properties.botToken.isNotBlank()) { "TELEGRAM_BOT_TOKEN is not set" }
         require(properties.chatId != 0L) { "TELEGRAM_CHAT_ID is not set" }
-        return TelegramPoller(api, router, properties.chatId, POLL_TIMEOUT_SECONDS)
+        return TelegramPoller(api, router, properties.chatId, POLL_TIMEOUT_SECONDS, web.menuButton())
     }
     private companion object { const val POLL_TIMEOUT_SECONDS = 50 }
 }

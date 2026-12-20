@@ -34,6 +34,8 @@ import ru.enzolu.invest.domain.port.MoexPort
 import ru.enzolu.invest.domain.port.OperationRepository
 import ru.enzolu.invest.domain.port.PortfolioSnapshotRepository
 import ru.enzolu.invest.domain.port.SecurityInfoRepository
+import ru.enzolu.invest.domain.port.RecommendationHistory
+import ru.enzolu.invest.digest.evaluation.RecommendationEvaluationReport
 
 @Configuration(proxyBeanMethods = false)
 class DigestConfig {
@@ -41,6 +43,11 @@ class DigestConfig {
     fun portfolioSync(broker: BrokerPort, accounts: AccountRepository, instruments: InstrumentRepository,
         snapshots: PortfolioSnapshotRepository, operations: OperationRepository, clock: Clock) =
         PortfolioSync(broker, accounts, instruments, snapshots, operations, clock)
+
+    @Bean
+    fun recommendationEvaluationReport(history: RecommendationHistory, instruments: InstrumentRepository,
+        market: MarketStore, clock: Clock, shadowOrders: ru.enzolu.invest.domain.port.ShadowOrderRepository) =
+        RecommendationEvaluationReport(history, instruments, market.bars, clock, shadowOrders)
 
     @Bean
     fun portfolioRenderer() = PortfolioRenderer()

@@ -7,6 +7,7 @@ import org.springframework.boot.context.properties.ConfigurationProperties
 import ru.enzolu.invest.broker.tinvest.TinvestChannels
 import ru.enzolu.invest.digest.render.CalendarMove
 import ru.enzolu.invest.digest.run.DigestTiming
+import ru.enzolu.invest.telegram.api.WebAppMenuButton
 
 /** T-Invest access. The token must be read-only in stage 1. */
 @ConfigurationProperties("invest.tinvest")
@@ -29,6 +30,16 @@ data class TelegramProperties(
     val baseUrl: String = "https://api.telegram.org",
 ) {
     override fun toString() = "TelegramProperties(enabled=$enabled, chatId=$chatId, baseUrl=$baseUrl, botToken=***)"
+}
+
+@ConfigurationProperties("invest.web")
+data class WebAppProperties(
+    val enabled: Boolean = false,
+    val url: String = "",
+    val initDataMaxAgeSeconds: Long = 600,
+) {
+    fun menuButton(): WebAppMenuButton? = url.trim().takeIf { enabled && it.startsWith("https://") }
+        ?.let { WebAppMenuButton("Портфель", it) }
 }
 
 /** Public market data sources (no credentials) and the startup backfill switch. */

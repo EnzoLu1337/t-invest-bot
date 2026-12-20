@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Инвест-портфель</title>
+  <style>
+    :root { color-scheme: light dark; font-family: system-ui, sans-serif; background: var(--tg-theme-bg-color, #f3f5f7); color: var(--tg-theme-text-color, #202124); }
+    body { margin: 0; padding: 18px; max-width: 760px; margin-inline: auto; }
+    h1 { font-size: 1.45rem; margin: 0 0 6px; }
+    h2 { font-size: 1.05rem; margin: 0 0 12px; }
+    .muted { color: var(--tg-theme-hint-color, #6b7280); }
+    .status { min-height: 1.5em; margin: 0 0 16px; }
+    .account, .position { background: var(--tg-theme-secondary-bg-color, #fff); border-radius: 14px; padding: 14px; margin: 12px 0; box-shadow: 0 1px 5px rgb(0 0 0 / 8%); }
+    .summary, .position-head { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; }
+    .summary { margin: 10px 0; }
+    .position-head { font-weight: 650; }
+    .value { font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .position-meta { display: flex; justify-content: space-between; gap: 12px; margin-top: 6px; }
+    .empty { padding: 18px 0; }
+    .nav { display: flex; gap: 8px; flex-wrap: wrap; margin: 14px 0 18px; }
+    .nav a, .nav button { border: 0; border-radius: 999px; padding: 8px 12px; color: var(--tg-theme-button-text-color, #fff); background: var(--tg-theme-button-color, #2481cc); font: inherit; text-decoration: none; cursor: pointer; }
+    .nav button:disabled { opacity: .6; cursor: wait; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Инвест-портфель</h1>
+    <p id="status" class="status muted" role="status">Загрузка сохранённого снимка…</p>
+    <nav class="nav" aria-label="Разделы">
+      <a href="#portfolio">Портфель</a>
+      <a href="#income">Доходы</a>
+      <a href="#evaluation">Оценка</a>
+      <button id="refresh" type="button">Обновить</button>
+    </nav>
+    <section id="portfolio" aria-live="polite"></section>
+    <section id="income" aria-live="polite"></section>
+    <section id="evaluation" aria-live="polite"></section>
+  </main>
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <script src="/web/app.js"></script>
+</body>
+</html>

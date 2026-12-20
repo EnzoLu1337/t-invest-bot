@@ -118,6 +118,20 @@ class FinancialHistoryTest {
     }
 
     @Test
+    fun `reports a stale quote separately from a missing quote`() {
+        val end = snapshot.copy(
+            totalValue = m(200),
+            positions = listOf(Position(uid, BigDecimal.ONE, m(200), m(200), m(200), null, null)),
+        )
+        val buy = op(BUY, -100, -900000, 1)
+
+        report(listOf(buy), end = end, bars = listOf(bar(date.minusDays(10), 100)), from = date.minusDays(1), through = date)
+            .securities.single().gap shouldBe ResultGap.QUOTE_STALE
+        report(listOf(buy), end = end, from = date.minusDays(1), through = date)
+            .securities.single().gap shouldBe ResultGap.QUOTE_MISSING
+    }
+
+    @Test
     fun `reconstructs account value from cash at snapshot without treating a deposit as profit`() {
         val prior = date.minusDays(1)
         val ops = listOf(op(BUY, -70, -100, 1), op(SELL, 90, 0, 1), op(INPUT, 60))

@@ -1,0 +1,53 @@
+# Stage 3: Telegram Mini App foundation
+
+## Goal
+
+Provide a read-only HTTP contract for a future Telegram Mini App while keeping
+the existing Telegram bot, broker boundaries and sandbox executor unchanged.
+The web surface is disabled by default and authenticates every request with
+Telegram Web App `initData` verified against the configured bot token and owner
+chat ID.
+
+## Delivery order
+
+1. **Authentication**
+   - Verify the Telegram HMAC-SHA256 `data_check_string`.
+   - Reject stale, future, malformed, duplicated or tampered fields.
+   - Accept only the configured owner user ID.
+   - Keep the token and raw init data out of logs.
+2. **Read-only API**
+   - Add `GET /api/web/portfolio` behind `INVEST_WEB_ENABLED=false` by default.
+   - Return sanitized account, money and position DTOs without broker account IDs,
+     instrument UIDs, raw operations or provider payloads.
+   - Read the existing local snapshot path only. The endpoint never triggers a
+     broker refresh and never submits orders.
+3. **Mini App shell**
+   - Add a static or separately served client after the API contract is stable.
+   - Use Telegram `initData` in the request header and render loading, stale and
+     incomplete-data states explicitly.
+4. **Report coverage**
+   - Expose income, evaluation and research views through bounded read-only
+     endpoints that reuse existing domain services.
+   - Preserve the bot commands as a fallback and keep callback state server-side.
+5. **Sandbox controls**
+   - Add a separate, explicit UI route only after the read-only app is verified.
+   - Keep sandbox writes opt-in and never expose real-account order methods.
+
+## First slice status
+
+- Telegram Web App authentication and unit coverage are implemented.
+- The read-only portfolio controller and sanitized DTO contract are implemented.
+- The static Mini App shell is implemented under `app/src/main/resources/static/web/`.
+- Read-only income and recommendation-evaluation endpoints are implemented
+  under `/api/web/income` and `/api/web/evaluation`, with bounded sanitized DTOs.
+- The static shell renders income and evaluation summaries without HTML injection.
+- The shell has section anchors for portfolio, income and evaluation plus a refresh control that reloads all three read-only reports with the signed header.
+- Telegram startup registers a native chat-scoped Web App menu button only when
+  `INVEST_WEB_ENABLED=true` and `INVEST_WEB_URL` is a trimmed HTTPS URL.
+- The menu button payload and registration ordering have direct Telegram API and
+  poller coverage.
+- Spring wiring, Colima-backed Docker verification and a real AyuGram `/help`
+  regression check are complete.
+- The web property and all Web App API routes are disabled by default.
+- The next slice is selecting the real HTTPS hosting URL and enabling the Telegram
+  menu button for the Mini App.

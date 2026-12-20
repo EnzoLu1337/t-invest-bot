@@ -34,7 +34,8 @@ import ru.enzolu.invest.telegram.CorporateCommand
 @ConditionalOnProperty(name = ["invest.corporate-events.enabled"], havingValue = "true")
 class CorporateEventsConfig {
     @Bean
-    fun corporateEventsSource(channel: ManagedChannel): CorporateEventsSource = TinvestCorporateEvents(channel)
+    fun corporateEventsSource(@Qualifier("tinvestChannel") channel: ManagedChannel): CorporateEventsSource =
+        TinvestCorporateEvents(channel)
 
     @Bean
     fun corporateUniverse(snapshots: PortfolioSnapshotRepository, operations: OperationRepository,

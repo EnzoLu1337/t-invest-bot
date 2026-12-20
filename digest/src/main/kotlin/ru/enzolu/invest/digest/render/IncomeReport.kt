@@ -282,6 +282,8 @@ class IncomeReport(private val view: IncomeView) {
 private fun ResultGap.explain() = when (this) {
     ResultGap.HISTORY -> "не удалось сверить историю позиции"
     ResultGap.QUOTE -> "нет цены, номинала или НКД на границе периода"
+    ResultGap.QUOTE_MISSING -> "нет котировки, номинала или НКД на границе периода"
+    ResultGap.QUOTE_STALE -> "последняя котировка старше допустимого окна"
     ResultGap.SNAPSHOT -> "сверка снимка или операций не подтверждена"
     ResultGap.INSTRUMENT -> "нет надёжных данных об инструменте"
     ResultGap.CURRENCY -> "разные валюты"

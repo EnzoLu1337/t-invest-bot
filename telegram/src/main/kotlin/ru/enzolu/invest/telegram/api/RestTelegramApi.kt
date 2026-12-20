@@ -51,6 +51,19 @@ class RestTelegramApi(
         })
     }
 
+    override fun setChatMenuButton(chatId: Long, text: String, webAppUrl: String) {
+        require(chatId > 0)
+        require(text.isNotBlank() && webAppUrl.startsWith("https://"))
+        booleanCall("setChatMenuButton", buildJsonObject {
+            put("chat_id", chatId)
+            putJsonObject("menu_button") {
+                put("type", "web_app")
+                put("text", text)
+                putJsonObject("web_app") { put("url", webAppUrl) }
+            }
+        })
+    }
+
     override fun answerCallbackQuery(id: String, text: String?) {
         booleanCall("answerCallbackQuery", buildJsonObject {
             put("callback_query_id", id)

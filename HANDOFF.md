@@ -1,5 +1,161 @@
 # Invest Bot handoff: 2026-12-20
 
+## Stage 1 follow-up: explicit historical quote gaps
+
+Financial income rows now distinguish a missing historical quote from a quote
+whose latest available market session is outside the seven-day recovery window.
+`ResultGap.QUOTE_MISSING` and `ResultGap.QUOTE_STALE` preserve the existing
+fail-closed valuation behaviour while giving the Russian income report a useful
+diagnostic. Regression coverage uses a checked holding with a stale bar and the
+same holding without any bar. Analytics and digest test suites passed.
+
+This is a source-only improvement. No broker write, sandbox order, deployment,
+or configuration change was made. The next functional slice remains bounded
+historical identity and price recovery, followed by sandbox lifecycle work.
+
+## Stage 3 first slice: Telegram Mini App foundation
+
+The next roadmap stage has started after the verified sandbox and evaluation
+slice. `TelegramWebAppAuth` validates Telegram Mini App `initData` with the
+Telegram HMAC-SHA256 algorithm, a ten-minute freshness window, a small future
+clock skew, duplicate-field rejection and the configured owner user ID. It
+never logs the bot token or raw init data. Unit coverage includes valid,
+tampered, stale, future, malformed, duplicate and wrong-owner payloads.
+
+The disabled-by-default `invest.web` configuration now provides a read-only
+`GET /api/web/portfolio` controller. It accepts only the signed
+`X-Telegram-Init-Data` header, reads local stored snapshots without calling the
+broker, and returns sanitized account, money and position DTOs without account
+IDs, instrument UIDs, operations or provider payloads. Internal read failures
+return an empty-detail 500 response and log only the exception class. The
+first controller slice has direct unit coverage for unauthorized and accepted
+requests. The Colima-backed offline full build passed with 52 actionable
+tasks, including the application wiring and Web App tests.
+
+A temporary Compose override enabled the web flag with a synthetic Telegram
+token and checked the real HTTP boundary without printing response bodies.
+Missing or invalid init data returned HTTP 401, a valid owner-signed payload
+returned HTTP 200, and `/actuator/health` remained HTTP 200. The override was
+removed afterwards. The ordinary Compose app then returned HTTP 404 for the
+same route and HTTP 200 for health. A real AyuGram owner-chat `/help` check
+also received the expected Russian command list after the app was restored.
+
+The static shell now lives at `app/src/main/resources/static/web/` and uses the
+Telegram Web App SDK, the signed init-data header and DOM text nodes only. It
+renders the sanitized stored portfolio contract without broker refreshes or
+client-side HTML injection. A resource-contract test covers the shell wiring.
+
+The rebuilt image was checked through the container's local HTTP listener with
+a synthetic owner payload. The shell returned HTTP 200, missing init data
+returned HTTP 401, the valid signed payload returned HTTP 200, and health
+returned HTTP 200. After removing the temporary override, the default API
+returned HTTP 404 and health returned HTTP 200. No web API is enabled in the
+running Compose app by default.
+
+After the final image restore, AyuGram received a real owner-chat `/help`
+response with the expected Russian command list. The Telegram regression check
+did not enable Web App or sandbox flags and did not submit any order.
+
+The stage plan is `docs/superpowers/plans/2026-12-20-stage-3-web-app.md`.
+The authentication, read-only portfolio API and first static Mini App shell
+slice are complete. The next slice is bounded read-only income and evaluation
+coverage. Real bot checks remain part of each user-visible slice. No `.env`,
+production token, deployment or push was changed.
+
+## Stage 3 second slice: read-only reports
+
+The Web App now exposes `GET /api/web/income` with an optional ISO date range
+and `GET /api/web/evaluation?days=N`. Both routes require the same signed
+Telegram init data as the portfolio route, reject malformed ranges and remain
+read-only. Income responses expose only account names, dates, currency
+subtotals and completeness markers. Evaluation responses expose aggregate
+quality counts and sandbox shadow execution aggregates. They do not expose
+broker account identifiers, instrument UIDs, operations or provider payloads.
+
+The static shell renders the two report sections with DOM text nodes. The
+enabled synthetic Docker check returned shell 200, unauthorized 401, valid
+income 200, valid evaluation 200 and health 200. After removing the temporary
+override, the ordinary application returned health 200 and both report routes
+404. The full Colima-backed offline build passed with 52 actionable tasks.
+
+## Stage 3 third slice: Mini App launch path
+
+Telegram startup now accepts an optional `WebAppMenuButton` and calls the Bot
+API `setChatMenuButton` for the owner chat before polling. The menu is created
+only when `INVEST_WEB_ENABLED=true` and `INVEST_WEB_URL` is a trimmed HTTPS URL.
+The default Compose configuration remains unchanged because the flag is false
+and the URL is empty. HTTP, blank and disabled values produce no menu button.
+
+`RestTelegramApiTest` covers the native `web_app` JSON payload and
+`TelegramPollerTest` covers registration ordering and fail-open polling.
+`InvestPropertiesTest` covers the configuration gate. The Telegram module test
+suite passed after this change.
+
+The current Docker image was rebuilt and the ordinary Compose app was replaced.
+Inside the running container, the static shell returned HTTP 200, health
+returned HTTP 200, and the disabled `/api/web/income` and
+`/api/web/evaluation` routes returned HTTP 404. No Web App URL was enabled in
+the running bot because no deployment HTTPS URL is configured yet.
+
+The full build path excluding the Testcontainers-backed application and storage
+test tasks passed. The application context smoke passed with Colima. A separate
+`TelegramWiringTest` retry was blocked by the local Testcontainers 2.0.5 Ryuk
+container trying to bind the macOS Colima Unix socket. This is an environment
+failure before the Spring context starts, not a menu assertion failure.
+
+The next slice is richer read-only navigation and then configuring a real
+HTTPS deployment URL before enabling the Telegram menu in the running stack.
+
+## Stage 3 fourth slice: Mini App navigation
+
+The static Mini App now has a compact section navigation with anchors for the
+portfolio, income and evaluation sections plus a refresh button. The refresh
+button reloads all three existing read-only endpoints using the same signed
+Telegram init data and disables itself while requests are in flight. Rendering
+still uses DOM text nodes only and no write or broker-refresh path was added.
+
+`WebAppStaticShellTest` covers the navigation links, refresh control, signed
+header, stale and incomplete states and the absence of `innerHTML`. The image
+was rebuilt and the running Compose app returned health HTTP 200, shell HTTP
+200 with the navigation markup and HTTP 404 for the disabled income endpoint.
+The real AyuGram owner-chat `/help` check passed after the image update.
+
+No deployment HTTPS URL is configured, so the native Telegram menu remains
+disabled in the running stack. The next step is to choose or provision the
+actual HTTPS hosting URL, then enable and verify the Mini App launch button.
+
+## Stage 2 verification refresh: sandbox Telegram wiring
+
+When production and sandbox gRPC channels are present together, all production
+channel consumers now use an explicit `tinvestChannel` qualifier. The sandbox
+adapter uses its explicit `tinvestSandboxChannel` qualifier. This fixes the
+Spring context ambiguity that appeared when Telegram and sandbox were enabled
+at the same time.
+
+`SandboxTelegramWiringTest` starts the application with Telegram and sandbox
+enabled and verifies that `/shadow status` is owner-private, that group and
+non-private routes reject it, and that `/help` lists the command. The ordinary
+application context still omits sandbox services when the flag is disabled.
+
+Verification completed with the Colima-backed offline full build (`52
+actionable tasks`). The local Compose app was rebuilt and reported
+`{"groups":["liveness","readiness"],"status":"UP"}`. A real AyuGram
+owner-chat check received `/help`. A temporary compose override enabled the
+sandbox flag and the same chat received `/shadow status` with zero planned or
+filled orders. The override was removed and the ordinary app then returned
+`Неизвестная команда` for `/shadow status`.
+
+The explicit sandbox order smoke also passed. It submitted one virtual limit
+order, replayed the same idempotency key, and checked the resulting state with
+`GetOrderState`. With the sandbox flag enabled, a real Telegram
+`/shadow reconcile` request returned `Нет активного sandbox-счёта.` because the
+local application database has no imported sandbox account. The flag was then
+removed and the Compose health endpoint returned `UP` again.
+
+No sandbox order was submitted through Telegram. The sandbox executor remains
+explicitly opt-in. No `.env`, production token, remote deployment or push was
+changed.
+
 ## Stage 2 verification wiring
 
 `app/build.gradle.kts` now forwards the explicit `RUN_BOOT_JAR_SMOKE=true`
@@ -21,6 +177,22 @@ After switching the adapter to `SandboxService`, the Colima-backed offline
 build passed again (`52 actionable tasks`). The ordinary build without the
 Colima socket failed only at Testcontainers startup and was rerun with the
 documented Docker environment.
+
+The owner-private `/shadow` command is now wired only when
+`TINVEST_SANDBOX_ENABLED=true`. It supports status, reconciliation of planned
+orders, and one explicit `submit TICKER` action. Submission requires exactly
+one active `SANDBOX_SHADOW` account, one unsettled recommendation, matching
+recommendation account id, and a non-duplicate idempotency key. The command
+does not expose broker or account identifiers. The default application keeps
+the command and sandbox executor absent.
+
+Verification after the command wiring passed with the full Colima-backed
+offline build (`52 actionable tasks`). The local Compose app was rebuilt and
+reported `UP` from `/actuator/health`. AyuGram was available for a manual
+owner-chat check, but the currently selected chat could not be identified as
+the bot safely, so no message was sent there. The sandbox write path remains
+disabled in the running Compose configuration. The explicit opt-in Spring
+context test confirms that enabling the flag exposes both sandbox services.
 
 ## Stage 2 continuation: sandbox order reconciliation
 

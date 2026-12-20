@@ -10,6 +10,7 @@ interface TelegramApi {
     fun editMessage(chatId: Long, messageId: Long, html: String, markup: Markup.Inline?)
     fun removeButtons(chatId: Long, messageId: Long)
     fun setMyCommands(chatId: Long, commands: List<BotCommand>)
+    fun setChatMenuButton(chatId: Long, text: String, webAppUrl: String) {}
     fun answerCallbackQuery(id: String, text: String? = null)
 }
 
@@ -17,6 +18,8 @@ class TelegramException(message: String) : RuntimeException(message)
 
 @Serializable
 data class BotCommand(val command: String, val description: String)
+
+data class WebAppMenuButton(val text: String, val url: String)
 
 @Serializable
 data class Update(

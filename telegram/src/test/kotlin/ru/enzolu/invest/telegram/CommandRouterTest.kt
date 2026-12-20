@@ -83,6 +83,20 @@ class CommandRouterTest {
     private val router = CommandRouter(portfolio, MarketCommand({ emptyMarket }, MarketRenderer()), check)
 
     @Test
+    fun `shadow command is private and delegates only when explicitly wired`() {
+        val bot = CommandRouter(
+            portfolio,
+            MarketCommand({ emptyMarket }, MarketRenderer()),
+            check,
+            shadow = { args -> "shadow:$args" },
+        )
+
+        bot.message(1, "/shadow status", false)!!.html shouldContain "Неизвестная команда"
+        bot.handle(1, "/shadow status") shouldBe "shadow:status"
+        bot.handle(1, "/shadow submit SBER") shouldBe "shadow:submit SBER"
+    }
+
+    @Test
     fun `fresh research needs an explicit private message and shares receipt deduplication`() {
         val calls = mutableListOf<String>()
         val command = DigestCommand("destination", fresh = { calls.add(it); RunReply.Delivered }) {

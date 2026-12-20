@@ -27,12 +27,13 @@ class CommandRouter(
     private val assistant: ((String, Boolean) -> String)? = null,
     private val why: ((Int, LocalDate?) -> String)? = null,
     private val evaluation: (() -> String)? = null,
+    private val shadow: ((String) -> String)? = null,
 ) : TelegramHandler {
     private val navigation = Navigation(digest != null, corporate != null, research != null,
         research?.watch != null, research?.canResearchEvents == true, research?.canMonitor == true,
         research?.canReadFundamentals == true, macro = research?.canCompareRates == true,
         webSearch = research?.canSearchMacro == true, cost = cost != null, why = why != null, assistant = assistant != null,
-        evaluation = evaluation != null)
+        evaluation = evaluation != null, shadow = shadow != null)
     private val dialog = CheckDialog(check, clock, suggestions)
     private var publications = emptyMap<String, Headline>()
     private var reviews = emptyMap<String, Lazy<String>>()
@@ -269,6 +270,7 @@ class CommandRouter(
             }
             Action.COST -> return Reply(if (args.isBlank()) checkNotNull(cost).invoke() else "Использование /cost")
             Action.EVALUATION -> return Reply(if (args.isBlank()) checkNotNull(evaluation).invoke() else "Использование /evaluation")
+            Action.SHADOW -> return Reply(checkNotNull(shadow).invoke(args))
             Action.DIGEST -> {
                 val command = checkNotNull(digest)
                 val status = when {

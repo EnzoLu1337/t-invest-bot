@@ -42,7 +42,9 @@ class IncomeCash(val currency: CurrencyCode, val rows: List<Operation>) {
 
 private fun List<Operation>.cashByCurrency() = groupBy { it.amount.currency }.mapValues { (c, rows) -> IncomeCash(c, rows) }
 
-enum class ResultGap { HISTORY, QUOTE, SNAPSHOT, INSTRUMENT, CURRENCY, ACTIONS, MOVEMENT }
+enum class ResultGap {
+    HISTORY, QUOTE, QUOTE_MISSING, QUOTE_STALE, SNAPSHOT, INSTRUMENT, CURRENCY, ACTIONS, MOVEMENT,
+}
 
 data class SecurityResult(
     val uid: InstrumentUid,

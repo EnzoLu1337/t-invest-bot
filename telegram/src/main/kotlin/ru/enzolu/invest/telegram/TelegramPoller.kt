@@ -7,6 +7,7 @@ import ru.enzolu.invest.telegram.api.CallbackQuery
 import ru.enzolu.invest.telegram.api.Markup
 import ru.enzolu.invest.telegram.api.TelegramApi
 import ru.enzolu.invest.telegram.api.Update
+import ru.enzolu.invest.telegram.api.WebAppMenuButton
 
 interface TelegramHandler {
     val commands: List<BotCommand>
@@ -24,6 +25,7 @@ class TelegramPoller(
     private val handler: TelegramHandler,
     private val allowedChatId: Long,
     private val pollTimeoutSeconds: Int = 50,
+    private val menuButton: WebAppMenuButton? = null,
     private val sleeper: (Duration) -> Unit = { Thread.sleep(it) },
 ) : AutoCloseable {
 
@@ -53,6 +55,7 @@ class TelegramPoller(
         if (allowedChatId > 0) {
             try {
                 api.setMyCommands(allowedChatId, handler.commands)
+                menuButton?.let { api.setChatMenuButton(allowedChatId, it.text, it.url) }
             } catch (e: RuntimeException) {
                 log.warn("Telegram menu registration failed: {}", e.javaClass.simpleName)
             }

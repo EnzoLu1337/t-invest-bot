@@ -1,0 +1,168 @@
+(function () {
+  "use strict";
+
+  var telegram = window.Telegram && window.Telegram.WebApp;
+  var status = document.getElementById("status");
+  var portfolio = document.getElementById("portfolio");
+  var income = document.getElementById("income");
+  var evaluation = document.getElementById("evaluation");
+  var refresh = document.getElementById("refresh");
+
+  if (telegram) {
+    telegram.ready();
+    telegram.expand();
+  }
+
+  function setStatus(message) {
+    status.textContent = message;
+  }
+
+  function text(parent, tag, value, className) {
+    var element = document.createElement(tag);
+    element.textContent = value == null ? "—" : String(value);
+    if (className) element.className = className;
+    parent.appendChild(element);
+    return element;
+  }
+
+  function money(value) {
+    if (!value) return "—";
+    return value.amount + " " + value.currency;
+  }
+
+  function snapshotMessage(takenAt) {
+    if (!takenAt) return "Дата снимка неизвестна";
+    var time = Date.parse(takenAt);
+    if (!Number.isFinite(time)) return "Дата снимка неизвестна";
+    var label = "Снимок: " + new Date(time).toLocaleString("ru-RU");
+    return Date.now() - time > 24 * 60 * 60 * 1000 ? label + " · Снимок устарел" : label;
+  }
+
+  function render(data) {
+    portfolio.replaceChildren();
+    if (!data.accounts || data.accounts.length === 0) {
+      var empty = document.createElement("p");
+      empty.className = "empty muted";
+      empty.textContent = "Сохранённых снимков портфеля пока нет.";
+      portfolio.appendChild(empty);
+      return;
+    }
+
+    data.accounts.forEach(function (account) {
+      var card = document.createElement("article");
+      card.className = "account";
+      text(card, "h2", account.name || "Счёт");
+
+      var summary = document.createElement("div");
+      summary.className = "summary";
+      text(summary, "span", "Стоимость");
+      text(summary, "strong", money(account.total), "value");
+      card.appendChild(summary);
+
+      var snapshot = document.createElement("div");
+      snapshot.className = "muted";
+      text(snapshot, "span", snapshotMessage(account.takenAt));
+      card.appendChild(snapshot);
+
+      if (!account.total || !account.cash) {
+        var incomplete = document.createElement("div");
+        incomplete.className = "muted";
+        text(incomplete, "span", "Данные неполные: стоимость или денежные остатки не сохранены.");
+        card.appendChild(incomplete);
+      }
+
+      var cash = document.createElement("div");
+      cash.className = "muted";
+      text(cash, "span", "Денежные средства: " + money(account.cash));
+      card.appendChild(cash);
+
+      (account.positions || []).forEach(function (position) {
+        var row = document.createElement("div");
+        row.className = "position";
+        var head = document.createElement("div");
+        head.className = "position-head";
+        text(head, "span", position.ticker || position.name || "Позиция");
+        text(head, "span", money(position.marketValue), "value");
+        row.appendChild(head);
+        var meta = document.createElement("div");
+        meta.className = "position-meta muted";
+        text(meta, "span", "Количество: " + (position.quantity || "—"));
+        text(meta, "span", position.name || "");
+        row.appendChild(meta);
+        card.appendChild(row);
+      });
+      portfolio.appendChild(card);
+    });
+  }
+
+  function renderIncome(data) {
+    income.replaceChildren();
+    text(income, "h2", "Доходы");
+    text(income, "p", "Период: " + data.from + " — " + data.through, "muted");
+    if (!data.accounts || data.accounts.length === 0) {
+      text(income, "p", "Нет сохранённых доходных данных.", "muted");
+      return;
+    }
+    data.accounts.forEach(function (account) {
+      var card = document.createElement("article");
+      card.className = "account";
+      text(card, "h3", account.name || "Счёт");
+      if (!account.complete) text(card, "p", "Данные за период неполные.", "muted");
+      (account.currencies || []).forEach(function (currency) {
+        text(card, "p", currency.currency + " · выплаты " + currency.dividends + " + " + currency.coupons +
+          " · налоги " + currency.taxes + " · комиссии " + currency.fees);
+        text(card, "p", "Сделки " + (currency.realized || "—") + " · переоценка " +
+          (currency.unrealized || "—") + " · итог " + (currency.total || "—"), "muted");
+      });
+      income.appendChild(card);
+    });
+  }
+
+  function renderEvaluation(data) {
+    evaluation.replaceChildren();
+    text(evaluation, "h2", "Качество рекомендаций");
+    text(evaluation, "p", "Период: " + data.from + " — " + data.through, "muted");
+    text(evaluation, "p", "Выпусков: " + data.total + " · оценено: " + data.ready +
+      " · ожидают горизонта: " + data.pending);
+    text(evaluation, "p", "Недостаточно данных: " + data.insufficientData +
+      " · достигнут триггер: " + data.triggered, "muted");
+    if (data.shadowOrders && data.shadowOrders.orders > 0) {
+      text(evaluation, "p", "Sandbox shadow orders: " + data.shadowOrders.orders +
+        " · filled: " + data.shadowOrders.filled + " · partial: " + data.shadowOrders.partial, "muted");
+    }
+  }
+
+  if (!telegram || !telegram.initData) {
+    setStatus("Откройте приложение из Telegram для авторизации.");
+    return;
+  }
+
+  function load(path) {
+    return fetch(path, {
+      method: "GET",
+      headers: { "X-Telegram-Init-Data": telegram.initData },
+      credentials: "same-origin",
+    }).then(function (response) {
+      if (!response.ok) throw new Error("request failed");
+      return response.json();
+    });
+  }
+
+  function loadAll() {
+    refresh.disabled = true;
+    setStatus("Обновление сохранённого снимка…");
+    Promise.all([load("/api/web/portfolio"), load("/api/web/income"), load("/api/web/evaluation")]).then(function (data) {
+      render(data[0]);
+      renderIncome(data[1]);
+      renderEvaluation(data[2]);
+      setStatus("Снимок обновлён: " + new Date().toLocaleString("ru-RU"));
+    }).catch(function () {
+      setStatus("Не удалось загрузить сохранённый снимок.");
+    }).finally(function () {
+      refresh.disabled = false;
+    });
+  }
+
+  refresh.addEventListener("click", loadAll);
+  loadAll();
+})();

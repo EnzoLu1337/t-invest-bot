@@ -1,0 +1,38 @@
+package ru.enzolu.invest
+
+import java.nio.charset.StandardCharsets
+import org.junit.jupiter.api.Test
+import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
+import kotlin.io.path.Path
+import kotlin.io.path.readText
+
+class WebAppStaticShellTest {
+    @Test
+    fun `mini app shell loads telegram init data and calls the sanitized portfolio endpoint`() {
+        val html = Path("src/main/resources/static/web/index.html").readText(StandardCharsets.UTF_8)
+        val script = Path("src/main/resources/static/web/app.js").readText(StandardCharsets.UTF_8)
+
+        html shouldContain "telegram-web-app.js"
+        html shouldContain "/web/app.js"
+        html shouldContain "aria-label=\"Разделы\""
+        html shouldContain "href=\"#portfolio\""
+        html shouldContain "href=\"#income\""
+        html shouldContain "href=\"#evaluation\""
+        html shouldContain "id=\"refresh\""
+        script shouldContain "telegram.initData"
+        script shouldContain "/api/web/portfolio"
+        script shouldContain "/api/web/income"
+        script shouldContain "/api/web/evaluation"
+        script shouldContain "Доходы"
+        script shouldContain "Качество рекомендаций"
+        script shouldContain "X-Telegram-Init-Data"
+        script shouldContain "textContent"
+        script shouldContain "Снимок устарел"
+        script shouldContain "Данные неполные"
+        script shouldContain "refresh.addEventListener"
+        html shouldContain ">Обновить<"
+        script.contains("innerHTML") shouldBe false
+        script.contains("TINVEST_TOKEN") shouldBe false
+    }
+}

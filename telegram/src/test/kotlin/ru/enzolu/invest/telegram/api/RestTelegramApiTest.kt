@@ -131,6 +131,15 @@ class RestTelegramApiTest {
     }
 
     @Test
+    fun `web app menu registration uses a chat scoped native web app button`() {
+        server.expect(requestTo("$base/setChatMenuButton")).andExpect(content().json(
+            """{"chat_id":12,"menu_button":{"type":"web_app","text":"Портфель","web_app":{"url":"https://invest.example/web/"}}}""",
+            JsonCompareMode.STRICT,
+        )).andRespond(json("""{"ok":true,"result":true}"""))
+        api.setChatMenuButton(12, "Портфель", "https://invest.example/web/")
+    }
+
+    @Test
     fun `sends one native markup object and enforces byte length`() {
         val cases = listOf(
             Markup.Keyboard(listOf(listOf("Меню"))) to """{"keyboard":[[{"text":"Меню"}]],"is_persistent":true,"resize_keyboard":true}""",

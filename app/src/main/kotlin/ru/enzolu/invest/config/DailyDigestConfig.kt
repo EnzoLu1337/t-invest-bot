@@ -5,6 +5,7 @@ import java.net.URI
 import java.sql.DriverManager
 import java.time.Clock
 import javax.sql.DataSource
+import org.springframework.beans.factory.annotation.Qualifier
 import org.springframework.beans.factory.ObjectProvider
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBooleanProperty
 import org.springframework.boot.context.properties.EnableConfigurationProperties
@@ -66,7 +67,8 @@ class DailyDigestConfig {
     }
 
     @Bean
-    fun digestCalendar(channel: ManagedChannel): TradingCalendar = TinvestTradingCalendar(channel)
+    fun digestCalendar(@Qualifier("tinvestChannel") channel: ManagedChannel): TradingCalendar =
+        TinvestTradingCalendar(channel)
 
     @Bean
     fun digestRunStore(dataSource: DataSource, details: JdbcConnectionDetails): DigestRunStore =

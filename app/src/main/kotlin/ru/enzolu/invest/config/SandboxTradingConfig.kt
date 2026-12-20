@@ -1,12 +1,18 @@
 package ru.enzolu.invest.config
 
 import io.grpc.ManagedChannel
+import org.springframework.beans.factory.annotation.Qualifier
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
+import ru.enzolu.invest.analytics.evaluation.ShadowOrderExecutor
 import ru.enzolu.invest.broker.tinvest.TinvestChannels
 import ru.enzolu.invest.broker.tinvest.TinvestSandboxTrading
 import ru.enzolu.invest.domain.port.SandboxTradingPort
+import ru.enzolu.invest.domain.port.AccountRepository
+import ru.enzolu.invest.domain.port.RecommendationHistory
+import ru.enzolu.invest.domain.port.ShadowOrderRepository
+import java.time.Clock
 
 /** Explicit sandbox-only write channel. It is absent unless the owner opts in. */
 @Configuration(proxyBeanMethods = false)
@@ -17,6 +23,21 @@ class SandboxTradingConfig {
         TinvestChannels.create(properties.sandboxTarget, properties.sandboxToken, appName = "enzolu.invest.sandbox")
 
     @Bean
-    fun sandboxTrading(tinvestSandboxChannel: ManagedChannel): SandboxTradingPort =
+    fun sandboxTrading(@Qualifier("tinvestSandboxChannel") tinvestSandboxChannel: ManagedChannel): SandboxTradingPort =
         TinvestSandboxTrading(tinvestSandboxChannel)
+
+    @Bean
+    fun shadowOrderExecutor(
+        trading: SandboxTradingPort,
+        orders: ShadowOrderRepository,
+    ) = ShadowOrderExecutor(trading, enabled = true, orders = orders)
+
+    @Bean
+    fun shadowOrderService(
+        accounts: AccountRepository,
+        history: RecommendationHistory,
+        orders: ShadowOrderRepository,
+        executor: ShadowOrderExecutor,
+        clock: Clock,
+    ) = ShadowOrderService(accounts, history, orders, executor, clock)
 }

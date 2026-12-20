@@ -2,6 +2,7 @@ package ru.enzolu.invest.config
 
 import io.grpc.ManagedChannel
 import java.time.Clock
+import org.springframework.beans.factory.annotation.Qualifier
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import ru.enzolu.invest.broker.tinvest.TinvestBonds
@@ -24,17 +25,20 @@ class BrokerConfig {
         TinvestChannels.create(properties.target, properties.token)
 
     @Bean
-    fun fundamentalsSource(tinvestChannel: ManagedChannel): TinvestFundamentals = TinvestFundamentals(tinvestChannel)
+    fun fundamentalsSource(@Qualifier("tinvestChannel") tinvestChannel: ManagedChannel): TinvestFundamentals =
+        TinvestFundamentals(tinvestChannel)
 
     @Bean
-    fun consensusSource(tinvestChannel: ManagedChannel) = TinvestConsensus(tinvestChannel)
+    fun consensusSource(@Qualifier("tinvestChannel") tinvestChannel: ManagedChannel) = TinvestConsensus(tinvestChannel)
 
     @Bean
-    fun fundCatalogue(tinvestChannel: ManagedChannel) = TinvestFunds(tinvestChannel)
+    fun fundCatalogue(@Qualifier("tinvestChannel") tinvestChannel: ManagedChannel) = TinvestFunds(tinvestChannel)
 
     @Bean
-    fun bondCatalogue(tinvestChannel: ManagedChannel, clock: Clock) = TinvestBonds(tinvestChannel, clock)
+    fun bondCatalogue(@Qualifier("tinvestChannel") tinvestChannel: ManagedChannel, clock: Clock) =
+        TinvestBonds(tinvestChannel, clock)
 
     @Bean
-    fun broker(tinvestChannel: ManagedChannel, clock: Clock): BrokerPort = TinvestBroker(tinvestChannel, clock)
+    fun broker(@Qualifier("tinvestChannel") tinvestChannel: ManagedChannel, clock: Clock): BrokerPort =
+        TinvestBroker(tinvestChannel, clock)
 }

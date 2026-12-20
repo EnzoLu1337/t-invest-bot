@@ -157,12 +157,25 @@ internal class SecurityHistory(
                         Money((finish.realized - finish.payments).divide(finish.pieces, BigMath.MC), c)
                     val price = if (through in marks) marks[through]?.positions?.singleOrNull { it.instrumentUid == finish.uid }
                         ?.currentPrice?.takeIf { it.currency == c && closing != null } else quote(through, finish, c)?.first
+                    val quoteGap = if (trading == null) when {
+                        opening == null -> quoteGap(from.minusDays(1), start, c) ?: ResultGap.QUOTE
+                        closing == null -> quoteGap(through, finish, c) ?: ResultGap.QUOTE
+                        else -> ResultGap.QUOTE
+                    } else null
                     row.copy(quantity = finish.pieces, opening = opening, closing = closing, realized = realized,
                         unrealizedChange = trading?.minus(realized), basis = opening?.minus(spent), net = trading?.plus(income.net),
-                        average = avg, price = price, gap = if (trading == null) ResultGap.QUOTE else null)
+                        average = avg, price = price, gap = quoteGap)
                 }
             }
         }
+    }
+
+    private fun quoteGap(day: LocalDate, balance: Balance, c: CurrencyCode): ResultGap? {
+        if (balance.pieces.signum() == 0) return null
+        if (hasAmortization || c != CurrencyCode.RUB) return ResultGap.QUOTE_MISSING
+        val session = sessions.floor(day) ?: return ResultGap.QUOTE_MISSING
+        if (session < day.minusDays(7)) return ResultGap.QUOTE_STALE
+        return if (quote(day, balance, c) == null) ResultGap.QUOTE_MISSING else null
     }
 
     private fun mark(day: LocalDate, balance: Balance, c: CurrencyCode, stable: Boolean): Money? {

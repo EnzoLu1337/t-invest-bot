@@ -13,6 +13,7 @@ import ru.enzolu.invest.telegram.api.Markup
 import ru.enzolu.invest.telegram.api.TelegramApi
 import ru.enzolu.invest.telegram.api.TelegramException
 import ru.enzolu.invest.telegram.api.Update
+import ru.enzolu.invest.telegram.api.WebAppMenuButton
 
 class TelegramPollerTest {
 
@@ -43,6 +44,10 @@ class TelegramPollerTest {
         override fun setMyCommands(chatId: Long, commands: List<BotCommand>) {
             events += "register:$chatId:${commands.single().command}"
             if (failControl) throw TelegramException("registration failed")
+        }
+        override fun setChatMenuButton(chatId: Long, text: String, webAppUrl: String) {
+            events += "web:$chatId:$text:$webAppUrl"
+            if (failControl) throw TelegramException("menu registration failed")
         }
         override fun answerCallbackQuery(id: String, text: String?) {
             events += "ack:$id:${text != null}"
@@ -146,6 +151,18 @@ class TelegramPollerTest {
         poller.runLoop()
         api.events shouldBe listOf("register:1001:help")
         api.sent shouldBe listOf(owner to "ответ на /help")
+    }
+
+    @Test
+    fun `enabled web app registers a menu button before polling`() {
+        val poller = TelegramPoller(api, object : TelegramHandler {
+            override val commands = listOf(BotCommand("help", "Справка"))
+            override fun message(messageId: Long?, text: String, interactive: Boolean) = null
+            override fun callback(queryId: String, data: String): (() -> Reply?)? = null
+        }, owner, menuButton = WebAppMenuButton("Портфель", "https://invest.example/web/"))
+        api.batches += { poller.close(); emptyList() }
+        poller.runLoop()
+        api.events shouldBe listOf("register:1001:help", "web:1001:Портфель:https://invest.example/web/")
     }
 
     @Test

@@ -1,0 +1,107 @@
+package ru.enzolu.invest.config
+
+import java.time.Clock
+import java.time.Duration
+import java.time.LocalDate
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
+import org.springframework.context.annotation.Bean
+import org.springframework.context.annotation.Configuration
+import ru.enzolu.invest.digest.analysis.IncomeAnalysis
+import ru.enzolu.invest.digest.collect.AccountSync
+import ru.enzolu.invest.digest.collect.PortfolioSync
+import ru.enzolu.invest.digest.evaluation.RecommendationEvaluationReport
+import ru.enzolu.invest.domain.money.CurrencyCode
+import ru.enzolu.invest.domain.money.Money
+import ru.enzolu.invest.digest.analysis.IncomeView
+import ru.enzolu.invest.digest.analysis.IncomeAccount
+import ru.enzolu.invest.analytics.portfolio.FinancialPeriod
+import ru.enzolu.invest.domain.time.moscowDate
+import ru.enzolu.invest.telegram.web.TelegramWebAppAuth
+
+@Configuration(proxyBeanMethods = false)
+@ConditionalOnProperty(name = ["invest.web.enabled"], havingValue = "true")
+class WebAppConfig {
+    @Bean
+    fun telegramWebAppAuth(telegram: TelegramProperties, web: WebAppProperties, clock: Clock) =
+        TelegramWebAppAuth(telegram.botToken, telegram.chatId, clock,
+            Duration.ofSeconds(web.initDataMaxAgeSeconds))
+
+    @Bean
+    fun webPortfolioSource(sync: PortfolioSync): WebPortfolioSource = WebPortfolioSource(sync::latestStored)
+
+    @Bean
+    fun webIncomeSource(sync: PortfolioSync, snapshots: ru.enzolu.invest.domain.port.PortfolioSnapshotRepository,
+        operations: ru.enzolu.invest.domain.port.OperationRepository,
+        instruments: ru.enzolu.invest.domain.port.InstrumentRepository,
+        bars: ru.enzolu.invest.domain.port.MarketBarRepository,
+        actions: ru.enzolu.invest.digest.analysis.InstrumentActionsSource,
+        clock: Clock,
+    ): WebIncomeSource {
+        val analysis = IncomeAnalysis(snapshots, operations, instruments, bars, actions)
+        return WebIncomeSource { from, through ->
+            analysis.read(sync.storedAccounts(), clock.instant(), from, through).toWeb()
+        }
+    }
+
+    @Bean
+    fun webEvaluationSource(report: RecommendationEvaluationReport, clock: Clock): WebEvaluationSource =
+        WebEvaluationSource { days ->
+            val through = clock.instant().moscowDate()
+            val from = through.minusDays(days - 1)
+            val (snapshot, summary) = report.report(from, through)
+            WebEvaluationResponse(
+                from = from.toString(), through = through.toString(), total = summary.total, ready = summary.ready,
+                pending = summary.pending, insufficientData = summary.insufficientData, triggered = summary.triggered,
+                forecastExcess = summary.forecastExcess?.toPlainString(), signalExcess = summary.signalExcess?.toPlainString(),
+                missingInstruments = snapshot.missingInstruments, missingBars = snapshot.missingBars,
+                shadowOrders = WebShadowExecution(
+                    orders = snapshot.execution.orders, planned = snapshot.execution.planned,
+                    filled = snapshot.execution.filled, partial = snapshot.execution.partial,
+                    rejected = snapshot.execution.rejected, unknown = snapshot.execution.unknown,
+                    averageFillRatio = snapshot.execution.averageFillRatio?.toPlainString(),
+                    averageAdverseSlippage = snapshot.execution.averageAdverseSlippage?.toPlainString(),
+                ),
+            )
+        }
+}
+
+fun interface WebPortfolioSource {
+    fun latestStored(): List<AccountSync>
+}
+
+private fun IncomeView.toWeb() = WebIncomeResponse(
+    from = from.toString(), through = through.toString(), accounts = accounts.map { it.toWeb(from, through) },
+)
+
+private fun IncomeAccount.toWeb(from: LocalDate, through: LocalDate): WebIncomeAccount {
+    val end = takenAt?.moscowDate()?.let { minOf(it, through) }
+    val period = end?.takeIf { it >= from }?.let { history?.period(from, it) }
+    return WebIncomeAccount(
+        name = name,
+        takenAt = takenAt?.toString(),
+        availableThrough = end?.toString(),
+        complete = end == through && period?.gap == null,
+        currencies = period?.currencies.orEmpty().sortedBy { it.code }.mapNotNull { currency ->
+            period?.currency(currency)
+        },
+    )
+}
+
+private fun FinancialPeriod.currency(currency: CurrencyCode): WebIncomeCurrency? {
+    val cash = cash[currency]
+    val securities = securities.filter { it.currency == currency }
+    if (cash == null && securities.isEmpty()) return null
+    fun total(values: List<Money?>) = values.filterNotNull().takeIf { it.isNotEmpty() }?.let { values ->
+        values.reduce(Money::plus).amount.toPlainString()
+    }
+    return WebIncomeCurrency(
+        currency = currency.code,
+        dividends = cash?.dividends?.amount?.toPlainString() ?: "0",
+        coupons = cash?.coupons?.amount?.toPlainString() ?: "0",
+        taxes = cash?.let { (it.withheld + it.refunded).amount.toPlainString() } ?: "0",
+        fees = cash?.fees?.amount?.toPlainString() ?: "0",
+        realized = total(securities.map { it.realized }),
+        unrealized = total(securities.map { it.unrealizedChange }),
+        total = this.total(currency)?.amount?.toPlainString(),
+    )
+}

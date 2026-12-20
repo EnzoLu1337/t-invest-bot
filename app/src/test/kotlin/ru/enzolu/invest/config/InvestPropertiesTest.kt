@@ -35,4 +35,12 @@ class InvestPropertiesTest {
             overridesPath = Path.of("/app/config/instrument-overrides.yaml"),
         )
     }
+
+    @Test
+    fun `web menu button requires an enabled HTTPS URL`() {
+        WebAppProperties().menuButton() shouldBe null
+        WebAppProperties(enabled = true, url = "http://localhost:8080/web/").menuButton() shouldBe null
+        WebAppProperties(enabled = true, url = " https://invest.example/web/ ").menuButton()?.url shouldBe
+            "https://invest.example/web/"
+    }
 }
