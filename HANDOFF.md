@@ -229,6 +229,22 @@ The real owner bot returned `Импортировано sandbox-счетов: 1.
 for `/shadow reconcile`. The app was restored to the ordinary Compose
 configuration and returned `UP`; sandbox services remain disabled by default.
 
+## Functional completion audit before Mini App work
+
+The full offline Gradle build passed with Colima-backed Testcontainers and the
+application context, storage, broker, Telegram and sandbox suites. The only
+runtime test noise was the existing sanitized Telegram long-poll
+`ResourceAccessException`; no test failed because of it.
+
+The restored local Compose app was checked through the real owner bot. `/help`
+returned the command list, `/market` returned the stored market and macro
+overview, `/portfolio` returned the stored portfolio report with incomplete
+history clearly marked, `/income 01.12.2026 15.12.2026` returned the bounded
+financial report, and `/evaluation` returned the empty recommendation-quality
+state. These checks were read-only and did not trigger a broker refresh or
+order. Mini App activation remains intentionally deferred until the remaining
+functional backlog is explicitly closed.
+
 ## Stage 2 continuation: sandbox order reconciliation
 
 `SandboxTradingPort.state` now provides a read-only order-state lookup behind
