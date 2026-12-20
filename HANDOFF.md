@@ -2,6 +2,16 @@
 
 ## Final verification refresh
 
+## Portfolio policy dialogue verification
+
+The assistant now routes policy-limit questions such as `Какие лимиты нарушены?`
+to the stored portfolio analysis. The focused assistant suite passed with 10 tests.
+The local Compose app was rebuilt and restarted, and `/actuator/health` returned
+`{"groups":["liveness","readiness"],"status":"UP"}`. A real AyuGram check
+sent `Какие лимиты нарушены?` to the owner chat. The bot replied with the stored
+portfolio snapshot and did not return HELP. This read path performed no broker
+write and no deployment or push was performed.
+
 ## Candidate dividend-yield evidence
 
 Share screening rows now retain the optional broker `dividendYield` value through

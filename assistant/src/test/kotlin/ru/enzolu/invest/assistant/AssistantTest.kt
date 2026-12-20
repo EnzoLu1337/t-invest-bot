@@ -98,4 +98,10 @@ class AssistantTest {
 
         calls.single().topic shouldBe Topic.CANDIDATES
     }
+
+    @Test fun `policy limit questions use the stored portfolio topic`() {
+        assistant().ask("Какие лимиты нарушены?", false)
+
+        calls.single().topic shouldBe Topic.PORTFOLIO
+    }
 }

@@ -107,7 +107,7 @@ class Assistant(
         val followUp = Regex("""^а\s|\b(?:нему|ней|его|ее|ним|них|это|подробнее|почему)\b""")
         val explain = Regex("""объясн|поясн|почему|сравн|риск|разбер|влия|подробнее""")
         val intents = mapOf(
-            Topic.PORTFOLIO to Regex("портфел|распределен"),
+            Topic.PORTFOLIO to Regex("портфел|распределен|лимит|политик|нарушен|концентрац"),
             Topic.POSITION to Regex("позици|сколько у меня"),
             Topic.QUOTE to Regex("цен[ауые]|котиров|стоит"),
             Topic.BOND to Regex("облигац|доходност|купон|дюрац|офз|ytm"),
