@@ -62,4 +62,16 @@ class CostReportTest {
         html shouldContain "Бюджет провайдера почти исчерпан"
         html shouldContain "Провайдер отклонил запросы · budget exceeded"
     }
+
+    @Test
+    fun `provider budget report reconciles provider spend with known local ledger cost`() {
+        val html = costReport(today, 80, listOf(
+            LlmCall(LlmTask.DIGEST, "model", LlmUsage(true, "2.25".toBigDecimal())),
+            LlmCall(LlmTask.ASSISTANT, "model", LlmUsage(false)),
+        ), ProviderBudget(usedUsd = "3.00".toBigDecimal(), limitUsd = "10".toBigDecimal()))
+
+        html shouldContain "Сверка провайдера · 3 USD"
+        html shouldContain "локально учтено 2,25 USD"
+        html shouldContain "разница 0,75 USD"
+    }
 }

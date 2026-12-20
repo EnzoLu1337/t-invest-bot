@@ -1,5 +1,6 @@
 package ru.enzolu.invest.digest.render
 
+import java.math.BigDecimal
 import java.time.LocalDate
 import ru.enzolu.invest.domain.port.LlmCall
 import ru.enzolu.invest.domain.port.LlmTask
@@ -27,6 +28,11 @@ private fun List<LlmCall>.cost(): String {
     }
 }
 
+private fun List<LlmCall>.knownCostUsd(): BigDecimal? = mapNotNull { it.usage?.costUsd }
+    .takeIf { it.isNotEmpty() }?.sumOf { it }
+
+private fun BigDecimal.localAmount(): String = stripTrailingZeros().toPlainString().replace('.', ',')
+
 fun costReport(day: LocalDate, limit: Int, calls: List<LlmCall>, provider: ProviderBudget? = null) = buildString {
     append("<b>Запросы ИИ · ${RuFormat.date(day)} МСК</b>")
     append("\nИспользовано ${calls.size} из $limit")
@@ -42,6 +48,11 @@ fun costReport(day: LocalDate, limit: Int, calls: List<LlmCall>, provider: Provi
                 append("\nБюджет провайдера почти исчерпан · ${used.stripTrailingZeros().toPlainString()} / " +
                     "${providerLimit.stripTrailingZeros().toPlainString()} USD")
             }
+        }
+        val local = calls.knownCostUsd()
+        if (used != null && local != null) {
+            append("\nСверка провайдера · ${used.stripTrailingZeros().toPlainString()} USD · локально учтено " +
+                "${local.localAmount()} USD · разница ${(used - local).localAmount()} USD")
         }
     }
     if (calls.isEmpty()) {

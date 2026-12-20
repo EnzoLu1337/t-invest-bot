@@ -3,15 +3,16 @@
 ## Final verification refresh
 
 The continuation was rechecked after the thesis publication and provider-budget
-changes. `./gradlew build --offline` passed with 1,352 JVM test cases, zero
-failures, zero errors and one expected skipped test. The app JAR was rebuilt and
+changes. `/cost` now reconciles provider spend with known local ledger cost.
+`./gradlew build --offline` passed with 1,353 JVM test cases, zero failures,
+zero errors and one expected skipped test. The app JAR was rebuilt and
 `npm --offline --prefix ratings-browser test` passed all 23 browser tests.
 the local Compose `app` container was recreated through Colima. The container is
 healthy, `/actuator/health` returns `{"groups":["liveness","readiness"],"status":"UP"}`,
 and the latest Liquibase changeSet is `056-thesis:invest`.
 
 Host and container `app.jar` SHA-256 both equal
-`dd37ddac20bdf93437cf86d362ec9bbac9c70d1fe780ccfae6676f3615620f1c`.
+`c9224da7e232a2b79447f0757d3aea48764907c6ec8379adc5507ff415b33ccc`.
 No `.env` change, broker write, live Telegram request, remote deployment, push
 or merge was performed. The known sanitized Telegram polling
 `ResourceAccessException` remains limited to tests that exercise unavailable
@@ -416,7 +417,8 @@ See .claude/rules/market-data.md for the matching and delivery boundaries.
 Migration 036 adds llm_call. /cost reports today's local reservations in Moscow time.
 All configured routes use CallMeter, including /search. A missing result still counts.
 See README for optional per-model prices and .claude/rules/secrets.md for the persistence
-boundary. Provider management budget alerts and reconciliation are still pending.
+boundary. Optional provider management reads now show rejection and threshold warnings,
+and reconcile provider spend with known local ledger cost without changing admission.
 
 Read `AGENTS.md` and `CLAUDE.md`. Check `git status --short --branch` and `git log -3 --oneline` before starting. The integration target is local `main`. Preserve unrelated working tree changes; do not stage `.superpowers/`, `.idea/`, personal config or secrets. A Git checkout does not include local credentials, runtime overrides or the owner's database.
 
