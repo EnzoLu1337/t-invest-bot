@@ -6,10 +6,12 @@ import ru.enzolu.invest.analytics.evaluation.ShadowOrderExecutor
 import ru.enzolu.invest.analytics.evaluation.ShadowOrderPlan
 import ru.enzolu.invest.analytics.evaluation.ShadowOrderPlanner
 import ru.enzolu.invest.domain.port.AccountRepository
+import ru.enzolu.invest.domain.port.SandboxAccountReader
 import ru.enzolu.invest.domain.port.RecommendationHistory
 import ru.enzolu.invest.domain.port.ShadowOrderRepository
 import ru.enzolu.invest.domain.port.ShadowOrderStatus
 import ru.enzolu.invest.domain.portfolio.AccountKind
+import ru.enzolu.invest.domain.portfolio.Account
 
 /** Owner-private sandbox workflow. The bean exists only when sandbox trading is explicitly enabled. */
 class ShadowOrderService(
@@ -18,15 +20,38 @@ class ShadowOrderService(
     private val orders: ShadowOrderRepository,
     private val executor: ShadowOrderExecutor,
     private val clock: Clock,
+    private val sandboxAccounts: SandboxAccountReader,
 ) {
     fun run(rawArgs: String): String {
         val args = rawArgs.trim().split(Regex("\\s+")).filter(String::isNotBlank)
         return when {
             args.isEmpty() || args == listOf("status") -> status()
+            args == listOf("import") -> importAccounts()
             args == listOf("reconcile") -> reconcile()
             args.size == 2 && args[0].equals("submit", ignoreCase = true) -> submit(args[1])
             else -> USAGE
         }
+    }
+
+    private fun importAccounts(): String {
+        val remote = sandboxAccounts.accounts()
+        val remoteIds = remote.mapTo(hashSetOf()) { it.brokerAccountId }
+        accounts.findAllActive()
+            .filter { it.kind == AccountKind.SANDBOX_SHADOW && it.brokerAccountId !in remoteIds }
+            .forEach { accounts.upsert(it.copy(active = false)) }
+        remote.forEach { account ->
+            accounts.upsert(
+                Account(
+                    id = null,
+                    brokerAccountId = account.brokerAccountId,
+                    kind = AccountKind.SANDBOX_SHADOW,
+                    name = account.name,
+                    active = true,
+                    brokerType = account.type,
+                ),
+            )
+        }
+        return "Импортировано sandbox-счетов: ${remote.size}."
     }
 
     private fun status(): String {
@@ -74,6 +99,6 @@ class ShadowOrderService(
 
     private companion object {
         val MOSCOW = java.time.ZoneId.of("Europe/Moscow")
-        const val USAGE = "Использование: /shadow [status|reconcile|submit ТИКЕР]"
+        const val USAGE = "Использование: /shadow [status|import|reconcile|submit ТИКЕР]"
     }
 }

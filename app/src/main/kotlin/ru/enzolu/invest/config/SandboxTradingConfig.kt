@@ -8,7 +8,9 @@ import org.springframework.context.annotation.Configuration
 import ru.enzolu.invest.analytics.evaluation.ShadowOrderExecutor
 import ru.enzolu.invest.broker.tinvest.TinvestChannels
 import ru.enzolu.invest.broker.tinvest.TinvestSandboxTrading
+import ru.enzolu.invest.broker.tinvest.TinvestSandboxAccountReader
 import ru.enzolu.invest.domain.port.SandboxTradingPort
+import ru.enzolu.invest.domain.port.SandboxAccountReader
 import ru.enzolu.invest.domain.port.AccountRepository
 import ru.enzolu.invest.domain.port.RecommendationHistory
 import ru.enzolu.invest.domain.port.ShadowOrderRepository
@@ -27,6 +29,10 @@ class SandboxTradingConfig {
         TinvestSandboxTrading(tinvestSandboxChannel)
 
     @Bean
+    fun sandboxAccountReader(@Qualifier("tinvestSandboxChannel") tinvestSandboxChannel: ManagedChannel): SandboxAccountReader =
+        TinvestSandboxAccountReader(tinvestSandboxChannel)
+
+    @Bean
     fun shadowOrderExecutor(
         trading: SandboxTradingPort,
         orders: ShadowOrderRepository,
@@ -38,6 +44,7 @@ class SandboxTradingConfig {
         history: RecommendationHistory,
         orders: ShadowOrderRepository,
         executor: ShadowOrderExecutor,
+        sandboxAccounts: SandboxAccountReader,
         clock: Clock,
-    ) = ShadowOrderService(accounts, history, orders, executor, clock)
+    ) = ShadowOrderService(accounts, history, orders, executor, clock, sandboxAccounts)
 }

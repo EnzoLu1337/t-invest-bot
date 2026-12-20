@@ -212,6 +212,23 @@ the bot safely, so no message was sent there. The sandbox write path remains
 disabled in the running Compose configuration. The explicit opt-in Spring
 context test confirms that enabling the flag exposes both sandbox services.
 
+## Stage 2 continuation: sandbox account import
+
+`SandboxAccountReader` provides a read-only account discovery port. The
+T-Invest adapter uses `SandboxService.GetSandboxAccounts` and filters out
+accounts without access. `ShadowOrderService` now supports the owner-private
+`/shadow import` command when sandbox trading is explicitly enabled. It
+upserts accessible remote accounts as `SANDBOX_SHADOW` records and deactivates
+local sandbox records that are no longer returned. The response contains only
+the imported count and never account identifiers. Import and reconciliation do
+not submit orders.
+
+On 2026-12-20 the rebuilt sandbox-enabled Compose app passed the health check.
+The real owner bot returned `Импортировано sandbox-счетов: 1.` for
+`/shadow import`, followed by `Сверка sandbox завершена. Обновлено заявок: 0.`
+for `/shadow reconcile`. The app was restored to the ordinary Compose
+configuration and returned `UP`; sandbox services remain disabled by default.
+
 ## Stage 2 continuation: sandbox order reconciliation
 
 `SandboxTradingPort.state` now provides a read-only order-state lookup behind

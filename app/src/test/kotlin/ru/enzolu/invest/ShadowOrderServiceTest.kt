@@ -19,7 +19,9 @@ import ru.enzolu.invest.domain.digest.TradeTerms
 import ru.enzolu.invest.domain.instrument.InstrumentUid
 import ru.enzolu.invest.domain.policy.Confidence
 import ru.enzolu.invest.domain.port.AccountRepository
+import ru.enzolu.invest.domain.port.BrokerAccount
 import ru.enzolu.invest.domain.port.RecommendationHistory
+import ru.enzolu.invest.domain.port.SandboxAccountReader
 import ru.enzolu.invest.domain.port.SandboxOrderReceipt
 import ru.enzolu.invest.domain.port.SandboxOrderRequest
 import ru.enzolu.invest.domain.port.SandboxTradingPort
@@ -63,6 +65,18 @@ class ShadowOrderServiceTest {
     }
 
     @Test
+    fun `import command stores accessible sandbox accounts without exposing identifiers`() {
+        val saved = mutableListOf<Account>()
+        val service = service(FakeShadowOrders(), accountReader = object : SandboxAccountReader {
+            override fun accounts() = listOf(BrokerAccount("sandbox-live", "Sandbox", null))
+        }, savedAccounts = saved)
+
+        service.run("import") shouldBe "Импортировано sandbox-счетов: 1."
+        saved.last().kind shouldBe AccountKind.SANDBOX_SHADOW
+        saved.last().name shouldBe "Sandbox"
+    }
+
+    @Test
     fun `submit command stops when recommendation account differs`() {
         val repository = FakeShadowOrders()
         val mismatched = recommendation.copy(draft = recommendation.draft.copy(
@@ -74,7 +88,12 @@ class ShadowOrderServiceTest {
         repository.inserted shouldBe emptyList()
     }
 
-    private fun service(repository: FakeShadowOrders, current: Recommendation = recommendation): ShadowOrderService {
+    private fun service(
+        repository: FakeShadowOrders,
+        current: Recommendation = recommendation,
+        accountReader: SandboxAccountReader = SandboxAccountReader { emptyList() },
+        savedAccounts: MutableList<Account> = mutableListOf(),
+    ): ShadowOrderService {
         val trading = object : SandboxTradingPort {
             override fun submit(request: SandboxOrderRequest) = SandboxOrderReceipt("order-1", 1, 0, "NEW")
         }
@@ -82,7 +101,7 @@ class ShadowOrderServiceTest {
             clock = Clock.fixed(Instant.parse("2026-12-20T10:00:00Z"), ZoneOffset.UTC))
         return ShadowOrderService(
             object : AccountRepository {
-                override fun upsert(account: Account) = account
+                override fun upsert(account: Account) = account.also(savedAccounts::add)
                 override fun findByBrokerAccountId(brokerAccountId: String) = account
                 override fun findAllActive() = listOf(account)
             },
@@ -93,6 +112,7 @@ class ShadowOrderServiceTest {
             repository,
             executor,
             Clock.fixed(Instant.parse("2026-12-20T10:00:00Z"), ZoneOffset.UTC),
+            accountReader,
         )
     }
 
