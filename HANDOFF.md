@@ -28,7 +28,7 @@ at `054-fundamentals-consensus`.
 Added local commodity macro triggers for stored Brent, Gold and Natural Gas futures.
 The repository now exposes bounded history. A trigger requires exact adjacent expected
 trading dates, the same security code and the same contract date, with a strict move over
-2 percent. A front-month roll suppresses the event instead of comparing different
+4 percent for Brent and 2 percent for Gold or Natural Gas. A front-month roll suppresses the event instead of comparing different
 contracts. Commodity headlines match locally under a dedicated `COMMODITY` topic and do
 not request unsupported external price verification. Added digest and PostgreSQL
 regression coverage. No Telegram digest request, broker write, remote deployment or

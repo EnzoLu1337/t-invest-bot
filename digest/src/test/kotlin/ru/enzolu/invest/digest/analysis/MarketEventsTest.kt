@@ -114,11 +114,16 @@ class MarketEventsTest {
             CommodityFuture(CommodityFutureKind.BRENT, "BRF7", day.plusMonths(1), day, "103".toBigDecimal(), null),
         ))
 
+        marketEvents(localStore, now).events shouldBe emptyList()
+        commodities.saveAll(listOf(
+            CommodityFuture(CommodityFutureKind.BRENT, "BRF7", day.plusMonths(1), day, "105".toBigDecimal(), null),
+        ))
+
         val event = marketEvents(localStore, now).events.single()
         event.topic shouldBe Topic.COMMODITY
         event.ticker shouldBe "Brent"
         event.date shouldBe day
-        (event.evidence as CommodityChange).change shouldBe "0.03".toBigDecimal()
+        (event.evidence as CommodityChange).change shouldBe "0.05".toBigDecimal()
 
         commodities.saveAll(listOf(
             CommodityFuture(CommodityFutureKind.BRENT, "BRG7", day.plusMonths(1), day, "106".toBigDecimal(), null),

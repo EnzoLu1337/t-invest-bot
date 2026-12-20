@@ -109,7 +109,8 @@ internal fun marketEvents(store: MarketStore, now: Instant): EventScan {
             val previous = rows.dropLast(1).lastOrNull()?.takeIf { it.date == previousDay }
             if (previous != null && current != null && previous.secid == current.secid &&
                 previous.contractDate == current.contractDate &&
-                (current.close - previous.close).abs().movePointRight(2) > previous.close * 2.toBigDecimal()) {
+                (current.close - previous.close).abs().movePointRight(2) > previous.close *
+                if (kind == CommodityFutureKind.BRENT) 4.toBigDecimal() else 2.toBigDecimal()) {
                 events += ResearchEvent(null, kind.label, current.date, Topic.COMMODITY, CommodityChange(previous, current))
             }
         }
