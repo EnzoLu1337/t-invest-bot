@@ -69,4 +69,19 @@ class FundScreenerTest {
         series = { bars -> bars.map { it.copy(tradedValue = 50.toBigDecimal()) } }
         select().candidates.size shouldBe 0
     }
+
+    @Test fun `exact listing metadata and close are available for candidate admission`() {
+        val screener = FundScreener({ rows }, { ticker, isin ->
+            ticker shouldBe "F1"
+            isin shouldBe "isin1"
+            SecurityInfo(ticker, "issuer", null, null, false, false, Instant.EPOCH,
+                "exchange_ppif", qualifiedOnly = false)
+        }) { code, _, end ->
+            listOf(DailyBar(code, "TQBR", end, 12.toBigDecimal(), QuoteUnit.CURRENCY, 200.toBigDecimal()))
+        }
+        val listing = screener.listing(InstrumentUid("uid1"))!!
+        screener.securityInfo(listing)!!.secid shouldBe "F1"
+        screener.bar(listing, date)!!.close shouldBe 12.toBigDecimal()
+        screener.listing(InstrumentUid("missing")) shouldBe null
+    }
 }

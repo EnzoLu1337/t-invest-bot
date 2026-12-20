@@ -219,7 +219,7 @@ class ShareIdeas(
             "${safeText(item.ticker)} · $status · ${safeText(item.reason ?: item.need)}"
         }
 
-    /** Build only fully researched share and bond contexts for the official recommendation request. */
+    /** Build only fully researched share, bond and fund contexts for the official recommendation request. */
     fun candidateBuyContexts(now: Instant): Map<String, CandidateBuyContext> {
         val store = candidateStore ?: return emptyMap()
         val main = accounts().mapNotNull { it.sync?.let { sync -> it to sync } }
@@ -241,6 +241,11 @@ class ShareIdeas(
         val watchedBonds = watched.filter { it.bucket.startsWith("bonds.") }
             .mapNotNull { candidate -> savedBondScreen?.candidates?.singleOrNull { it.uid == candidate.uid }?.let { candidate to it } }
             .sortedBy { it.second.ticker }
+        val savedFundScreen = funds.find(FinancialObservation.weekOf(now))
+        val watchedFunds = watched.filter { it.bucket == "funds" }
+            .mapNotNull { candidate -> savedFundScreen?.candidates?.singleOrNull { it.listing.uid == candidate.uid }
+                ?.let { candidate to it } }
+            .sortedBy { it.second.listing.ticker }
         return buildMap {
             var ordinal = 0
             watchedShares.forEach { (candidate, item) ->
@@ -360,6 +365,55 @@ class ShareIdeas(
                         profile.issuerKnown && profile.rating != null || profile.governmentBond,
                         proFormaAccepted, false), instrument, profile, dirtyPrice, curve, evidence,
                     listOf(yield, curve, price)))
+            }
+            watchedFunds.forEach { (candidate, item) ->
+                val index = ordinal++
+                val listing = item.listing
+                if (candidate.ticker != listing.ticker || candidate.isin != listing.isin) return@forEach
+                val target = ReviewTarget(listing.uid, listing.ticker, listing.isin, "TQBR")
+                val review = reviews.match(target) ?: return@forEach
+                val quote = review.quote
+                if (review.reason != null || quote.currency !in setOf("RUB", "SUR") || quote.price.signum() <= 0 ||
+                    quote.lot <= 0 || quote.board != "TQBR" || quote.ticker != listing.ticker || quote.isin != listing.isin) return@forEach
+                val bar = fundScreen.bar(listing, quote.previous) ?: return@forEach
+                if (bar.secid != listing.ticker || bar.board != "TQBR" || bar.date != quote.previous ||
+                    bar.unit != ru.enzolu.invest.domain.market.QuoteUnit.CURRENCY || bar.close != quote.price ||
+                    (bar.tradedValue?.signum() ?: -1) <= 0) return@forEach
+                val info = fundScreen.securityInfo(listing) ?: return@forEach
+                if (info.secid != listing.ticker || info.securityType !in setOf("exchange_ppif", "etf_ppif") ||
+                    info.qualifiedOnly == null || info.hasDefault || info.hasTechnicalDefault) return@forEach
+                val instrument = Instrument(listing.uid, "candidate:${listing.uid.value}", listing.ticker, "TQBR", listing.isin,
+                    InstrumentType.ETF, listing.name, listing.sector, quote.lot, CurrencyCode.RUB, null,
+                    emptySet(), info.emitterId, review.checkedAt, listing.qualifiedOnly, listing.focus)
+                val profile = ProfileBuilder.build(instrument, info, null, null, review.checkedAt)
+                    .copy(averageTradedValue20 = item.turnover)
+                val iis = account.account.brokerType == BrokerAccountType.IIS
+                if (!FundIdeas(policy, state, iis).allowed(item, null) ||
+                    profile.uid != listing.uid || profile.qualifiedOnly != listing.qualifiedOnly ||
+                    profile.fundFocus != listing.focus || profile.tags.isEmpty() && (listing.sector != null || listing.focus != null)) return@forEach
+                val reference = "CAND_${index + 1}"
+                val closeId = "F${900001 + index * 10}"
+                val close = ru.enzolu.invest.domain.digest.Fact(closeId,
+                    ru.enzolu.invest.domain.digest.FactMetric.CLOSE_TO,
+                    ru.enzolu.invest.domain.digest.FactValue.Decimal(quote.price,
+                        ru.enzolu.invest.domain.digest.FactUnit.RUB_PER_UNIT, CurrencyCode.RUB),
+                    ru.enzolu.invest.domain.digest.FactSource.MOEX_ISS, now.moscowDate(),
+                    observedAt = review.checkedAt, fetchedAt = review.checkedAt,
+                    accountRef = account.account.brokerAccountId, instrumentRef = reference)
+                val evidence = mapOf(closeId to TradeEvidence(now.moscowDate(), valuation = true))
+                val oneLot = ProposedTrade(listing.uid, ru.enzolu.invest.domain.policy.TradeSide.BUY, 1,
+                    quote.lot, quote.price, 4, instrumentType = InstrumentType.ETF)
+                val proFormaAccepted = runCatching {
+                    ProForma.inspect(policy, state, profile, oneLot).result.outcomes.single().status !=
+                        ru.enzolu.invest.analytics.policy.TradeStatus.BLOCKED
+                }.getOrDefault(false)
+                if (!proFormaAccepted) return@forEach
+                val accountId = account.account.id ?: return@forEach
+                val binding = CandidateBuyBinding(listing.uid, accountId, account.account.brokerAccountId, listing.ticker,
+                    setOf(closeId), reference)
+                put(reference, CandidateBuyContext(binding,
+                    CandidatePromotionEvidence(true, true, true, true, proFormaAccepted, false), instrument, profile,
+                    quote.price, null, evidence, listOf(close)))
             }
         }
     }

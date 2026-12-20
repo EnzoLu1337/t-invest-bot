@@ -2,6 +2,22 @@
 
 ## Final verification refresh
 
+## Candidate fund BUY verification
+
+The fund candidate BUY path is now implemented. `FundScreener` exposes exact
+catalogue, `SecurityInfo` and TQBR close lookups. `ShareIdeas.candidateBuyContexts`
+binds a watched fund to the exact UID, ticker, ISIN, TQBR/RUB quote and lot,
+rejects stale or conflicting MOEX data, rechecks IIS and qualified-investor
+restrictions, liquidity and factor hard limits, builds an ETF profile, and
+preflights one lot through `ProForma`. The candidate contributes a scoped
+MOEX `CLOSE_TO` fact with local valuation evidence. `CandidateBuyAdmission`
+requires that exact positive RUB close for ETF BUY ideas. Focused digest and
+app tests cover metadata lookup, missing close evidence and accepted fund
+candidate binding. `./gradlew build --offline` passed after the final ETF
+valuation fix, and the full digest/app suites passed with Colima Testcontainers.
+The local Compose app was rebuilt and recreated. `invest-app-1` is healthy and
+`/actuator/health` returns `{"groups":["liveness","readiness"],"status":"UP"}`.
+
 ## Candidate bond BUY verification
 
 On 2026-12-20 commit `4d807e9` completed the screened bond candidate BUY path.
@@ -39,7 +55,8 @@ include scoped `BOND_YIELD`, `CURVE_YIELD` and dirty `CLOSE_TO` observations.
 `DigestTrades` uses RGBITR fallback for bonds and rejects bond BUY ideas that omit
 either yield fact. Candidate fact IDs use a shared ten-ID stride across share and
 bond contexts to avoid collisions within one decision request. Fund candidate BUY
-contexts remain deferred.
+contexts now use the same local identity and pro-forma boundary, with exact TQBR
+close evidence and fund-specific restrictions.
 
 The continuation was rechecked after the thesis publication and provider-budget
 changes. `/cost` now reconciles provider spend with known local ledger cost.

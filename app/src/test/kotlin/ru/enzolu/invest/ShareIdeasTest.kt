@@ -88,6 +88,10 @@ import ru.enzolu.invest.domain.port.ShareScreen
 import ru.enzolu.invest.domain.port.ShareScreens
 import ru.enzolu.invest.domain.port.ScreenCandidate
 import ru.enzolu.invest.domain.port.Watched
+import ru.enzolu.invest.domain.port.WatchCandidate
+import ru.enzolu.invest.domain.port.WatchOrigin
+import ru.enzolu.invest.domain.port.WatchStatus
+import ru.enzolu.invest.domain.port.Watchlist
 import ru.enzolu.invest.domain.portfolio.Account
 import ru.enzolu.invest.domain.portfolio.AccountKind
 import ru.enzolu.invest.domain.portfolio.BrokerAccountType
@@ -173,6 +177,13 @@ class ShareIdeasTest {
         generateSequence(end, ru.enzolu.invest.digest.analysis.MarketCalendar::previousTradingDay)
             .take(20).map { DailyBar(code, "TQBR", it, 1.toBigDecimal(), QuoteUnit.CURRENCY, 50000000.toBigDecimal()) }.toList()
     })
+    private val candidateRows = mutableListOf<WatchCandidate>()
+    private val candidateStore = object : Watchlist {
+        override fun entries() = watched
+        override fun add(item: Watched) = watched.add(item)
+        override fun remove(uid: InstrumentUid) = watched.removeIf { it.uid == uid }
+        override fun candidates() = candidateRows.toList()
+    }
     private val reviews = mutableListOf<CandidateReview>()
     private val lifecycleRows = mutableListOf<CandidateLifecycleEntry>()
     private val lifecycle = object : CandidateLifecycle {
@@ -264,7 +275,7 @@ class ShareIdeasTest {
         bondRepo, bondScreen, { codes -> codes.map { code ->
             BondSchedule(code, CurrencyCode.RUB, emptyList(), listOf(Amortization(
                 snapshot.tradingDate.plusDays(maturity), 100.toBigDecimal(), true)), emptyList(), now)
-        } }, fundRepo, fundScreen, research, insights, advisor, lifecycle)
+        } }, fundRepo, fundScreen, research, insights, advisor, lifecycle, candidateStore)
 
     @Test
     fun `shared ranking reads saved candidates without publishing blocked or excluded rows`() {
@@ -873,6 +884,25 @@ class ShareIdeasTest {
         bonds = debt.copy(candidates = debt.candidates.map { it.copy(benchmark = it.yieldPercent) })
         decisions() shouldContain "${issue.ticker} · Отложить · доходность не выше кривой ОФЗ"
         jobs.size shouldBe 1
+    }
+
+    @Test fun `watched fund candidate binds exact close and local pro forma`() {
+        service.report(true)
+        jobs.single().run()
+        val screen = requireNotNull(funds)
+        val item = screen.candidates.single { it.listing.ticker == "FUND3" }
+        val reviewIndex = reviews.indexOfFirst { it.uid == item.listing.uid }
+        check(reviewIndex >= 0)
+        reviews[reviewIndex] = reviews[reviewIndex].copy(quote = reviews[reviewIndex].quote.copy(price = 1.toBigDecimal()))
+        candidateRows += WatchCandidate(item.listing.uid, item.listing.ticker, "TQBR", item.listing.isin,
+            WatchOrigin.SCREEN, "funds", screen.need.name, item.score, status = WatchStatus.WATCHED,
+            lastResearchedAt = now)
+
+        val contexts = service.candidateBuyContexts(now)
+
+        contexts.values.single().instrument.type shouldBe InstrumentType.ETF
+        contexts.values.single().binding.code shouldBe "FUND3"
+        contexts.values.single().priceRub shouldBe 1.toBigDecimal()
     }
 
     @Test fun `a loss in the issuer period warrants review even if rolling broker profit is positive`() {

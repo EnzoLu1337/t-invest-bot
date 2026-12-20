@@ -16,6 +16,19 @@ class FundScreener(
     private val descriptions: ListingDescriptions,
     private val bars: (String, LocalDate, LocalDate) -> List<DailyBar>,
 ) {
+    /** Resolve a screened UID back to the exact catalogue listing. */
+    fun listing(uid: ru.enzolu.invest.domain.instrument.InstrumentUid): ru.enzolu.invest.domain.port.FundListing? =
+        catalogue.funds().singleOrNull { it.uid == uid }
+
+    /** Read exact MOEX security metadata for a screened fund. */
+    fun securityInfo(listing: ru.enzolu.invest.domain.port.FundListing): ru.enzolu.invest.domain.market.SecurityInfo? =
+        descriptions.listingInfo(listing.ticker, listing.isin)
+
+    /** Read one exact TQBR close used for candidate admission. */
+    fun bar(listing: ru.enzolu.invest.domain.port.FundListing, date: LocalDate): DailyBar? =
+        bars(listing.ticker, date, date).singleOrNull { it.secid == listing.ticker &&
+            it.board == "TQBR" && it.date == date }
+
     fun select(week: LocalDate, date: LocalDate, need: FundNeed, minimum: BigDecimal, limit: Int,
         eligible: (FundCandidate) -> Boolean): FundScreen {
         val listings = catalogue.funds().sortedBy { it.ticker }

@@ -378,8 +378,16 @@ private fun DigestInput.resolveCandidate(
     val trade = ProposedTrade(uid, TradeSide.BUY, idea.lots, candidate.instrument.lot, worst, order,
         instrumentType = candidate.instrument.type)
     val valuation = idea.valuation?.evidence.orEmpty().toSet().takeIf { ids ->
-        request.facts.any { it.id in ids && it.metric in setOf(FactMetric.PE_RATIO, FactMetric.DIVIDEND_YIELD, FactMetric.BOND_YIELD) &&
-            it.date in sheet.date.minusDays(7)..sheet.date }
+        request.facts.any { fact ->
+            fact.id in ids && fact.date in sheet.date.minusDays(7)..sheet.date &&
+                (fact.metric in setOf(FactMetric.PE_RATIO, FactMetric.DIVIDEND_YIELD, FactMetric.BOND_YIELD) ||
+                    candidate.instrument.type == InstrumentType.ETF && fact.metric == FactMetric.CLOSE_TO &&
+                    fact.source == FactSource.MOEX_ISS &&
+                    (fact.value as? FactValue.Decimal)?.let { value ->
+                        value.unit == ru.enzolu.invest.domain.digest.FactUnit.RUB_PER_UNIT &&
+                            value.currency == CurrencyCode.RUB && value.amount == candidate.priceRub
+                    } == true)
+        }
     }.orEmpty()
     val proposal = TradeProposal(trade, idea.maxBudgetRub, idea.confidence, idea.validUntil,
         (idea.business.evidence + idea.reason.evidence + idea.valuation?.evidence.orEmpty()).toSet(),

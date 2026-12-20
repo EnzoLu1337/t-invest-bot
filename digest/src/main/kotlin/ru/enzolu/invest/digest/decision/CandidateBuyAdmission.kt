@@ -67,6 +67,14 @@ internal object CandidateBuyAdmission {
                 return Result.Rejected("bond-yield-evidence-required")
             }
         }
+        if (instrumentType == InstrumentType.ETF) {
+            if (binding.evidenceIds.mapNotNull(facts::get).none { fact ->
+                    fact.metric == ru.enzolu.invest.domain.digest.FactMetric.CLOSE_TO &&
+                        fact.source == ru.enzolu.invest.domain.digest.FactSource.MOEX_ISS &&
+                        (fact.value as? FactValue.Decimal)?.let { it.unit == ru.enzolu.invest.domain.digest.FactUnit.RUB_PER_UNIT &&
+                            it.currency == ru.enzolu.invest.domain.money.CurrencyCode.RUB && it.amount.signum() > 0 } == true
+                }) return Result.Rejected("fund-close-evidence-required")
+        }
         return Result.Accepted(binding, idea)
     }
 }

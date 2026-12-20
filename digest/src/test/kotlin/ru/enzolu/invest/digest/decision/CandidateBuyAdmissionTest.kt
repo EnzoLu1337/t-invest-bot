@@ -92,4 +92,28 @@ class CandidateBuyAdmissionTest {
         CandidateBuyAdmission.admit(bondRequest, bondBinding, complete, bondIdea, InstrumentType.BOND) shouldBe
             CandidateBuyAdmission.Result.Accepted(bondBinding, bondIdea)
     }
+
+    @Test
+    fun `fund buy requires exact local rub close evidence`() {
+        val fundBinding = binding.copy(instrumentRef = "I-FUND", code = "FUND")
+        val fundIdea = idea.copy(
+            instrumentRef = "I-FUND",
+            business = EvidenceStatement("Фонд соответствует цели [F1]", listOf("F1")),
+            valuation = EvidenceStatement("Цена фонда подтверждена [F2]", listOf("F2")),
+            reason = EvidenceStatement("Ликвидность подтверждена [F2]", listOf("F2")),
+        )
+        val badRequest = request.copy(facts = request.facts.map {
+            if (it.id == "F2") it.copy(value = FactValue.Decimal(BigDecimal("250"), FactUnit.RATIO),
+                source = FactSource.TINVEST, instrumentRef = "I-FUND")
+            else it.copy(instrumentRef = "I-FUND")
+        })
+        CandidateBuyAdmission.admit(badRequest, fundBinding, complete, fundIdea, InstrumentType.ETF) shouldBe
+            CandidateBuyAdmission.Result.Rejected("fund-close-evidence-required")
+        val fundRequest = badRequest.copy(facts = badRequest.facts.map {
+            if (it.id == "F2") it.copy(value = FactValue.Decimal(BigDecimal("250"), FactUnit.RUB_PER_UNIT,
+                CurrencyCode.RUB), source = FactSource.MOEX_ISS) else it
+        })
+        CandidateBuyAdmission.admit(fundRequest, fundBinding, complete, fundIdea, InstrumentType.ETF) shouldBe
+            CandidateBuyAdmission.Result.Accepted(fundBinding, fundIdea)
+    }
 }
