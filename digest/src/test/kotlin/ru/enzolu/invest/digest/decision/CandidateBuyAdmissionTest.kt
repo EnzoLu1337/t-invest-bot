@@ -14,6 +14,7 @@ import ru.enzolu.invest.domain.digest.FactValue
 import ru.enzolu.invest.domain.digest.PolicyContext
 import ru.enzolu.invest.domain.digest.TradeIdea
 import ru.enzolu.invest.domain.instrument.InstrumentUid
+import ru.enzolu.invest.domain.instrument.InstrumentType
 import ru.enzolu.invest.domain.money.CurrencyCode
 import ru.enzolu.invest.domain.policy.AssetClass
 import ru.enzolu.invest.domain.policy.Band
@@ -62,5 +63,33 @@ class CandidateBuyAdmissionTest {
             CandidateBuyAdmission.Result.Rejected("account-mismatch")
         CandidateBuyAdmission.admit(request, binding.copy(evidenceIds = setOf("F1", "MISSING")), complete, idea) shouldBe
             CandidateBuyAdmission.Result.Rejected("binding-evidence-missing")
+    }
+
+    @Test
+    fun `bond buy requires issue and curve yield evidence`() {
+        CandidateBuyAdmission.admit(request, binding, complete, idea, InstrumentType.BOND) shouldBe
+            CandidateBuyAdmission.Result.Rejected("bond-yield-evidence-required")
+    }
+
+    @Test
+    fun `bond buy accepts cited issue yield curve and dirty price`() {
+        val bondRequest = request.copy(facts = request.facts + listOf(
+            Fact("F3", FactMetric.BOND_YIELD, FactValue.Decimal(BigDecimal("15"), FactUnit.PERCENT),
+                FactSource.MOEX_ISS, day, accountRef = "main", instrumentRef = "I-CANDIDATE"),
+            Fact("F4", FactMetric.CURVE_YIELD, FactValue.Decimal(BigDecimal("13"), FactUnit.PERCENT),
+                FactSource.MOEX_ISS, day, accountRef = "main", instrumentRef = "I-CANDIDATE"),
+            Fact("F5", FactMetric.CLOSE_TO, FactValue.Decimal(BigDecimal("1002"), FactUnit.RUB_PER_UNIT,
+                CurrencyCode.RUB), FactSource.MOEX_ISS, day, accountRef = "main", instrumentRef = "I-CANDIDATE"),
+        ))
+        val bondBinding = binding.copy(evidenceIds = setOf("F3", "F4", "F5"))
+        val bondIdea = idea.copy(
+            business = EvidenceStatement("Выпуск проверен [F3]", listOf("F3")),
+            valuation = EvidenceStatement("Доходность выше кривой [F3] [F4]", listOf("F3", "F4")),
+            reason = EvidenceStatement("Доходность подтверждена [F3] [F4]", listOf("F3", "F4")),
+            counterArgument = EvidenceStatement("Цена подтверждена [F5]", listOf("F5")),
+            uncertainty = EvidenceStatement("НКД учтён [F5]", listOf("F5")),
+        )
+        CandidateBuyAdmission.admit(bondRequest, bondBinding, complete, bondIdea, InstrumentType.BOND) shouldBe
+            CandidateBuyAdmission.Result.Accepted(bondBinding, bondIdea)
     }
 }

@@ -2,6 +2,18 @@
 
 ## Final verification refresh
 
+## Candidate bond BUY verification
+
+On 2026-12-20 commit `4d807e9` completed the screened bond candidate BUY path.
+`./gradlew build --offline` passed with Colima Testcontainers system properties,
+the focused bond admission tests passed, and the app test suite passed. The
+local app image was rebuilt and recreated. `invest-app-1` is healthy and
+`/actuator/health` returns `{"groups":["liveness","readiness"],"status":"UP"}`.
+The first app-test attempt without the Docker system properties failed only
+because Testcontainers looked for `/var/run/docker.sock`; the rerun resolved
+`unix:///Users/enzolu/.colima/default/docker.sock` and passed. No `.env` change,
+broker write, live Telegram request, push or remote deployment was performed.
+
 ## Latest continuation: candidate BUY binding
 
 Screened share candidates with status `WATCHED` can now enter the same local
@@ -17,9 +29,17 @@ rows. Candidate identity, account scope, evidence IDs, valuation and pro-forma
 guards fail closed.
 
 Coverage added for accepted outside-portfolio BUY, identity/evidence rejection,
-typed binding and local pro-forma admission. Corporate-bond, government-bond and
-fund candidate BUY contexts remain deferred until their exact profile, rating or
-dirty-price sources are available.
+typed binding and local pro-forma admission. Candidate BUY contexts for corporate
+and government bonds are now admitted only after exact catalogue identity,
+board/ISIN/maturity/lot matching, RUB nominal and face currency checks, a
+same-session MOEX close, accrued interest and dirty RUB price reconstruction.
+Corporate bonds require a fresh confirmed agency rating. All bonds require known
+features, liquidity, qualification and pro-forma checks. Bond candidate facts
+include scoped `BOND_YIELD`, `CURVE_YIELD` and dirty `CLOSE_TO` observations.
+`DigestTrades` uses RGBITR fallback for bonds and rejects bond BUY ideas that omit
+either yield fact. Candidate fact IDs use a shared ten-ID stride across share and
+bond contexts to avoid collisions within one decision request. Fund candidate BUY
+contexts remain deferred.
 
 The continuation was rechecked after the thesis publication and provider-budget
 changes. `/cost` now reconciles provider spend with known local ledger cost.

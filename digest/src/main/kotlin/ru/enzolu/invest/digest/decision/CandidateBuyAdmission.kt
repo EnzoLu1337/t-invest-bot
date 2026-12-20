@@ -4,7 +4,9 @@ import ru.enzolu.invest.domain.digest.DecisionRequest
 import ru.enzolu.invest.domain.digest.Fact
 import ru.enzolu.invest.domain.digest.TradeIdea
 import ru.enzolu.invest.domain.instrument.Instrument
+import ru.enzolu.invest.domain.instrument.InstrumentType
 import ru.enzolu.invest.domain.instrument.InstrumentProfile
+import ru.enzolu.invest.domain.digest.FactValue
 import ru.enzolu.invest.domain.port.CandidateBuyBinding
 import ru.enzolu.invest.domain.port.CandidatePromotion
 import ru.enzolu.invest.domain.port.CandidatePromotionEvidence
@@ -35,7 +37,7 @@ internal object CandidateBuyAdmission {
     }
 
     fun admit(request: DecisionRequest, binding: CandidateBuyBinding, evidence: CandidatePromotionEvidence,
-        idea: TradeIdea): Result {
+        idea: TradeIdea, instrumentType: InstrumentType? = null): Result {
         val guard = CandidatePromotion.admitBuy(binding, evidence)
         if (guard !is ru.enzolu.invest.domain.port.CandidatePromotionResult.BoundBuy)
             return Result.Rejected((guard as? ru.enzolu.invest.domain.port.CandidatePromotionResult.Rejected)?.reason
@@ -54,6 +56,17 @@ internal object CandidateBuyAdmission {
             }) return Result.Rejected("binding-evidence-scope")
         val cited = idea.statements.flatMap { it.evidence }.toSet()
         if (!cited.containsAll(binding.evidenceIds)) return Result.Rejected("binding-evidence-uncited")
+        if (instrumentType == InstrumentType.BOND) {
+            val bondEvidence = binding.evidenceIds.mapNotNull(facts::get)
+            if (bondEvidence.none { it.metric == ru.enzolu.invest.domain.digest.FactMetric.BOND_YIELD &&
+                    it.source == ru.enzolu.invest.domain.digest.FactSource.MOEX_ISS &&
+                    (it.value as? FactValue.Decimal)?.amount?.signum() == 1 } ||
+                bondEvidence.none { it.metric == ru.enzolu.invest.domain.digest.FactMetric.CURVE_YIELD &&
+                    it.source == ru.enzolu.invest.domain.digest.FactSource.MOEX_ISS &&
+                    (it.value as? FactValue.Decimal)?.amount?.signum() == 1 }) {
+                return Result.Rejected("bond-yield-evidence-required")
+            }
+        }
         return Result.Accepted(binding, idea)
     }
 }

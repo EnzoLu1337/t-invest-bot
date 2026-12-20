@@ -7,6 +7,7 @@ import ru.enzolu.invest.analytics.instrument.InstrumentStats
 import ru.enzolu.invest.analytics.math.BigMath
 import ru.enzolu.invest.analytics.profile.ProfileBuilder
 import ru.enzolu.invest.domain.instrument.Instrument
+import ru.enzolu.invest.domain.instrument.RatingInfo
 import ru.enzolu.invest.domain.market.DailyBar
 import ru.enzolu.invest.domain.market.GCurvePoint
 import ru.enzolu.invest.domain.market.QuoteUnit
@@ -34,10 +35,27 @@ class BondScreener(
 ) {
     val ratingsEnabled get() = refresh != null
 
+    /** Resolve a screened UID back to the exact catalogue instrument. */
+    fun instrument(uid: ru.enzolu.invest.domain.instrument.InstrumentUid): Instrument? =
+        broker.listings().singleOrNull { it.instrument.uid == uid }?.instrument
+
+    /** Read one exact MOEX bond bar used for dirty-price reconstruction. */
+    fun bar(instrument: Instrument, date: LocalDate): DailyBar? =
+        bars(instrument, date, date).singleOrNull { it.secid == instrument.ticker &&
+            it.board == instrument.classCode && it.date == date }
+
+    fun securityInfo(instrument: Instrument): SecurityInfo? = info(instrument)
+
     fun grade(isin: String): CreditRating? {
         if (!ratingsEnabled || !validIsin(isin)) return null
         val check = latest(isin)?.takeIf { it.isin == isin } ?: return null
         return check.confirmedAssignment(clock.instant())?.grade?.let(CreditRating::parse)
+    }
+
+    fun confirmedRating(isin: String): RatingInfo? {
+        if (!ratingsEnabled || !validIsin(isin)) return null
+        val row = latest(isin)?.takeIf { it.isin == isin }?.confirmedAssignment(clock.instant()) ?: return null
+        return row.grade?.let(CreditRating::parse)?.let { RatingInfo(it, row.agency, row.published) }
     }
 
     private data class Ranked(val issue: BondListing, val row: BondClose, val benchmark: BigDecimal, val fits: Boolean)

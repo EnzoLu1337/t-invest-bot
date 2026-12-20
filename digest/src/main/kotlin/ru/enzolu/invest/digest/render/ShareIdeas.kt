@@ -11,6 +11,7 @@ import ru.enzolu.invest.analytics.policy.ProposedTrade
 import ru.enzolu.invest.analytics.policy.TradeEvidence
 import ru.enzolu.invest.analytics.profile.ProfileBuilder
 import ru.enzolu.invest.analytics.profile.FactorTags
+import ru.enzolu.invest.analytics.profile.ProfileOverride
 import ru.enzolu.invest.digest.analysis.CandidateInsights
 import ru.enzolu.invest.digest.analysis.CandidateResearch
 import ru.enzolu.invest.digest.analysis.ReviewState
@@ -218,7 +219,7 @@ class ShareIdeas(
             "${safeText(item.ticker)} · $status · ${safeText(item.reason ?: item.need)}"
         }
 
-    /** Build only fully researched share contexts for the official recommendation request. */
+    /** Build only fully researched share and bond contexts for the official recommendation request. */
     fun candidateBuyContexts(now: Instant): Map<String, CandidateBuyContext> {
         val store = candidateStore ?: return emptyMap()
         val main = accounts().mapNotNull { it.sync?.let { sync -> it to sync } }
@@ -233,22 +234,29 @@ class ShareIdeas(
         val reviews = research.current(now)
         val watched = store.candidates().filter { it.status == WatchStatus.WATCHED &&
             it.lastResearchedAt?.moscowDate() == now.moscowDate() }
+        val watchedShares = watched.filter { it.bucket == "shares" }
             .mapNotNull { candidate -> screens.singleOrNull { it.uid == candidate.uid }?.let { candidate to it } }
             .sortedBy { it.second.ticker }
+        val savedBondScreen = bonds.find(FinancialObservation.weekOf(now))
+        val watchedBonds = watched.filter { it.bucket.startsWith("bonds.") }
+            .mapNotNull { candidate -> savedBondScreen?.candidates?.singleOrNull { it.uid == candidate.uid }?.let { candidate to it } }
+            .sortedBy { it.second.ticker }
         return buildMap {
-            watched.forEachIndexed { index, (candidate, item) ->
+            var ordinal = 0
+            watchedShares.forEach { (candidate, item) ->
+                val index = ordinal++
                 val target = ReviewTarget(item.uid, item.ticker, item.isin, "TQBR")
-                val review = reviews.match(target) ?: return@forEachIndexed
+                val review = reviews.match(target) ?: return@forEach
                 if (review.reason != null || review.quote.currency !in setOf("RUB", "SUR") ||
-                    review.quote.price.signum() <= 0 || review.quote.lot <= 0 || item.issuer.isBlank()) return@forEachIndexed
+                    review.quote.price.signum() <= 0 || review.quote.lot <= 0 || item.issuer.isBlank()) return@forEach
                 val instrument = Instrument(item.uid, "candidate:${item.uid.value}", item.ticker, "TQBR", item.isin,
                     InstrumentType.SHARE, item.ticker, item.sector, review.quote.lot, CurrencyCode.RUB, null,
                     emptySet(), item.issuer, review.checkedAt, item.qualifiedOnly)
                 val profile = ProfileBuilder.build(instrument, null, null, null, review.checkedAt)
                     .copy(averageTradedValue20 = item.turnover)
                 val reference = "CAND_${index + 1}"
-                val peId = "F${900001 + index * 2}"
-                val quoteId = "F${900002 + index * 2}"
+                val peId = "F${900001 + index * 10}"
+                val quoteId = "F${900002 + index * 10}"
                 val pe = ru.enzolu.invest.domain.digest.Fact(peId,
                     ru.enzolu.invest.domain.digest.FactMetric.PE_RATIO,
                     ru.enzolu.invest.domain.digest.FactValue.Decimal(item.pe, ru.enzolu.invest.domain.digest.FactUnit.RATIO),
@@ -270,14 +278,88 @@ class ShareIdeas(
                     ProForma.inspect(policy, state, profile, oneLot).result.outcomes.single().status !=
                         ru.enzolu.invest.analytics.policy.TradeStatus.BLOCKED
                 }.getOrDefault(false)
-                if (!proFormaAccepted) return@forEachIndexed
-                val accountId = account.account.id ?: return@forEachIndexed
+                if (!proFormaAccepted) return@forEach
+                val accountId = account.account.id ?: return@forEach
                 val binding = CandidateBuyBinding(item.uid, accountId, account.account.brokerAccountId, item.ticker,
                     setOf(peId, quoteId), reference)
                 put(reference, CandidateBuyContext(binding,
                     CandidatePromotionEvidence(true, item.pe.signum() > 0, true, profile.issuerKnown,
                         proFormaAccepted, false), instrument, profile, review.quote.price, null,
                     evidence, listOf(pe, quote)))
+            }
+            watchedBonds.forEach { (_, item) ->
+                val index = ordinal++
+                val target = ReviewTarget(item.uid, item.ticker, item.isin, item.board, item.maturity)
+                val review = reviews.match(target) ?: return@forEach
+                val quote = review.quote
+                val instrument = bondScreen.instrument(item.uid) ?: return@forEach
+                if (instrument.uid != item.uid || instrument.ticker != item.ticker || instrument.isin != item.isin ||
+                    instrument.classCode != item.board || instrument.type != InstrumentType.BOND ||
+                    instrument.currency != CurrencyCode.RUB || instrument.nominal?.currency != CurrencyCode.RUB ||
+                    quote.lot != instrument.lot || quote.price.signum() <= 0 ||
+                    quote.faceUnit !in setOf("RUB", "SUR") || quote.maturity != item.maturity) return@forEach
+                val bar = bondScreen.bar(instrument, quote.previous) ?: return@forEach
+                val accrued = bar.accruedInterest?.takeIf { it.signum() >= 0 } ?: return@forEach
+                if (bar.unit != ru.enzolu.invest.domain.market.QuoteUnit.PERCENT_OF_NOMINAL ||
+                    bar.close != quote.price || bar.yieldPercent?.let { it == item.yieldPercent } != true ||
+                    bar.secid != item.ticker || bar.board != item.board) return@forEach
+                val nominal = instrument.nominal?.amount ?: return@forEach
+                val dirtyPrice = nominal.multiply(quote.price).movePointLeft(2) + accrued
+                if (dirtyPrice.signum() <= 0 || item.turnover.signum() <= 0) return@forEach
+                val info = bondScreen.securityInfo(instrument) ?: return@forEach
+                if (info.secid != item.ticker || info.hasDefault || info.hasTechnicalDefault ||
+                    info.qualifiedOnly == null) return@forEach
+                val rating = if (item.government) null else bondScreen.confirmedRating(item.isin) ?: return@forEach
+                val profile = ProfileBuilder.build(instrument, info, null,
+                    rating?.let { ProfileOverride(null, null, it, null) }, review.checkedAt)
+                    .copy(averageTradedValue20 = item.turnover)
+                if (!profile.issuerKnown || !profile.bondFeaturesKnown || profile.bondFeatures?.value?.isEmpty() != true ||
+                    profile.qualifiedOnly != item.qualifiedOnly || !item.liquid ||
+                    item.turnover < policy.limits.liquidity.bondsMinAvgDailyValueRub ||
+                    !policy.universe.qualifiedInvestor && profile.qualifiedOnly) return@forEach
+                val reference = "CAND_${index + 1}"
+                val yieldId = "F${900001 + index * 10}"
+                val curveId = "F${900002 + index * 10}"
+                val priceId = "F${900003 + index * 10}"
+                val yield = ru.enzolu.invest.domain.digest.Fact(yieldId,
+                    ru.enzolu.invest.domain.digest.FactMetric.BOND_YIELD,
+                    ru.enzolu.invest.domain.digest.FactValue.Decimal(item.yieldPercent,
+                        ru.enzolu.invest.domain.digest.FactUnit.PERCENT),
+                    ru.enzolu.invest.domain.digest.FactSource.MOEX_ISS, now.moscowDate(),
+                    observedAt = review.checkedAt, fetchedAt = review.checkedAt,
+                    accountRef = account.account.brokerAccountId, instrumentRef = reference)
+                val curve = ru.enzolu.invest.domain.digest.Fact(curveId,
+                    ru.enzolu.invest.domain.digest.FactMetric.CURVE_YIELD,
+                    ru.enzolu.invest.domain.digest.FactValue.Decimal(item.benchmark,
+                        ru.enzolu.invest.domain.digest.FactUnit.PERCENT),
+                    ru.enzolu.invest.domain.digest.FactSource.MOEX_ISS, now.moscowDate(),
+                    observedAt = review.checkedAt, fetchedAt = review.checkedAt,
+                    accountRef = account.account.brokerAccountId, instrumentRef = reference,
+                    dimension = item.durationDays.toString())
+                val price = ru.enzolu.invest.domain.digest.Fact(priceId,
+                    ru.enzolu.invest.domain.digest.FactMetric.CLOSE_TO,
+                    ru.enzolu.invest.domain.digest.FactValue.Decimal(dirtyPrice,
+                        ru.enzolu.invest.domain.digest.FactUnit.RUB_PER_UNIT, CurrencyCode.RUB),
+                    ru.enzolu.invest.domain.digest.FactSource.MOEX_ISS, now.moscowDate(),
+                    observedAt = review.checkedAt, fetchedAt = review.checkedAt,
+                    accountRef = account.account.brokerAccountId, instrumentRef = reference)
+                val evidence = mapOf(yieldId to TradeEvidence(now.moscowDate(), valuation = true),
+                    curveId to TradeEvidence(now.moscowDate(), valuation = true), priceId to TradeEvidence(now.moscowDate()))
+                val oneLot = ProposedTrade(item.uid, ru.enzolu.invest.domain.policy.TradeSide.BUY, 1,
+                    instrument.lot, dirtyPrice, 4, instrumentType = InstrumentType.BOND)
+                val proFormaAccepted = runCatching {
+                    ProForma.inspect(policy, state, profile, oneLot).result.outcomes.single().status !=
+                        ru.enzolu.invest.analytics.policy.TradeStatus.BLOCKED
+                }.getOrDefault(false)
+                if (!proFormaAccepted) return@forEach
+                val accountId = account.account.id ?: return@forEach
+                val binding = CandidateBuyBinding(item.uid, accountId, account.account.brokerAccountId, item.ticker,
+                    setOf(yieldId, curveId, priceId), reference)
+                put(reference, CandidateBuyContext(binding,
+                    CandidatePromotionEvidence(true, true, true,
+                        profile.issuerKnown && profile.rating != null || profile.governmentBond,
+                        proFormaAccepted, false), instrument, profile, dirtyPrice, curve, evidence,
+                    listOf(yield, curve, price)))
             }
         }
     }

@@ -144,7 +144,7 @@ internal fun DigestInput.assessTrades(request: DecisionRequest?, commentary: Com
             if (candidateContext != null) {
                 if (idea.side != TradeSide.BUY) continue
                 when (val admission = CandidateBuyAdmission.admit(request, candidateContext.binding,
-                    candidateContext.evidence, idea)) {
+                    candidateContext.evidence, idea, candidateContext.instrument.type)) {
                     is CandidateBuyAdmission.Result.Rejected -> {
                         rows += blockedCandidateDraft(uid, code, idea, admission.reason)
                         continue
@@ -363,9 +363,10 @@ private fun DigestInput.resolveCandidate(
         snapshot.takenAt.moscowDate() != sheet.date || snapshot.takenAt > sheet.capturedAt ||
         account.policy?.state == null) return null
     if (idea.side != TradeSide.BUY || candidate.binding.accountRef != idea.accountRef) return null
+    val benchmarkDimension = if (candidate.instrument.type == InstrumentType.BOND) "RGBITR" else "MCFTR"
     val index = candidate.benchmark?.let { expected -> request.facts.singleOrNull { it.id == expected.id } }
         ?: request.facts.singleOrNull { it.metric == FactMetric.INDEX_CLOSE && it.source == FactSource.MOEX_ISS &&
-            it.dimension == "MCFTR" && it.date == sheet.date }
+            it.dimension == benchmarkDimension && it.date == sheet.date }
         ?: return null
     val benchmark = index.value as? FactValue.Decimal ?: return null
     if (index.date != sheet.date || benchmark.amount.signum() <= 0) return null
