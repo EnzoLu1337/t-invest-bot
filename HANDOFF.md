@@ -10,6 +10,10 @@ selected account and date range, requests each state by its idempotency key,
 checks the planned lot count, classifies the receipt and persists the terminal
 execution result. It never submits a new order.
 
+Migration `058-shadow-order-bond.sql` persists the intent price type. Bond
+intents now reach the adapter as `POINT` orders and retain that type through
+reconciliation and execution-quality reporting.
+
 Focused analytics and broker fake-gRPC tests passed. The full offline Gradle
 build passed with Colima Testcontainers settings. No Spring route wires this
 write boundary, no real or sandbox order was submitted, and no `.env`, remote
@@ -17,11 +21,7 @@ deployment or push changed. A sandbox smoke test remains blocked because the
 local database has no active `SANDBOX_SHADOW` account and still requires an
 explicit owner approval.
 
-Known follow-up: `ShadowOrder` does not yet persist whether an intent is a bond,
-so reconciliation reconstructs the intent with `bond = false`. This does not
-change the current execution-quality calculation, which uses side,
-reference price and fill data. Persist the instrument price type before a
-future bond sandbox smoke test or any price-type-specific reconciliation.
+The focused executor and storage migration tests cover the bond price type.
 
 ## Stage 2 continuation: shadow-order persistence and execution report
 

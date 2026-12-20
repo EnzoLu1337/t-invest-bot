@@ -25,6 +25,7 @@ data class ShadowOrder(
     val executedLots: Long = 0,
     val executedPrice: BigDecimal? = null,
     val receivedAt: Instant? = null,
+    val bond: Boolean = false,
 ) {
     init {
         require(idempotencyKey.isNotBlank())

@@ -17,6 +17,7 @@ import ru.enzolu.invest.domain.instrument.InstrumentUid
 import ru.enzolu.invest.domain.policy.Confidence
 import ru.enzolu.invest.domain.port.SandboxOrderReceipt
 import ru.enzolu.invest.domain.port.SandboxOrderRequest
+import ru.enzolu.invest.domain.port.SandboxPriceType
 import ru.enzolu.invest.domain.port.SandboxTradingPort
 import ru.enzolu.invest.domain.port.ShadowOrder
 import ru.enzolu.invest.domain.port.ShadowOrderRepository
@@ -79,6 +80,30 @@ class ShadowOrderExecutorTest {
         request.idempotencyKey shouldBe "shadow:42:share-1:7"
         saved!!.idempotencyKey shouldBe "shadow:42:share-1:7"
         savedStatus shouldBe ShadowOrderStatus.FILLED
+    }
+
+    @Test
+    fun `enabled executor preserves bond price type in persisted intent`() {
+        var seen: SandboxOrderRequest? = null
+        var saved: ShadowOrder? = null
+        val repository = object : ShadowOrderRepository {
+            override fun insertPlanned(order: ShadowOrder): Boolean { saved = order; return true }
+            override fun recordReceipt(key: String, receipt: SandboxOrderReceipt, status: ShadowOrderStatus) = true
+            override fun find(from: LocalDate, through: LocalDate): List<ShadowOrder> = emptyList()
+        }
+        val port = object : SandboxTradingPort {
+            override fun submit(request: SandboxOrderRequest): SandboxOrderReceipt {
+                seen = request
+                return SandboxOrderReceipt("bond-order", 2, 2, "EXECUTED")
+            }
+        }
+        val intent = (ShadowOrderPlanner.plan(recommendation, account) as ShadowOrderPlan.Accepted)
+            .intent.copy(bond = true)
+
+        ShadowOrderExecutor(port, enabled = true, orders = repository).submit(account, intent)
+
+        seen!!.priceType shouldBe SandboxPriceType.POINT
+        saved!!.bond shouldBe true
     }
 
     @Test

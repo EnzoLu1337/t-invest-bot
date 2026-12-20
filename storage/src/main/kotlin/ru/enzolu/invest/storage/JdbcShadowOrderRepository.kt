@@ -20,14 +20,15 @@ class JdbcShadowOrderRepository(private val jdbc: JdbcClient) : ShadowOrderRepos
     override fun insertPlanned(order: ShadowOrder): Boolean = jdbc.sql("""
         insert into shadow_order (
             idempotency_key, recommendation_run_id, issued_date, account_id, instrument_uid, side,
-            requested_lots, quantity_units, limit_price, reference_price, created_at, status
-        ) values (:key, :run, :date, :account, :uid, :side, :lots, :units, :limit, :reference, :created, 'PLANNED')
+            requested_lots, quantity_units, limit_price, reference_price, created_at, status, bond
+        ) values (:key, :run, :date, :account, :uid, :side, :lots, :units, :limit, :reference, :created, 'PLANNED', :bond)
         on conflict (idempotency_key) do nothing
     """.trimIndent())
         .param("key", order.idempotencyKey).param("run", order.recommendationRunId)
         .param("date", order.issuedDate).param("account", order.accountId).param("uid", order.instrumentUid.value)
         .param("side", order.side.name).param("lots", order.requestedLots).param("units", order.quantityUnits)
         .param("limit", order.limitPrice).param("reference", order.referencePrice)
+        .param("bond", order.bond)
         .param("created", OffsetDateTime.ofInstant(order.createdAt, ZoneOffset.UTC), Types.TIMESTAMP_WITH_TIMEZONE)
         .update() == 1
 
@@ -65,6 +66,7 @@ class JdbcShadowOrderRepository(private val jdbc: JdbcClient) : ShadowOrderRepos
             executedLots = rs.getLong("executed_lots"),
             executedPrice = rs.getBigDecimal("executed_price"),
             receivedAt = rs.getTimestamp("received_at")?.toInstant(),
+            bond = rs.getBoolean("bond"),
         )
     }.list()
 }

@@ -34,6 +34,7 @@ class ShadowOrderExecutor(
             limitPrice = intent.limitPriceRub,
             referencePrice = intent.referencePriceRub,
             createdAt = clock.instant(),
+            bond = intent.bond,
         )
         check(repository.insertPlanned(planned)) { "DUPLICATE" }
         val receipt = trading.submit(
@@ -89,7 +90,7 @@ class ShadowOrderExecutor(
         quantityLots = requestedLots,
         quantityUnits = quantityUnits,
         limitPriceRub = limitPrice,
-        bond = false,
+        bond = bond,
         referencePriceRub = referencePrice,
         issuedDate = issuedDate,
     )

@@ -134,7 +134,7 @@ class RecommendationEvaluationReport(
                     quantityLots = order.requestedLots,
                     quantityUnits = order.quantityUnits,
                     limitPriceRub = order.limitPrice,
-                    bond = false,
+                    bond = order.bond,
                     referencePriceRub = order.referencePrice,
                     issuedDate = order.issuedDate,
                 ),

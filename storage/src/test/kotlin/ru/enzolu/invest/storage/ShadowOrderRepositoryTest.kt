@@ -47,7 +47,7 @@ class ShadowOrderRepositoryTest @Autowired constructor(
             .query(Long::class.java).single()
         val order = ShadowOrder("shadow:42:share-1:7", runId, LocalDate.parse("2026-12-01"), account.id!!,
             InstrumentUid("share-1"), TradeSide.BUY, 2, BigDecimal("20"), BigDecimal("105"), BigDecimal("100"),
-            Instant.parse("2026-12-01T16:30:00Z"))
+            Instant.parse("2026-12-01T16:30:00Z"), bond = true)
 
         repository.insertPlanned(order) shouldBe true
         repository.insertPlanned(order.copy(limitPrice = BigDecimal("999"))) shouldBe false

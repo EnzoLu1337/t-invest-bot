@@ -322,11 +322,17 @@ class CorporateEventsRepositoryTest @Autowired constructor(
                         .query(Int::class.java).single()
                     fun shadowOrders() = schemaJdbc.sql("select to_regclass('shadow_order') is not null")
                         .query(Boolean::class.java).single()
+                    fun shadowOrderBond() = schemaJdbc.sql("select count(*) from information_schema.columns " +
+                        "where table_schema = current_schema() and table_name = 'shadow_order' and column_name = 'bond'")
+                        .query(Int::class.java).single()
                     dialogues() shouldBe true
                     candidateLifecycle() shouldBe true
                     candidateLifecycleFingerprint() shouldBe 1
                     dividendYield() shouldBe 1
                     consensusColumn() shouldBe 1
+                    liquibase.rollback(1, Contexts(), LabelExpression())
+                    shadowOrders() shouldBe true
+                    shadowOrderBond() shouldBe 0
                     liquibase.rollback(1, Contexts(), LabelExpression())
                     shadowOrders() shouldBe false
                     liquibase.rollback(1, Contexts(), LabelExpression())
