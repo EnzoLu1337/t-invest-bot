@@ -18,6 +18,15 @@ covered by `ShareIdeasTest` and keeps duplicate-safe weekly persistence.
 verified build output. No `.env` change, broker write, live Telegram request,
 remote deployment or push was performed.
 
+## Candidate lifecycle dialogue
+
+The read-only assistant now recognizes questions about the weekly candidate
+screening and exposes a `CANDIDATES` topic. `StoredTools` reads a bounded local
+view from `ShareIdeas.candidateLifecycleLines`, including NEW/CHANGED status and
+the Russian labels for identity, reasons and policy changes. Empty coverage is
+explicit. The path performs no broker, web, Telegram or provider request and
+keeps the existing private assistant boundary.
+
 ## Candidate fund BUY verification
 
 The fund candidate BUY path is now implemented. `FundScreener` exposes exact
@@ -798,7 +807,7 @@ After the catalogue-fallback change, the rebuilt local app passed a fresh AyuGra
   digest-watch-v4 marks exact primary matches on existing facts with rechecked=true.
   See secrets.md for omissions and model scope. No storage migration or extra model
   invocation. /news events remains on demand.
-- Remaining spec work includes broader open-web extraction, remaining §8.3 triggers, additional query templates and shared profile limits, additional evidence beyond market observations, and read-only dialogue tools. Keep diagnostic requests synthetic.
+- Remaining spec work includes broader open-web extraction, remaining §8.3 triggers, additional query templates and shared profile limits, additional evidence beyond market observations, and further read-only dialogue intents. Keep diagnostic requests synthetic.
 
 ## Last verification and local environment
 

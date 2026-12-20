@@ -30,6 +30,7 @@ class StoredTools(
     private val last: LastIssue,
     private val history: RecommendationHistory,
     private val research: (String?) -> String,
+    private val candidates: () -> List<String> = { emptyList() },
 ) {
     private val time = DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm").withZone(MOSCOW)
     private fun missing(text: String) = Finding(text, setOf(Signal.MISSING))
@@ -43,6 +44,7 @@ class StoredTools(
         } ?: missing("Нет доставленной официальной сводки.")
         Topic.EVENTS -> events(query.days)
         Topic.RECOMMENDATIONS -> recommendations(query.days)
+        Topic.CANDIDATES -> candidateChanges()
         Topic.WATCHLIST -> {
             val entries = watched()
             if (entries.isEmpty()) missing("Список наблюдения пуст.")
@@ -172,6 +174,12 @@ class StoredTools(
             }
             "$day · ${escapeHtml(draft.code)} · $action" + (draft.trade?.let { " · /why ${it.ordinal} $day" } ?: "")
         })
+    }
+
+    private fun candidateChanges(): Finding {
+        val rows = candidates()
+        if (rows.isEmpty()) return missing("Сохранённых изменений отбора нет.")
+        return dated("<b>Изменения отбора</b>\n" + rows.take(10).joinToString("\n"))
     }
 
     private fun DateRole.label() = when (this) {

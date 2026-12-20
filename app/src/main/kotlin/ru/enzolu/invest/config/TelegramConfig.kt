@@ -197,11 +197,13 @@ class TelegramConfig {
         sync: PortfolioSync, analysis: PortfolioAnalysis, renderer: PortfolioRenderer,
         overview: MarketOverview, market: MarketRenderer, calendar: ObjectProvider<CorporateCalendar>,
         watch: Watchlist, issue: LastIssue, history: RecommendationHistory, research: ResearchCommand,
+        ideas: ShareIdeas,
     ): Assistant {
         val tools = StoredTools(clock, sync::latestStored, analysis::analyze, { renderer.render(it, false) },
             { market.render(overview.snapshot()) },
             calendar.getIfAvailable()?.let { service -> { service.read(sync.storedAccounts(), clock.instant()) } },
-            watch::entries, issue, history, research::researchSymbol)
+            watch::entries, issue, history, research::researchSymbol,
+            { ideas.candidateLifecycleLines(clock.instant()) })
         val model = if (route.assistantEnabled) OmniRouteAssistant(URI(route.baseUrl), route.apiKey,
             route.assistantModel.ifBlank { route.model }, route.deepModel.ifBlank { route.model },
             route.deepReasoningEffort, meter) else null

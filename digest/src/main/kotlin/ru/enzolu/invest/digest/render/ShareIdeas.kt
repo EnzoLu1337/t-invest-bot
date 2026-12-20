@@ -229,6 +229,27 @@ class ShareIdeas(
             "${safeText(item.ticker)} · $status · ${safeText(item.reason ?: item.need)}"
         }
 
+    /** Read-only dialogue view of weekly candidate transitions and local diff categories. */
+    fun candidateLifecycleLines(now: Instant): List<String> = rankingCandidates(now)
+        .filter { it.status != "сохранённый отбор" || it.change.isNotBlank() }
+        .take(5)
+        .map { candidate ->
+            val changes = candidate.change.split(',').filter(String::isNotBlank).map {
+                when (it) {
+                    "identity" -> "идентичность"
+                    "reasons" -> "причины"
+                    "policy" -> "политика"
+                    "score" -> "балл"
+                    else -> it
+                }
+            }.joinToString(", ")
+            buildString {
+                append(safeText(candidate.ticker)).append(" · ")
+                    .append(candidate.category.label).append(" · ").append(safeText(candidate.status))
+                if (changes.isNotBlank()) append(" · изменения: ").append(safeText(changes))
+            }
+        }
+
     /** Build only fully researched share, bond and fund contexts for the official recommendation request. */
     fun candidateBuyContexts(now: Instant): Map<String, CandidateBuyContext> {
         val store = candidateStore ?: return emptyMap()

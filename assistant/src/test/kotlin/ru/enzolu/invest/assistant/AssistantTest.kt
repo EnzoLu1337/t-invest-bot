@@ -92,4 +92,10 @@ class AssistantTest {
         requests.size shouldBe 0
         saved.size shouldBe 0
     }
+
+    @Test fun `candidate lifecycle questions use the local candidate topic`() {
+        assistant().ask("Какие изменения в отборе?", false)
+
+        calls.single().topic shouldBe Topic.CANDIDATES
+    }
 }
