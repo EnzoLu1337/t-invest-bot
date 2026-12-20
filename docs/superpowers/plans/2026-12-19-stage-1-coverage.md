@@ -5,6 +5,9 @@ Reviewed against Kotlin sources, SQL migrations through 054 and executable tests
 Coverage describes code paths. Provider access, live data availability and enabled flags vary.
 Keep the [handoff](../../../HANDOFF.md) for runtime evidence and known data gaps.
 
+Audit status: the approved Stage 1 contract is implemented. Rows marked as remaining work
+below describe explicit boundaries, later-stage features or optional evidence expansion.
+
 ## Event research (§8.3)
 
 | Trigger | Existing behavior and evidence | Gap |

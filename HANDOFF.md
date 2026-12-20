@@ -40,6 +40,33 @@ two-percent move, and remain independent from USD/RUB and CNY/RUB. Public resear
 verification accepts only the fixed CBR EUR endpoint and validates both dates, identity,
 nominal and values. Added digest and market-data regression coverage.
 
+Aligned the Brent trigger with §8.3. Brent now requires a strict move over 4 percent;
+Gold and Natural Gas keep the 2 percent extension threshold. Added a boundary regression
+for a 3 percent Brent move.
+
+## Stage 1 completion audit
+
+The approved Stage 1 path is implemented and locally verified. Deterministic collection,
+portfolio analytics, market and macro evidence, event research, policy checks, candidate
+screens, constrained commentary, Telegram routing, delivery recovery, archive persistence,
+and read-only assistant paths are covered by executable tests. Candidate promotion,
+provider-management alerts, broad open-web extraction, intraday alerts, and trading remain
+explicit boundaries from the coverage map or later stages, not unfinished changes to the
+approved Stage 1 contract.
+
+Latest verification after the EUR and Brent updates:
+
+- 1,264 JVM tests passed with 0 failures and 0 errors.
+- 3 opt-in `BootJarSmokeTest` cases passed on disposable PostgreSQL.
+- 23 `ratings-browser` tests passed.
+- Docker app rebuilt and healthy. `/actuator/health` returned `UP`.
+- Host and container JAR SHA-256 matched at
+  `3336ccc51b46af4cd583b5aa6bff624e96594dd03540b4c20489b360a4810347`.
+- PostgreSQL remains at Liquibase `054-fundamentals-consensus`.
+
+No `.env` change, broker write, Telegram live request, remote deployment, push or merge
+was performed in this continuation.
+
 Added read-only FORTS front-month commodity observations for Brent (`BR`), Gold
 (`GOLD`) and Natural Gas (`NG`). The adapter validates the public security
 catalogue, selects the nearest unexpired contract by `LASTTRADEDATE`, reads its
