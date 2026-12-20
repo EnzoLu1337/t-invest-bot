@@ -16,6 +16,7 @@ import ru.tinkoff.piapi.contract.v1.PostOrderRequest
 import ru.tinkoff.piapi.contract.v1.PriceType
 import ru.tinkoff.piapi.contract.v1.Quotation
 import ru.tinkoff.piapi.contract.v1.TimeInForceType
+import ru.tinkoff.piapi.contract.v1.GetOrderStateRequest
 import java.time.Instant
 
 /** T-Invest write adapter. Wiring stays disabled until an owner-approved sandbox smoke test. */
@@ -39,6 +40,29 @@ class TinvestSandboxTrading(
                         .setOrderType(OrderType.ORDER_TYPE_LIMIT)
                         .setTimeInForce(TimeInForceType.TIME_IN_FORCE_DAY)
                         .setOrderId(request.idempotencyKey)
+                        .build(),
+                )
+        }
+        return SandboxOrderReceipt(
+            orderId = response.orderId,
+            requestedLots = response.lotsRequested,
+            executedLots = response.lotsExecuted,
+            status = response.executionReportStatus.name,
+            executedPrice = response.executedOrderPrice.takeIf { response.hasExecutedOrderPrice() }?.toDecimal(),
+            receivedAt = Instant.now(),
+        )
+    }
+
+    override fun state(account: ru.enzolu.invest.domain.portfolio.Account, orderId: String): SandboxOrderReceipt {
+        require(account.kind == ru.enzolu.invest.domain.portfolio.AccountKind.SANDBOX_SHADOW)
+        require(account.active && account.id != null && account.brokerAccountId.isNotBlank())
+        require(orderId.isNotBlank())
+        val response = call("GetOrderState") {
+            orders.withDeadlineAfter(DEADLINE_SECONDS, java.util.concurrent.TimeUnit.SECONDS)
+                .getOrderState(
+                    GetOrderStateRequest.newBuilder()
+                        .setAccountId(account.brokerAccountId)
+                        .setOrderId(orderId)
                         .build(),
                 )
         }

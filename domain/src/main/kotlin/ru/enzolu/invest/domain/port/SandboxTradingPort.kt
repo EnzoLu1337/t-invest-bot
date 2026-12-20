@@ -49,4 +49,14 @@ data class SandboxOrderReceipt(
 /** Write-capable boundary reserved for the T-Invest sandbox. Real accounts must never reach it. */
 interface SandboxTradingPort {
     fun submit(request: SandboxOrderRequest): SandboxOrderReceipt
+
+    /** Reads current state for an order submitted with its idempotency key. */
+    fun state(account: Account, orderId: String): SandboxOrderReceipt {
+        require(account.kind == AccountKind.SANDBOX_SHADOW)
+        require(account.active)
+        require(account.id != null)
+        require(account.brokerAccountId.isNotBlank())
+        require(orderId.isNotBlank())
+        error("SANDBOX_ORDER_STATE_UNSUPPORTED")
+    }
 }

@@ -16,6 +16,8 @@ import ru.tinkoff.piapi.contract.v1.OrderExecutionReportStatus
 import ru.tinkoff.piapi.contract.v1.OrdersServiceGrpc
 import ru.tinkoff.piapi.contract.v1.PostOrderRequest
 import ru.tinkoff.piapi.contract.v1.PostOrderResponse
+import ru.tinkoff.piapi.contract.v1.GetOrderStateRequest
+import ru.tinkoff.piapi.contract.v1.OrderState
 
 class TinvestSandboxTradingTest {
     private val orders = FakeOrders()
@@ -50,15 +52,44 @@ class TinvestSandboxTradingTest {
         orders.request.price.units shouldBe 105L
         orders.request.price.nano shouldBe 250_000_000
     }
+
+    @Test
+    fun `sandbox adapter reconciles order state by account and order id`() {
+        orders.state = OrderState.newBuilder()
+            .setOrderId("shadow-order")
+            .setLotsRequested(2)
+            .setLotsExecuted(1)
+            .setExecutionReportStatus(OrderExecutionReportStatus.EXECUTION_REPORT_STATUS_PARTIALLYFILL)
+            .build()
+
+        val receipt = trading.state(
+            Account(7, "sandbox-account", AccountKind.SANDBOX_SHADOW, "Shadow", true),
+            "shadow-order",
+        )
+
+        receipt.orderId shouldBe "shadow-order"
+        receipt.requestedLots shouldBe 2
+        receipt.executedLots shouldBe 1
+        orders.stateRequest.accountId shouldBe "sandbox-account"
+        orders.stateRequest.orderId shouldBe "shadow-order"
+    }
 }
 
 private class FakeOrders : OrdersServiceGrpc.OrdersServiceImplBase() {
     lateinit var request: PostOrderRequest
     var response: PostOrderResponse = PostOrderResponse.getDefaultInstance()
+    var state: OrderState = OrderState.getDefaultInstance()
+    lateinit var stateRequest: GetOrderStateRequest
 
     override fun postOrder(request: PostOrderRequest, responseObserver: StreamObserver<PostOrderResponse>) {
         this.request = request
         responseObserver.onNext(response)
+        responseObserver.onCompleted()
+    }
+
+    override fun getOrderState(request: GetOrderStateRequest, responseObserver: StreamObserver<OrderState>) {
+        stateRequest = request
+        responseObserver.onNext(state)
         responseObserver.onCompleted()
     }
 }

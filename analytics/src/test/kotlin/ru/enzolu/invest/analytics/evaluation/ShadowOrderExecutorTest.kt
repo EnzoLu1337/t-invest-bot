@@ -80,4 +80,36 @@ class ShadowOrderExecutorTest {
         saved!!.idempotencyKey shouldBe "shadow:42:share-1:7"
         savedStatus shouldBe ShadowOrderStatus.FILLED
     }
+
+    @Test
+    fun `reconcile resolves planned order by its idempotency order id`() {
+        val intent = (ShadowOrderPlanner.plan(recommendation, account) as ShadowOrderPlan.Accepted).intent
+        val planned = ShadowOrder(
+            intent.idempotencyKey, intent.recommendationRunId, intent.issuedDate, intent.accountId,
+            intent.instrumentUid, intent.side, intent.quantityLots, intent.quantityUnits,
+            intent.limitPriceRub, intent.referencePriceRub, Instant.parse("2026-12-02T10:00:00Z"),
+        )
+        var stateOrderId: String? = null
+        var reconciled: ShadowOrderStatus? = null
+        val repository = object : ShadowOrderRepository {
+            override fun insertPlanned(order: ShadowOrder) = false
+            override fun recordReceipt(key: String, receipt: SandboxOrderReceipt, status: ShadowOrderStatus): Boolean {
+                reconciled = status
+                return true
+            }
+            override fun find(from: LocalDate, through: LocalDate) = listOf(planned)
+        }
+        val port = object : SandboxTradingPort {
+            override fun submit(request: SandboxOrderRequest): SandboxOrderReceipt = error("submit is not used")
+            override fun state(account: Account, orderId: String): SandboxOrderReceipt {
+                stateOrderId = orderId
+                return SandboxOrderReceipt(orderId, 2, 2, "EXECUTION_REPORT_STATUS_FILL", BigDecimal("101"), Instant.EPOCH)
+            }
+        }
+
+        ShadowOrderExecutor(port, enabled = true, orders = repository)
+            .reconcile(account, LocalDate.parse("2026-12-01"), LocalDate.parse("2026-12-03")) shouldBe 1
+        stateOrderId shouldBe intent.idempotencyKey
+        reconciled shouldBe ShadowOrderStatus.FILLED
+    }
 }

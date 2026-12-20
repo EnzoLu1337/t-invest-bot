@@ -1,5 +1,28 @@
 # Invest Bot handoff: 2026-12-20
 
+## Stage 2 continuation: sandbox order reconciliation
+
+`SandboxTradingPort.state` now provides a read-only order-state lookup behind
+the same `SANDBOX_SHADOW` account guard as submission. `TinvestSandboxTrading`
+maps `GetOrderState` through the existing bounded gRPC retry and deadline
+boundary. `ShadowOrderExecutor.reconcile` reads persisted `PLANNED` rows for a
+selected account and date range, requests each state by its idempotency key,
+checks the planned lot count, classifies the receipt and persists the terminal
+execution result. It never submits a new order.
+
+Focused analytics and broker fake-gRPC tests passed. The full offline Gradle
+build passed with Colima Testcontainers settings. No Spring route wires this
+write boundary, no real or sandbox order was submitted, and no `.env`, remote
+deployment or push changed. A sandbox smoke test remains blocked because the
+local database has no active `SANDBOX_SHADOW` account and still requires an
+explicit owner approval.
+
+Known follow-up: `ShadowOrder` does not yet persist whether an intent is a bond,
+so reconciliation reconstructs the intent with `bond = false`. This does not
+change the current execution-quality calculation, which uses side,
+reference price and fill data. Persist the instrument price type before a
+future bond sandbox smoke test or any price-type-specific reconciliation.
+
 ## Stage 2 continuation: shadow-order persistence and execution report
 
 Shadow orders now have a durable persistence boundary. Migration
