@@ -135,11 +135,11 @@ class ShareIdeas(
                 !reviews.excluded(ru.enzolu.invest.domain.instrument.InstrumentUid(uid), isin)
         val previousStates = buildMap<Pair<CandidateKind, String>, CandidateState> {
             runCatching { history.find(week.minusDays(7)) }.getOrNull()?.candidates.orEmpty()
-                .forEach { put(CandidateKind.SHARE to it.uid.value, CandidateState(it.reasons.size, CandidateFingerprint.share(it))) }
+                .forEach { put(CandidateKind.SHARE to it.uid.value, candidateState(it.reasons.size, CandidateFingerprint.shareParts(it))) }
             runCatching { bonds.find(week.minusDays(7)) }.getOrNull()?.candidates.orEmpty()
-                .forEach { put(CandidateKind.BOND to it.uid.value, CandidateState(it.score, CandidateFingerprint.bond(it))) }
+                .forEach { put(CandidateKind.BOND to it.uid.value, candidateState(it.score, CandidateFingerprint.bondParts(it))) }
             runCatching { funds.find(week.minusDays(7)) }.getOrNull()?.candidates.orEmpty()
-                .forEach { put(CandidateKind.FUND to it.listing.uid.value, CandidateState(it.score, CandidateFingerprint.fund(it))) }
+                .forEach { put(CandidateKind.FUND to it.listing.uid.value, candidateState(it.score, CandidateFingerprint.fundParts(it))) }
             lifecycle?.find(week.minusDays(7)).orEmpty().forEach {
                 putIfAbsent(it.kind to it.uid.value, CandidateState(it.score, it.fingerprint))
             }
@@ -154,19 +154,25 @@ class ShareIdeas(
             history.find(week)?.let { screen ->
                 screen.candidates.forEach { candidate ->
                     if (allowed(candidate.uid.value, candidate.ticker, candidate.isin)) add(
-                        ResearchCandidate(candidate.uid, candidate.ticker, CandidateCategory.SHARE,
-                            candidate.reasons.size, screen.asOf,
-                            status(CandidateKind.SHARE, candidate.uid, candidate.reasons.size, CandidateFingerprint.share(candidate)),
-                            CandidateFingerprint.share(candidate)),
+                        candidateState(candidate.reasons.size, CandidateFingerprint.shareParts(candidate)).let { current ->
+                            val previous = previousStates[CandidateKind.SHARE to candidate.uid.value]
+                            ResearchCandidate(candidate.uid, candidate.ticker, CandidateCategory.SHARE,
+                                candidate.reasons.size, screen.asOf,
+                                status(CandidateKind.SHARE, candidate.uid, candidate.reasons.size, current.fingerprint),
+                                current.fingerprint, candidateChanges(previous, current))
+                        },
                     )
                 }
             }
             bonds.find(week)?.let { screen ->
                 screen.candidates.forEach { candidate ->
                     if (allowed(candidate.uid.value, candidate.ticker, candidate.isin)) add(
-                        ResearchCandidate(candidate.uid, candidate.ticker, CandidateCategory.BOND,
-                            candidate.score, screen.asOf, status(CandidateKind.BOND, candidate.uid, candidate.score,
-                                CandidateFingerprint.bond(candidate)), CandidateFingerprint.bond(candidate)),
+                        candidateState(candidate.score, CandidateFingerprint.bondParts(candidate)).let { current ->
+                            val previous = previousStates[CandidateKind.BOND to candidate.uid.value]
+                            ResearchCandidate(candidate.uid, candidate.ticker, CandidateCategory.BOND,
+                                candidate.score, screen.asOf, status(CandidateKind.BOND, candidate.uid, candidate.score,
+                                    current.fingerprint), current.fingerprint, candidateChanges(previous, current))
+                        },
                     )
                 }
             }
@@ -174,9 +180,12 @@ class ShareIdeas(
                 screen.candidates.forEach { candidate ->
                     val listing = candidate.listing
                     if (allowed(listing.uid.value, listing.ticker, listing.isin)) add(
-                        ResearchCandidate(listing.uid, listing.ticker, CandidateCategory.FUND,
-                            candidate.score, screen.asOf, status(CandidateKind.FUND, listing.uid, candidate.score,
-                                CandidateFingerprint.fund(candidate)), CandidateFingerprint.fund(candidate)),
+                        candidateState(candidate.score, CandidateFingerprint.fundParts(candidate)).let { current ->
+                            val previous = previousStates[CandidateKind.FUND to listing.uid.value]
+                            ResearchCandidate(listing.uid, listing.ticker, CandidateCategory.FUND,
+                                candidate.score, screen.asOf, status(CandidateKind.FUND, listing.uid, candidate.score,
+                                    current.fingerprint), current.fingerprint, candidateChanges(previous, current))
+                        },
                     )
                 }
             }
@@ -198,7 +207,8 @@ class ShareIdeas(
                 "изменённый отбор" -> CandidateTransition.CHANGED
                 else -> CandidateTransition.UNCHANGED
             }
-            store.save(CandidateLifecycleEntry(week, candidate.uid, kind, candidate.score, status, "weekly-screen", now,
+            store.save(CandidateLifecycleEntry(week, candidate.uid, kind, candidate.score, status,
+                candidate.change.ifBlank { "weekly-screen" }, now,
                 candidate.fingerprint))
         }
     }

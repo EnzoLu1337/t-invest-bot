@@ -2,6 +2,22 @@
 
 ## Final verification refresh
 
+## Candidate lifecycle diff verification
+
+The candidate lifecycle now records richer weekly changes. `ResearchCandidate`
+keeps separate canonical fingerprints for instrument identity, screening reasons
+and policy constraints. When a candidate remains under the same UID but one of
+those areas changes, the official lifecycle reason stores a comma-separated
+category list such as `identity,reasons,policy`; ranking details expose the same
+local categories. Existing lifecycle rows with the legacy opaque fingerprint
+remain readable and fail closed without inferred categories. The new behavior is
+covered by `ShareIdeasTest` and keeps duplicate-safe weekly persistence.
+
+`./gradlew build --offline` passed after the change. The explicit Colima
+`:app:test` command with Testcontainers socket properties also passed from the
+verified build output. No `.env` change, broker write, live Telegram request,
+remote deployment or push was performed.
+
 ## Candidate fund BUY verification
 
 The fund candidate BUY path is now implemented. `FundScreener` exposes exact
@@ -782,7 +798,7 @@ After the catalogue-fallback change, the rebuilt local app passed a fresh AyuGra
   digest-watch-v4 marks exact primary matches on existing facts with rechecked=true.
   See secrets.md for omissions and model scope. No storage migration or extra model
   invocation. /news events remains on demand.
-- Remaining spec work includes broader open-web extraction, remaining §8.3 triggers, additional query templates and shared profile limits, additional evidence beyond market observations, read-only dialogue tools, thesis and recommendation tracking, and richer candidate identity/reason/policy diffs beyond the score-based lifecycle. Keep diagnostic requests synthetic.
+- Remaining spec work includes broader open-web extraction, remaining §8.3 triggers, additional query templates and shared profile limits, additional evidence beyond market observations, and read-only dialogue tools. Keep diagnostic requests synthetic.
 
 ## Last verification and local environment
 

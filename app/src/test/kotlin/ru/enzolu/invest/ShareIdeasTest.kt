@@ -350,6 +350,38 @@ class ShareIdeasTest {
         lifecycleRows.size shouldBe 1
     }
 
+    @Test
+    fun `official lifecycle records identity reason and policy differences`() {
+        val week = FinancialObservation.weekOf(now)
+        previousStored = ShareScreen(week.minusDays(7), shareDay.minusDays(7), ShareNeed.UNDERWEIGHT, 1, 1, 1, listOf(
+            ScreenCandidate(InstrumentUid("ABC"), "OLD", "OLD", "financial", "issuer", false,
+                1.toBigDecimal(), 5.toBigDecimal(), 100.toBigDecimal(), null, setOf("PE")),
+        ))
+        stored = ShareScreen(week, shareDay, ShareNeed.UNDERWEIGHT, 1, 1, 1, listOf(
+            ScreenCandidate(InstrumentUid("ABC"), "NEW", "NEW", "financial", "issuer", true,
+                2.toBigDecimal(), 5.toBigDecimal(), 100.toBigDecimal(), null, setOf("ROE")),
+        ))
+
+        service.recordOfficialLifecycle(now)
+
+        lifecycleRows.single().reason shouldBe "identity,reasons,policy"
+    }
+
+    @Test
+    fun `legacy lifecycle fingerprints do not invent change categories`() {
+        val week = FinancialObservation.weekOf(now)
+        lifecycleRows += CandidateLifecycleEntry(week.minusDays(7), InstrumentUid("ABC"), CandidateKind.SHARE,
+            1, CandidateTransition.NEW, "weekly-screen", now.minusSeconds(7 * 86400), "legacy-fingerprint")
+        stored = ShareScreen(week, shareDay, ShareNeed.UNDERWEIGHT, 1, 1, 1, listOf(
+            ScreenCandidate(InstrumentUid("ABC"), "NEW", "NEW", "financial", "issuer", true,
+                2.toBigDecimal(), 5.toBigDecimal(), 100.toBigDecimal(), null, setOf("ROE")),
+        ))
+
+        service.recordOfficialLifecycle(now)
+
+        lifecycleRows.last().reason shouldBe "weekly-screen"
+    }
+
     @Test fun `only explicit refresh schedules work and weekly list is rechecked on read`() {
         service.report(false) shouldContain "нет отбора"
         jobs.size shouldBe 0

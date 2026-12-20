@@ -21,38 +21,72 @@ data class ResearchCandidate(
     val date: LocalDate,
     val status: String,
     val fingerprint: String = "",
+    val change: String = "",
 )
 
-internal data class CandidateState(val score: Int, val fingerprint: String)
+internal data class CandidateState(
+    val score: Int,
+    val fingerprint: String,
+    val identity: String = "",
+    val reasons: String = "",
+    val policy: String = "",
+)
 
 /** Stable local representation of selection evidence. It never leaves the application. */
 internal object CandidateFingerprint {
-    fun share(candidate: ScreenCandidate): String = canonical(
-        "share", candidate.ticker, candidate.isin, candidate.sector, candidate.issuer,
-        candidate.qualifiedOnly.toString(), candidate.pe.toPlainString(), candidate.median.toPlainString(),
-        candidate.turnover.toPlainString(), candidate.drawdown?.toPlainString(), candidate.reasons.sorted().joinToString(","),
+    data class Parts(val identity: String, val reasons: String, val policy: String) {
+        val full: String get() = canonical("identity", identity, "reasons", reasons, "policy", policy)
+    }
+
+    fun shareParts(candidate: ScreenCandidate): Parts = Parts(
+        canonical("share", candidate.ticker, candidate.isin, candidate.sector, candidate.issuer),
+        canonical(candidate.pe.toPlainString(), candidate.median.toPlainString(), candidate.turnover.toPlainString(),
+            candidate.drawdown?.toPlainString(), candidate.reasons.sorted().joinToString(",")),
+        canonical(candidate.qualifiedOnly.toString()),
     )
 
-    fun bond(candidate: BondCandidate): String = canonical(
-        "bond", candidate.ticker, candidate.isin, candidate.sector, candidate.issuer,
-        candidate.qualifiedOnly.toString(), candidate.forIis.toString(), candidate.board, candidate.maturity.toString(),
-        candidate.yieldPercent.toPlainString(), candidate.durationDays.toString(), candidate.benchmark.toPlainString(),
-        candidate.turnover.toPlainString(), candidate.rating, candidate.fitsHorizon.toString(), candidate.liquid.toString(),
+    fun share(candidate: ScreenCandidate): String = shareParts(candidate).full
+
+    fun bondParts(candidate: BondCandidate): Parts = Parts(
+        canonical("bond", candidate.ticker, candidate.isin, candidate.sector, candidate.issuer,
+            candidate.board, candidate.maturity.toString()),
+        canonical(candidate.yieldPercent.toPlainString(), candidate.durationDays.toString(), candidate.benchmark.toPlainString(),
+            candidate.turnover.toPlainString()),
+        canonical(candidate.qualifiedOnly.toString(), candidate.forIis.toString(), candidate.rating,
+            candidate.fitsHorizon.toString(), candidate.liquid.toString()),
     )
 
-    fun fund(candidate: FundCandidate): String {
+    fun bond(candidate: BondCandidate): String = bondParts(candidate).full
+
+    fun fundParts(candidate: FundCandidate): Parts {
         val listing = candidate.listing
-        return canonical(
-            "fund", listing.ticker, listing.isin, listing.name, listing.sector, listing.focus,
-            listing.qualifiedOnly.toString(), listing.forIis.toString(), listing.fee?.toPlainString(),
-            candidate.turnover.toPlainString(), candidate.liquid.toString(), candidate.lowerFee.toString(),
+        return Parts(
+            canonical("fund", listing.ticker, listing.isin, listing.name, listing.sector, listing.focus),
+            canonical(listing.fee?.toPlainString(), candidate.turnover.toPlainString(), candidate.lowerFee.toString()),
+            canonical(listing.qualifiedOnly.toString(), listing.forIis.toString(), candidate.liquid.toString()),
         )
     }
+
+    fun fund(candidate: FundCandidate): String = fundParts(candidate).full
 
     private fun canonical(vararg values: String?): String = values.joinToString(separator = "") {
         val value = it ?: "<null>"
         "${value.length}:$value;"
     }
+}
+
+internal fun candidateState(score: Int, parts: CandidateFingerprint.Parts): CandidateState =
+    CandidateState(score, parts.full, parts.identity, parts.reasons, parts.policy)
+
+internal fun candidateChanges(previous: CandidateState?, current: CandidateState): String {
+    if (previous == null || previous.fingerprint.isEmpty()) return ""
+    if (previous.identity.isEmpty() || previous.reasons.isEmpty() || previous.policy.isEmpty()) return ""
+    return buildList {
+        if (previous.identity != current.identity) add("identity")
+        if (previous.reasons != current.reasons) add("reasons")
+        if (previous.policy != current.policy) add("policy")
+        if (isEmpty() && previous.score != current.score) add("score")
+    }.joinToString(",")
 }
 
 internal enum class ResearchRankKind { EVENT, CANDIDATE }
@@ -89,7 +123,10 @@ internal fun rankResearch(
             candidate.ticker,
             candidate.score,
             candidate.date,
-            "${candidate.category.label} · ${candidate.status}",
+            buildString {
+                append(candidate.category.label).append(" · ").append(candidate.status)
+                if (candidate.change.isNotBlank()) append(" · изменения: ").append(candidate.change)
+            },
         )
     }
     return (eventRows + candidateRows)
