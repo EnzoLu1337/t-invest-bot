@@ -1382,4 +1382,17 @@ class CommandRouterTest {
         router.handle("/portfolio invalid") shouldContain "/portfolio full"
         liveCalls shouldBe 0
     }
+
+    @Test
+    fun `evaluation command is private and uses injected report`() {
+        val full = CommandRouter(
+            portfolio, MarketCommand({ emptyMarket }, MarketRenderer()), check,
+            evaluation = { "EVALUATION" },
+        )
+
+        full.handle("/evaluation") shouldBe "EVALUATION"
+        full.handle("/evaluation extra") shouldBe "Использование /evaluation"
+        full.commands.any { it.command == "evaluation" } shouldBe true
+        router.handle("/evaluation") shouldBe "Неизвестная команда. Список команд: /help"
+    }
 }

@@ -31,6 +31,7 @@ import ru.enzolu.invest.digest.render.WeeklyCalendar
 import ru.enzolu.invest.domain.port.NewsSource
 import ru.enzolu.invest.domain.port.CbrEvents
 import ru.enzolu.invest.domain.port.SecurityInfoRepository
+import ru.enzolu.invest.domain.port.InstrumentRepository
 import ru.enzolu.invest.domain.port.BrokerPort
 import ru.enzolu.invest.domain.port.Watchlist
 import ru.enzolu.invest.digest.render.WatchCommand
@@ -69,6 +70,7 @@ import ru.enzolu.invest.domain.port.BondScreens
 import ru.enzolu.invest.domain.port.IssueRatingRepository
 import ru.enzolu.invest.digest.analysis.ShareScreener
 import ru.enzolu.invest.digest.render.ShareIdeas
+import ru.enzolu.invest.digest.evaluation.RecommendationEvaluationReport
 import ru.enzolu.invest.digest.policy.OverridesSource
 import ru.enzolu.invest.domain.market.MoexMarket
 import ru.enzolu.invest.domain.port.BroadMarketIndex
@@ -95,6 +97,10 @@ import ru.enzolu.invest.telegram.api.TelegramApi
 @Configuration(proxyBeanMethods = false)
 @ConditionalOnBooleanProperty(name = ["invest.telegram.enabled"], matchIfMissing = true)
 class TelegramConfig {
+    @Bean
+    fun recommendationEvaluationReport(history: RecommendationHistory, instruments: InstrumentRepository,
+        market: MarketStore, clock: Clock) = RecommendationEvaluationReport(history, instruments, market.bars, clock)
+
     @Bean
     fun telegramApi(properties: TelegramProperties): TelegramApi {
         val http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build()
@@ -214,7 +220,7 @@ class TelegramConfig {
     fun commandRouter(assistant: Assistant, ledger: LlmLedger, route: OmniRouteProperties, budgetSource: ObjectProvider<ProviderBudgetSource>, research: ResearchCommand, sync: PortfolioSync, analysis: PortfolioAnalysis, report: PortfolioReport,
         renderer: PortfolioRenderer, overview: MarketOverview, marketRenderer: MarketRenderer,
         checkService: CheckService, checkRenderer: CheckRenderer, clock: Clock,
-        observations: ObservationHistory, daily: DailyDigestRenderer,
+        observations: ObservationHistory, daily: DailyDigestRenderer, evaluation: RecommendationEvaluationReport,
         digest: ObjectProvider<DigestCommand>, corporate: ObjectProvider<CorporateCommand>,
     ) = CommandRouter(
         PortfolioCommand(
@@ -240,6 +246,7 @@ class TelegramConfig {
             val day = clock.instant().moscowDate()
             costReport(day, route.maxCallsPerDay, ledger.calls(day), budgetSource.getIfAvailable()?.read())
         },
+        evaluation = evaluation::render,
     )
 
     @Bean(initMethod = "start", destroyMethod = "close")

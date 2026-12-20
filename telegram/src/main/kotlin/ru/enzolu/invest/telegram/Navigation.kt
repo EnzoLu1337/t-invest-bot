@@ -16,6 +16,7 @@ internal enum class Action(val label: String, val description: String) {
     WHY("Разбор", "Основания решения из сводки · /why 1"),
     DEEP("Разбор вопроса", "Подробный разбор по сохранённым данным · /deep вопрос"),
     COST("Расходы ИИ", "Запросы, токены и стоимость за сегодня"),
+    EVALUATION("📈 Оценка", "Качество официальных рекомендаций"),
     DIGEST("📰 Сводка", "Получить сводку по сохранённым данным"),
     CALENDAR("📅 Календарь", "События сегодня и на 30 дней по сохранённым данным"),
     INCOME("💰 Доходы", "Выплаты, расходы и результат по бумагам за период"),
@@ -28,7 +29,7 @@ internal enum class Action(val label: String, val description: String) {
     HIDE("Скрыть", "Убрать клавиатуру"),
     CANCEL("Отмена", "Отменить пошаговую проверку");
 
-    val privateOnly get() = this in setOf(DEEP, WHY, COST, NEWS, POSITION, IDEAS, WATCH, UNWATCH, MENU, HIDE, CANCEL)
+    val privateOnly get() = this in setOf(DEEP, WHY, COST, EVALUATION, NEWS, POSITION, IDEAS, WATCH, UNWATCH, MENU, HIDE, CANCEL)
     val token = name.lowercase()
     val callback = "n1:$token"
 }
@@ -36,7 +37,8 @@ internal enum class Action(val label: String, val description: String) {
 class Navigation(digest: Boolean, corporate: Boolean, research: Boolean = false, watch: Boolean = false,
                  private val eventResearch: Boolean = false, private val financialMonitor: Boolean = false,
                  private val fundamentals: Boolean = false, private val macro: Boolean = false,
-                 cost: Boolean = false, private val webSearch: Boolean = false, why: Boolean = false, assistant: Boolean = false) {
+                 cost: Boolean = false, private val webSearch: Boolean = false, why: Boolean = false, assistant: Boolean = false,
+                 evaluation: Boolean = false) {
     private val destinations = mapOf(
         Action.PORTFOLIO_DETAILS to listOf(Action.PORTFOLIO, Action.INCOME, Action.DIVIDENDS),
         Action.PORTFOLIO to listOf(Action.PORTFOLIO_DETAILS, Action.INCOME, Action.DIVIDENDS, Action.CALENDAR, Action.DIGEST),
@@ -58,6 +60,7 @@ class Navigation(digest: Boolean, corporate: Boolean, research: Boolean = false,
             Action.DEEP -> assistant
             Action.WHY -> why
             Action.COST -> cost
+            Action.EVALUATION -> evaluation
             Action.DIGEST -> digest
             Action.CALENDAR, Action.DIVIDENDS, Action.DIVIDEND_DETAILS, Action.DIVIDEND_HISTORY, Action.INCOME -> corporate
             else -> true

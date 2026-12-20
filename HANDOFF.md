@@ -2,6 +2,36 @@
 
 ## Final verification refresh
 
+## Stage 2 started: evaluation and shadow-order planning
+
+Stage 2 now has a pure recommendation evaluation engine in
+`analytics/src/main/kotlin/ru/enzolu/invest/analytics/evaluation/RecommendationEvaluation.kt`.
+It calculates signed BUY/SELL returns, benchmark-relative excess, horizon
+endpoints, trigger-without-fill results and explicit pending states. The digest
+layer joins persisted official recommendation terms with instrument and MOEX
+bars in `RecommendationEvaluationReport`; Telegram exposes the private
+`/evaluation` command. Missing identity and missing synchronized bars remain
+visible in the report. Execution quality is intentionally deferred until
+shadow fills exist.
+
+`ShadowOrderPlanner` creates stable sandbox-only intents and rejects real
+accounts, blocked recommendations, unreached conditions, missing persisted
+accounts and duplicate idempotency keys. It does not submit orders.
+
+The focused analytics, digest and Telegram suites pass. The local Stage 1
+follow-up backlog is tracked in
+`docs/superpowers/plans/2026-12-20-stage-1-followups.md`. Stage 2 design and
+verification gates are in
+`docs/superpowers/plans/2026-12-20-stage-2-shadow-and-evaluation.md`.
+
+Verification refresh completed on 2026-12-20. The offline full Gradle build
+passed with Colima Testcontainers settings, and the rebuilt Compose app became
+healthy at `/actuator/health`. A live AyuGram request sent `/evaluation` to the
+owner bot chat and received `Качество рекомендаций` with the explicit result
+`Нет доставленных BUY/SELL рекомендаций за 21.12.2025–20.12.2026.`. No broker
+write, sandbox order submission, `.env` change, remote deployment or push was
+performed.
+
 ## Fixed holiday labels in the weekly calendar
 
 `WeeklyCalendar` now names the fixed Russian public holidays shown when a
