@@ -34,7 +34,8 @@ class ShadowOrderPlannerTest {
         val result = ShadowOrderPlanner.plan(recommendation(), account)
 
         result shouldBe ShadowOrderPlan.Accepted(ShadowOrderIntent("shadow:42:share-1:7", 42, 7, uid,
-            ru.enzolu.invest.domain.policy.TradeSide.BUY, 2, BigDecimal("20"), BigDecimal("105"), false))
+            ru.enzolu.invest.domain.policy.TradeSide.BUY, 2, BigDecimal("20"), BigDecimal("105"), false,
+            BigDecimal("100")))
     }
 
     @Test

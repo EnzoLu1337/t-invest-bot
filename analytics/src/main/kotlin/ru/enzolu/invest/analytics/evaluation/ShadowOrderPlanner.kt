@@ -18,6 +18,7 @@ data class ShadowOrderIntent(
     val quantityUnits: BigDecimal,
     val limitPriceRub: BigDecimal,
     val bond: Boolean,
+    val referencePriceRub: BigDecimal,
 )
 
 sealed interface ShadowOrderPlan {
@@ -57,6 +58,6 @@ object ShadowOrderPlanner {
         val quantityLots = terms.lots.toLong()
         val quantity = quantityLots.toBigDecimal() * terms.lotSize.toBigDecimal()
         return ShadowOrderPlan.Accepted(ShadowOrderIntent(key, recommendation.createdRunId, accountId,
-            draft.uid, side, quantityLots, quantity, price, terms.bond))
+            draft.uid, side, quantityLots, quantity, price, terms.bond, terms.referenceRub))
     }
 }

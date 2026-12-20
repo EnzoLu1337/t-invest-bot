@@ -16,6 +16,7 @@ import ru.tinkoff.piapi.contract.v1.PostOrderRequest
 import ru.tinkoff.piapi.contract.v1.PriceType
 import ru.tinkoff.piapi.contract.v1.Quotation
 import ru.tinkoff.piapi.contract.v1.TimeInForceType
+import java.time.Instant
 
 /** T-Invest write adapter. Wiring stays disabled until an owner-approved sandbox smoke test. */
 class TinvestSandboxTrading(
@@ -46,6 +47,8 @@ class TinvestSandboxTrading(
             requestedLots = response.lotsRequested,
             executedLots = response.lotsExecuted,
             status = response.executionReportStatus.name,
+            executedPrice = response.executedOrderPrice.takeIf { response.hasExecutedOrderPrice() }?.toDecimal(),
+            receivedAt = Instant.now(),
         )
     }
 

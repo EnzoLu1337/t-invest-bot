@@ -1,6 +1,7 @@
 package ru.enzolu.invest.domain.port
 
 import java.math.BigDecimal
+import java.time.Instant
 import ru.enzolu.invest.domain.instrument.InstrumentUid
 import ru.enzolu.invest.domain.policy.TradeSide
 import ru.enzolu.invest.domain.portfolio.Account
@@ -33,12 +34,15 @@ data class SandboxOrderReceipt(
     val requestedLots: Long,
     val executedLots: Long,
     val status: String,
+    val executedPrice: BigDecimal? = null,
+    val receivedAt: Instant = Instant.now(),
 ) {
     init {
         require(orderId.isNotBlank())
         require(requestedLots > 0)
         require(executedLots in 0..requestedLots)
         require(status.isNotBlank())
+        require(executedPrice == null || executedPrice.signum() > 0)
     }
 }
 
