@@ -1,5 +1,30 @@
 # Invest Bot handoff: 2026-12-20
 
+## Telegram Mini App interface redesign
+
+On 2026-12-20 the Mini App shell was redesigned for the existing functional
+surface. The single long page is now a responsive tabbed interface with
+separate Portfolio, Income, Evaluation, MOEX News and Sandbox panels. The
+layout uses Telegram theme variables, responsive cards, metric blocks, a
+sticky tab strip and a mobile bottom navigation. The refresh action and tab
+hashes remain available for the existing Telegram entry point.
+
+The browser controller renders DOM text nodes only and loads the five API
+sections independently with `Promise.allSettled`, so one unavailable feed no
+longer hides the other sections. The static-shell regression test covers the
+tab structure, bottom navigation, controller entry points and the existing
+endpoint and token-safety assertions.
+
+Verification completed with the focused static test, JavaScript syntax check,
+`git diff --check`, the full offline Gradle build and the opt-in BootJar smoke
+test. GitHub CI for commit `f7cd988` completed successfully. The packaged JAR
+was deployed to the remote VM, the application container reported `healthy`,
+and the external health and authorization checks passed. AyuGram was then used
+to open the live Mini App and manually switch through all five tabs. The new
+shell, responsive cards, bottom navigation, MOEX news cards and active Sandbox
+status were visible. No production or sandbox order was submitted during the
+UI verification.
+
 ## Web App entry redirect and remote verification
 
 The Mini App entry controller now redirects `/` and `/web/` to
