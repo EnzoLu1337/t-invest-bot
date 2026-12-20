@@ -35,7 +35,7 @@ class ShadowOrderPlannerTest {
 
         result shouldBe ShadowOrderPlan.Accepted(ShadowOrderIntent("shadow:42:share-1:7", 42, 7, uid,
             ru.enzolu.invest.domain.policy.TradeSide.BUY, 2, BigDecimal("20"), BigDecimal("105"), false,
-            BigDecimal("100")))
+            BigDecimal("100"), LocalDate.parse("2026-12-01")))
     }
 
     @Test

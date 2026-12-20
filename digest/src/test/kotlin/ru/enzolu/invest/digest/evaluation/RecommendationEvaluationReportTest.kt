@@ -23,6 +23,11 @@ import ru.enzolu.invest.domain.money.Money
 import ru.enzolu.invest.domain.port.InstrumentRepository
 import ru.enzolu.invest.domain.port.MarketBarRepository
 import ru.enzolu.invest.domain.port.RecommendationHistory
+import ru.enzolu.invest.domain.port.SandboxOrderReceipt
+import ru.enzolu.invest.domain.port.ShadowOrder
+import ru.enzolu.invest.domain.port.ShadowOrderRepository
+import ru.enzolu.invest.domain.port.ShadowOrderStatus
+import ru.enzolu.invest.domain.policy.TradeSide
 
 class RecommendationEvaluationReportTest {
     private val uid = InstrumentUid("share-1")
@@ -69,5 +74,52 @@ class RecommendationEvaluationReportTest {
         report.forecastExcess shouldBe BigDecimal("0.080000000000")
         snapshot.missingInstruments shouldBe 0
         snapshot.missingBars shouldBe 0
+    }
+
+    @Test
+    fun `report aggregates persisted shadow receipts`() {
+        val history = object : RecommendationHistory {
+            override fun issued(from: LocalDate, through: LocalDate) = emptyList<Pair<LocalDate, RecommendationDraft>>()
+            override fun latest(uids: Set<InstrumentUid>, through: LocalDate): List<Recommendation> = emptyList()
+        }
+        val repository = object : ShadowOrderRepository {
+            private val date = LocalDate.parse("2026-12-01")
+            private val orders = listOf(
+                ShadowOrder("filled", 1, date, 1, uid, TradeSide.BUY, 2, BigDecimal("2"), BigDecimal("100"), BigDecimal("100"),
+                    issued, ShadowOrderStatus.FILLED, "broker-filled", 2, BigDecimal("101"), issued),
+                ShadowOrder("partial", 1, date, 1, uid, TradeSide.SELL, 2, BigDecimal("2"), BigDecimal("100"), BigDecimal("100"),
+                    issued, ShadowOrderStatus.PARTIAL, "broker-partial", 1, BigDecimal("98"), issued),
+                ShadowOrder("rejected", 1, date, 1, uid, TradeSide.BUY, 1, BigDecimal("1"), BigDecimal("100"), BigDecimal("100"),
+                    issued, ShadowOrderStatus.REJECTED, "broker-rejected", 0, null, issued),
+                ShadowOrder("planned", 1, date, 1, uid, TradeSide.BUY, 1, BigDecimal("1"), BigDecimal("100"), BigDecimal("100"), issued),
+            )
+            override fun insertPlanned(order: ShadowOrder) = false
+            override fun recordReceipt(idempotencyKey: String, receipt: SandboxOrderReceipt, status: ShadowOrderStatus) = false
+            override fun find(from: LocalDate, through: LocalDate) = orders.filter { it.issuedDate in from..through }
+        }
+        val service = RecommendationEvaluationReport(
+            history, object : InstrumentRepository {
+                override fun upsert(instrument: Instrument) = Unit
+                override fun findByUid(uid: InstrumentUid) = null
+                override fun findByUids(uids: Collection<InstrumentUid>) = emptyList<Instrument>()
+            }, object : MarketBarRepository {
+                override fun saveAll(bars: List<DailyBar>) = Unit
+                override fun findRange(secid: String, board: String, from: LocalDate, to: LocalDate) = emptyList<DailyBar>()
+                override fun latestDate(secid: String, board: String) = null
+            }, Clock.fixed(Instant.parse("2026-12-20T12:00:00Z"), ZoneOffset.UTC), repository,
+        )
+
+        val (snapshot, _) = service.report(LocalDate.parse("2026-12-01"), LocalDate.parse("2026-12-01"))
+
+        snapshot.execution.orders shouldBe 4
+        snapshot.execution.planned shouldBe 1
+        snapshot.execution.receipts shouldBe 3
+        snapshot.execution.filled shouldBe 1
+        snapshot.execution.partial shouldBe 1
+        snapshot.execution.rejected shouldBe 1
+        snapshot.execution.unknown shouldBe 0
+        snapshot.execution.averageFillRatio shouldBe BigDecimal("0.500000000000")
+        snapshot.execution.averageAdverseSlippage shouldBe BigDecimal("0.015000000000")
+        service.render(20).contains("Shadow orders · 4, receipts · 3") shouldBe true
     }
 }

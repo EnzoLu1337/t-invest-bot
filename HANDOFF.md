@@ -1,5 +1,32 @@
 # Invest Bot handoff: 2026-12-20
 
+## Stage 2 continuation: shadow-order persistence and execution report
+
+Shadow orders now have a durable persistence boundary. Migration
+`057-shadow-order.sql` creates the idempotent `shadow_order` table with the
+recommendation run, sandbox account, instrument, requested quantity, limit and
+reference prices, broker receipt fields, fill status and date index.
+
+`ShadowOrderExecutor` inserts a `PLANNED` row before the sandbox adapter call,
+classifies the receipt, then records `FILLED`, `PARTIAL`, `REJECTED` or
+`UNKNOWN`. Duplicate idempotency keys and receipt quantity mismatches remain
+blocked. The executor still requires explicit enablement, a persisted
+`SANDBOX_SHADOW` account and a configured repository. No Spring route wires
+this write boundary, and no real or sandbox order was submitted.
+
+`RecommendationEvaluationReport` now reads persisted shadow orders and adds
+execution aggregates to `/evaluation`: receipt count, pending planned orders,
+fill status counts, average fill ratio and average adverse slippage. Missing
+receipts stay visible as pending. The report remains useful with no shadow
+orders and keeps the deterministic recommendation evaluation independent.
+
+Verification completed with Colima. `:storage:test` passed all 88 tests,
+including Liquibase rollback coverage and shadow-order idempotency. The focused
+digest evaluation report tests passed with synthetic receipts. The Stage 1
+follow-up list remains in
+`docs/superpowers/plans/2026-12-20-stage-1-followups.md` and is intentionally
+separate from Stage 2 scope.
+
 ## Final verification refresh
 
 ## Stage 2 started: evaluation and shadow-order planning

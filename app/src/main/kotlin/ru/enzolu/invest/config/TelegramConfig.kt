@@ -22,6 +22,7 @@ import ru.enzolu.invest.digest.corporate.CorporateCalendar
 import ru.enzolu.invest.domain.port.DialogueMemory
 import ru.enzolu.invest.domain.port.LastIssue
 import ru.enzolu.invest.domain.port.RecommendationHistory
+import ru.enzolu.invest.domain.port.ShadowOrderRepository
 import ru.enzolu.invest.llm.OmniRouteAssistant
 import ru.enzolu.invest.domain.port.MacroCalendar
 import ru.enzolu.invest.domain.port.ResearchHistory
@@ -99,7 +100,8 @@ import ru.enzolu.invest.telegram.api.TelegramApi
 class TelegramConfig {
     @Bean
     fun recommendationEvaluationReport(history: RecommendationHistory, instruments: InstrumentRepository,
-        market: MarketStore, clock: Clock) = RecommendationEvaluationReport(history, instruments, market.bars, clock)
+        market: MarketStore, clock: Clock, shadowOrders: ShadowOrderRepository) =
+        RecommendationEvaluationReport(history, instruments, market.bars, clock, shadowOrders)
 
     @Bean
     fun telegramApi(properties: TelegramProperties): TelegramApi {

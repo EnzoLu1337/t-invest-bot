@@ -10,7 +10,8 @@ import org.junit.jupiter.api.Test
 
 class ShadowExecutionQualityTest {
     private val intent = ShadowOrderIntent("key", 42, 7, InstrumentUid("share-1"), TradeSide.BUY,
-        4, BigDecimal("40"), BigDecimal("105"), false, BigDecimal("100"))
+        4, BigDecimal("40"), BigDecimal("105"), false, BigDecimal("100"),
+        java.time.LocalDate.parse("2026-12-01"))
 
     @Test
     fun `filled buy reports adverse slippage against recommendation reference`() {

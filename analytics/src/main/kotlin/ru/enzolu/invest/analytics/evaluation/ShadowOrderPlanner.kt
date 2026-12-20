@@ -7,6 +7,7 @@ import ru.enzolu.invest.domain.instrument.InstrumentUid
 import ru.enzolu.invest.domain.policy.TradeSide
 import ru.enzolu.invest.domain.portfolio.Account
 import ru.enzolu.invest.domain.portfolio.AccountKind
+import ru.enzolu.invest.domain.time.moscowDate
 
 data class ShadowOrderIntent(
     val idempotencyKey: String,
@@ -19,6 +20,7 @@ data class ShadowOrderIntent(
     val limitPriceRub: BigDecimal,
     val bond: Boolean,
     val referencePriceRub: BigDecimal,
+    val issuedDate: java.time.LocalDate,
 )
 
 sealed interface ShadowOrderPlan {
@@ -58,6 +60,7 @@ object ShadowOrderPlanner {
         val quantityLots = terms.lots.toLong()
         val quantity = quantityLots.toBigDecimal() * terms.lotSize.toBigDecimal()
         return ShadowOrderPlan.Accepted(ShadowOrderIntent(key, recommendation.createdRunId, accountId,
-            draft.uid, side, quantityLots, quantity, price, terms.bond, terms.referenceRub))
+            draft.uid, side, quantityLots, quantity, price, terms.bond, terms.referenceRub,
+            terms.referenceAt.moscowDate()))
     }
 }

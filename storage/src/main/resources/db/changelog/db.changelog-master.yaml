@@ -111,3 +111,5 @@ databaseChangeLog:
       file: db/changelog/changes/055-watchlist-candidate-state.sql
   - include:
       file: db/changelog/changes/056-thesis.sql
+  - include:
+      file: db/changelog/changes/057-shadow-order.sql

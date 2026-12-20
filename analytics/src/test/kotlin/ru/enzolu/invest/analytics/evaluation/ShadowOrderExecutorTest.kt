@@ -18,6 +18,9 @@ import ru.enzolu.invest.domain.policy.Confidence
 import ru.enzolu.invest.domain.port.SandboxOrderReceipt
 import ru.enzolu.invest.domain.port.SandboxOrderRequest
 import ru.enzolu.invest.domain.port.SandboxTradingPort
+import ru.enzolu.invest.domain.port.ShadowOrder
+import ru.enzolu.invest.domain.port.ShadowOrderRepository
+import ru.enzolu.invest.domain.port.ShadowOrderStatus
 import ru.enzolu.invest.domain.portfolio.Account
 import ru.enzolu.invest.domain.portfolio.AccountKind
 
@@ -51,6 +54,16 @@ class ShadowOrderExecutorTest {
     @Test
     fun `enabled executor maps intent and verifies receipt`() {
         var seen: SandboxOrderRequest? = null
+        var saved: ShadowOrder? = null
+        var savedStatus: ShadowOrderStatus? = null
+        val repository = object : ShadowOrderRepository {
+            override fun insertPlanned(order: ShadowOrder): Boolean { saved = order; return true }
+            override fun recordReceipt(key: String, receipt: SandboxOrderReceipt, status: ShadowOrderStatus): Boolean {
+                savedStatus = status
+                return true
+            }
+            override fun find(from: LocalDate, through: LocalDate): List<ShadowOrder> = emptyList()
+        }
         val port = object : SandboxTradingPort {
             override fun submit(request: SandboxOrderRequest): SandboxOrderReceipt {
                 seen = request
@@ -59,10 +72,12 @@ class ShadowOrderExecutorTest {
         }
         val intent = (ShadowOrderPlanner.plan(recommendation, account) as ShadowOrderPlan.Accepted).intent
 
-        ShadowOrderExecutor(port, enabled = true).submit(account, intent).orderId shouldBe "order-1"
+        ShadowOrderExecutor(port, enabled = true, orders = repository).submit(account, intent).orderId shouldBe "order-1"
         val request = requireNotNull(seen)
         request.quantityLots shouldBe 2
         request.priceType.name shouldBe "CURRENCY"
         request.idempotencyKey shouldBe "shadow:42:share-1:7"
+        saved!!.idempotencyKey shouldBe "shadow:42:share-1:7"
+        savedStatus shouldBe ShadowOrderStatus.FILLED
     }
 }
