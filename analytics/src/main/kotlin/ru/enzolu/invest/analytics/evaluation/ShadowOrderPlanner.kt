@@ -14,8 +14,10 @@ data class ShadowOrderIntent(
     val accountId: Long,
     val instrumentUid: InstrumentUid,
     val side: TradeSide,
+    val quantityLots: Long,
     val quantityUnits: BigDecimal,
     val limitPriceRub: BigDecimal,
+    val bond: Boolean,
 )
 
 sealed interface ShadowOrderPlan {
@@ -52,8 +54,9 @@ object ShadowOrderPlanner {
             else -> terms.referenceRub
         } ?: return ShadowOrderPlan.Rejected("NO_LIMIT_PRICE")
         if (price.signum() <= 0) return ShadowOrderPlan.Rejected("INVALID_LIMIT_PRICE")
-        val quantity = terms.lots.toBigDecimal() * terms.lotSize.toBigDecimal()
+        val quantityLots = terms.lots.toLong()
+        val quantity = quantityLots.toBigDecimal() * terms.lotSize.toBigDecimal()
         return ShadowOrderPlan.Accepted(ShadowOrderIntent(key, recommendation.createdRunId, accountId,
-            draft.uid, side, quantity, price))
+            draft.uid, side, quantityLots, quantity, price, terms.bond))
     }
 }

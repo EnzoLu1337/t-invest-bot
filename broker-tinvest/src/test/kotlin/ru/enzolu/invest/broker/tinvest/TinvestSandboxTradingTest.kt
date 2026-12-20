@@ -1,0 +1,64 @@
+package ru.enzolu.invest.broker.tinvest
+
+import io.grpc.stub.StreamObserver
+import io.kotest.matchers.shouldBe
+import java.math.BigDecimal
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Test
+import ru.enzolu.invest.domain.instrument.InstrumentUid
+import ru.enzolu.invest.domain.policy.TradeSide
+import ru.enzolu.invest.domain.port.SandboxOrderRequest
+import ru.enzolu.invest.domain.port.SandboxPriceType
+import ru.enzolu.invest.domain.portfolio.Account
+import ru.enzolu.invest.domain.portfolio.AccountKind
+import ru.tinkoff.piapi.contract.v1.OrderDirection
+import ru.tinkoff.piapi.contract.v1.OrderExecutionReportStatus
+import ru.tinkoff.piapi.contract.v1.OrdersServiceGrpc
+import ru.tinkoff.piapi.contract.v1.PostOrderRequest
+import ru.tinkoff.piapi.contract.v1.PostOrderResponse
+
+class TinvestSandboxTradingTest {
+    private val orders = FakeOrders()
+    private val server = InProcessTinvest(orders)
+    private val trading = TinvestSandboxTrading(server.channel, GrpcRetry(sleeper = {}))
+
+    @AfterEach fun close() = server.close()
+
+    @Test
+    fun `sandbox adapter posts idempotent limit order and maps receipt`() {
+        orders.response = PostOrderResponse.newBuilder()
+            .setOrderId("order-1")
+            .setLotsRequested(2)
+            .setLotsExecuted(1)
+            .setExecutionReportStatus(OrderExecutionReportStatus.EXECUTION_REPORT_STATUS_PARTIALLYFILL)
+            .build()
+
+        val receipt = trading.submit(
+            SandboxOrderRequest(Account(7, "sandbox-account", AccountKind.SANDBOX_SHADOW, "Shadow", true),
+                InstrumentUid("share-1"), TradeSide.BUY, 2, BigDecimal("105.25"),
+                SandboxPriceType.CURRENCY, "shadow:42:share-1:7"),
+        )
+
+        receipt.orderId shouldBe "order-1"
+        receipt.requestedLots shouldBe 2
+        receipt.executedLots shouldBe 1
+        orders.request.accountId shouldBe "sandbox-account"
+        orders.request.instrumentId shouldBe "share-1"
+        orders.request.quantity shouldBe 2
+        orders.request.direction shouldBe OrderDirection.ORDER_DIRECTION_BUY
+        orders.request.orderId shouldBe "shadow:42:share-1:7"
+        orders.request.price.units shouldBe 105L
+        orders.request.price.nano shouldBe 250_000_000
+    }
+}
+
+private class FakeOrders : OrdersServiceGrpc.OrdersServiceImplBase() {
+    lateinit var request: PostOrderRequest
+    var response: PostOrderResponse = PostOrderResponse.getDefaultInstance()
+
+    override fun postOrder(request: PostOrderRequest, responseObserver: StreamObserver<PostOrderResponse>) {
+        this.request = request
+        responseObserver.onNext(response)
+        responseObserver.onCompleted()
+    }
+}

@@ -1,0 +1,68 @@
+package ru.enzolu.invest.analytics.evaluation
+
+import io.kotest.assertions.throwables.shouldThrow
+import io.kotest.matchers.shouldBe
+import java.math.BigDecimal
+import java.time.Instant
+import java.time.LocalDate
+import org.junit.jupiter.api.Test
+import ru.enzolu.invest.domain.digest.Advice
+import ru.enzolu.invest.domain.digest.InvestmentThesis
+import ru.enzolu.invest.domain.digest.PriceLevels
+import ru.enzolu.invest.domain.digest.Recommendation
+import ru.enzolu.invest.domain.digest.RecommendationDraft
+import ru.enzolu.invest.domain.digest.Stance
+import ru.enzolu.invest.domain.digest.TradeTerms
+import ru.enzolu.invest.domain.instrument.InstrumentUid
+import ru.enzolu.invest.domain.policy.Confidence
+import ru.enzolu.invest.domain.port.SandboxOrderReceipt
+import ru.enzolu.invest.domain.port.SandboxOrderRequest
+import ru.enzolu.invest.domain.port.SandboxTradingPort
+import ru.enzolu.invest.domain.portfolio.Account
+import ru.enzolu.invest.domain.portfolio.AccountKind
+
+class ShadowOrderExecutorTest {
+    private val account = Account(7, "sandbox", AccountKind.SANDBOX_SHADOW, "Shadow", true)
+    private val recommendation = Recommendation(
+        RecommendationDraft(InstrumentUid("share-1"), "SBER", Advice.BUY,
+            InvestmentThesis(Stance.POSITIVE, "Рост", null, 30), LocalDate.parse("2027-01-01"), listOf("F1"),
+            "Причина", "Риск", "Неопределённость", trade = TradeTerms(4, 7, "sandbox", 2, 2, 10,
+                BigDecimal("2000"), BigDecimal("2000"), BigDecimal("8000"), BigDecimal("100"),
+                Instant.parse("2026-12-01T16:30:00Z"), "MCFTR", BigDecimal("200"), Confidence.HIGH, false, false,
+                levels = PriceLevels(BigDecimal("95"), BigDecimal("105"), null, null))),
+        42, 42, null, 1, LocalDate.parse("2026-12-08"), triggeredAt = Instant.parse("2026-12-02T16:00:00Z"),
+    )
+
+    @Test
+    fun `disabled executor never reaches trading port`() {
+        var calls = 0
+        val port = object : SandboxTradingPort {
+            override fun submit(request: SandboxOrderRequest): SandboxOrderReceipt {
+                calls++
+                error("must not be called")
+            }
+        }
+        val intent = (ShadowOrderPlanner.plan(recommendation, account) as ShadowOrderPlan.Accepted).intent
+
+        shouldThrow<IllegalStateException> { ShadowOrderExecutor(port).submit(account, intent) }
+        calls shouldBe 0
+    }
+
+    @Test
+    fun `enabled executor maps intent and verifies receipt`() {
+        var seen: SandboxOrderRequest? = null
+        val port = object : SandboxTradingPort {
+            override fun submit(request: SandboxOrderRequest): SandboxOrderReceipt {
+                seen = request
+                return SandboxOrderReceipt("order-1", 2, 2, "EXECUTED")
+            }
+        }
+        val intent = (ShadowOrderPlanner.plan(recommendation, account) as ShadowOrderPlan.Accepted).intent
+
+        ShadowOrderExecutor(port, enabled = true).submit(account, intent).orderId shouldBe "order-1"
+        val request = requireNotNull(seen)
+        request.quantityLots shouldBe 2
+        request.priceType.name shouldBe "CURRENCY"
+        request.idempotencyKey shouldBe "shadow:42:share-1:7"
+    }
+}

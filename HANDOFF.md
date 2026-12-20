@@ -18,6 +18,12 @@ shadow fills exist.
 accounts, blocked recommendations, unreached conditions, missing persisted
 accounts and duplicate idempotency keys. It does not submit orders.
 
+Stage 2 now also has a separate `SandboxTradingPort`, a T-Invest `PostOrder`
+adapter and `ShadowOrderExecutor`. The executor is disabled by default, checks
+the `SANDBOX_SHADOW` account kind and verifies broker lot counts. No Spring bean
+or active route wires this write boundary yet, so the current application cannot
+submit a sandbox order accidentally.
+
 The focused analytics, digest and Telegram suites pass. The local Stage 1
 follow-up backlog is tracked in
 `docs/superpowers/plans/2026-12-20-stage-1-followups.md`. Stage 2 design and
