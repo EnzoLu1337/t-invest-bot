@@ -22,6 +22,9 @@
     .nav { display: flex; gap: 8px; flex-wrap: wrap; margin: 14px 0 18px; }
     .nav a, .nav button { border: 0; border-radius: 999px; padding: 8px 12px; color: var(--tg-theme-button-text-color, #fff); background: var(--tg-theme-button-color, #2481cc); font: inherit; text-decoration: none; cursor: pointer; }
     .nav button:disabled { opacity: .6; cursor: wait; }
+    .actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+    .actions button { border: 0; border-radius: 10px; padding: 9px 12px; color: var(--tg-theme-button-text-color, #fff); background: var(--tg-theme-button-color, #2481cc); font: inherit; cursor: pointer; }
+    .actions button:disabled { opacity: .55; cursor: not-allowed; }
   </style>
 </head>
 <body>
@@ -32,11 +35,13 @@
       <a href="#portfolio">Портфель</a>
       <a href="#income">Доходы</a>
       <a href="#evaluation">Оценка</a>
+      <a href="#shadow">Sandbox</a>
       <button id="refresh" type="button">Обновить</button>
     </nav>
     <section id="portfolio" aria-live="polite"></section>
     <section id="income" aria-live="polite"></section>
     <section id="evaluation" aria-live="polite"></section>
+    <section id="shadow" aria-live="polite"></section>
   </main>
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
   <script src="/web/app.js"></script>

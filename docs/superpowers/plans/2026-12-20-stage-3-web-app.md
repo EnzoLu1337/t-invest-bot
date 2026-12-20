@@ -49,5 +49,8 @@ chat ID.
 - Spring wiring, Colima-backed Docker verification and a real AyuGram `/help`
   regression check are complete.
 - The web property and all Web App API routes are disabled by default.
-- The next slice is selecting the real HTTPS hosting URL and enabling the Telegram
-  menu button for the Mini App.
+- The sandbox Mini App section is implemented after read-only verification.
+  `GET /api/web/shadow` exposes bounded aggregate status and explicit owner-only
+  `POST` actions import accessible sandbox accounts and reconcile orders. The
+  browser deliberately has no manual order-submission route and no production
+  broker method.

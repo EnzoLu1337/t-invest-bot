@@ -15,6 +15,23 @@ redirect to the static shell, and `/web/index.html` returns HTTP 200 through
 points directly at `/web/index.html`. No production order or sandbox order was
 created during this verification.
 
+## Stage 3 fifth slice: sandbox Mini App section
+
+The Mini App now includes a sandbox section behind the same signed Telegram
+init-data header. `GET /api/web/shadow` returns only the opt-in flag, automatic
+executor flag, active sandbox-account count and aggregate order statuses for a
+bounded 30-day window. `POST /api/web/shadow/import` and
+`POST /api/web/shadow/reconcile` expose explicit owner actions for importing
+accessible sandbox accounts and reconciling existing sandbox orders. Both
+actions are unavailable when the sandbox service is not enabled and neither
+route exposes identifiers or a production broker method. Manual order
+submission is intentionally left out of the browser UI.
+
+The static shell renders the section with DOM text nodes, shows whether the
+automatic scheduler is enabled, and provides explicit import and reconciliation
+buttons. Controller, Spring wiring and static contract tests cover the new
+surface. The focused tests and Colima-backed application context tests passed.
+
 ## Sandbox order lifecycle smoke
 
 The opt-in sandbox adapter was exercised against the live T-Invest sandbox with

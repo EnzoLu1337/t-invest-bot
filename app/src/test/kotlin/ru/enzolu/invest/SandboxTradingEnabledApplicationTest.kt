@@ -6,6 +6,7 @@ import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.context.ApplicationContext
 import org.springframework.context.annotation.Import
 import ru.enzolu.invest.config.ShadowOrderService
+import ru.enzolu.invest.config.WebShadowController
 import ru.enzolu.invest.schedule.SandboxAutomaticTradingJob
 import ru.enzolu.invest.domain.port.SandboxTradingPort
 import ru.enzolu.invest.storage.PostgresTestcontainer
@@ -17,6 +18,9 @@ import ru.enzolu.invest.storage.PostgresTestcontainer
         "invest.tinvest.sandbox-enabled=true",
         "invest.tinvest.sandbox-automatic-enabled=true",
         "invest.tinvest.sandbox-token=test-sandbox-token",
+        "invest.web.enabled=true",
+        "invest.telegram.bot-token=test-telegram-token",
+        "invest.telegram.chat-id=42",
         "invest.telegram.enabled=false",
         "invest.market.sync-on-startup=false",
         "invest.schedule.collection-cron=-",
@@ -31,5 +35,6 @@ class SandboxTradingEnabledApplicationTest(
         context.getBeanProvider(SandboxTradingPort::class.java).ifAvailable.shouldNotBeNull()
         context.getBeanProvider(ShadowOrderService::class.java).ifAvailable.shouldNotBeNull()
         context.getBeanProvider(SandboxAutomaticTradingJob::class.java).ifAvailable.shouldNotBeNull()
+        context.getBeanProvider(WebShadowController::class.java).ifAvailable.shouldNotBeNull()
     }
 }

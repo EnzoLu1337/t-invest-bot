@@ -6,6 +6,7 @@
   var portfolio = document.getElementById("portfolio");
   var income = document.getElementById("income");
   var evaluation = document.getElementById("evaluation");
+  var shadow = document.getElementById("shadow");
   var refresh = document.getElementById("refresh");
 
   if (telegram) {
@@ -132,6 +133,41 @@
     }
   }
 
+  function renderShadow(data) {
+    shadow.replaceChildren();
+    text(shadow, "h2", "Sandbox");
+    text(shadow, "p", "Период: " + data.from + " — " + data.through, "muted");
+    if (!data.enabled) {
+      text(shadow, "p", "Sandbox-исполнитель отключён. Включение выполняется только серверной настройкой.", "muted");
+      return;
+    }
+    text(shadow, "p", "Активных счетов: " + data.activeAccounts +
+      " · автоматическая торговля: " + (data.automaticEnabled ? "включена" : "выключена"));
+    var execution = data.execution || {};
+    text(shadow, "p", "Заявки: " + (execution.orders || 0) +
+      " · планируются: " + (execution.planned || 0) +
+      " · исполнены: " + (execution.filled || 0) +
+      " · частично: " + (execution.partial || 0), "muted");
+    text(shadow, "p", "Отклонены: " + (execution.rejected || 0) +
+      " · неизвестны: " + (execution.unknown || 0), "muted");
+
+    var actions = document.createElement("div");
+    actions.className = "actions";
+    var shadowImport = document.createElement("button");
+    shadowImport.id = "shadow-import";
+    shadowImport.type = "button";
+    shadowImport.textContent = "Импортировать счета";
+    var shadowReconcile = document.createElement("button");
+    shadowReconcile.id = "shadow-reconcile";
+    shadowReconcile.type = "button";
+    shadowReconcile.textContent = "Сверить заявки";
+    actions.appendChild(shadowImport);
+    actions.appendChild(shadowReconcile);
+    shadow.appendChild(actions);
+    shadowImport.addEventListener("click", function () { runShadowAction("/api/web/shadow/import"); });
+    shadowReconcile.addEventListener("click", function () { runShadowAction("/api/web/shadow/reconcile"); });
+  }
+
   if (!telegram || !telegram.initData) {
     setStatus("Откройте приложение из Telegram для авторизации.");
     return;
@@ -148,13 +184,34 @@
     });
   }
 
+  function runShadowAction(path) {
+    refresh.disabled = true;
+    setStatus("Выполняется sandbox-операция…");
+    fetch(path, {
+      method: "POST",
+      headers: { "X-Telegram-Init-Data": telegram.initData },
+      credentials: "same-origin",
+    }).then(function (response) {
+      if (!response.ok) throw new Error("request failed");
+      return response.json();
+    }).then(function (data) {
+      setStatus(data.message || "Sandbox-операция завершена.");
+      return loadAll();
+    }).catch(function () {
+      setStatus("Не удалось выполнить sandbox-операцию.");
+    }).finally(function () {
+      refresh.disabled = false;
+    });
+  }
+
   function loadAll() {
     refresh.disabled = true;
     setStatus("Обновление сохранённого снимка…");
-    Promise.all([load("/api/web/portfolio"), load("/api/web/income"), load("/api/web/evaluation")]).then(function (data) {
+    Promise.all([load("/api/web/portfolio"), load("/api/web/income"), load("/api/web/evaluation"), load("/api/web/shadow")]).then(function (data) {
       render(data[0]);
       renderIncome(data[1]);
       renderEvaluation(data[2]);
+      renderShadow(data[3]);
       setStatus("Снимок обновлён: " + new Date().toLocaleString("ru-RU"));
     }).catch(function () {
       setStatus("Не удалось загрузить сохранённый снимок.");

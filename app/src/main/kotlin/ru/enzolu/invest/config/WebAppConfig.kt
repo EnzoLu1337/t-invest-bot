@@ -6,6 +6,7 @@ import java.time.LocalDate
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
+import java.util.Optional
 import ru.enzolu.invest.digest.analysis.IncomeAnalysis
 import ru.enzolu.invest.digest.collect.AccountSync
 import ru.enzolu.invest.digest.collect.PortfolioSync
@@ -63,6 +64,15 @@ class WebAppConfig {
                 ),
             )
         }
+
+    @Bean
+    fun webShadowSource(
+        accounts: ru.enzolu.invest.domain.port.AccountRepository,
+        orders: ru.enzolu.invest.domain.port.ShadowOrderRepository,
+        properties: TinvestProperties,
+        shadow: Optional<ShadowOrderService>,
+        clock: Clock,
+    ): WebShadowSource = shadowStatusSource(accounts, orders, properties, shadow, clock)
 }
 
 fun interface WebPortfolioSource {
