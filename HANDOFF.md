@@ -1,5 +1,17 @@
 # Invest Bot handoff: 2026-12-20
 
+## Verification refresh
+
+On 2026-12-20 the complete local verification was rerun with Colima:
+
+- `DOCKER_HOST=unix://$HOME/.colima/default/docker.sock TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE=/var/run/docker.sock ./gradlew --offline test --rerun-tasks` passed with 1,345 JVM tests, 0 failures, 0 errors and 1 expected skipped test.
+- `RUN_BOOT_JAR_SMOKE=true ./gradlew --offline build test --rerun` passed, including all 3 opt-in `BootJarSmokeTest` cases.
+- `npm --offline --prefix ratings-browser test` passed all 23 browser tests.
+- The local Compose app was rebuilt and recreated. `/actuator/health` returned `{"groups":["liveness","readiness"],"status":"UP"}` and Liquibase reported 54 previously applied changesets.
+- Host and container `app.jar` SHA-256 both equal `3336ccc51b46af4cd583b5aa6bff624e96594dd03540b4c20489b360a4810347`.
+
+The only known test noise remains sanitized Telegram long-poll `ResourceAccessException` messages from unavailable external polling. No `.env` change, broker write, Telegram live request, remote deployment or push was performed. The mandatory Stage 1 contract remains complete. Remaining coverage-map rows are explicit evidence boundaries or deferred later-stage work.
+
 ## Latest continuation
 
 Added a bounded read-only T-Invest consensus adapter. `TinvestConsensus` pages
