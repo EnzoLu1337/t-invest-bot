@@ -13,10 +13,10 @@ The packaged application was then started with a temporary Compose override that
 enabled only the sandbox channel. A real owner-chat `/shadow status` reply showed
 the empty local order ledger and explicit executor flag. `/shadow reconcile`
 returned the expected safe message that no active sandbox account is imported in
-the local database. The override was removed and the ordinary Compose app was
-restarted healthy with sandbox disabled by default. Importing a sandbox account
-into local storage remains the next lifecycle slice before command-driven
-submission can be exercised end to end.
+the local database. The read-only `/shadow import` lifecycle slice is now
+implemented and covered. The override was removed and the ordinary Compose app
+was restarted healthy with sandbox disabled by default. Command-driven sandbox
+submission remains opt-in and is still separate from the production account.
 
 ## Stage 1 follow-up: explicit historical quote gaps
 
