@@ -1,5 +1,20 @@
 # Invest Bot handoff: 2026-12-20
 
+## Web App entry redirect and remote verification
+
+The Mini App entry controller now redirects `/` and `/web/` to
+`/web/index.html` when `invest.web.enabled=true`. This keeps the entry point
+working behind either the current reverse proxy or a direct application port.
+`WebAppEntryControllerTest` covers the redirect contract. The full offline
+Gradle build passed after the change.
+
+On the remote VM the application was rebuilt and restarted through the existing
+deploy Compose override. The container stayed healthy, `/` and `/web/` now
+redirect to the static shell, and `/web/index.html` returns HTTP 200 through
+`https://invest.enzolu.ru`. The Telegram Bot API menu button was checked and
+points directly at `/web/index.html`. No production order or sandbox order was
+created during this verification.
+
 ## Sandbox order lifecycle smoke
 
 The opt-in sandbox adapter was exercised against the live T-Invest sandbox with
