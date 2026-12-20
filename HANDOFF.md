@@ -1,5 +1,23 @@
 # Invest Bot handoff: 2026-12-20
 
+## Sandbox order lifecycle smoke
+
+The opt-in sandbox adapter was exercised against the live T-Invest sandbox with
+one limit order. The smoke selected an available instrument, ensured disposable
+sandbox cash, submitted one lot, replayed the same idempotency key and accepted
+only the matching order identity, then read the order state. Requested and
+executed lot counts stayed within the request bounds. No production channel or
+real account was used.
+
+The packaged application was then started with a temporary Compose override that
+enabled only the sandbox channel. A real owner-chat `/shadow status` reply showed
+the empty local order ledger and explicit executor flag. `/shadow reconcile`
+returned the expected safe message that no active sandbox account is imported in
+the local database. The override was removed and the ordinary Compose app was
+restarted healthy with sandbox disabled by default. Importing a sandbox account
+into local storage remains the next lifecycle slice before command-driven
+submission can be exercised end to end.
+
 ## Stage 1 follow-up: explicit historical quote gaps
 
 Financial income rows now distinguish a missing historical quote from a quote
