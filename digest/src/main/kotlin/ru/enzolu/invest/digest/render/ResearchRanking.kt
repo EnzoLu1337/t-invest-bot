@@ -121,6 +121,7 @@ private val Topic.label: String
         Topic.MATURITY -> "погашение"
         Topic.AMORTIZATION -> "амортизация"
         Topic.USD -> "USD/RUB"
+        Topic.EUR -> "EUR/RUB"
         Topic.CNY -> "CNY/RUB"
         Topic.IMOEX -> "IMOEX"
         Topic.RGBI -> "RGBI"

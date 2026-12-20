@@ -269,6 +269,21 @@ class ResearchPagesTest {
     }
 
     @Test
+    fun `CBR EUR requires the euro fixing and matching official values`() {
+        val window = MarketWindow(MarketSeries.EUR, till.minusDays(3), till)
+        val url = "https://www.cbr.ru/scripts/XML_dynamic.asp?date_req1=05/12/2026&date_req2=08/12/2026&VAL_NM_RQ=R01239"
+        val first = """<Record Date="05.12.2026" Id="R01239"><Nominal>1</Nominal><Value>89,3782</Value><VunitRate>89,3782</VunitRate></Record>"""
+        val last = first.replace("05.12", "08.12").replace("3782", "2502")
+        val body = """<ValCurs ID="R01239" DateRange1="05.12.2026" DateRange2="08.12.2026">$first$last</ValCurs>"""
+        val invalid = listOf(body.replace(first, ""), body.replace("R01239", "R01375"),
+            body.replace("<Value>89", "<Value>90"), body.replace(">1<", ">10<"))
+        for (text in listOf(body) + invalid) server.expect(requestTo(url)).andRespond(withSuccess().body(text))
+        client.observations(window) shouldBe MarketValues("89.3782".toBigDecimal(), "89.2502".toBigDecimal())
+        repeat(invalid.size) { client.observations(window) shouldBe null }
+        server.verify()
+    }
+
+    @Test
     fun `key table matches adjacent effective dates including historical rows and rejects ambiguity`() {
         val window = MarketWindow(MarketSeries.KEY_RATE, till.minusDays(1), till)
         val row = "<tr><td>08.12.2026</td><td>16,50</td></tr>"

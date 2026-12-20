@@ -34,6 +34,7 @@ private fun ResearchEvent.description(): String {
             "Ключевая ставка ЦБ · ${RuFormat.rate(fact.saved.previous)} → ${RuFormat.rate(fact.saved.current)}"
         } else (when (topic) {
             Topic.USD -> "USD/RUB ЦБ"
+            Topic.EUR -> "EUR/RUB ЦБ"
             Topic.CNY -> "CNY/RUB ЦБ"
             else -> name
         }) + " · " + RuFormat.performance(fact.change)
@@ -61,6 +62,7 @@ private fun Topic.label() = when (this) {
     Topic.UPGRADE -> "повышение рейтинга"
     Topic.WITHDRAWAL -> "отзыв рейтинга"
     Topic.USD -> "USD/RUB ЦБ"
+    Topic.EUR -> "EUR/RUB ЦБ"
     Topic.CNY -> "CNY/RUB ЦБ"
     Topic.KEY_RATE -> "ключевая ставка ЦБ"
     Topic.IMOEX, Topic.RGBI -> name
@@ -79,6 +81,7 @@ private fun MarketChange.compareWith(pages: ResearchPages, budget: ResearchBudge
     val (publisher, unit) = when (window.series) {
         MarketSeries.KEY_RATE -> "ЦБ" to "%"
         MarketSeries.USD -> "ЦБ" to "₽"
+        MarketSeries.EUR -> "ЦБ" to "₽"
         MarketSeries.CNY -> "ЦБ" to "₽"
         MarketSeries.IMOEX, MarketSeries.RGBI -> "Мосбиржа" to "п."
     }

@@ -219,6 +219,7 @@ class PublicResearchPages(
                     MarketValues(positive(first.second), positive(last.second))
                 }
                 MarketSeries.USD -> cbrRates(window, "R01235")
+                MarketSeries.EUR -> cbrRates(window, "R01239")
                 MarketSeries.CNY -> cbrRates(window, "R01375")
                 MarketSeries.IMOEX, MarketSeries.RGBI -> closes(window)
             }

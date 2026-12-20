@@ -115,7 +115,7 @@ data class ListedStatement(val year: Int, val months: Int, val date: LocalDate, 
     init { require(months in setOf(3, 6, 9, 12)) }
 }
 
-enum class MarketSeries { IMOEX, RGBI, USD, CNY, KEY_RATE }
+enum class MarketSeries { IMOEX, RGBI, USD, EUR, CNY, KEY_RATE }
 
 private val requestDate = DateTimeFormatter.ofPattern("dd/MM/uuuu")
 
@@ -128,6 +128,8 @@ data class MarketWindow(val series: MarketSeries, val from: LocalDate, val till:
             "&date_req2=${requestDate.format(till)}&VAL_NM_RQ=R01235"
         MarketSeries.CNY -> "https://www.cbr.ru/scripts/XML_dynamic.asp?date_req1=${requestDate.format(from)}" +
             "&date_req2=${requestDate.format(till)}&VAL_NM_RQ=R01375"
+        MarketSeries.EUR -> "https://www.cbr.ru/scripts/XML_dynamic.asp?date_req1=${requestDate.format(from)}" +
+            "&date_req2=${requestDate.format(till)}&VAL_NM_RQ=R01239"
         MarketSeries.IMOEX, MarketSeries.RGBI ->
             "https://iss.moex.com/iss/history/engines/stock/markets/index/boards/SNDX/securities/${series.name}.json" +
                 "?iss.meta=off&iss.only=history&history.columns=SECID,BOARDID,TRADEDATE,CLOSE&from=$from&till=$till"

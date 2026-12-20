@@ -97,8 +97,12 @@ internal class DigestMarketChecks(
                         val rows = rates.filter { it.input.topic == code && it.input.eventDate == fact.date }
                         observations += rows.mapNotNull { it.value }
                         primary = rows.any { it.input.url == RateSource.CBR.url }
-                        if (code == "USD" || code == "CNY") {
-                            val series = if (code == "USD") MarketSeries.USD else MarketSeries.CNY
+                        if (code in listOf("USD", "EUR", "CNY")) {
+                            val series = when (code) {
+                                "USD" -> MarketSeries.USD
+                                "EUR" -> MarketSeries.EUR
+                                else -> MarketSeries.CNY
+                            }
                             pairs.entries.singleOrNull { it.key.series == series && it.key.till == fact.date }
                                 ?.value?.current?.let { primary = true; observations += it }
                         }

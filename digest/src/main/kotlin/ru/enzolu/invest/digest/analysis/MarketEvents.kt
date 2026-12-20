@@ -21,6 +21,7 @@ private val MarketSeries.topic get() = when (this) {
     MarketSeries.RGBI -> Topic.RGBI
     MarketSeries.KEY_RATE -> Topic.KEY_RATE
     MarketSeries.USD -> Topic.USD
+    MarketSeries.EUR -> Topic.EUR
     MarketSeries.CNY -> Topic.CNY
 }
 
@@ -55,6 +56,7 @@ internal fun marketEvents(store: MarketStore, now: Instant): EventScan {
         events += ResearchEvent(null, when (topic) {
             Topic.USD -> "USD/RUB"
             Topic.CNY -> "CNY/RUB"
+            Topic.EUR -> "EUR/RUB"
             else -> topic.name
         }, till, topic,
             MarketChange(window, MarketValues(before, after)))
@@ -75,6 +77,7 @@ internal fun marketEvents(store: MarketStore, now: Instant): EventScan {
     val previousFixing = if (today.dayOfWeek == DayOfWeek.TUESDAY) today.minusDays(3) else yesterday
     for ((currency, series, topic) in listOf(
         Triple(CurrencyCode.USD, MarketSeries.USD, Topic.USD),
+        Triple(CurrencyCode("EUR"), MarketSeries.EUR, Topic.EUR),
         Triple(CurrencyCode.CNY, MarketSeries.CNY, Topic.CNY),
     )) {
         val fx = read { store.fxRates.findRange(previousFixing, today) }

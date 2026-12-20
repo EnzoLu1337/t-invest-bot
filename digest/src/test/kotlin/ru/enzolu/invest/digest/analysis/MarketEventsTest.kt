@@ -28,6 +28,7 @@ import ru.enzolu.invest.domain.market.KeyRate
 import ru.enzolu.invest.domain.market.OfficialFx
 import ru.enzolu.invest.domain.market.QuoteUnit
 import ru.enzolu.invest.domain.money.CurrencyCode
+import ru.enzolu.invest.domain.money.Ratio
 import ru.enzolu.invest.domain.price.PriceBasis
 import ru.enzolu.invest.domain.port.CbrEvents
 import ru.enzolu.invest.domain.port.FetchedPage
@@ -71,6 +72,7 @@ class MarketEventsTest {
                 MarketSeries.IMOEX -> MarketValues("200".toBigDecimal(), "206".toBigDecimal())
                 MarketSeries.USD -> MarketValues("100.0000".toBigDecimal(), "103.0000".toBigDecimal())
                 MarketSeries.CNY -> MarketValues("12.0000".toBigDecimal(), "12.3600".toBigDecimal())
+                MarketSeries.EUR -> MarketValues("100.0000".toBigDecimal(), "103.0000".toBigDecimal())
                 MarketSeries.RGBI -> null
             }
         }
@@ -137,6 +139,21 @@ class MarketEventsTest {
         val headline = Headline(88, "Gold вырос на фоне спроса", now)
 
         matchTitles(EventScan(listOf(event), false), mapOf(headline to emptySet()), now)[event]?.id shouldBe 88
+    }
+
+    @Test
+    fun `EUR move uses official adjacent fixings and matches same day headline`() {
+        store.fxRates.saveAll(listOf(
+            OfficialFx(day.minusDays(3), CurrencyCode("EUR"), 100.toBigDecimal()),
+            OfficialFx(day, CurrencyCode("EUR"), 103.toBigDecimal()),
+        ))
+
+        val event = marketEvents(store, now).events.single()
+        event.topic shouldBe Topic.EUR
+        event.ticker shouldBe "EUR/RUB"
+        (event.evidence as MarketChange).change shouldBe Ratio.ofPercent("3")
+        val headline = Headline(89, "Евро вырос к рублю", now)
+        matchTitles(EventScan(listOf(event), false), mapOf(headline to emptySet()), now)[event]?.id shouldBe 89
     }
 
     @Test
@@ -445,7 +462,9 @@ class MarketEventsTest {
         store.fxRates.saveAll(listOf(OfficialFx(day.minusDays(1), CurrencyCode.USD, 100.toBigDecimal()),
             OfficialFx(day, CurrencyCode.USD, 98.toBigDecimal()),
             OfficialFx(day.minusDays(1), CurrencyCode.CNY, 12.toBigDecimal()),
-            OfficialFx(day, CurrencyCode.CNY, 12.toBigDecimal())))
+            OfficialFx(day, CurrencyCode.CNY, 12.toBigDecimal()),
+            OfficialFx(day.minusDays(1), CurrencyCode("EUR"), 100.toBigDecimal()),
+            OfficialFx(day, CurrencyCode("EUR"), 100.toBigDecimal())))
         store.keyRates.saveAll(listOf(KeyRate(day, 17.toBigDecimal()), KeyRate(day.minusDays(1), 17.toBigDecimal())))
         val reply = command.events()
         reply shouldContain "Нет событий"

@@ -22,6 +22,7 @@ private val terms = mapOf(
     Topic.DOWNGRADE to rating, Topic.UPGRADE to rating, Topic.WITHDRAWAL to rating,
     Topic.KEY_RATE to Regex("""(?iuU)\bключев\p{L}* ставк\p{L}*\b"""),
     Topic.USD to Regex("""(?iuU)\b(?:USD[/ ]?RUB|доллар\p{L}* США)\b"""),
+    Topic.EUR to Regex("""(?iuU)\b(?:EUR[/ ]?RUB|евро\p{L}*)\b"""),
     Topic.CNY to Regex("""(?iuU)\b(?:CNY[/ ]?RUB|юан\p{L}*)\b"""),
     Topic.IMOEX to Regex("""(?iuU)\b(?:IMOEX|индекс\p{L}* (?:Мосбиржи|Московской биржи))\b"""),
     Topic.RGBI to Regex("""(?iuU)\bRGBI\b"""),

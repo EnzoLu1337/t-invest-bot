@@ -34,6 +34,12 @@ not request unsupported external price verification. Added digest and PostgreSQL
 regression coverage. No Telegram digest request, broker write, remote deployment or
 environment-file change was made.
 
+Extended macro move detection and local headline verification to EUR/RUB. Stored CBR
+EUR fixings use official R01239 series, require adjacent fixing dates and a strict
+two-percent move, and remain independent from USD/RUB and CNY/RUB. Public research
+verification accepts only the fixed CBR EUR endpoint and validates both dates, identity,
+nominal and values. Added digest and market-data regression coverage.
+
 Added read-only FORTS front-month commodity observations for Brent (`BR`), Gold
 (`GOLD`) and Natural Gas (`NG`). The adapter validates the public security
 catalogue, selects the nearest unexpired contract by `LASTTRADEDATE`, reads its
