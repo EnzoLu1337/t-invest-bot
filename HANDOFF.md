@@ -1,5 +1,21 @@
 # Invest Bot handoff: 2026-12-20
 
+## Final verification refresh
+
+The continuation was rechecked after the thesis publication and provider-budget
+changes. `./gradlew build --offline` passed with 1,352 JVM test cases, zero
+failures, zero errors and one expected skipped test. The app JAR was rebuilt and
+the local Compose `app` container was recreated through Colima. The container is
+healthy, `/actuator/health` returns `{"groups":["liveness","readiness"],"status":"UP"}`,
+and the latest Liquibase changeSet is `056-thesis:invest`.
+
+Host and container `app.jar` SHA-256 both equal
+`dd37ddac20bdf93437cf86d362ec9bbac9c70d1fe780ccfae6676f3615620f1c`.
+No `.env` change, broker write, live Telegram request, remote deployment, push
+or merge was performed. The known sanitized Telegram polling
+`ResourceAccessException` remains limited to tests that exercise unavailable
+external polling.
+
 ## Latest continuation: candidate lifecycle and provider budget alerts
 
 Implemented local candidate-state and cost-management foundations. Liquibase
