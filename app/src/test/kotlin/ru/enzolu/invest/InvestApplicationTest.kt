@@ -28,6 +28,7 @@ import ru.enzolu.invest.domain.port.DecisionPort
 import ru.enzolu.invest.domain.port.SandboxTradingPort
 import ru.enzolu.invest.config.WebAppController
 import ru.enzolu.invest.config.WebShadowController
+import ru.enzolu.invest.config.WebResearchController
 import ru.enzolu.invest.schedule.SandboxAutomaticTradingJob
 
 @SpringBootTest(
@@ -74,6 +75,7 @@ class InvestApplicationTest(
     @Test
     fun `web app controller is absent unless explicitly enabled`() {
         context.getBeanProvider(WebAppController::class.java).ifAvailable shouldBe null
+        context.getBeanProvider(WebResearchController::class.java).ifAvailable shouldBe null
         context.getBeanProvider(WebShadowController::class.java).ifAvailable shouldBe null
     }
 

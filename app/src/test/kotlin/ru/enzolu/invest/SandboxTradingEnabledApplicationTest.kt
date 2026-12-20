@@ -7,6 +7,7 @@ import org.springframework.context.ApplicationContext
 import org.springframework.context.annotation.Import
 import ru.enzolu.invest.config.ShadowOrderService
 import ru.enzolu.invest.config.WebShadowController
+import ru.enzolu.invest.config.WebResearchController
 import ru.enzolu.invest.schedule.SandboxAutomaticTradingJob
 import ru.enzolu.invest.domain.port.SandboxTradingPort
 import ru.enzolu.invest.storage.PostgresTestcontainer
@@ -36,5 +37,6 @@ class SandboxTradingEnabledApplicationTest(
         context.getBeanProvider(ShadowOrderService::class.java).ifAvailable.shouldNotBeNull()
         context.getBeanProvider(SandboxAutomaticTradingJob::class.java).ifAvailable.shouldNotBeNull()
         context.getBeanProvider(WebShadowController::class.java).ifAvailable.shouldNotBeNull()
+        context.getBeanProvider(WebResearchController::class.java).ifAvailable.shouldNotBeNull()
     }
 }

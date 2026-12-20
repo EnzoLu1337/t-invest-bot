@@ -41,6 +41,15 @@ automatic scheduler is enabled, and provides explicit import and reconciliation
 buttons. Controller, Spring wiring and static contract tests cover the new
 surface. The focused tests and Colima-backed application context tests passed.
 
+## Stage 3 sixth slice: bounded research view
+
+The Mini App now includes `GET /api/web/research`, protected by the same signed
+Telegram init data and bounded to at most 50 official MOEX headlines per read.
+The response contains only a partial-feed flag, headline title and publication
+timestamp. It does not expose publication bodies, provider responses, broker
+identifiers or write operations. The shell renders the list through DOM text
+nodes and keeps the Telegram bot research commands as the fallback surface.
+
 ## Sandbox order lifecycle smoke
 
 The opt-in sandbox adapter was exercised against the live T-Invest sandbox with

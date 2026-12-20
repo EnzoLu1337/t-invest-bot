@@ -13,6 +13,9 @@
     .muted { color: var(--tg-theme-hint-color, #6b7280); }
     .status { min-height: 1.5em; margin: 0 0 16px; }
     .account, .position { background: var(--tg-theme-secondary-bg-color, #fff); border-radius: 14px; padding: 14px; margin: 12px 0; box-shadow: 0 1px 5px rgb(0 0 0 / 8%); }
+    .research-item { background: var(--tg-theme-secondary-bg-color, #fff); border-radius: 14px; padding: 14px; margin: 12px 0; box-shadow: 0 1px 5px rgb(0 0 0 / 8%); }
+    .research-item h3 { margin: 0; font-size: 1rem; }
+    .research-item p { margin: 8px 0 0; }
     .summary, .position-head { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; }
     .summary { margin: 10px 0; }
     .position-head { font-weight: 650; }
@@ -35,12 +38,14 @@
       <a href="#portfolio">Портфель</a>
       <a href="#income">Доходы</a>
       <a href="#evaluation">Оценка</a>
+      <a href="#research">Новости</a>
       <a href="#shadow">Sandbox</a>
       <button id="refresh" type="button">Обновить</button>
     </nav>
     <section id="portfolio" aria-live="polite"></section>
     <section id="income" aria-live="polite"></section>
     <section id="evaluation" aria-live="polite"></section>
+    <section id="research" aria-live="polite"></section>
     <section id="shadow" aria-live="polite"></section>
   </main>
   <script src="https://telegram.org/js/telegram-web-app.js"></script>

@@ -66,6 +66,10 @@ class WebAppConfig {
         }
 
     @Bean
+    fun webResearchSource(news: ru.enzolu.invest.domain.port.NewsSource, clock: Clock): WebResearchSource =
+        createWebResearchSource(news, clock)
+
+    @Bean
     fun webShadowSource(
         accounts: ru.enzolu.invest.domain.port.AccountRepository,
         orders: ru.enzolu.invest.domain.port.ShadowOrderRepository,

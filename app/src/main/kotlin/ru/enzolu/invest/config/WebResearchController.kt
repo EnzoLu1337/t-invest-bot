@@ -1,0 +1,80 @@
+package ru.enzolu.invest.config
+
+import java.time.Clock
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
+import org.springframework.http.HttpStatus
+import org.springframework.http.ResponseEntity
+import org.springframework.web.bind.annotation.GetMapping
+import org.springframework.web.bind.annotation.RequestHeader
+import org.springframework.web.bind.annotation.RequestMapping
+import org.springframework.web.bind.annotation.RequestParam
+import org.springframework.web.bind.annotation.RestController
+import ru.enzolu.invest.domain.port.Headline
+import ru.enzolu.invest.domain.port.NewsSource
+import ru.enzolu.invest.telegram.web.TelegramWebAppAuth
+
+@RestController
+@RequestMapping("/api/web")
+@ConditionalOnProperty(name = ["invest.web.enabled"], havingValue = "true")
+class WebResearchController(
+    private val auth: TelegramWebAppAuth,
+    private val source: WebResearchSource,
+) {
+    @GetMapping("/research")
+    fun research(
+        @RequestHeader("X-Telegram-Init-Data", required = false) initData: String?,
+        @RequestParam(required = false) limit: String?,
+    ): ResponseEntity<Any> {
+        if (initData == null || auth.authenticate(initData) == null) {
+            return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build()
+        }
+        val bounded = limit?.toIntOrNull()?.takeIf { it in 1..MAX_LIMIT } ?: if (limit == null) DEFAULT_LIMIT else null
+        return bounded?.let { safely { source.read(it) } } ?: ResponseEntity.badRequest().build()
+    }
+
+    private fun safely(block: () -> WebResearchResponse): ResponseEntity<Any> = try {
+        ResponseEntity.ok(block())
+    } catch (_: RuntimeException) {
+        ResponseEntity.internalServerError().build()
+    }
+
+    private companion object {
+        const val DEFAULT_LIMIT = 20
+        const val MAX_LIMIT = 50
+    }
+}
+
+fun interface WebResearchSource {
+    fun read(limit: Int): WebResearchResponse
+}
+
+data class WebResearchResponse(
+    val partial: Boolean,
+    val items: List<WebResearchItem>,
+)
+
+data class WebResearchItem(
+    val id: Int,
+    val title: String,
+    val publishedAt: String,
+)
+
+fun createWebResearchSource(news: NewsSource, clock: Clock): WebResearchSource = WebResearchSource { limit ->
+    val now = clock.instant()
+    val page = news.headlines()
+    WebResearchResponse(
+        partial = page.partial,
+        items = page.items.asSequence()
+            .filter { it.publishedAt <= now }
+            .sortedByDescending(Headline::publishedAt)
+            .take(limit)
+            .map { it.toWebResearchItem() }
+            .toList(),
+    )
+}
+
+private fun Headline.toWebResearchItem() = WebResearchItem(
+    id = id,
+    title = title,
+    publishedAt = publishedAt.toString(),
+)

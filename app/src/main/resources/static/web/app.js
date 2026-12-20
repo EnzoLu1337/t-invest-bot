@@ -6,6 +6,7 @@
   var portfolio = document.getElementById("portfolio");
   var income = document.getElementById("income");
   var evaluation = document.getElementById("evaluation");
+  var research = document.getElementById("research");
   var shadow = document.getElementById("shadow");
   var refresh = document.getElementById("refresh");
 
@@ -133,6 +134,24 @@
     }
   }
 
+  function renderResearch(data) {
+    research.replaceChildren();
+    text(research, "h2", "Новости MOEX");
+    if (data.partial) text(research, "p", "Лента загружена частично.", "muted");
+    if (!data.items || data.items.length === 0) {
+      text(research, "p", "Сохранённых заголовков нет.", "muted");
+      return;
+    }
+    data.items.forEach(function (item) {
+      var row = document.createElement("article");
+      row.className = "research-item";
+      text(row, "h3", item.title || "Без заголовка");
+      var published = Date.parse(item.publishedAt);
+      text(row, "p", Number.isFinite(published) ? new Date(published).toLocaleString("ru-RU") : "Дата неизвестна", "muted");
+      research.appendChild(row);
+    });
+  }
+
   function renderShadow(data) {
     shadow.replaceChildren();
     text(shadow, "h2", "Sandbox");
@@ -207,11 +226,12 @@
   function loadAll() {
     refresh.disabled = true;
     setStatus("Обновление сохранённого снимка…");
-    Promise.all([load("/api/web/portfolio"), load("/api/web/income"), load("/api/web/evaluation"), load("/api/web/shadow")]).then(function (data) {
+    Promise.all([load("/api/web/portfolio"), load("/api/web/income"), load("/api/web/evaluation"), load("/api/web/research"), load("/api/web/shadow")]).then(function (data) {
       render(data[0]);
       renderIncome(data[1]);
       renderEvaluation(data[2]);
-      renderShadow(data[3]);
+      renderResearch(data[3]);
+      renderShadow(data[4]);
       setStatus("Снимок обновлён: " + new Date().toLocaleString("ru-RU"));
     }).catch(function () {
       setStatus("Не удалось загрузить сохранённый снимок.");

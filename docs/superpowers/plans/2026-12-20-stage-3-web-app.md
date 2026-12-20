@@ -40,7 +40,10 @@ chat ID.
 - The static Mini App shell is implemented under `app/src/main/resources/static/web/`.
 - Read-only income and recommendation-evaluation endpoints are implemented
   under `/api/web/income` and `/api/web/evaluation`, with bounded sanitized DTOs.
+- The bounded research endpoint is implemented under `/api/web/research` and
+  exposes only official MOEX headline titles and timestamps.
 - The static shell renders income and evaluation summaries without HTML injection.
+- The static shell renders the bounded MOEX headline list without HTML injection.
 - The shell has section anchors for portfolio, income and evaluation plus a refresh control that reloads all three read-only reports with the signed header.
 - Telegram startup registers a native chat-scoped Web App menu button only when
   `INVEST_WEB_ENABLED=true` and `INVEST_WEB_URL` is a trimmed HTTPS URL.
