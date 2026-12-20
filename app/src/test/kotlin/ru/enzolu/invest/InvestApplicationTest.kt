@@ -25,6 +25,7 @@ import ru.enzolu.invest.telegram.CommandRouter
 import ru.enzolu.invest.telegram.CorporateCommand
 import ru.enzolu.invest.telegram.TelegramPoller
 import ru.enzolu.invest.domain.port.DecisionPort
+import ru.enzolu.invest.domain.port.SandboxTradingPort
 
 @SpringBootTest(
     webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
@@ -59,6 +60,11 @@ class InvestApplicationTest(
     fun `ratings browser and schedule are absent unless opted in`() {
         context.getBeanProvider(ru.enzolu.invest.domain.port.IssueRatingSource::class.java).ifAvailable shouldBe null
         context.getBeanProvider(ru.enzolu.invest.schedule.IssueRatingJob::class.java).ifAvailable shouldBe null
+    }
+
+    @Test
+    fun `sandbox trading channel is absent unless explicitly enabled`() {
+        context.getBeanProvider(SandboxTradingPort::class.java).ifAvailable shouldBe null
     }
 
     @Test

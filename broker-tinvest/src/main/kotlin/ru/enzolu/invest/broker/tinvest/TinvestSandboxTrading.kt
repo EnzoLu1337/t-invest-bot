@@ -11,9 +11,9 @@ import ru.enzolu.invest.domain.port.SandboxPriceType
 import ru.enzolu.invest.domain.port.SandboxTradingPort
 import ru.tinkoff.piapi.contract.v1.OrderDirection
 import ru.tinkoff.piapi.contract.v1.OrderType
-import ru.tinkoff.piapi.contract.v1.OrdersServiceGrpc
 import ru.tinkoff.piapi.contract.v1.PostOrderRequest
 import ru.tinkoff.piapi.contract.v1.PriceType
+import ru.tinkoff.piapi.contract.v1.SandboxServiceGrpc
 import ru.tinkoff.piapi.contract.v1.Quotation
 import ru.tinkoff.piapi.contract.v1.TimeInForceType
 import ru.tinkoff.piapi.contract.v1.GetOrderStateRequest
@@ -24,12 +24,12 @@ class TinvestSandboxTrading(
     channel: Channel,
     private val retry: GrpcRetry = GrpcRetry(),
 ) : SandboxTradingPort {
-    private val orders = OrdersServiceGrpc.newBlockingStub(channel)
+    private val orders = SandboxServiceGrpc.newBlockingStub(channel)
 
     override fun submit(request: SandboxOrderRequest): SandboxOrderReceipt {
         val response = call("PostOrder") {
             orders.withDeadlineAfter(DEADLINE_SECONDS, java.util.concurrent.TimeUnit.SECONDS)
-                .postOrder(
+                .postSandboxOrder(
                     PostOrderRequest.newBuilder()
                         .setInstrumentId(request.instrumentUid.value)
                         .setAccountId(request.account.brokerAccountId)
@@ -48,7 +48,8 @@ class TinvestSandboxTrading(
             requestedLots = response.lotsRequested,
             executedLots = response.lotsExecuted,
             status = response.executionReportStatus.name,
-            executedPrice = response.executedOrderPrice.takeIf { response.hasExecutedOrderPrice() }?.toDecimal(),
+            executedPrice = response.executedOrderPrice.takeIf { response.hasExecutedOrderPrice() }
+                ?.toDecimal()?.takeIf { it.signum() > 0 },
             receivedAt = Instant.now(),
         )
     }
@@ -59,7 +60,7 @@ class TinvestSandboxTrading(
         require(orderId.isNotBlank())
         val response = call("GetOrderState") {
             orders.withDeadlineAfter(DEADLINE_SECONDS, java.util.concurrent.TimeUnit.SECONDS)
-                .getOrderState(
+                .getSandboxOrderState(
                     GetOrderStateRequest.newBuilder()
                         .setAccountId(account.brokerAccountId)
                         .setOrderId(orderId)
@@ -71,7 +72,8 @@ class TinvestSandboxTrading(
             requestedLots = response.lotsRequested,
             executedLots = response.lotsExecuted,
             status = response.executionReportStatus.name,
-            executedPrice = response.executedOrderPrice.takeIf { response.hasExecutedOrderPrice() }?.toDecimal(),
+            executedPrice = response.executedOrderPrice.takeIf { response.hasExecutedOrderPrice() }
+                ?.toDecimal()?.takeIf { it.signum() > 0 },
             receivedAt = Instant.now(),
         )
     }

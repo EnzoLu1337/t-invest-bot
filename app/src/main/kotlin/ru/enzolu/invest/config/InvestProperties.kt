@@ -13,8 +13,11 @@ import ru.enzolu.invest.digest.run.DigestTiming
 data class TinvestProperties(
     val token: String = "",
     val target: String = TinvestChannels.PRODUCTION_TARGET,
+    val sandboxEnabled: Boolean = false,
+    val sandboxToken: String = "",
+    val sandboxTarget: String = TinvestChannels.SANDBOX_TARGET,
 ) {
-    override fun toString() = "TinvestProperties(target=$target, token=***)"
+    override fun toString() = "TinvestProperties(target=$target, sandboxTarget=$sandboxTarget, token=***)"
 }
 
 @ConfigurationProperties("invest.telegram")

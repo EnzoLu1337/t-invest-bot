@@ -8,6 +8,20 @@ boot-jar smoke passed with a disposable PostgreSQL container, loopback HTTP
 connector and Liquibase schema verification. No broker or Telegram write was
 performed.
 
+The sandbox token now has a separate opt-in configuration. `TINVEST_TOKEN`
+continues to serve the production read-only channel. `TINVEST_SANDBOX_TOKEN`
+and `TINVEST_SANDBOX_ENABLED` configure a separate sandbox channel, disabled
+by default. The opt-in live smoke opened or reused a sandbox account, added
+virtual RUB only when the account could not cover one lot, submitted one limit
+order through the sandbox RPC, rejected a repeated idempotency key as a
+duplicate, and reconciled the resulting order through `GetOrderState`. No
+account data or broker response was printed.
+
+After switching the adapter to `SandboxService`, the Colima-backed offline
+build passed again (`52 actionable tasks`). The ordinary build without the
+Colima socket failed only at Testcontainers startup and was rerun with the
+documented Docker environment.
+
 ## Stage 2 continuation: sandbox order reconciliation
 
 `SandboxTradingPort.state` now provides a read-only order-state lookup behind
@@ -23,11 +37,9 @@ intents now reach the adapter as `POINT` orders and retain that type through
 reconciliation and execution-quality reporting.
 
 Focused analytics and broker fake-gRPC tests passed. The full offline Gradle
-build passed with Colima Testcontainers settings. No Spring route wires this
-write boundary, no real or sandbox order was submitted, and no `.env`, remote
-deployment or push changed. A sandbox smoke test remains blocked because the
-local database has no active `SANDBOX_SHADOW` account and still requires an
-explicit owner approval.
+build passed with Colima Testcontainers settings. The write boundary remains
+disabled by default and has no Spring route or command. The explicit live smoke
+used only the sandbox channel. No `.env`, remote deployment or push changed.
 
 The focused executor and storage migration tests cover the bond price type.
 
@@ -42,8 +54,8 @@ reference prices, broker receipt fields, fill status and date index.
 classifies the receipt, then records `FILLED`, `PARTIAL`, `REJECTED` or
 `UNKNOWN`. Duplicate idempotency keys and receipt quantity mismatches remain
 blocked. The executor still requires explicit enablement, a persisted
-`SANDBOX_SHADOW` account and a configured repository. No Spring route wires
-this write boundary, and no real or sandbox order was submitted.
+`SANDBOX_SHADOW` account and a configured repository. No Spring route or
+Telegram command wires this write boundary.
 
 `RecommendationEvaluationReport` now reads persisted shadow orders and adds
 execution aggregates to `/evaluation`: receipt count, pending planned orders,
@@ -78,9 +90,9 @@ accounts and duplicate idempotency keys. It does not submit orders.
 
 Stage 2 now also has a separate `SandboxTradingPort`, a T-Invest `PostOrder`
 adapter and `ShadowOrderExecutor`. The executor is disabled by default, checks
-the `SANDBOX_SHADOW` account kind and verifies broker lot counts. No Spring bean
-or active route wires this write boundary yet, so the current application cannot
-submit a sandbox order accidentally.
+the `SANDBOX_SHADOW` account kind and verifies broker lot counts. A separate
+Spring bean can expose the sandbox adapter only when `TINVEST_SANDBOX_ENABLED`
+is explicitly true. No active route or Telegram command invokes it.
 
 `ShadowExecutionEvaluator` now turns a sandbox receipt into filled, partial,
 rejected or unknown status, fill ratio and adverse slippage against the stored

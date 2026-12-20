@@ -13,11 +13,11 @@ import ru.enzolu.invest.domain.portfolio.Account
 import ru.enzolu.invest.domain.portfolio.AccountKind
 import ru.tinkoff.piapi.contract.v1.OrderDirection
 import ru.tinkoff.piapi.contract.v1.OrderExecutionReportStatus
-import ru.tinkoff.piapi.contract.v1.OrdersServiceGrpc
 import ru.tinkoff.piapi.contract.v1.PostOrderRequest
 import ru.tinkoff.piapi.contract.v1.PostOrderResponse
 import ru.tinkoff.piapi.contract.v1.GetOrderStateRequest
 import ru.tinkoff.piapi.contract.v1.OrderState
+import ru.tinkoff.piapi.contract.v1.SandboxServiceGrpc
 
 class TinvestSandboxTradingTest {
     private val orders = FakeOrders()
@@ -75,19 +75,19 @@ class TinvestSandboxTradingTest {
     }
 }
 
-private class FakeOrders : OrdersServiceGrpc.OrdersServiceImplBase() {
+private class FakeOrders : SandboxServiceGrpc.SandboxServiceImplBase() {
     lateinit var request: PostOrderRequest
     var response: PostOrderResponse = PostOrderResponse.getDefaultInstance()
     var state: OrderState = OrderState.getDefaultInstance()
     lateinit var stateRequest: GetOrderStateRequest
 
-    override fun postOrder(request: PostOrderRequest, responseObserver: StreamObserver<PostOrderResponse>) {
+    override fun postSandboxOrder(request: PostOrderRequest, responseObserver: StreamObserver<PostOrderResponse>) {
         this.request = request
         responseObserver.onNext(response)
         responseObserver.onCompleted()
     }
 
-    override fun getOrderState(request: GetOrderStateRequest, responseObserver: StreamObserver<OrderState>) {
+    override fun getSandboxOrderState(request: GetOrderStateRequest, responseObserver: StreamObserver<OrderState>) {
         stateRequest = request
         responseObserver.onNext(state)
         responseObserver.onCompleted()

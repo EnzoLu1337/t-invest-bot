@@ -10,6 +10,7 @@ import io.grpc.stub.MetadataUtils
 object TinvestChannels {
 
     const val PRODUCTION_TARGET = "invest-public-api.tbank.ru:443"
+    const val SANDBOX_TARGET = "sandbox-invest-public-api.tbank.ru:443"
 
     private const val DEFAULT_APP_NAME = "enzolu.invest"
     private const val MAX_INBOUND_MESSAGE_BYTES = 16 * 1024 * 1024
