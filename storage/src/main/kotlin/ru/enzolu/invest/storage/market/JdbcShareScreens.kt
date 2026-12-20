@@ -17,13 +17,14 @@ class JdbcShareScreens(private val jdbc: JdbcClient) : ShareScreens {
     private data class Candidate(
         val uid: String, val ticker: String, val isin: String, val sector: String, val issuer: String,
         val qualified: Boolean, val pe: String, val median: String, val turnover: String,
-        val drawdown: String?, val reasons: Set<String>,
+        val drawdown: String?, val reasons: Set<String>, val dividendYield: String? = null,
     )
 
     override fun save(screen: ShareScreen): Boolean {
         val rows = screen.candidates.map {
             Candidate(it.uid.value, it.ticker, it.isin, it.sector, it.issuer, it.qualifiedOnly, it.pe.toPlainString(),
-                it.median.toPlainString(), it.turnover.toPlainString(), it.drawdown?.toPlainString(), it.reasons)
+                it.median.toPlainString(), it.turnover.toPlainString(), it.drawdown?.toPlainString(), it.reasons,
+                it.dividendYield?.toPlainString())
         }
         return jdbc.sql("""
             insert into share_screen (week_start, as_of, need, members, priced, checked, candidates)
@@ -41,7 +42,7 @@ class JdbcShareScreens(private val jdbc: JdbcClient) : ShareScreens {
                 rs.getInt("members"), rs.getInt("priced"), rs.getInt("checked"), rows.map {
                     ScreenCandidate(InstrumentUid(it.uid), it.ticker, it.isin, it.sector, it.issuer, it.qualified,
                         it.pe.toBigDecimal(), it.median.toBigDecimal(), it.turnover.toBigDecimal(),
-                        it.drawdown?.toBigDecimal(), it.reasons)
+                        it.drawdown?.toBigDecimal(), it.reasons, it.dividendYield?.toBigDecimal())
                 })
         }.optional().orElse(null)
 }

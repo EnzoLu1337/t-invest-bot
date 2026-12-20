@@ -937,6 +937,28 @@ class ShareIdeasTest {
         contexts.values.single().priceRub shouldBe 1.toBigDecimal()
     }
 
+    @Test
+    fun `share candidate context includes optional dividend yield evidence`() {
+        val candidateUid = InstrumentUid("ABC")
+        val candidate = ScreenCandidate(candidateUid, "ABC", "ABC", "financial", "issuer", false,
+            1.toBigDecimal(), 5.toBigDecimal(), 50_000_000.toBigDecimal(), null, setOf("PE"),
+            dividendYield = 7.5.toBigDecimal())
+        stored = ShareScreen(FinancialObservation.weekOf(now), shareDay, ShareNeed.UNDERWEIGHT,
+            1, 1, 1, listOf(candidate))
+        candidateRows += WatchCandidate(candidateUid, "ABC", "TQBR", "ABC", WatchOrigin.SCREEN,
+            "shares", ShareNeed.UNDERWEIGHT.name, 1, status = WatchStatus.WATCHED, lastResearchedAt = now)
+        reviews += CandidateReview(candidateUid, now,
+            BoardQuote("TQBR", "ABC", "ABC", shareDay, 1.toBigDecimal(), 1, 1, "RUB"),
+            null, shareDay.plusDays(60))
+
+        val context = service.candidateBuyContexts(now).values.single()
+
+        context.facts.single { it.metric == ru.enzolu.invest.domain.digest.FactMetric.DIVIDEND_YIELD }
+            .value shouldBe ru.enzolu.invest.domain.digest.FactValue.Decimal(
+                7.5.toBigDecimal(), ru.enzolu.invest.domain.digest.FactUnit.PERCENT)
+        context.tradeEvidence.keys.contains("F900002") shouldBe true
+    }
+
     @Test fun `a loss in the issuer period warrants review even if rolling broker profit is positive`() {
         service.report(true)
         jobs.single().run()

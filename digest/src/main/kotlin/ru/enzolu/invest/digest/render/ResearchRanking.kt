@@ -41,7 +41,7 @@ internal object CandidateFingerprint {
     fun shareParts(candidate: ScreenCandidate): Parts = Parts(
         canonical("share", candidate.ticker, candidate.isin, candidate.sector, candidate.issuer),
         canonical(candidate.pe.toPlainString(), candidate.median.toPlainString(), candidate.turnover.toPlainString(),
-            candidate.drawdown?.toPlainString(), candidate.reasons.sorted().joinToString(",")),
+            candidate.drawdown?.toPlainString(), candidate.dividendYield?.toPlainString(), candidate.reasons.sorted().joinToString(",")),
         canonical(candidate.qualifiedOnly.toString()),
     )
 

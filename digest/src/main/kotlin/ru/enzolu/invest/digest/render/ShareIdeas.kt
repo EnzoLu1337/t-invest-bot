@@ -292,7 +292,8 @@ class ShareIdeas(
                     .copy(averageTradedValue20 = item.turnover)
                 val reference = "CAND_${index + 1}"
                 val peId = "F${900001 + index * 10}"
-                val quoteId = "F${900002 + index * 10}"
+                val yieldId = "F${900002 + index * 10}"
+                val quoteId = "F${900003 + index * 10}"
                 val pe = ru.enzolu.invest.domain.digest.Fact(peId,
                     ru.enzolu.invest.domain.digest.FactMetric.PE_RATIO,
                     ru.enzolu.invest.domain.digest.FactValue.Decimal(item.pe, ru.enzolu.invest.domain.digest.FactUnit.RATIO),
@@ -306,8 +307,20 @@ class ShareIdeas(
                     ru.enzolu.invest.domain.digest.FactSource.MOEX_ISS, now.moscowDate(),
                     observedAt = review.checkedAt, fetchedAt = review.checkedAt,
                     accountRef = account.account.brokerAccountId, instrumentRef = reference)
-                val evidence = mapOf(peId to TradeEvidence(now.moscowDate(), valuation = true),
-                    quoteId to TradeEvidence(now.moscowDate()))
+                val dividend = item.dividendYield?.takeIf { it.signum() >= 0 }?.let {
+                    ru.enzolu.invest.domain.digest.Fact(yieldId,
+                        ru.enzolu.invest.domain.digest.FactMetric.DIVIDEND_YIELD,
+                        ru.enzolu.invest.domain.digest.FactValue.Decimal(it,
+                            ru.enzolu.invest.domain.digest.FactUnit.PERCENT),
+                        ru.enzolu.invest.domain.digest.FactSource.TINVEST, now.moscowDate(),
+                        observedAt = review.checkedAt, fetchedAt = review.checkedAt,
+                        accountRef = account.account.brokerAccountId, instrumentRef = reference)
+                }
+                val evidence = buildMap {
+                    put(peId, TradeEvidence(now.moscowDate(), valuation = true))
+                    dividend?.let { put(yieldId, TradeEvidence(now.moscowDate(), valuation = true)) }
+                    put(quoteId, TradeEvidence(now.moscowDate()))
+                }
                 val oneLot = ProposedTrade(item.uid, ru.enzolu.invest.domain.policy.TradeSide.BUY, 1,
                     review.quote.lot, review.quote.price, 4, instrumentType = InstrumentType.SHARE)
                 val proFormaAccepted = runCatching {
@@ -321,7 +334,7 @@ class ShareIdeas(
                 put(reference, CandidateBuyContext(binding,
                     CandidatePromotionEvidence(true, item.pe.signum() > 0, true, profile.issuerKnown,
                         proFormaAccepted, false), instrument, profile, review.quote.price, null,
-                    evidence, listOf(pe, quote)))
+                    evidence, listOfNotNull(pe, dividend, quote)))
             }
             watchedBonds.forEach { (_, item) ->
                 val index = ordinal++

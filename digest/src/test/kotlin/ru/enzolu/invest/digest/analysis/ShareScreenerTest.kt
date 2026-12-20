@@ -40,6 +40,7 @@ class ShareScreenerTest {
         val first = screen(limit = 1).candidates.single()
         first.ticker shouldBe "S1"
         first.median shouldBe 3.toBigDecimal()
+        first.dividendYield shouldBe 1.toBigDecimal()
         first.reasons.containsAll(listOf("PE", "ROE", "DRAWDOWN")) shouldBe true
         screen(min = 101).candidates.size shouldBe 0
         screen().candidates.any { it.ticker == "S2" } shouldBe false

@@ -2,6 +2,20 @@
 
 ## Final verification refresh
 
+## Candidate dividend-yield evidence
+
+Share screening rows now retain the optional broker `dividendYield` value through
+the weekly `ShareScreen` JSON persistence. Candidate fingerprints include it, so
+a changed yield is visible as a screening-evidence change without inventing a
+legacy lifecycle category. `ShareIdeas.candidateBuyContexts` emits a scoped
+`DIVIDEND_YIELD` fact when the value is present and non-negative, while keeping
+the existing PE and close binding IDs stable for older model decisions. The new
+app regression verifies the fact value and local trade-evidence registration.
+
+`ShareScreenerTest`, `ShareIdeasTest` and the storage `ShareScreensTest` passed
+with the Colima Testcontainers socket settings. No `.env` change, broker write,
+live Telegram request, remote deployment or push was performed.
+
 ## Candidate lifecycle diff verification
 
 The candidate lifecycle now records richer weekly changes. `ResearchCandidate`

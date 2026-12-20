@@ -80,7 +80,7 @@ class ShareScreener(
             if (minimum.signum() > 0 && average >= minimum * BigDecimal.TWO) reasons.add("LIQUID")
             if (drawdown != null && drawdown <= "-0.10".toBigDecimal()) reasons.add("DRAWDOWN")
             ScreenCandidate(row.uid, row.ticker, row.isin, row.sector, issuer, row.qualifiedOnly || meta.qualifiedOnly == true,
-                row.pe, ranked.median, average, drawdown, reasons)
+                row.pe, ranked.median, average, drawdown, reasons, row.dividendYield)
         }.filter(eligible).sortedWith(compareByDescending<ScreenCandidate> { it.reasons.size }
             .thenByDescending { it.turnover }.thenBy { it.ticker }).distinctBy { it.issuer }.take(limit)
         return ShareScreen(week, date, need, codes.size, rows.size, shortlist.size, candidates)

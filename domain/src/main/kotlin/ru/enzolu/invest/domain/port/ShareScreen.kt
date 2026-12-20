@@ -23,7 +23,7 @@ enum class ShareNeed { UNDERWEIGHT, EXCESS_CASH }
 data class ScreenCandidate(
     val uid: InstrumentUid, val ticker: String, val isin: String, val sector: String, val issuer: String,
     val qualifiedOnly: Boolean, val pe: BigDecimal, val median: BigDecimal, val turnover: BigDecimal,
-    val drawdown: BigDecimal?, val reasons: Set<String>,
+    val drawdown: BigDecimal?, val reasons: Set<String>, val dividendYield: BigDecimal? = null,
 )
 
 data class ShareScreen(
