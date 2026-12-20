@@ -19,6 +19,8 @@ dependencies {
 
 // Never inherit opt-in live lookups from a developer shell in Spring tests.
 tasks.test {
+    // Forward the explicit opt-in to the test worker. Other shell overrides remain blocked below.
+    environment("RUN_BOOT_JAR_SMOKE", providers.environmentVariable("RUN_BOOT_JAR_SMOKE").orNull ?: "false")
     environment("INVEST_FINANCIALS_CRON", "-")
     environment("DIGEST_TEST_ENABLED", "false")
     environment("DIGEST_RESEARCH_ENABLED", "false")

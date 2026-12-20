@@ -1,5 +1,13 @@
 # Invest Bot handoff: 2026-12-20
 
+## Stage 2 verification wiring
+
+`app/build.gradle.kts` now forwards the explicit `RUN_BOOT_JAR_SMOKE=true`
+opt-in to the Gradle test worker while keeping the default disabled. The
+boot-jar smoke passed with a disposable PostgreSQL container, loopback HTTP
+connector and Liquibase schema verification. No broker or Telegram write was
+performed.
+
 ## Stage 2 continuation: sandbox order reconciliation
 
 `SandboxTradingPort.state` now provides a read-only order-state lookup behind
