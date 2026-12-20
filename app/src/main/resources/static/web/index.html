@@ -119,12 +119,17 @@
     .period-pill { display: inline-flex; align-items: center; min-height: 28px; padding: 0 10px; border: 1px solid var(--line); border-radius: 99px; color: var(--muted); background: var(--surface); font-size: .75rem; font-weight: 700; white-space: nowrap; }
     .card { padding: 18px; border-radius: var(--radius-lg); }
     .card + .card { margin-top: 12px; }
+    .card-header-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
     .card-title { margin: 0; font-size: 1rem; font-weight: 800; }
     .card-subtitle { margin: 5px 0 0; color: var(--muted); font-size: .8rem; }
     .currency-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 9px; margin-top: 15px; }
     .currency-row { padding: 13px; border-radius: 13px; background: var(--surface-soft); }
     .currency-name { font-weight: 800; }
     .currency-line { margin-top: 7px; color: var(--muted); font-size: .78rem; line-height: 1.5; }
+    .income-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 12px; }
+    .income-field { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; padding: 8px 9px; border-radius: 10px; background: var(--surface); }
+    .income-field-label { color: var(--muted); font-size: .72rem; }
+    .income-field-value { font-variant-numeric: tabular-nums; font-size: .78rem; text-align: right; }
     .evaluation-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
     .progress { height: 8px; margin-top: 15px; overflow: hidden; border-radius: 99px; background: var(--surface-soft); }
     .progress-bar { height: 100%; min-width: 3px; border-radius: inherit; background: linear-gradient(90deg, var(--accent), var(--positive)); transition: width .3s ease; }
@@ -134,6 +139,9 @@
     .news-title { margin: 0; font-size: .98rem; line-height: 1.35; }
     .news-date { margin: 12px 0 0; color: var(--muted); font-size: .76rem; }
     .sandbox-card { padding: 20px; border-radius: var(--radius-xl); }
+    .sandbox-portfolio { margin-top: 18px; padding-top: 17px; border-top: 1px solid var(--line); }
+    .sandbox-auto { margin: 12px 0 0; color: var(--muted); font-size: .8rem; }
+    .sandbox-auto.is-on { color: var(--positive); }
     .sandbox-status { display: flex; align-items: center; justify-content: space-between; gap: 15px; }
     .sandbox-status h3 { margin: 0; font-size: 1.2rem; }
     .sandbox-status p { margin: 6px 0 0; color: var(--muted); font-size: .82rem; }
@@ -159,6 +167,7 @@
       .tab-bar { top: 6px; margin-inline: -4px; }
       .metric-grid, .evaluation-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
       .account-grid, .news-list { grid-template-columns: 1fr; }
+      .income-fields { grid-template-columns: 1fr; }
       .section-heading { align-items: flex-start; flex-direction: column; gap: 8px; }
       .bottom-nav { position: fixed; right: 10px; bottom: calc(10px + env(safe-area-inset-bottom)); left: 10px; z-index: 30; display: block; padding: 5px; overflow-x: auto; border: 1px solid var(--line); border-radius: 18px; background: color-mix(in srgb, var(--surface) 90%, transparent); box-shadow: var(--shadow); backdrop-filter: blur(18px); }
       .bottom-nav .tab-list { justify-content: space-between; min-width: 0; }

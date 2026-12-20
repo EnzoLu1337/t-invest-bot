@@ -10,6 +10,7 @@ import ru.enzolu.invest.config.WebShadowController
 import ru.enzolu.invest.config.WebResearchController
 import ru.enzolu.invest.schedule.SandboxAutomaticTradingJob
 import ru.enzolu.invest.domain.port.SandboxTradingPort
+import ru.enzolu.invest.domain.port.SandboxPortfolioReader
 import ru.enzolu.invest.storage.PostgresTestcontainer
 
 @SpringBootTest(
@@ -34,6 +35,7 @@ class SandboxTradingEnabledApplicationTest(
     @Test
     fun `explicit sandbox opt in exposes trading and shadow command services`() {
         context.getBeanProvider(SandboxTradingPort::class.java).ifAvailable.shouldNotBeNull()
+        context.getBeanProvider(SandboxPortfolioReader::class.java).ifAvailable.shouldNotBeNull()
         context.getBeanProvider(ShadowOrderService::class.java).ifAvailable.shouldNotBeNull()
         context.getBeanProvider(SandboxAutomaticTradingJob::class.java).ifAvailable.shouldNotBeNull()
         context.getBeanProvider(WebShadowController::class.java).ifAvailable.shouldNotBeNull()

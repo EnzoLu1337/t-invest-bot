@@ -9,8 +9,10 @@ import ru.enzolu.invest.analytics.evaluation.ShadowOrderExecutor
 import ru.enzolu.invest.broker.tinvest.TinvestChannels
 import ru.enzolu.invest.broker.tinvest.TinvestSandboxTrading
 import ru.enzolu.invest.broker.tinvest.TinvestSandboxAccountReader
+import ru.enzolu.invest.broker.tinvest.TinvestSandboxPortfolioReader
 import ru.enzolu.invest.domain.port.SandboxTradingPort
 import ru.enzolu.invest.domain.port.SandboxAccountReader
+import ru.enzolu.invest.domain.port.SandboxPortfolioReader
 import ru.enzolu.invest.domain.port.AccountRepository
 import ru.enzolu.invest.domain.port.RecommendationHistory
 import ru.enzolu.invest.domain.port.ShadowOrderRepository
@@ -32,6 +34,12 @@ class SandboxTradingConfig {
     @Bean
     fun sandboxAccountReader(@Qualifier("tinvestSandboxChannel") tinvestSandboxChannel: ManagedChannel): SandboxAccountReader =
         TinvestSandboxAccountReader(tinvestSandboxChannel)
+
+    @Bean
+    fun sandboxPortfolioReader(
+        @Qualifier("tinvestSandboxChannel") tinvestSandboxChannel: ManagedChannel,
+        clock: Clock,
+    ): SandboxPortfolioReader = TinvestSandboxPortfolioReader(tinvestSandboxChannel, clock)
 
     @Bean
     fun shadowOrderExecutor(

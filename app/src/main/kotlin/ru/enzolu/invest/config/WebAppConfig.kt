@@ -18,6 +18,7 @@ import ru.enzolu.invest.digest.analysis.IncomeAccount
 import ru.enzolu.invest.analytics.portfolio.FinancialPeriod
 import ru.enzolu.invest.domain.time.moscowDate
 import ru.enzolu.invest.telegram.web.TelegramWebAppAuth
+import ru.enzolu.invest.domain.port.SandboxPortfolioReader
 
 @Configuration(proxyBeanMethods = false)
 @ConditionalOnProperty(name = ["invest.web.enabled"], havingValue = "true")
@@ -75,8 +76,9 @@ class WebAppConfig {
         orders: ru.enzolu.invest.domain.port.ShadowOrderRepository,
         properties: TinvestProperties,
         shadow: Optional<ShadowOrderService>,
+        sandboxPortfolio: Optional<SandboxPortfolioReader>,
         clock: Clock,
-    ): WebShadowSource = shadowStatusSource(accounts, orders, properties, shadow, clock)
+    ): WebShadowSource = shadowStatusSource(accounts, orders, properties, shadow, sandboxPortfolio, clock)
 }
 
 fun interface WebPortfolioSource {

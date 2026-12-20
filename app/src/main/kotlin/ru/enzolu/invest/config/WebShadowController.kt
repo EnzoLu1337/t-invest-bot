@@ -2,6 +2,8 @@ package ru.enzolu.invest.config
 
 import java.time.Clock
 import java.time.ZoneId
+import java.math.BigDecimal
+import java.math.RoundingMode
 import java.util.Optional
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.http.HttpStatus
@@ -14,6 +16,7 @@ import org.springframework.web.bind.annotation.RestController
 import ru.enzolu.invest.domain.port.AccountRepository
 import ru.enzolu.invest.domain.port.ShadowOrderRepository
 import ru.enzolu.invest.domain.port.ShadowOrderStatus
+import ru.enzolu.invest.domain.port.SandboxPortfolioReader
 import ru.enzolu.invest.domain.portfolio.AccountKind
 import ru.enzolu.invest.telegram.web.TelegramWebAppAuth
 
@@ -69,6 +72,23 @@ data class WebShadowStatusResponse(
     val from: String,
     val through: String,
     val execution: WebShadowExecution,
+    val portfolio: WebSandboxPortfolio? = null,
+    val portfolioError: Boolean = false,
+)
+
+data class WebSandboxPortfolio(
+    val takenAt: String,
+    val total: WebMoney?,
+    val cash: WebMoney?,
+    val positions: List<WebSandboxPosition>,
+)
+
+data class WebSandboxPosition(
+    val ticker: String?,
+    val name: String?,
+    val quantity: String,
+    val marketValue: WebMoney,
+    val accruedInterest: WebMoney?,
 )
 
 data class WebShadowActionResponse(val message: String)
@@ -78,16 +98,30 @@ fun shadowStatusSource(
     orders: ShadowOrderRepository,
     properties: TinvestProperties,
     shadow: Optional<ShadowOrderService>,
+    sandboxPortfolio: Optional<SandboxPortfolioReader>,
     clock: Clock,
 ): WebShadowSource = WebShadowSource {
     val through = clock.instant().atZone(MOSCOW).toLocalDate()
     val from = through.minusDays(29)
     val rows = orders.find(from, through)
     val enabled = properties.sandboxEnabled && shadow.isPresent
+    val active = accounts.findAllActive().filter { it.kind == AccountKind.SANDBOX_SHADOW }
+    val portfolioResult = if (active.size == 1 && sandboxPortfolio.isPresent) {
+        runCatching { sandboxPortfolio.get().portfolio(active.single()) }
+    } else null
+    val portfolio = portfolioResult?.getOrNull()
+    val fillRatios = rows.mapNotNull { order ->
+        order.executedLots.takeIf { it > 0 }?.toBigDecimal()
+            ?.divide(order.requestedLots.toBigDecimal(), 8, RoundingMode.HALF_UP)
+    }
+    val averageFillRatio = fillRatios.takeIf { it.isNotEmpty() }
+        ?.reduce(BigDecimal::add)
+        ?.divide(fillRatios.size.toBigDecimal(), 4, RoundingMode.HALF_UP)
+        ?.toPlainString()
     WebShadowStatusResponse(
         enabled = enabled,
         automaticEnabled = enabled && properties.sandboxAutomaticEnabled,
-        activeAccounts = accounts.findAllActive().count { it.kind == AccountKind.SANDBOX_SHADOW },
+        activeAccounts = active.size,
         from = from.toString(),
         through = through.toString(),
         execution = WebShadowExecution(
@@ -97,9 +131,26 @@ fun shadowStatusSource(
             partial = rows.count { it.status == ShadowOrderStatus.PARTIAL },
             rejected = rows.count { it.status == ShadowOrderStatus.REJECTED },
             unknown = rows.count { it.status == ShadowOrderStatus.UNKNOWN },
-            averageFillRatio = null,
+            averageFillRatio = averageFillRatio,
             averageAdverseSlippage = null,
         ),
+        portfolio = portfolio?.let { snapshot ->
+            WebSandboxPortfolio(
+                takenAt = snapshot.takenAt.toString(),
+                total = snapshot.observedTotalValue?.let { WebMoney(it.amount.toPlainString(), it.currency.code) },
+                cash = snapshot.observedCash?.let { WebMoney(it.amount.toPlainString(), it.currency.code) },
+                positions = snapshot.positions.map { position ->
+                    WebSandboxPosition(
+                        ticker = null,
+                        name = position.instrumentUid.value,
+                        quantity = position.quantity.toPlainString(),
+                        marketValue = WebMoney(position.marketValue.amount.toPlainString(), position.marketValue.currency.code),
+                        accruedInterest = position.accruedInterest?.let { WebMoney(it.amount.toPlainString(), it.currency.code) },
+                    )
+                },
+            )
+        },
+        portfolioError = portfolioResult?.isFailure == true,
     )
 }
 

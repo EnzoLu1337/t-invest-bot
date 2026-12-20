@@ -34,7 +34,17 @@
 
   function money(value) {
     if (!value || value.amount == null) return "—";
-    return String(value.amount) + (value.currency ? " " + value.currency : "");
+    var amount = formatAmount(value.amount);
+    return amount + (value.currency ? " " + value.currency : "");
+  }
+
+  function formatAmount(value) {
+    var amount = Number(String(value).replace(",", "."));
+    if (!Number.isFinite(amount)) return String(value);
+    return new Intl.NumberFormat("ru-RU", {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    }).format(amount);
   }
 
   function dateLabel(value) {
@@ -237,7 +247,11 @@
     accounts.forEach(function (account) {
       var card = document.createElement("article");
       card.className = "card";
-      text(card, "h3", account.name || "Счёт", "card-title");
+      var accountHeader = document.createElement("div");
+      accountHeader.className = "card-header-row";
+      text(accountHeader, "h3", account.name || "Счёт", "card-title");
+      text(accountHeader, "span", account.complete ? "Полный период" : "Неполный период", account.complete ? "badge" : "badge is-warning");
+      card.appendChild(accountHeader);
       if (!account.complete) {
         var warning = document.createElement("div");
         warning.className = "notice is-warning";
@@ -253,10 +267,23 @@
         grid.className = "currency-grid";
         currencies.forEach(function (currency) {
           var row = document.createElement("div");
-          row.className = "currency-row";
+          row.className = "currency-row income-currency";
           text(row, "div", currency.currency || "Валюта", "currency-name");
-          text(row, "div", "Выплаты " + (currency.dividends || "—") + " + " + (currency.coupons || "—") + " · налоги " + (currency.taxes || "—") + " · комиссии " + (currency.fees || "—"), "currency-line");
-          text(row, "div", "Сделки " + (currency.realized || "—") + " · переоценка " + (currency.unrealized || "—") + " · итог " + (currency.total || "—"), "currency-line");
+          var fields = [
+            ["Дивиденды", currency.dividends], ["Купоны", currency.coupons],
+            ["Сделки", currency.realized], ["Переоценка", currency.unrealized],
+            ["Налоги", currency.taxes], ["Комиссии", currency.fees], ["Итого", currency.total],
+          ];
+          var fieldGrid = document.createElement("div");
+          fieldGrid.className = "income-fields";
+          fields.forEach(function (field) {
+            var item = document.createElement("div");
+            item.className = "income-field";
+            text(item, "span", field[0], "income-field-label");
+            text(item, "strong", field[1] == null ? "—" : formatAmount(field[1]), "income-field-value");
+            fieldGrid.appendChild(item);
+          });
+          row.appendChild(fieldGrid);
           grid.appendChild(row);
         });
         card.appendChild(grid);
@@ -347,8 +374,52 @@
       { label: "Заявок", value: execution.orders || 0, note: "за период" },
       { label: "Исполнено", value: execution.filled || 0, note: "полностью" },
       { label: "Частично", value: execution.partial || 0, note: "сверка нужна" },
+      { label: "Средняя доля исполнения", value: execution.averageFillRatio ? formatAmount(execution.averageFillRatio) : "—", note: "по исполненным заявкам" },
     ]);
     text(card, "p", "Отклонены: " + (execution.rejected || 0) + " · неизвестны: " + (execution.unknown || 0) + " · планируются: " + (execution.planned || 0), "card-subtitle");
+    text(card, "p", data.automaticEnabled ? "Автоматический executor включён для Sandbox." : "Автоматический executor выключен.", data.automaticEnabled ? "sandbox-auto is-on" : "sandbox-auto");
+    var portfolio = data.portfolio;
+    if (portfolio) {
+      var portfolioCard = document.createElement("div");
+      portfolioCard.className = "sandbox-portfolio";
+      var portfolioHeader = document.createElement("div");
+      portfolioHeader.className = "card-header-row";
+      text(portfolioHeader, "h3", "Портфель Sandbox", "card-title");
+      text(portfolioHeader, "span", "Обновлён " + dateLabel(portfolio.takenAt), "snapshot");
+      portfolioCard.appendChild(portfolioHeader);
+      metricGrid(portfolioCard, [
+        { label: "Стоимость", value: money(portfolio.total), note: "текущий снимок" },
+        { label: "Деньги", value: money(portfolio.cash), note: "свободный остаток" },
+        { label: "Позиций", value: (portfolio.positions || []).length, note: "в портфеле" },
+      ]);
+      var sandboxPositions = portfolio.positions || [];
+      if (sandboxPositions.length === 0) {
+        text(portfolioCard, "p", "Открытых позиций пока нет.", "muted");
+      } else {
+        var positionList = document.createElement("div");
+        positionList.className = "positions";
+        text(positionList, "div", "Позиции Sandbox", "positions-title");
+        sandboxPositions.forEach(function (position) {
+          var row = document.createElement("div");
+          row.className = "position-row";
+          var main = document.createElement("div");
+          main.className = "position-main";
+          text(main, "div", position.ticker || position.name || "Инструмент", "position-ticker");
+          text(main, "div", "Количество: " + (position.quantity || "—"), "position-name");
+          row.appendChild(main);
+          text(row, "div", money(position.marketValue), "position-value");
+          positionList.appendChild(row);
+        });
+        portfolioCard.appendChild(positionList);
+      }
+      card.appendChild(portfolioCard);
+    } else if (data.portfolioError) {
+      var portfolioNotice = document.createElement("div");
+      portfolioNotice.className = "notice is-warning";
+      text(portfolioNotice, "strong", "Портфель Sandbox недоступен");
+      text(portfolioNotice, "span", " Сводка заявок доступна, повторите обновление для чтения портфеля.");
+      card.appendChild(portfolioNotice);
+    }
     var actions = document.createElement("div");
     actions.className = "actions";
     var shadowImport = document.createElement("button");
