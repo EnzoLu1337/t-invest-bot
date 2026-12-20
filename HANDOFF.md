@@ -15,6 +15,15 @@ redirect to the static shell, and `/web/index.html` returns HTTP 200 through
 points directly at `/web/index.html`. No production order or sandbox order was
 created during this verification.
 
+The sandbox Mini App slice was deployed to the same VM after the entry-route
+fix. The application image was rebuilt from the packaged boot JAR and the
+container reported a healthy status. External checks returned the static shell
+for `/`, `/web/` and `/web/index.html`, `UP` for `/actuator/health`, and `401`
+for `/api/web/shadow` without Telegram init data. The deployed HTML visibly
+contains the four report sections and the Sandbox navigation entry. CI for the
+deployment commit completed successfully in both the JVM verification and
+container publication jobs. No order was submitted by the UI verification.
+
 ## Stage 3 fifth slice: sandbox Mini App section
 
 The Mini App now includes a sandbox section behind the same signed Telegram
