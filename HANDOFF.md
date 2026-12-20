@@ -25,6 +25,15 @@ opt-in BootJar smoke suite passed all three cases. Docker app was rebuilt and re
 `cd88cbe5471f2ef05a82a0a2646451cd7a24ebdb9f88f53fe4e004f658573181`, and Liquibase is
 at `054-fundamentals-consensus`.
 
+Added local commodity macro triggers for stored Brent, Gold and Natural Gas futures.
+The repository now exposes bounded history. A trigger requires exact adjacent expected
+trading dates, the same security code and the same contract date, with a strict move over
+2 percent. A front-month roll suppresses the event instead of comparing different
+contracts. Commodity headlines match locally under a dedicated `COMMODITY` topic and do
+not request unsupported external price verification. Added digest and PostgreSQL
+regression coverage. No Telegram digest request, broker write, remote deployment or
+environment-file change was made.
+
 Added read-only FORTS front-month commodity observations for Brent (`BR`), Gold
 (`GOLD`) and Natural Gas (`NG`). The adapter validates the public security
 catalogue, selects the nearest unexpired contract by `LASTTRADEDATE`, reads its

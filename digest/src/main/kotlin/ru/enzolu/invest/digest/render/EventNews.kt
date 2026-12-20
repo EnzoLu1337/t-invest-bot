@@ -7,6 +7,7 @@ import ru.enzolu.invest.digest.analysis.DividendChange
 import ru.enzolu.invest.digest.analysis.EventScan
 import ru.enzolu.invest.digest.analysis.FundamentalChange
 import ru.enzolu.invest.digest.analysis.MarketChange
+import ru.enzolu.invest.digest.analysis.CommodityChange
 import ru.enzolu.invest.digest.analysis.RegistryChange
 import ru.enzolu.invest.digest.analysis.ResearchBudget
 import ru.enzolu.invest.digest.analysis.ResearchEvent
@@ -14,6 +15,7 @@ import ru.enzolu.invest.digest.analysis.ScheduledReport
 import ru.enzolu.invest.digest.analysis.Topic
 import ru.enzolu.invest.domain.instrument.InstrumentUid
 import ru.enzolu.invest.domain.money.Money
+import ru.enzolu.invest.domain.money.Ratio
 import ru.enzolu.invest.domain.port.DividendIssuer
 import ru.enzolu.invest.domain.port.Headline
 import ru.enzolu.invest.domain.port.ListedStatement
@@ -35,6 +37,7 @@ private fun ResearchEvent.description(): String {
             Topic.CNY -> "CNY/RUB ЦБ"
             else -> name
         }) + " · " + RuFormat.performance(fact.change)
+        is CommodityChange -> "${safeText(ticker)} · ${RuFormat.performance(Ratio(fact.change))}"
         is DividendChange -> if (fact.cancelled) "$name · отмена дивидендов замечена" else "$name · ${topic.label()}"
         is FundamentalChange -> {
             val listing = if (watched) "$name (наблюдение)" else name
@@ -61,6 +64,7 @@ private fun Topic.label() = when (this) {
     Topic.CNY -> "CNY/RUB ЦБ"
     Topic.KEY_RATE -> "ключевая ставка ЦБ"
     Topic.IMOEX, Topic.RGBI -> name
+    Topic.COMMODITY -> "сырьё"
     Topic.DIVIDEND -> "изменение дивидендов замечено"
     Topic.REPORT -> "отчёт по графику"
     Topic.FUNDAMENTALS -> "показатели TTM у брокера"

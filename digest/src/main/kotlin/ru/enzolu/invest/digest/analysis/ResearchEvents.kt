@@ -24,6 +24,7 @@ import ru.enzolu.invest.domain.instrument.InstrumentType
 import ru.enzolu.invest.domain.instrument.InstrumentUid
 import ru.enzolu.invest.domain.instrument.ShareType
 import ru.enzolu.invest.domain.market.BondSchedule
+import ru.enzolu.invest.domain.market.CommodityFutureKind
 import ru.enzolu.invest.domain.market.CorporateCheck
 import ru.enzolu.invest.domain.market.CorporateKey
 import ru.enzolu.invest.domain.market.CorporateKind
@@ -37,7 +38,8 @@ import ru.enzolu.invest.domain.time.moscowDate
 
 internal enum class Topic(val weight: Int) {
     POLICY_BREACH(11), DRAWDOWN(10), WITHDRAWAL(10), DOWNGRADE(9), KEY_RATE(8), MOVE(7), UPGRADE(6),
-    DIVIDEND(5), REPORT(5), FUNDAMENTALS(5), OFFER(5), MATURITY(5), AMORTIZATION(5), USD(4), CNY(4), IMOEX(4), RGBI(4), ROTATION(1)
+    DIVIDEND(5), REPORT(5), FUNDAMENTALS(5), OFFER(5), MATURITY(5), AMORTIZATION(5), USD(4), CNY(4),
+    IMOEX(4), RGBI(4), COMMODITY(4), ROTATION(1)
 }
 
 internal data class ScheduledReport(

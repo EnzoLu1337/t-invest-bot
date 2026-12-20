@@ -25,6 +25,7 @@ private val terms = mapOf(
     Topic.CNY to Regex("""(?iuU)\b(?:CNY[/ ]?RUB|юан\p{L}*)\b"""),
     Topic.IMOEX to Regex("""(?iuU)\b(?:IMOEX|индекс\p{L}* (?:Мосбиржи|Московской биржи))\b"""),
     Topic.RGBI to Regex("""(?iuU)\bRGBI\b"""),
+    Topic.COMMODITY to Regex("""(?iuU)\b(?:Brent|Gold|Natural Gas|нефт\p{L}*|золот\p{L}*|газ\p{L}*)\b"""),
     Topic.DIVIDEND to Regex("""(?iuU)\bдивиденд\p{L}*"""),
     Topic.REPORT to Regex("""(?iuU)\b(?:отч[её]т\p{L}*|МСФО|РСБУ|финансов\p{L}* результат\p{L}*)\b"""),
     Topic.OFFER to Regex("""(?iuU)\b(?:оферт\p{L}*|выкуп\p{L}*)"""),

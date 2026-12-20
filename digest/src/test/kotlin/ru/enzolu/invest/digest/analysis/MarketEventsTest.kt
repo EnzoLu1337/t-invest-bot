@@ -11,6 +11,7 @@ import org.junit.jupiter.api.Test
 import ru.enzolu.invest.digest.collect.inMemoryMarketStore
 import ru.enzolu.invest.digest.facts.modelRequest
 import ru.enzolu.invest.digest.render.ResearchCommand
+import ru.enzolu.invest.digest.render.matchTitles
 import ru.enzolu.invest.digest.run.DigestRunFixture
 import ru.enzolu.invest.domain.digest.Fact
 import ru.enzolu.invest.domain.digest.FactMetric
@@ -21,6 +22,8 @@ import ru.enzolu.invest.domain.port.KEY_TABLE
 import ru.enzolu.invest.domain.port.RateRow
 import ru.enzolu.invest.domain.port.RateTable
 import ru.enzolu.invest.domain.market.DailyBar
+import ru.enzolu.invest.domain.market.CommodityFuture
+import ru.enzolu.invest.domain.market.CommodityFutureKind
 import ru.enzolu.invest.domain.market.KeyRate
 import ru.enzolu.invest.domain.market.OfficialFx
 import ru.enzolu.invest.domain.market.QuoteUnit
@@ -98,6 +101,43 @@ class MarketEventsTest {
     private fun research(tables: ResearchPages) = ResearchCommand({ error("unexpected reload") },
         clock = Clock.fixed(now, ZoneOffset.UTC), pages = tables, source = source,
         events = ResearchEvents({ emptyList() }, market = store), keySearch = search)
+
+    @Test
+    fun `commodity move uses consecutive same contract observations and skips a roll`() {
+        val commodities = ru.enzolu.invest.digest.collect.InMemoryCommodityFutures()
+        val localStore = inMemoryMarketStore(commodities = commodities)
+        commodities.saveAll(listOf(
+            CommodityFuture(CommodityFutureKind.BRENT, "BRF7", day.plusMonths(1), day.minusDays(1),
+                "100".toBigDecimal(), null),
+            CommodityFuture(CommodityFutureKind.BRENT, "BRF7", day.plusMonths(1), day, "103".toBigDecimal(), null),
+        ))
+
+        val event = marketEvents(localStore, now).events.single()
+        event.topic shouldBe Topic.COMMODITY
+        event.ticker shouldBe "Brent"
+        event.date shouldBe day
+        (event.evidence as CommodityChange).change shouldBe "0.03".toBigDecimal()
+
+        commodities.saveAll(listOf(
+            CommodityFuture(CommodityFutureKind.BRENT, "BRG7", day.plusMonths(1), day, "106".toBigDecimal(), null),
+        ))
+        marketEvents(localStore, now).events shouldBe emptyList()
+    }
+
+    @Test
+    fun `commodity event matches same day commodity headline`() {
+        val commodities = ru.enzolu.invest.digest.collect.InMemoryCommodityFutures()
+        val localStore = inMemoryMarketStore(commodities = commodities)
+        commodities.saveAll(listOf(
+            CommodityFuture(CommodityFutureKind.GOLD, "GDH7", day.plusMonths(3), day.minusDays(1),
+                "3700".toBigDecimal(), null),
+            CommodityFuture(CommodityFutureKind.GOLD, "GDH7", day.plusMonths(3), day, "3780".toBigDecimal(), null),
+        ))
+        val event = marketEvents(localStore, now).events.single()
+        val headline = Headline(88, "Gold вырос на фоне спроса", now)
+
+        matchTitles(EventScan(listOf(event), false), mapOf(headline to emptySet()), now)[event]?.id shouldBe 88
+    }
 
     @Test
     fun `index marker checks the exact stored close even if the percent move matches`() {

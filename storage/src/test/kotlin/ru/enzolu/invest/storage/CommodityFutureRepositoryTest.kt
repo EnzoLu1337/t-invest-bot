@@ -28,4 +28,20 @@ class CommodityFutureRepositoryTest @Autowired constructor(private val repositor
 
         repository.latest() shouldContainExactly listOf(brent.copy(close = BigDecimal("91")), gold)
     }
+
+    @Test
+    fun `finds bounded history for one commodity`() {
+        val day = LocalDate.parse("2026-10-30")
+        val rows = listOf(
+            CommodityFuture(CommodityFutureKind.BRENT, "BRF7", LocalDate.parse("2027-01-04"), day.minusDays(1),
+                BigDecimal("90.9"), null),
+            CommodityFuture(CommodityFutureKind.BRENT, "BRF7", LocalDate.parse("2027-01-04"), day,
+                BigDecimal("91.9"), null),
+            CommodityFuture(CommodityFutureKind.GOLD, "GDH7", LocalDate.parse("2027-03-19"), day,
+                BigDecimal("3750.1"), null),
+        )
+        repository.saveAll(rows)
+
+        repository.findRange(CommodityFutureKind.BRENT, day.minusDays(1), day) shouldContainExactly rows.take(2)
+    }
 }

@@ -2,6 +2,7 @@ package ru.enzolu.invest.domain.port
 
 import java.time.LocalDate
 import ru.enzolu.invest.domain.market.BondSchedule
+import ru.enzolu.invest.domain.market.CommodityFutureKind
 import ru.enzolu.invest.domain.market.CommodityFuture
 import ru.enzolu.invest.domain.market.DailyBar
 import ru.enzolu.invest.domain.market.GCurvePoint
@@ -44,5 +45,6 @@ interface MarketBreadthRepository {
 }
 interface CommodityFutureRepository {
     fun saveAll(rows: List<CommodityFuture>)
+    fun findRange(kind: CommodityFutureKind, from: LocalDate, to: LocalDate): List<CommodityFuture>
     fun latest(): List<CommodityFuture>
 }

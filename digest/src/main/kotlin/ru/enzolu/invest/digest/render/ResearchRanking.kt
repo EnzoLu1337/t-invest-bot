@@ -124,6 +124,7 @@ private val Topic.label: String
         Topic.CNY -> "CNY/RUB"
         Topic.IMOEX -> "IMOEX"
         Topic.RGBI -> "RGBI"
+        Topic.COMMODITY -> "сырьё"
         Topic.ROTATION -> "ротация заголовков"
     }
 

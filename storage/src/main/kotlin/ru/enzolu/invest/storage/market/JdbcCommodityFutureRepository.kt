@@ -29,6 +29,14 @@ class JdbcCommodityFutureRepository(private val jdbc: JdbcClient) : CommodityFut
         }
     }
 
+    override fun findRange(kind: CommodityFutureKind, from: java.time.LocalDate, to: java.time.LocalDate): List<CommodityFuture> = jdbc.sql("""
+        select commodity, secid, contract_date, trading_date, close, previous_close
+        from market_commodity_future
+        where commodity = :commodity and trading_date between :from and :to
+        order by trading_date
+    """.trimIndent()).param("commodity", kind.name).param("from", from).param("to", to)
+        .query(ROW).list()
+
     override fun latest(): List<CommodityFuture> = jdbc.sql("""
         select commodity, secid, contract_date, trading_date, close, previous_close
         from market_commodity_future row

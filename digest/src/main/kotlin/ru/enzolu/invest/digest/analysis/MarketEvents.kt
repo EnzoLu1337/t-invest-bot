@@ -6,6 +6,8 @@ import java.time.Instant
 import java.time.LocalDate
 import ru.enzolu.invest.analytics.math.BigMath
 import ru.enzolu.invest.digest.collect.MarketStore
+import ru.enzolu.invest.domain.market.CommodityFuture
+import ru.enzolu.invest.domain.market.CommodityFutureKind
 import ru.enzolu.invest.domain.market.QuoteUnit
 import ru.enzolu.invest.domain.money.CurrencyCode
 import ru.enzolu.invest.domain.money.Ratio
@@ -28,6 +30,14 @@ internal data class MarketChange(
     val saved: MarketValues,
 ) : EventEvidence {
     val change get() = Ratio((saved.current - saved.previous).divide(saved.previous, BigMath.MC))
+}
+
+/** Local front-month observation pair. Contract identity must match across both dates. */
+internal data class CommodityChange(
+    val previous: CommodityFuture,
+    val current: CommodityFuture,
+) : EventEvidence {
+    val change get() = (current.close - previous.close).divide(previous.close, BigMath.MC)
 }
 
 /** Strict pairs only. CBR effective dates do not use the MOEX trading calendar. */
@@ -86,5 +96,27 @@ internal fun marketEvents(store: MarketStore, now: Instant): EventScan {
     pairs.lastOrNull { (a, b) -> a.percent.compareTo(b.percent) != 0 }?.let { (a, b) ->
         record(MarketSeries.KEY_RATE, a.date, b.date, a.percent, b.percent, 0)
     }
+    store.commodities?.let { repository ->
+        for (kind in CommodityFutureKind.entries) {
+            val previousDay = MarketCalendar.previousTradingDay(end)
+            val rows = read { repository.findRange(kind, previousDay.minusDays(2), end) }
+                .filter { it.date <= end }
+                .sortedBy { it.date }
+            val current = rows.lastOrNull()?.takeIf { it.date == end }
+            val previous = rows.dropLast(1).lastOrNull()?.takeIf { it.date == previousDay }
+            if (previous != null && current != null && previous.secid == current.secid &&
+                previous.contractDate == current.contractDate &&
+                (current.close - previous.close).abs().movePointRight(2) > previous.close * 2.toBigDecimal()) {
+                events += ResearchEvent(null, kind.label, current.date, Topic.COMMODITY, CommodityChange(previous, current))
+            }
+        }
+    }
     return EventScan(events, missing.isNotEmpty(), missing)
 }
+
+private val CommodityFutureKind.label: String
+    get() = when (this) {
+        CommodityFutureKind.BRENT -> "Brent"
+        CommodityFutureKind.GOLD -> "Gold"
+        CommodityFutureKind.NATURAL_GAS -> "Natural Gas"
+    }
