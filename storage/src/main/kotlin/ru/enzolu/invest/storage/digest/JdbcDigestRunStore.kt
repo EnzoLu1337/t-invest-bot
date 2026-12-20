@@ -172,6 +172,7 @@ class JdbcDigestRunStore(
                         .param("now", now.utc()).param("id", runId).param("date", date).update(),
                     "finish sent run",
                 )
+                if (remaining == 0L) publishTheses(jdbc, runId)
             }
         }
 
@@ -221,6 +222,37 @@ class JdbcDigestRunStore(
         }
 
         private fun <T> tx(block: () -> T): T = requireNotNull(transactions.execute { block() })
+
+        /** Publish theses only after the final Telegram part has been confirmed SENT. */
+        private fun publishTheses(jdbc: JdbcClient, runId: Long) {
+            jdbc.sql("""
+                select instrument_uid, stance, business_view, valuation_view, horizon_days, evidence
+                from digest_recommendation
+                where run_id = :run and blocks = '[]'::jsonb and action <> 'CANCEL'
+                order by instrument_uid
+            """.trimIndent()).param("run", runId).query { rs, _ ->
+                val uid = rs.getString("instrument_uid")
+                jdbc.sql("update thesis set status = 'RETIRED', change_reason = 'superseded by official digest' where instrument_uid = :uid and status = 'ACTIVE'")
+                    .param("uid", uid).update()
+                jdbc.sql("""
+                    insert into thesis(instrument_uid, version, status, stance, business_view, valuation_view,
+                        arguments_for, arguments_against, risks, horizon_days, review_by, evidence,
+                        change_reason, created_run_id, last_confirmed_run_id)
+                    select :uid, coalesce((select max(version) from thesis where instrument_uid = :uid), 0) + 1,
+                        'ACTIVE', :stance, :business, :valuation,
+                        '[]'::jsonb, '[]'::jsonb, '[]'::jsonb, :horizon,
+                        r.run_date + least(greatest(:horizon / 4, 1), 90) * interval '1 day',
+                        cast(:evidence as jsonb), 'official digest', r.id, r.id
+                    from digest_run r
+                    where r.id = :run
+                """.trimIndent()).param("uid", uid).param("stance", rs.getString("stance"))
+                    .param("business", rs.getString("business_view"))
+                    .param("valuation", rs.getString("valuation_view"), java.sql.Types.VARCHAR)
+                    .param("horizon", rs.getInt("horizon_days"))
+                    .param("evidence", rs.getString("evidence")).param("run", runId).update()
+                Unit
+            }.list()
+        }
     }
 
     private companion object {

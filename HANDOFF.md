@@ -13,6 +13,11 @@ complete local exchange research round, verified watch outcomes become
 or failed research leaves candidates outside the manual watchlist. Preview runs
 do not publish candidate digest lines or mutate official lifecycle rows.
 
+Official recommendation theses now publish into `thesis` only when the final
+Telegram part reaches `SENT`; previews, failed deliveries and partial runs do
+not create active thesis rows. New official versions retire the prior active
+version atomically.
+
 Added a typed candidate BUY guard requiring research, valuation, verified
 support, complete profile and accepted pro-forma evidence. Current screening
 integration only promotes safe WATCH outcomes. No candidate can become BUY from

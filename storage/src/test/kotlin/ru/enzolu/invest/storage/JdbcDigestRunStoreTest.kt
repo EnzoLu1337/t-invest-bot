@@ -22,6 +22,7 @@ import org.springframework.boot.jdbc.autoconfigure.JdbcConnectionDetails
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.context.annotation.Import
 import org.springframework.dao.DataAccessException
+import org.springframework.jdbc.core.simple.JdbcClient
 import ru.enzolu.invest.domain.digest.*
 import ru.enzolu.invest.domain.instrument.InstrumentUid
 import ru.enzolu.invest.domain.money.CurrencyCode
@@ -50,6 +51,28 @@ class JdbcDigestRunStoreTest @Autowired constructor(
     )
 
     private fun <T> external(block: (Connection) -> T): T = openConnection().use(block)
+
+    @Test
+    fun `official thesis is published only after final part is sent`() {
+        val uid = InstrumentUid("thesis-publication-$date")
+        val draft = RecommendationDraft(
+            uid, "SYNTH", Advice.HOLD, InvestmentThesis(Stance.POSITIVE, "Бизнес устойчив", "Оценка приемлема", 120),
+            date.plusDays(20), listOf("F1"), "Сохраняем", "Риск рынка", "Данные ограничены",
+        )
+        var runId = 0L
+        store().tryWithDate(date) { locked ->
+            val run = locked.start(DigestRunKind.MANUAL, DigestRole.OFFICIAL, now, destination)
+            runId = run.id
+            locked.rendered(run.id, archive().copy(recommendations = listOf(draft)), listOf("issue"))
+            JdbcClient.create(dataSource).sql("select count(*) from thesis where instrument_uid = :uid")
+                .param("uid", uid.value).query(Long::class.java).single() shouldBe 0
+            locked.beginPart(run.id, 1, now)
+            locked.confirmPart(run.id, 1, 200, now)
+        }
+        JdbcClient.create(dataSource).sql("select status, version, created_run_id from thesis where instrument_uid = :uid")
+            .param("uid", uid.value).query { rs, _ -> Triple(rs.getString(1), rs.getInt(2), rs.getLong(3)) }.single() shouldBe
+            Triple("ACTIVE", 1, runId)
+    }
 
     @Test fun `assistant only reads first part of latest fully delivered official issue`() {
         val latest = JdbcLastIssue(org.springframework.jdbc.core.simple.JdbcClient.create(dataSource))
