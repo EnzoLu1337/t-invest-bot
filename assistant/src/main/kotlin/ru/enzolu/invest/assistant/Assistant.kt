@@ -112,7 +112,7 @@ class Assistant(
             Topic.QUOTE to Regex("цен[ауые]|котиров|стоит"),
             Topic.BOND to Regex("облигац|доходност|купон|дюрац|офз|ytm"),
             Topic.MARKET to Regex("рынок|рынк|рыноч|индекс|imoex|rgbi|ставк|курс"),
-            Topic.EVENTS to Regex("событи|календар"),
+            Topic.EVENTS to Regex("событи|календар|дивиденд|выплат"),
             Topic.DIGEST to Regex("сводк|дайджест"),
             Topic.RECOMMENDATIONS to Regex("рекомендац"),
             Topic.THESIS to Regex("тезис"),

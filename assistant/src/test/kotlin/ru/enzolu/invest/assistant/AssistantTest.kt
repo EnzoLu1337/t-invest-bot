@@ -104,4 +104,10 @@ class AssistantTest {
 
         calls.single().topic shouldBe Topic.PORTFOLIO
     }
+
+    @Test fun `dividend questions use the stored events topic`() {
+        assistant().ask("Какие дивиденды впереди?", false)
+
+        calls.single().topic shouldBe Topic.EVENTS
+    }
 }

@@ -2,6 +2,18 @@
 
 ## Final verification refresh
 
+## Dividend dialogue verification
+
+Free-text dividend questions now reuse the stored corporate event calendar.
+`дивиденд` and `выплат` route to `Topic.EVENTS` without adding broker or provider
+calls. The focused assistant suite passed with 10 tests, including the new
+regression. The local Compose app was rebuilt and restarted, and
+`/actuator/health` returned `{"groups":["liveness","readiness"],"status":"UP"}`.
+A real AyuGram check sent `Какие дивиденды впереди?` to the owner chat. The bot
+returned the saved event window with TATN record dates and an explicit incomplete
+coverage warning instead of HELP. No `.env` change, broker write, deployment or
+push was performed.
+
 ## Portfolio policy dialogue verification
 
 The assistant now routes policy-limit questions such as `Какие лимиты нарушены?`
