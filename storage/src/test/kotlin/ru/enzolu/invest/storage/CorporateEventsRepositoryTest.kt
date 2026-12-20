@@ -315,11 +315,20 @@ class CorporateEventsRepositoryTest @Autowired constructor(
                         .query(Boolean::class.java).single()
                     fun marketCommodity() = schemaJdbc.sql("select to_regclass('market_commodity_future') is not null")
                         .query(Boolean::class.java).single()
+                    fun thesis() = schemaJdbc.sql("select to_regclass('thesis') is not null")
+                        .query(Boolean::class.java).single()
+                    fun watchlistCandidateState() = schemaJdbc.sql("select count(*) from information_schema.columns " +
+                        "where table_schema = current_schema() and table_name = 'watchlist' and column_name = 'status'")
+                        .query(Int::class.java).single()
                     dialogues() shouldBe true
                     candidateLifecycle() shouldBe true
                     candidateLifecycleFingerprint() shouldBe 1
                     dividendYield() shouldBe 1
                     consensusColumn() shouldBe 1
+                    liquibase.rollback(1, Contexts(), LabelExpression())
+                    thesis() shouldBe false
+                    liquibase.rollback(1, Contexts(), LabelExpression())
+                    watchlistCandidateState() shouldBe 0
                     liquibase.rollback(1, Contexts(), LabelExpression())
                     consensusColumn() shouldBe 0
                     marketCommodity() shouldBe true

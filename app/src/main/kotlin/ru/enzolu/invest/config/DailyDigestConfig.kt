@@ -28,7 +28,9 @@ import ru.enzolu.invest.domain.port.DigestSender
 import ru.enzolu.invest.domain.port.TradingCalendar
 import ru.enzolu.invest.domain.port.LlmLedger
 import ru.enzolu.invest.domain.port.FundamentalsHistory
+import ru.enzolu.invest.domain.port.ProviderBudgetSource
 import ru.enzolu.invest.llm.CallMeter
+import ru.enzolu.invest.llm.OmniRouteBudgetClient
 import ru.enzolu.invest.llm.OmniRouteDecisionAdapter
 import ru.enzolu.invest.storage.digest.JdbcDigestRunStore
 import ru.enzolu.invest.telegram.CorporateCommand
@@ -40,6 +42,15 @@ import ru.enzolu.invest.telegram.api.StrictTelegramDelivery
 @ConditionalOnBooleanProperty(name = ["invest.telegram.enabled"], matchIfMissing = true)
 @EnableConfigurationProperties(DailyDigestProperties::class, OmniRouteProperties::class)
 class DailyDigestConfig {
+    @Bean
+    @ConditionalOnBooleanProperty(name = ["invest.digest.omniroute.management-enabled"])
+    fun providerBudgetSource(properties: OmniRouteProperties): ProviderBudgetSource {
+        val base = try { URI(properties.baseUrl) } catch (_: Exception) {
+            throw IllegalArgumentException("OmniRoute base URL is invalid")
+        }
+        return OmniRouteBudgetClient(base, properties.apiKeyId, properties.managementApiKey)
+    }
+
     @Bean
     fun callMeter(ledger: LlmLedger, clock: Clock, properties: OmniRouteProperties) =
         CallMeter(ledger, clock, properties.maxCallsPerDay, properties.prices)
@@ -119,12 +130,16 @@ class DailyDigestConfig {
             research = if (properties.researchEnabled && telegram.chatId > 0) research::digest else null,
             decide = decisions.getIfAvailable(),
             render = { input, role, outcome ->
-                renderer.render(input, role, outcome).also {
-                    if (role == DigestRole.OFFICIAL) {
-                        ideas?.recordOfficialLifecycle(input.sheet.capturedAt)
-                        research.archiveOfficialCalendar(input)
+                val lines = renderer.render(input, role, outcome).toMutableList()
+                if (role == DigestRole.OFFICIAL) {
+                    ideas?.candidateStatusLines(input.sheet.capturedAt)?.takeIf { it.isNotEmpty() }?.let { statuses ->
+                        lines += "<b>Идеи вне портфеля</b>"
+                        lines += statuses
                     }
+                    ideas?.recordOfficialLifecycle(input.sheet.capturedAt)
+                    research.archiveOfficialCalendar(input)
                 }
+                lines
             },
             manualCap = properties.manualCap,
             sender = sender,

@@ -18,6 +18,17 @@ data class LlmUsage(
 
 data class LlmCall(val task: LlmTask, val model: String?, val usage: LlmUsage?)
 
+data class ProviderBudget(
+    val usedUsd: BigDecimal? = null,
+    val limitUsd: BigDecimal? = null,
+    val warningThreshold: BigDecimal? = null,
+    val rejection: String? = null,
+)
+
+fun interface ProviderBudgetSource {
+    fun read(): ProviderBudget?
+}
+
 /** Each reservation is durable before dispatch. Missing results still consume a slot. */
 interface LlmLedger {
     fun reserve(at: Instant, task: LlmTask, model: String?, limit: Int): Long?

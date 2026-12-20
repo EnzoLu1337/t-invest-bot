@@ -107,3 +107,7 @@ databaseChangeLog:
       file: db/changelog/changes/053-market-commodity-futures.sql
   - include:
       file: db/changelog/changes/054-fundamentals-consensus.sql
+  - include:
+      file: db/changelog/changes/055-watchlist-candidate-state.sql
+  - include:
+      file: db/changelog/changes/056-thesis.sql

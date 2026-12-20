@@ -4,6 +4,7 @@ import java.time.LocalDate
 import ru.enzolu.invest.domain.port.LlmCall
 import ru.enzolu.invest.domain.port.LlmTask
 import ru.enzolu.invest.domain.port.LlmUsage
+import ru.enzolu.invest.domain.port.ProviderBudget
 
 private fun LlmTask.label() = when (this) {
     LlmTask.ASSISTANT -> "Вопросы"
@@ -26,11 +27,23 @@ private fun List<LlmCall>.cost(): String {
     }
 }
 
-fun costReport(day: LocalDate, limit: Int, calls: List<LlmCall>) = buildString {
+fun costReport(day: LocalDate, limit: Int, calls: List<LlmCall>, provider: ProviderBudget? = null) = buildString {
     append("<b>Запросы ИИ · ${RuFormat.date(day)} МСК</b>")
     append("\nИспользовано ${calls.size} из $limit")
     if (calls.size >= limit) append("\nСуточный лимит исчерпан. Обновится в 00:00 МСК.")
     else if (calls.size * 5L >= limit * 4L) append("\nОсталось запросов · ${limit - calls.size}")
+    provider?.let { budget ->
+        budget.rejection?.let { append("\nПровайдер отклонил запросы · ${safeText(it)}") }
+        val used = budget.usedUsd
+        val providerLimit = budget.limitUsd
+        if (used != null && providerLimit != null && providerLimit.signum() > 0) {
+            val threshold = budget.warningThreshold ?: "0.8".toBigDecimal()
+            if (used >= providerLimit * threshold) {
+                append("\nБюджет провайдера почти исчерпан · ${used.stripTrailingZeros().toPlainString()} / " +
+                    "${providerLimit.stripTrailingZeros().toPlainString()} USD")
+            }
+        }
+    }
     if (calls.isEmpty()) {
         append("\nСегодня запросов не зарегистрировано.")
         return@buildString

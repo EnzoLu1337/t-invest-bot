@@ -1,5 +1,40 @@
 # Invest Bot handoff: 2026-12-20
 
+## Latest continuation: candidate lifecycle and provider budget alerts
+
+Implemented local candidate-state and cost-management foundations. Liquibase
+migrations `055-watchlist-candidate-state` and `056-thesis` extend the legacy
+manual watchlist without changing manual semantics, add typed screening statuses
+(`CANDIDATE`, `WATCHED`, `REJECTED`, `HELD`), score breakdowns, research
+timestamps and cooldowns, and add versioned active/retired thesis storage.
+Weekly share, bond and fund screens now persist `SCREEN` candidates. After a
+complete local exchange research round, verified watch outcomes become
+`WATCHED`, explicit exclusions become `REJECTED` with cooldown, and incomplete
+or failed research leaves candidates outside the manual watchlist. Preview runs
+do not publish candidate digest lines or mutate official lifecycle rows.
+
+Added a typed candidate BUY guard requiring research, valuation, verified
+support, complete profile and accepted pro-forma evidence. Current screening
+integration only promotes safe WATCH outcomes. No candidate can become BUY from
+score or incomplete evidence.
+
+Added optional OmniRoute management budget reads. When
+`invest.digest.omniroute.management-enabled=false` (default), no management
+request is made. When enabled with `apiKeyId` and `managementApiKey`, `/cost`
+shows provider rejections and a warning at the returned threshold. The
+management key is never logged or persisted.
+
+Verification for this continuation:
+
+- `./gradlew build --offline` passed.
+- Opt-in `BootJarSmokeTest` passed all 3 cases.
+- Docker app rebuilt and healthy. `/actuator/health` returned `UP`.
+- Liquibase tip is `056-thesis`; host/container `app.jar` SHA-256 both equal
+  `72ebb603e1403b66539f82e3cad6987617ba9eed591bc449500b08a14f4792d9`.
+- Known sanitized Telegram polling `ResourceAccessException` remains. No live
+  Telegram request, broker write, `.env` change, remote deployment or push was
+  performed.
+
 ## Verification refresh
 
 On 2026-12-20 the complete local verification was rerun with Colima:

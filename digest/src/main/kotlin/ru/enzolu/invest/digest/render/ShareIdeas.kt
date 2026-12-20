@@ -46,6 +46,9 @@ import ru.enzolu.invest.domain.port.ShareNeed
 import ru.enzolu.invest.domain.port.ShareScreen
 import ru.enzolu.invest.domain.port.ShareScreens
 import ru.enzolu.invest.domain.port.Watched
+import ru.enzolu.invest.domain.port.WatchCandidate
+import ru.enzolu.invest.domain.port.WatchStatus
+import ru.enzolu.invest.domain.port.Watchlist
 import ru.enzolu.invest.domain.port.CandidateKind
 import ru.enzolu.invest.domain.port.CandidateLifecycle
 import ru.enzolu.invest.domain.port.CandidateLifecycleEntry
@@ -71,6 +74,7 @@ class ShareIdeas(
     private val insights: CandidateInsights,
     advisor: IdeaAdvisor? = null,
     private val lifecycle: CandidateLifecycle? = null,
+    private val candidateStore: Watchlist? = null,
 ) {
     private val running = AtomicBoolean()
     @Volatile private var retryAfter = Instant.MIN
@@ -189,6 +193,22 @@ class ShareIdeas(
                 candidate.fingerprint))
         }
     }
+
+    /** Exposes only locally decided lifecycle changes for the official digest. */
+    fun candidateStatusLines(now: Instant): List<String> = candidateStore?.candidates().orEmpty()
+        .filter { it.lastResearchedAt?.let { at -> at <= now && at.moscowDate() == now.moscowDate() } == true &&
+            it.status != WatchStatus.CANDIDATE }
+        .sortedBy { it.ticker.uppercase() }
+        .take(2)
+        .map { item ->
+            val status = when (item.status) {
+                WatchStatus.WATCHED -> "WATCH"
+                WatchStatus.REJECTED -> "REJECTED"
+                WatchStatus.HELD -> "HELD"
+                WatchStatus.CANDIDATE -> "CANDIDATE"
+            }
+            "${safeText(item.ticker)} · $status · ${safeText(item.reason ?: item.need)}"
+        }
 
     private fun report(start: Boolean, ai: IdeaTheses?): String {
         val now = clock.instant()
@@ -343,6 +363,7 @@ class ShareIdeas(
                 val result = screen.select(week, previous, need, policy.limits.liquidity.sharesMinAvgDailyValueRub,
                     slots, eligible)
                 if (!history.save(result)) return
+                persistShareCandidates(result.candidates, result.need.name, now)
                 left -= result.candidates.size
             }
             if (left > 0 && pendingBonds) {
@@ -350,12 +371,13 @@ class ShareIdeas(
                 val result = bondScreen.select(week, previous, bondNeed, universe.bonds, policy.strategic.horizonYears,
                     policy.limits.liquidity.bondsMinAvgDailyValueRub, slots) { allowedBond(it, false) }
                 if (!bonds.save(result)) return
+                persistBondCandidates(result.candidates, result.need.name, now)
                 left -= result.candidates.size
             }
             if (left > 0 && pendingFunds) {
                 val result = fundScreen.select(week, previous, fundIdeas.need,
                     policy.limits.liquidity.sharesMinAvgDailyValueRub, left, allowedFund)
-                funds.save(result)
+                if (funds.save(result)) persistFundCandidates(result.candidates, result.need.name, now)
             }
         }
         if (start && running.compareAndSet(false, true)) {
@@ -372,12 +394,18 @@ class ShareIdeas(
                     }
                     val sharesNow = history.find(week)
                     val items = targets(sharesNow, bonds.find(week), funds.find(week))
+                    var researchComplete = items.isEmpty()
                     if (!Thread.currentThread().isInterrupted && clock.instant() >= reviewRetryAfter) {
-                        if (!research.refresh(day, items, universe.candidateCooldownDays))
+                        researchComplete = research.refresh(day, items, universe.candidateCooldownDays)
+                        if (!researchComplete)
                             reviewRetryAfter = clock.instant().plusSeconds(3600)
                     }
                     if (!Thread.currentThread().isInterrupted && items.isNotEmpty())
                         insights.refresh(day, !sharesNow?.candidates.isNullOrEmpty())
+                    if (researchComplete && !Thread.currentThread().isInterrupted)
+                        applyResearchState(clock.instant(), items, sharesNow?.candidates.orEmpty(),
+                            bonds.find(week)?.candidates.orEmpty(), funds.find(week)?.candidates.orEmpty(),
+                            policy.strategic.horizonYears)
                 } catch (e: InterruptedException) {
                     Thread.currentThread().interrupt()
                 } catch (_: Exception) {
@@ -393,6 +421,63 @@ class ShareIdeas(
             else -> "Исследование запущено"
         }
         return "$message\n$action. Результат появится в /ideas."
+    }
+
+    private fun persistShareCandidates(items: List<ScreenCandidate>, need: String, at: Instant) {
+        val store = candidateStore ?: return
+        items.forEach { item ->
+            store.saveCandidate(WatchCandidate(item.uid, item.ticker, "TQBR", item.isin,
+                bucket = "shares", need = need, score = item.reasons.size,
+                scoreBreakdown = "{\"reasons\":${item.reasons.size},\"pe\":${item.pe.toPlainString()}}",
+                reason = "weekly-screen", lastScreenedAt = at))
+        }
+    }
+
+    private fun persistBondCandidates(items: List<BondCandidate>, need: String, at: Instant) {
+        val store = candidateStore ?: return
+        items.forEach { item ->
+            store.saveCandidate(WatchCandidate(item.uid, item.ticker, item.board, item.isin,
+                bucket = if (item.government) "bonds.government" else "bonds.corporate", need = need,
+                score = item.score,
+                scoreBreakdown = "{\"spread\":${item.spread.toPlainString()},\"durationFits\":${item.fitsHorizon}}",
+                reason = "weekly-screen", lastScreenedAt = at))
+        }
+    }
+
+    private fun persistFundCandidates(items: List<FundCandidate>, need: String, at: Instant) {
+        val store = candidateStore ?: return
+        items.forEach { item ->
+            val listing = item.listing
+            store.saveCandidate(WatchCandidate(listing.uid, listing.ticker, "TQBR", listing.isin,
+                bucket = "funds", need = need, score = item.score,
+                scoreBreakdown = "{\"liquid\":${item.liquid},\"lowerFee\":${item.lowerFee}}",
+                reason = "weekly-screen", lastScreenedAt = at))
+        }
+    }
+
+    private fun applyResearchState(
+        at: Instant,
+        items: List<ReviewTarget>,
+        shares: List<ScreenCandidate>,
+        bonds: List<BondCandidate>,
+        funds: List<FundCandidate>,
+        horizonYears: Int,
+    ) {
+        val store = candidateStore ?: return
+        if (items.isEmpty()) return
+        val context = insights.current(at, candidates = true, shares = shares.isNotEmpty())
+        val facts = context.facts(items, shares.map { it.uid }.toSet())
+        val decisions = CandidateDecisions(research.current(at), context.news, horizonYears, shares, bonds, funds)
+        items.zip(facts).forEach { (item, fact) ->
+            when (val decision = decisions.evaluate(item, fact)) {
+                is CandidateDecision.Watch -> store.updateCandidate(item.uid, WatchStatus.WATCHED,
+                    "research-${decision.name.lowercase()}", at)
+                is CandidateDecision.Excluded -> store.updateCandidate(item.uid, WatchStatus.REJECTED,
+                    decision.review.reason?.name ?: "excluded", at, decision.review.cooldownUntil)
+                is CandidateDecision.Defer -> store.updateCandidate(item.uid, WatchStatus.CANDIDATE,
+                    "defer-${decision.name.lowercase()}", at)
+            }
+        }
     }
 
     private fun reviewSummary(state: ReviewState, visible: List<ReviewTarget>) = buildString {

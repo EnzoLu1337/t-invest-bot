@@ -11,6 +11,7 @@ import ru.enzolu.invest.digest.render.costReport
 import ru.enzolu.invest.digest.render.DailyDigestRenderer
 import ru.enzolu.invest.domain.port.ObservationHistory
 import ru.enzolu.invest.domain.port.LlmLedger
+import ru.enzolu.invest.domain.port.ProviderBudgetSource
 import ru.enzolu.invest.domain.time.moscowDate
 import ru.enzolu.invest.llm.CallMeter
 import ru.enzolu.invest.llm.OmniRouteKeyRate
@@ -151,7 +152,7 @@ class TelegramConfig {
             } catch (_: Exception) {
                 throw IllegalArgumentException("OmniRoute ideas configuration is invalid")
             }
-        } else null, lifecycle)
+        } else null, lifecycle, watchlist)
 
     @Bean
     fun financialReviewJob(ideas: ShareIdeas, monitor: FinancialMonitor, fundamentals: FundamentalsMonitor,
@@ -208,7 +209,7 @@ class TelegramConfig {
     }
 
     @Bean
-    fun commandRouter(assistant: Assistant, ledger: LlmLedger, route: OmniRouteProperties, research: ResearchCommand, sync: PortfolioSync, analysis: PortfolioAnalysis, report: PortfolioReport,
+    fun commandRouter(assistant: Assistant, ledger: LlmLedger, route: OmniRouteProperties, budgetSource: ObjectProvider<ProviderBudgetSource>, research: ResearchCommand, sync: PortfolioSync, analysis: PortfolioAnalysis, report: PortfolioReport,
         renderer: PortfolioRenderer, overview: MarketOverview, marketRenderer: MarketRenderer,
         checkService: CheckService, checkRenderer: CheckRenderer, clock: Clock,
         observations: ObservationHistory, daily: DailyDigestRenderer,
@@ -235,7 +236,7 @@ class TelegramConfig {
         },
         cost = {
             val day = clock.instant().moscowDate()
-            costReport(day, route.maxCallsPerDay, ledger.calls(day))
+            costReport(day, route.maxCallsPerDay, ledger.calls(day), budgetSource.getIfAvailable()?.read())
         },
     )
 

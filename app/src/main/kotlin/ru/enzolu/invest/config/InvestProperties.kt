@@ -69,6 +69,9 @@ data class OmniRouteProperties(
     val ideasEnabled: Boolean = false,
     val ideasModel: String = "",
     val ideasReasoningEffort: String = "",
+    val managementEnabled: Boolean = false,
+    val apiKeyId: String = "",
+    val managementApiKey: String = "",
     val maxCallsPerDay: Int = 80,
     val prices: String = "",
 ) {

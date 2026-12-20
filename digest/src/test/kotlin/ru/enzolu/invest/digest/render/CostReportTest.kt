@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Test
 import ru.enzolu.invest.domain.port.LlmCall
 import ru.enzolu.invest.domain.port.LlmTask
 import ru.enzolu.invest.domain.port.LlmUsage
+import ru.enzolu.invest.domain.port.ProviderBudget
 
 class CostReportTest {
     private val today = LocalDate.parse("2026-12-19")
@@ -50,5 +51,15 @@ class CostReportTest {
         html shouldContain "Стоимость неизвестна"
         html shouldNotContain "0 USD"
         html shouldNotContain "лимит исчерпан"
+    }
+
+    @Test
+    fun `provider budget warnings and rejections stay in private cost report`() {
+        val html = costReport(today, 80, emptyList(), ProviderBudget(
+            usedUsd = "8.5".toBigDecimal(), limitUsd = "10".toBigDecimal(),
+            warningThreshold = "0.8".toBigDecimal(), rejection = "budget exceeded",
+        ))
+        html shouldContain "Бюджет провайдера почти исчерпан"
+        html shouldContain "Провайдер отклонил запросы · budget exceeded"
     }
 }
