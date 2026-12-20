@@ -20,6 +20,7 @@ class Assistant(
         if (write.containsMatchIn(words)) return "Могу только читать данные. Для проверки сделки используйте /check."
         val history by lazy { memory.recent() }
         val topics = intents.filterValues { it.containsMatchIn(words) }.keys.toMutableSet()
+        if (Topic.PORTFOLIO in topics && !bondDetail.containsMatchIn(words)) topics.remove(Topic.BOND)
         val codes = symbols(text)
         val follow = followUp.containsMatchIn(words)
         if (topics.isEmpty() && follow) topics.addAll(history.lastOrNull()?.topics.orEmpty())
@@ -106,6 +107,7 @@ class Assistant(
         val write = Regex("""\b(?:купи|продай|переведи|выстав\w*|удали|добавь|отмени|отправь)\b""")
         val followUp = Regex("""^а\s|\b(?:нему|ней|его|ее|ним|них|это|подробнее|почему)\b""")
         val explain = Regex("""объясн|поясн|почему|сравн|риск|разбер|влия|подробнее""")
+        val bondDetail = Regex("""облигац|купон|дюрац|офз|ytm""")
         val intents = mapOf(
             Topic.PORTFOLIO to Regex("портфел|распределен|лимит|политик|нарушен|концентрац"),
             Topic.POSITION to Regex("позици|сколько у меня"),

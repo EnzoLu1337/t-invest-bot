@@ -2,6 +2,17 @@
 
 ## Final verification refresh
 
+## Portfolio-yield dialogue verification
+
+The portfolio-yield regression now keeps `Какая доходность портфеля?` on the
+stored `Topic.PORTFOLIO` path instead of treating it as an underspecified bond
+question. The focused assistant suite passed with 11 tests. The local Compose
+app was rebuilt and restarted, and `/actuator/health` returned
+`{"groups":["liveness","readiness"],"status":"UP"}`. A real AyuGram check
+sent the question to the owner chat. The bot returned the saved portfolio
+snapshot under `Сохранённые снимки` and did not ask for a ticker or return HELP.
+No `.env` change, broker write, deployment or push was performed.
+
 ## Dividend dialogue verification
 
 Free-text dividend questions now reuse the stored corporate event calendar.

@@ -110,4 +110,10 @@ class AssistantTest {
 
         calls.single().topic shouldBe Topic.EVENTS
     }
+
+    @Test fun `portfolio yield questions do not require a bond ticker`() {
+        assistant().ask("Какая доходность портфеля?", false)
+
+        calls.single().topic shouldBe Topic.PORTFOLIO
+    }
 }
