@@ -50,6 +50,17 @@ timestamp. It does not expose publication bodies, provider responses, broker
 identifiers or write operations. The shell renders the list through DOM text
 nodes and keeps the Telegram bot research commands as the fallback surface.
 
+The packaged boot JAR was deployed to the remote VM through the existing
+Compose override. The application container reported `running` and `healthy`.
+External checks returned HTTP 200 for `/`, `/web/index.html` and
+`/actuator/health`, HTTP 401 for `/api/web/research` without signed init data,
+and the deployed static assets contained the research navigation and API path.
+The real Telegram Mini App was reopened in AyuGram with signed owner init data.
+It displayed the `Новости` navigation entry and a populated `Новости MOEX`
+section with an official headline and publication timestamp. No write route,
+production account operation or sandbox order was used. CI for commit `83214b1`
+completed successfully.
+
 ## Sandbox order lifecycle smoke
 
 The opt-in sandbox adapter was exercised against the live T-Invest sandbox with
