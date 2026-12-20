@@ -127,17 +127,30 @@ internal fun DigestInput.assessTrades(request: DecisionRequest?, commentary: Com
         }
     }
 
-    val counts = ideas.mapNotNull { instrumentUids[it.instrumentRef] }.groupingBy { it }.eachCount()
+    val counts = ideas.mapNotNull { instrumentUids[it.instrumentRef] ?: candidateBuyContexts[it.instrumentRef]?.binding?.uid }
+        .groupingBy { it }.eachCount()
     if (request != null && policy != null) for ((ref, group) in ideas.withIndex().groupBy { it.value.accountRef }) {
         val account = analyses[ref]
         val state = account?.policy?.state
         val candidates = mutableListOf<Candidate>()
         for ((order, idea) in group) {
-            val uid = instrumentUids[idea.instrumentRef]
-            val code = request.instrumentCodes[idea.instrumentRef]
+            val candidateContext = candidateBuyContexts[idea.instrumentRef]
+            val uid = instrumentUids[idea.instrumentRef] ?: candidateContext?.binding?.uid
+            val code = request.instrumentCodes[idea.instrumentRef] ?: candidateContext?.binding?.code
             if (uid == null || code.isNullOrBlank()) {
                 notices += "Решение отложено. Не удалось подтвердить инструмент."
                 continue
+            }
+            if (candidateContext != null) {
+                if (idea.side != TradeSide.BUY) continue
+                when (val admission = CandidateBuyAdmission.admit(request, candidateContext.binding,
+                    candidateContext.evidence, idea)) {
+                    is CandidateBuyAdmission.Result.Rejected -> {
+                        rows += blockedCandidateDraft(uid, code, idea, admission.reason)
+                        continue
+                    }
+                    is CandidateBuyAdmission.Result.Accepted -> Unit
+                }
             }
             val action = Advice.valueOf(idea.side.name)
             val buy = idea.side == TradeSide.BUY
@@ -185,7 +198,9 @@ internal fun DigestInput.assessTrades(request: DecisionRequest?, commentary: Com
                     idea.reason.text, idea.reason.evidence)
                 continue
             }
-            val candidate = resolve(requireNotNull(account), request, idea, draft, order)
+            val candidate = if (candidateContext != null) {
+                resolveCandidate(requireNotNull(account), request, idea, draft, order, candidateContext)
+            } else resolve(requireNotNull(account), request, idea, draft, order)
             if (candidate == null) rows += draft.copy(blocks = setOf("PRICE"))
             else candidates += candidate
         }
@@ -232,6 +247,11 @@ internal fun DigestInput.assessTrades(request: DecisionRequest?, commentary: Com
     return copy(recommendations = rows.distinctBy { it.uid } + bondWatch().filterNot { it.uid in reserved },
         tradeNotices = notices, tradeCloses = closes, tradeTriggers = triggers, tradeReviews = reviews)
 }
+
+private fun blockedCandidateDraft(uid: ru.enzolu.invest.domain.instrument.InstrumentUid, code: String,
+    idea: TradeIdea, reason: String): RecommendationDraft = RecommendationDraft(uid, code, Advice.BUY,
+    InvestmentThesis(Stance.NEUTRAL, "Нет подтверждения", null, 1), idea.validUntil, emptyList(),
+    "Нет подтверждения", "Нет подтверждения", "Нет подтверждения", setOf("CANDIDATE_$reason"))
 
 private fun DigestInput.validateAccount(candidates: List<Candidate>, portfolio: PortfolioState): CheckedPlan {
     val contexts = candidates.associate { it.draft.uid to it.local }
@@ -329,4 +349,39 @@ private fun DigestInput.resolve(
         (idea.business.evidence + idea.reason.evidence + idea.valuation?.evidence.orEmpty()).toSet(),
         (idea.counterArgument.evidence + idea.uncertainty.evidence).toSet(), valuation)
     return Candidate(draft, proposal, local, index, 4 + order, reference, idea)
+}
+
+private fun DigestInput.resolveCandidate(
+    account: AccountAnalysis, request: DecisionRequest, idea: TradeIdea, draft: RecommendationDraft,
+    order: Int, candidate: CandidateBuyContext,
+): Candidate? {
+    val uid = candidate.binding.uid
+    val snapshot = account.sync.snapshot
+    if (candidate.instrument.uid != uid || candidate.instrument.ticker != draft.code ||
+        candidate.instrument.currency != CurrencyCode.RUB || candidate.instrument.type == InstrumentType.CURRENCY ||
+        candidate.instrument.lot <= 0 || candidate.priceRub.signum() <= 0 ||
+        snapshot.takenAt.moscowDate() != sheet.date || snapshot.takenAt > sheet.capturedAt ||
+        account.policy?.state == null) return null
+    if (idea.side != TradeSide.BUY || candidate.binding.accountRef != idea.accountRef) return null
+    val index = candidate.benchmark?.let { expected -> request.facts.singleOrNull { it.id == expected.id } }
+        ?: request.facts.singleOrNull { it.metric == FactMetric.INDEX_CLOSE && it.source == FactSource.MOEX_ISS &&
+            it.dimension == "MCFTR" && it.date == sheet.date }
+        ?: return null
+    val benchmark = index.value as? FactValue.Decimal ?: return null
+    if (index.date != sheet.date || benchmark.amount.signum() <= 0) return null
+    val evidence = candidate.tradeEvidence.filterValues { it.date <= sheet.date }
+    // Outside-portfolio candidates have no average purchase price. Zero loss
+    // means averaging-down guard is inapplicable to their first lot.
+    val local = TradeContext(candidate.profile, sheet.date, null, true, Ratio.ZERO, 0, null, evidence)
+    val worst = idea.levels?.max ?: candidate.priceRub
+    val trade = ProposedTrade(uid, TradeSide.BUY, idea.lots, candidate.instrument.lot, worst, order,
+        instrumentType = candidate.instrument.type)
+    val valuation = idea.valuation?.evidence.orEmpty().toSet().takeIf { ids ->
+        request.facts.any { it.id in ids && it.metric in setOf(FactMetric.PE_RATIO, FactMetric.DIVIDEND_YIELD, FactMetric.BOND_YIELD) &&
+            it.date in sheet.date.minusDays(7)..sheet.date }
+    }.orEmpty()
+    val proposal = TradeProposal(trade, idea.maxBudgetRub, idea.confidence, idea.validUntil,
+        (idea.business.evidence + idea.reason.evidence + idea.valuation?.evidence.orEmpty()).toSet(),
+        (idea.counterArgument.evidence + idea.uncertainty.evidence).toSet(), valuation)
+    return Candidate(draft, proposal, local, index, 4 + order, candidate.priceRub, idea)
 }

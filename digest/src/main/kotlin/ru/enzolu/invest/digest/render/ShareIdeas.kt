@@ -6,6 +6,10 @@ import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicBoolean
 import ru.enzolu.invest.analytics.policy.PolicyCheck
 import ru.enzolu.invest.analytics.policy.PortfolioState
+import ru.enzolu.invest.analytics.policy.ProForma
+import ru.enzolu.invest.analytics.policy.ProposedTrade
+import ru.enzolu.invest.analytics.policy.TradeEvidence
+import ru.enzolu.invest.analytics.profile.ProfileBuilder
 import ru.enzolu.invest.analytics.profile.FactorTags
 import ru.enzolu.invest.digest.analysis.CandidateInsights
 import ru.enzolu.invest.digest.analysis.CandidateResearch
@@ -14,6 +18,7 @@ import ru.enzolu.invest.digest.analysis.ReviewTarget
 import ru.enzolu.invest.digest.analysis.targets
 import ru.enzolu.invest.digest.analysis.CandidateDecision
 import ru.enzolu.invest.digest.analysis.CandidateDecisions
+import ru.enzolu.invest.digest.decision.CandidateBuyContext
 import ru.enzolu.invest.digest.analysis.MarketCalendar
 import ru.enzolu.invest.digest.analysis.PolicyView
 import ru.enzolu.invest.digest.analysis.PortfolioStates
@@ -34,6 +39,7 @@ import ru.enzolu.invest.digest.policy.OverridesSource
 import ru.enzolu.invest.digest.policy.PolicyLoad
 import ru.enzolu.invest.domain.instrument.InstrumentType
 import ru.enzolu.invest.domain.instrument.InstrumentUid
+import ru.enzolu.invest.domain.instrument.Instrument
 import ru.enzolu.invest.domain.money.CurrencyCode
 import ru.enzolu.invest.domain.money.Ratio
 import ru.enzolu.invest.domain.policy.AssetClass
@@ -53,6 +59,8 @@ import ru.enzolu.invest.domain.port.CandidateKind
 import ru.enzolu.invest.domain.port.CandidateLifecycle
 import ru.enzolu.invest.domain.port.CandidateLifecycleEntry
 import ru.enzolu.invest.domain.port.CandidateTransition
+import ru.enzolu.invest.domain.port.CandidateBuyBinding
+import ru.enzolu.invest.domain.port.CandidatePromotionEvidence
 import ru.enzolu.invest.domain.portfolio.BrokerAccountType
 import ru.enzolu.invest.domain.time.moscowDate
 
@@ -209,6 +217,70 @@ class ShareIdeas(
             }
             "${safeText(item.ticker)} · $status · ${safeText(item.reason ?: item.need)}"
         }
+
+    /** Build only fully researched share contexts for the official recommendation request. */
+    fun candidateBuyContexts(now: Instant): Map<String, CandidateBuyContext> {
+        val store = candidateStore ?: return emptyMap()
+        val main = accounts().mapNotNull { it.sync?.let { sync -> it to sync } }
+            .filter { (_, sync) -> PortfolioStates.isEligible(sync) }
+            .maxByOrNull { (_, sync) -> sync.snapshot.totalValue.amount } ?: return emptyMap()
+        val account = main.first
+        val sync = main.second
+        val view = analyze(sync) ?: return emptyMap()
+        val policy = (view.load as? PolicyLoad.Loaded)?.policy ?: return emptyMap()
+        val state = view.state ?: return emptyMap()
+        val screens = history.find(FinancialObservation.weekOf(now))?.candidates.orEmpty()
+        val reviews = research.current(now)
+        val watched = store.candidates().filter { it.status == WatchStatus.WATCHED &&
+            it.lastResearchedAt?.moscowDate() == now.moscowDate() }
+            .mapNotNull { candidate -> screens.singleOrNull { it.uid == candidate.uid }?.let { candidate to it } }
+            .sortedBy { it.second.ticker }
+        return buildMap {
+            watched.forEachIndexed { index, (candidate, item) ->
+                val target = ReviewTarget(item.uid, item.ticker, item.isin, "TQBR")
+                val review = reviews.match(target) ?: return@forEachIndexed
+                if (review.reason != null || review.quote.currency !in setOf("RUB", "SUR") ||
+                    review.quote.price.signum() <= 0 || review.quote.lot <= 0 || item.issuer.isBlank()) return@forEachIndexed
+                val instrument = Instrument(item.uid, "candidate:${item.uid.value}", item.ticker, "TQBR", item.isin,
+                    InstrumentType.SHARE, item.ticker, item.sector, review.quote.lot, CurrencyCode.RUB, null,
+                    emptySet(), item.issuer, review.checkedAt, item.qualifiedOnly)
+                val profile = ProfileBuilder.build(instrument, null, null, null, review.checkedAt)
+                    .copy(averageTradedValue20 = item.turnover)
+                val reference = "CAND_${index + 1}"
+                val peId = "F${900001 + index * 2}"
+                val quoteId = "F${900002 + index * 2}"
+                val pe = ru.enzolu.invest.domain.digest.Fact(peId,
+                    ru.enzolu.invest.domain.digest.FactMetric.PE_RATIO,
+                    ru.enzolu.invest.domain.digest.FactValue.Decimal(item.pe, ru.enzolu.invest.domain.digest.FactUnit.RATIO),
+                    ru.enzolu.invest.domain.digest.FactSource.TINVEST, now.moscowDate(),
+                    observedAt = review.checkedAt, fetchedAt = review.checkedAt,
+                    accountRef = account.account.brokerAccountId, instrumentRef = reference)
+                val quote = ru.enzolu.invest.domain.digest.Fact(quoteId,
+                    ru.enzolu.invest.domain.digest.FactMetric.CLOSE_TO,
+                    ru.enzolu.invest.domain.digest.FactValue.Decimal(review.quote.price,
+                        ru.enzolu.invest.domain.digest.FactUnit.RUB_PER_UNIT, CurrencyCode.RUB),
+                    ru.enzolu.invest.domain.digest.FactSource.MOEX_ISS, now.moscowDate(),
+                    observedAt = review.checkedAt, fetchedAt = review.checkedAt,
+                    accountRef = account.account.brokerAccountId, instrumentRef = reference)
+                val evidence = mapOf(peId to TradeEvidence(now.moscowDate(), valuation = true),
+                    quoteId to TradeEvidence(now.moscowDate()))
+                val oneLot = ProposedTrade(item.uid, ru.enzolu.invest.domain.policy.TradeSide.BUY, 1,
+                    review.quote.lot, review.quote.price, 4, instrumentType = InstrumentType.SHARE)
+                val proFormaAccepted = runCatching {
+                    ProForma.inspect(policy, state, profile, oneLot).result.outcomes.single().status !=
+                        ru.enzolu.invest.analytics.policy.TradeStatus.BLOCKED
+                }.getOrDefault(false)
+                if (!proFormaAccepted) return@forEachIndexed
+                val accountId = account.account.id ?: return@forEachIndexed
+                val binding = CandidateBuyBinding(item.uid, accountId, account.account.brokerAccountId, item.ticker,
+                    setOf(peId, quoteId), reference)
+                put(reference, CandidateBuyContext(binding,
+                    CandidatePromotionEvidence(true, item.pe.signum() > 0, true, profile.issuerKnown,
+                        proFormaAccepted, false), instrument, profile, review.quote.price, null,
+                    evidence, listOf(pe, quote)))
+            }
+        }
+    }
 
     private fun report(start: Boolean, ai: IdeaTheses?): String {
         val now = clock.instant()

@@ -3,6 +3,7 @@ package ru.enzolu.invest.digest.facts
 import java.time.LocalDate
 import java.util.Collections
 import ru.enzolu.invest.digest.analysis.AccountAnalysis
+import ru.enzolu.invest.digest.decision.CandidateBuyContext
 import ru.enzolu.invest.digest.analysis.MarketCalendar
 import ru.enzolu.invest.domain.digest.DecisionRequest
 import ru.enzolu.invest.domain.digest.Fact
@@ -36,7 +37,13 @@ data class DigestInput(
     internal val tradeEvents: Map<InstrumentUid, List<ru.enzolu.invest.analytics.policy.ConfirmedEvent>> = emptyMap(),
     internal val tradeNotices: List<String> = emptyList(),
     internal val calendarEvents: List<MacroEvent> = emptyList(),
-)
+    /** Candidate contexts are admitted only after exact identity and evidence checks. */
+    internal val candidateBuyContexts: Map<String, CandidateBuyContext> = emptyMap(),
+) {
+    /** Add local candidate contexts after the portfolio sheet is built. */
+    fun withCandidateBuyContexts(contexts: Map<String, CandidateBuyContext>): DigestInput =
+        copy(candidateBuyContexts = contexts)
+}
 
 /** Exact observations bind verification to values and dates, even if a different sheet reuses IDs. */
 class DigestResearch internal constructor(
@@ -101,14 +108,17 @@ fun DigestInput.modelRequest(): DecisionRequest? {
                 observation.dimension == effective.dimension
         }
     }
-    val currentFacts = observations + effectiveDates
+    val candidateFacts = candidateBuyContexts.values.flatMap { it.facts }
+        .filter { !it.metric.localOnly && it.date <= sheet.date }
+    val currentFacts = observations + effectiveDates + candidateFacts
     val codePattern = Regex("[A-Z0-9_./-]{1,32}")
     val instrumentsWithFacts = currentFacts.mapNotNull(Fact::instrumentRef).toSet()
     val codeMap = sheet.instruments.asSequence()
         .filter { it.ref in instrumentsWithFacts }
         .associate { it.ref to it.code.takeIf(codePattern::matches).orEmpty() }
     val policy = policy ?: return null
-    val immutableCodes = Collections.unmodifiableMap(LinkedHashMap(codeMap))
+    val candidateCodes = candidateBuyContexts.values.associate { it.binding.instrumentRef to it.binding.code }
+    val immutableCodes = Collections.unmodifiableMap(LinkedHashMap(codeMap + candidateCodes))
     val immutableAllocation = Collections.unmodifiableMap(LinkedHashMap(policy.strategic.allocation))
     return DecisionRequest(
         facts = Collections.unmodifiableList(ArrayList(currentFacts)),

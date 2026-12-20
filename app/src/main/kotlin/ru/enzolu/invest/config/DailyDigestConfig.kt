@@ -123,7 +123,7 @@ class DailyDigestConfig {
             clock = clock,
             store = store,
             calendar = calendar,
-            build = facts::build,
+            build = { at -> facts.build(at).withCandidateBuyContexts(ideas?.candidateBuyContexts(at).orEmpty()) },
             history = history,
             bars = bars,
             events = events.takeIf { corporateCalendar != null },

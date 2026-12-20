@@ -2,6 +2,25 @@
 
 ## Final verification refresh
 
+## Latest continuation: candidate BUY binding
+
+Screened share candidates with status `WATCHED` can now enter the same local
+recommendation path as held instruments. `ShareIdeas.candidateBuyContexts`
+selects the largest eligible account, keeps exact candidate UID, broker account,
+instrument reference, quote, PE fact and profile, and preflights one lot through
+`ProForma`. `DigestInput.modelRequest` adds these bounded candidate facts to the
+provider request. `DigestTrades` validates the model BUY against
+`CandidatePromotion`, resolves an outside-portfolio quote/profile locally, runs
+joint `TradePlan` sizing and stores an official `RecommendationDraft` only when
+the result is accepted. Non-BUY candidate responses stay out of recommendation
+rows. Candidate identity, account scope, evidence IDs, valuation and pro-forma
+guards fail closed.
+
+Coverage added for accepted outside-portfolio BUY, identity/evidence rejection,
+typed binding and local pro-forma admission. Corporate-bond, government-bond and
+fund candidate BUY contexts remain deferred until their exact profile, rating or
+dirty-price sources are available.
+
 The continuation was rechecked after the thesis publication and provider-budget
 changes. `/cost` now reconciles provider spend with known local ledger cost.
 `./gradlew build --offline` passed with 1,353 JVM test cases, zero failures,
