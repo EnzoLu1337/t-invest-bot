@@ -16,6 +16,11 @@ class WebAppStaticShellTest {
         html shouldContain "telegram-web-app.js"
         html shouldContain "/web/app.js"
         html shouldContain "aria-label=\"Разделы\""
+        html shouldContain "class=\"app-shell\""
+        html shouldContain "role=\"tablist\""
+        html shouldContain "data-tab=\"portfolio\""
+        html shouldContain "class=\"tab-panel\""
+        html shouldContain "id=\"bottom-nav\""
         html shouldContain "href=\"#portfolio\""
         html shouldContain "href=\"#income\""
         html shouldContain "href=\"#evaluation\""
@@ -40,6 +45,8 @@ class WebAppStaticShellTest {
         script shouldContain "refresh.addEventListener"
         script shouldContain "shadowImport.addEventListener"
         script shouldContain "shadowReconcile.addEventListener"
+        script shouldContain "activateTab"
+        script shouldContain "Promise.allSettled"
         html shouldContain ">Обновить<"
         script.contains("innerHTML") shouldBe false
         script.contains("TINVEST_TOKEN") shouldBe false
