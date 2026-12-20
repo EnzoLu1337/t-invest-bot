@@ -15,6 +15,7 @@ data class TinvestProperties(
     val token: String = "",
     val target: String = TinvestChannels.PRODUCTION_TARGET,
     val sandboxEnabled: Boolean = false,
+    val sandboxAutomaticEnabled: Boolean = false,
     val sandboxToken: String = "",
     val sandboxTarget: String = TinvestChannels.SANDBOX_TARGET,
 ) {

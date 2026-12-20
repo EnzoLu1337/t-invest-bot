@@ -2,6 +2,7 @@ package ru.enzolu.invest.config
 
 import java.time.Clock
 import java.time.LocalDate
+import org.slf4j.LoggerFactory
 import ru.enzolu.invest.analytics.evaluation.ShadowOrderExecutor
 import ru.enzolu.invest.analytics.evaluation.ShadowOrderPlan
 import ru.enzolu.invest.analytics.evaluation.ShadowOrderPlanner
@@ -12,6 +13,13 @@ import ru.enzolu.invest.domain.port.ShadowOrderRepository
 import ru.enzolu.invest.domain.port.ShadowOrderStatus
 import ru.enzolu.invest.domain.portfolio.AccountKind
 import ru.enzolu.invest.domain.portfolio.Account
+
+data class AutomaticShadowRun(
+    val submitted: Int,
+    val skipped: Int,
+    val reconciled: Int,
+    val reason: String? = null,
+)
 
 /** Owner-private sandbox workflow. The bean exists only when sandbox trading is explicitly enabled. */
 class ShadowOrderService(
@@ -31,6 +39,43 @@ class ShadowOrderService(
             args.size == 2 && args[0].equals("submit", ignoreCase = true) -> submit(args[1])
             else -> USAGE
         }
+    }
+
+    /** Submits only today's delivered, locally validated AI trade recommendations. */
+    fun automatic(): AutomaticShadowRun {
+        val today = clock.instant().atZone(MOSCOW).toLocalDate()
+        val accountList = accounts.findAllActive().filter { it.kind == AccountKind.SANDBOX_SHADOW }
+        if (accountList.isEmpty()) return AutomaticShadowRun(0, 0, 0, "NO_ACCOUNT")
+        if (accountList.size > 1) return AutomaticShadowRun(0, 0, 0, "MULTIPLE_ACCOUNTS")
+        val account = accountList.single()
+        val reconciled = try {
+            executor.reconcile(account, today.minusDays(30), today)
+        } catch (e: Exception) {
+            logger.warn("Automatic sandbox reconciliation failed ({})", e.javaClass.simpleName)
+            0
+        }
+        val existing = orders.find(today.minusDays(365), today).mapTo(hashSetOf()) { it.idempotencyKey }
+        var submitted = 0
+        var skipped = 0
+        history.unsettled(today)
+            .filter { recommendation ->
+                recommendation.deliveredAt?.atZone(MOSCOW)?.toLocalDate() == today &&
+                    recommendation.draft.validUntil >= today
+            }
+            .forEach { recommendation ->
+                when (val plan = ShadowOrderPlanner.plan(recommendation, account, existing)) {
+                    is ShadowOrderPlan.Rejected -> skipped++
+                    is ShadowOrderPlan.Accepted -> try {
+                        executor.submit(account, plan.intent)
+                        existing += plan.intent.idempotencyKey
+                        submitted++
+                    } catch (e: Exception) {
+                        skipped++
+                        logger.warn("Automatic sandbox submission failed ({})", e.javaClass.simpleName)
+                    }
+                }
+            }
+        return AutomaticShadowRun(submitted, skipped, reconciled)
     }
 
     private fun importAccounts(): String {
@@ -98,6 +143,7 @@ class ShadowOrderService(
     }
 
     private companion object {
+        val logger = LoggerFactory.getLogger(ShadowOrderService::class.java)
         val MOSCOW = java.time.ZoneId.of("Europe/Moscow")
         const val USAGE = "Использование: /shadow [status|import|reconcile|submit ТИКЕР]"
     }

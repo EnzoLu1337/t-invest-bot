@@ -57,6 +57,27 @@ class ShadowOrderServiceTest {
     }
 
     @Test
+    fun `automatic execution submits only a recommendation delivered today`() {
+        val repository = FakeShadowOrders()
+        val service = service(repository, recommendation.copy(
+            deliveredAt = Instant.parse("2026-12-20T09:00:00Z"),
+            draft = recommendation.draft.copy(trade = recommendation.draft.trade!!.copy(accountId = 42)),
+        ))
+
+        service.automatic().submitted shouldBe 1
+        repository.inserted.single().idempotencyKey shouldContain "shadow:42"
+    }
+
+    @Test
+    fun `automatic execution skips an older recommendation`() {
+        val repository = FakeShadowOrders()
+        val service = service(repository, recommendation.copy(deliveredAt = Instant.parse("2026-12-19T09:00:00Z")))
+
+        service.automatic().submitted shouldBe 0
+        repository.inserted shouldBe emptyList()
+    }
+
+    @Test
     fun `status command exposes counts without account identifiers`() {
         val service = service(FakeShadowOrders())
 

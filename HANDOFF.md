@@ -18,6 +18,26 @@ implemented and covered. The override was removed and the ordinary Compose app
 was restarted healthy with sandbox disabled by default. Command-driven sandbox
 submission remains opt-in and is still separate from the production account.
 
+## Automatic sandbox recommendation experiment
+
+`TINVEST_SANDBOX_AUTOMATIC_ENABLED` now enables a separate one-worker scheduler
+inside the already opt-in sandbox configuration. It runs once at startup and
+then every minute. Each run reconciles locally planned orders and submits only
+recommendations that are already in an official `SENT` digest, were delivered
+on the current Moscow date, remain valid, and pass `ShadowOrderPlanner`. The
+recommendation's original production-account binding is mirrored into the one
+imported sandbox account. Stable idempotency keys prevent duplicate orders.
+The scheduler never uses the production channel and is disabled by default.
+
+The experiment requires both `TINVEST_SANDBOX_ENABLED=true` and
+`TINVEST_SANDBOX_AUTOMATIC_ENABLED=true`. Daily AI recommendations still
+require `DIGEST_AUTOMATIC_ENABLED=true` and a valid enabled decision provider
+when model-generated trades are expected. Recommendations are stored only
+after the validated decision path, so the automatic job does not trade when
+the model is disabled or its response is rejected. `/shadow status`,
+`/shadow reconcile`, `/portfolio` and `/evaluation` remain the observation
+surface. Focused service, scheduler and Spring wiring tests pass.
+
 ## Stage 1 follow-up: explicit historical quote gaps
 
 Financial income rows now distinguish a missing historical quote from a quote

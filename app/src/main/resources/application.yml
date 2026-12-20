@@ -23,6 +23,7 @@ invest:
   tinvest:
     token: ${TINVEST_TOKEN:}
     sandbox-enabled: ${TINVEST_SANDBOX_ENABLED:false}
+    sandbox-automatic-enabled: ${TINVEST_SANDBOX_AUTOMATIC_ENABLED:false}
     sandbox-token: ${TINVEST_SANDBOX_TOKEN:}
     sandbox-target: ${TINVEST_SANDBOX_TARGET:sandbox-invest-public-api.tbank.ru:443}
   telegram:

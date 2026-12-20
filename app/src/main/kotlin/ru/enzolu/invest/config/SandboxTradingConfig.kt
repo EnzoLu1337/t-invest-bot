@@ -15,6 +15,7 @@ import ru.enzolu.invest.domain.port.AccountRepository
 import ru.enzolu.invest.domain.port.RecommendationHistory
 import ru.enzolu.invest.domain.port.ShadowOrderRepository
 import java.time.Clock
+import ru.enzolu.invest.schedule.SandboxAutomaticTradingJob
 
 /** Explicit sandbox-only write channel. It is absent unless the owner opts in. */
 @Configuration(proxyBeanMethods = false)
@@ -47,4 +48,9 @@ class SandboxTradingConfig {
         sandboxAccounts: SandboxAccountReader,
         clock: Clock,
     ) = ShadowOrderService(accounts, history, orders, executor, clock, sandboxAccounts)
+
+    @Bean(destroyMethod = "close")
+    @ConditionalOnProperty(name = ["invest.tinvest.sandbox-automatic-enabled"], havingValue = "true")
+    fun sandboxAutomaticTradingJob(service: ShadowOrderService, clock: Clock) =
+        SandboxAutomaticTradingJob(true, service::automatic, clock)
 }

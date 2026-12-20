@@ -6,6 +6,7 @@ import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.context.ApplicationContext
 import org.springframework.context.annotation.Import
 import ru.enzolu.invest.config.ShadowOrderService
+import ru.enzolu.invest.schedule.SandboxAutomaticTradingJob
 import ru.enzolu.invest.domain.port.SandboxTradingPort
 import ru.enzolu.invest.storage.PostgresTestcontainer
 
@@ -14,6 +15,7 @@ import ru.enzolu.invest.storage.PostgresTestcontainer
     properties = [
         "invest.tinvest.token=test-token",
         "invest.tinvest.sandbox-enabled=true",
+        "invest.tinvest.sandbox-automatic-enabled=true",
         "invest.tinvest.sandbox-token=test-sandbox-token",
         "invest.telegram.enabled=false",
         "invest.market.sync-on-startup=false",
@@ -28,5 +30,6 @@ class SandboxTradingEnabledApplicationTest(
     fun `explicit sandbox opt in exposes trading and shadow command services`() {
         context.getBeanProvider(SandboxTradingPort::class.java).ifAvailable.shouldNotBeNull()
         context.getBeanProvider(ShadowOrderService::class.java).ifAvailable.shouldNotBeNull()
+        context.getBeanProvider(SandboxAutomaticTradingJob::class.java).ifAvailable.shouldNotBeNull()
     }
 }
