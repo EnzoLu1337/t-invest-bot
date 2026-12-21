@@ -48,6 +48,15 @@ class WebAppController(
         }
     }
 
+    @GetMapping("/portfolio/details")
+    fun portfolioDetails(@RequestHeader("X-Telegram-Init-Data", required = false) initData: String?): ResponseEntity<Any> = portfolio(initData)
+
+    @org.springframework.web.bind.annotation.PostMapping("/portfolio/refresh")
+    fun refresh(@RequestHeader("X-Telegram-Init-Data", required = false) initData: String?): ResponseEntity<Any> {
+        if (initData == null || auth.authenticate(initData) == null) return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build()
+        return ResponseEntity.ok(WebUnavailableResponse("DISABLED", "Автоматическое обновление из Mini App отключено политикой read-only"))
+    }
+
     private fun webMoney(money: ru.enzolu.invest.domain.money.Money) = WebMoney(
         amount = money.amount.toPlainString(), currency = money.currency.code,
     )
