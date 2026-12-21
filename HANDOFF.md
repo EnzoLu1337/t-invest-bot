@@ -18,6 +18,23 @@ remote deploy Compose override. The ratings browser is attached to the
 application network and the application health probe is green. Test-only flags
 remain disabled.
 
+## Stage 7 release deployment verification
+
+On 2026-12-21 the tracked release contract was deployed to the VM using the
+immutable image `ghcr.io/enzolu1337/t-invest-bot:sha-4b5a4f6`. A PostgreSQL
+custom-format backup was created under `/var/backups/invest/` before the
+rollout. The release Compose contract rendered successfully, the application
+and PostgreSQL containers became healthy, and Liquibase reported the database
+up to date with 58 previously applied changesets.
+
+External release smoke passed for `/actuator/health`,
+`/actuator/health/readiness` and `/web/index.html`. The unauthenticated
+`/api/web/portfolio` request returned `401`, and the deployed Mini App shell
+contains Portfolio, Income, Evaluation, MOEX News, Sandbox and Status sections.
+No production broker write or sandbox order was submitted. Telegram `/status`
+was not reissued during this rollout because the browser-side Telegram check
+was not available in the release shell.
+
 Stage 1 is complete. The web response
 now includes a bounded 30-day order history linked to the recommendation run,
 requested and executed lots, fill ratio, adverse slippage and sanitized
@@ -95,8 +112,9 @@ The earlier remote verification covered the original five-tab shell before
 the Status section was added. The current six-tab shell, filters, instrument
 details, recommendation history, Sandbox analytics, charts and source
 freshness are covered locally by the static test, JavaScript syntax check,
-`git diff --check` and the Colima-backed app test. The Stage 6 commits have not
-been deployed. No production or sandbox order was submitted.
+`git diff --check` and the Colima-backed app test. The current shell was
+deployed with the Stage 7 release verification. No production or sandbox order
+was submitted.
 
 Stage 6 is complete. The Mini App now filters portfolio positions by account,
 instrument, class and status, exposes a detail card for each position,
@@ -112,8 +130,8 @@ runs the boot-jar migration/readiness smoke and validates the release Compose
 contract. `scripts/release-smoke.sh` checks health, readiness and the Mini App
 shell, while `scripts/verify-postgres-backup.sh` validates a PostgreSQL
 custom-format archive. The operator path is documented in
-`docs/release-checklist.md`. The release artifacts are locally verified and
-have not been deployed or pushed.
+`docs/release-checklist.md`. The release artifacts were deployed to the VM and
+externally verified. The broker remains read-only.
 
 ## Web App entry redirect and remote verification
 

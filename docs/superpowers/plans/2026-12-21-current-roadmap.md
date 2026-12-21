@@ -77,7 +77,8 @@ positions can be filtered by account, instrument, class and status. Instrument
 details, expandable recommendation history, dedicated Sandbox analytics,
 value/P&L/execution charts and source-freshness details are available in the
 Mini App. The mobile bottom navigation and read-only design remain intact.
-The Stage 6 changes are locally verified and have not been deployed.
+The Stage 6 changes are deployed and externally verified with the Stage 7
+release.
 
 ## Stage 7 — release reliability
 
@@ -88,8 +89,9 @@ checks the release scripts. `scripts/release-smoke.sh` verifies health,
 readiness and the Mini App shell. `scripts/verify-postgres-backup.sh` checks a
 PostgreSQL custom-format archive. OmniRoute routes default off with an
 explicit daily call limit, and the operator sequence is recorded in
-`docs/release-checklist.md`. No production deploy was performed for this
-stage.
+`docs/release-checklist.md`. The release was deployed with immutable image
+`sha-4b5a4f6`, backed up before rollout, and externally verified. Production
+trading remains read-only.
 
 ## Stage 8 — real trading preparation
 
