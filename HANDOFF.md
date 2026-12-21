@@ -43,8 +43,11 @@ and unrealized P&L from the broker-reported average cost. Missing cost basis is
 reported as incomplete instead of being treated as zero. Portfolio freshness is
 explicitly classified as `FRESH`, `STALE`, `UNAVAILABLE`, `NO_ACCOUNT` or
 `DISABLED`; the Mini App renders these states and keeps manual order submission
-out of the UI. Focused tests and the full offline Gradle build pass. Deployment
-and real AyuGram verification for this slice remain to be completed.
+out of the UI. Focused tests and the full offline Gradle build pass. The change
+was deployed to the VM, GitHub Actions completed successfully, and the real
+AyuGram Mini App check passed. The live Sandbox account had a fresh snapshot
+and one position, with no recent orders, so the history empty state was
+verified. No sandbox order was submitted during the check.
 
 ## Telegram Mini App interface redesign
 
