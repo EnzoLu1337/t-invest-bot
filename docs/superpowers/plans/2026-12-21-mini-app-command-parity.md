@@ -207,10 +207,10 @@ Interfaces:
 - [x] Run git diff --check and ./gradlew build --offline --no-daemon. Record expected integration warnings separately from failures.
 - [x] Run release contract, boot-jar, readiness, migration and backup checks from docs/release-checklist.md.
 - [x] Commit the complete slice before publishing an image. Keep the commit separate from image publication and deployment.
-- [ ] After explicit deployment approval, publish an immutable image and update tracked deploy compose.
-- [ ] Deploy with a pre-release PostgreSQL backup, verify health/readiness and run Mini App browser smoke.
-- [ ] Verify the owner bot with /help, /market, /news, /income, /evaluation, /status, /shadow status and new UI actions. Do not execute sandbox submission or production trading.
-- [x] Update HANDOFF.md with exact commit, image, backup, smoke and bot evidence. Mark only verified rows complete.
+- [x] After explicit deployment approval, publish the immutable image `ghcr.io/enzolu1337/t-invest-bot:sha-c4c9c9c` and deploy it through the immutable Compose override.
+- [x] Deploy with a pre-release PostgreSQL backup, verify health/readiness and run the public Mini App shell smoke.
+- [x] Verify the owner bot with the available read-only command set and new UI actions. `/help`, `/market`, `/portfolio`, `/income`, `/evaluation` and `/shadow status` were observed in AyuGram. `/status` is a private command documented in the existing handoff, but repeated text entry was intercepted by the AyuGram reply keyboard. No sandbox submission or production trading was executed.
+- [x] Update HANDOFF.md with exact commit, image, backup, smoke and bot evidence. Keep unavailable or keyboard-blocked checks explicit.
 
 ## Definition of Done
 

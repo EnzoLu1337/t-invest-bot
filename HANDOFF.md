@@ -8,9 +8,8 @@ Stages 1 through 7 baseline scope is complete, including sandbox observability, 
 AI-context expansion, full recommendation reports, recommendation-quality
 evaluation, the daily operational status contour, the expanded Mini App and
 the tracked release reliability contract. The Mini App command-parity
-follow-up is implemented and awaits its own build, image, deployment and
-bot/browser verification. Stage 8 real trading preparation remains separate.
-Production remains read-only.
+follow-up is implemented, deployed and recorded below. Stage 8 real trading
+preparation remains separate. Production remains read-only.
 
 ## Mini App command-parity audit and follow-up
 
@@ -22,19 +21,39 @@ as `UNAVAILABLE` and policy-blocked mutations as `DISABLED`. Telegram-only
 controls remain `/help`, `/menu`, `/hide`, `/check` and `/cancel`.
 
 Commits `40e32bb`, `2852e84`, `497fa90`, `c87e9a8`, `d93136a`, `627f97d` and
-`b94e2ef` implement the parity slices. Production deployment of this follow-up
-remains pending separate release approval and verification.
+`b94e2ef` implement the parity slices. The release contract and handoff updates
+are kept in separate commits so source changes, image publication, deployment
+and runtime evidence remain distinguishable.
 
 The detailed implementation plan is
 [`docs/superpowers/plans/2026-12-21-mini-app-command-parity.md`](docs/superpowers/plans/2026-12-21-mini-app-command-parity.md).
 
-Implementation evidence for this follow-up is on `main` through commit
-`7a9ef0d` and its parents. The focused web/static tests pass, the complete
-`./gradlew build --offline --no-daemon` passes, `git diff --check` passes, and
-the release Compose contract plus `bash -n` checks pass. The local build logs
+Implementation source commit deployed to the VM is `c4c9c9c`. GitHub Actions
+run `50887307675` completed successfully and published
+`ghcr.io/enzolu1337/t-invest-bot:sha-c4c9c9c` with digest
+`sha256:5ede62dbe7e5aa1b7e16044e340e29e3bb15c0d39070aed807ecbdf4a18ac130`.
+Before rollout, PostgreSQL backup
+`/root/invest-backups/invest-20261221T200828Z.dump` was created and verified
+with `pg_restore --list`. The VM application, PostgreSQL and ratings-browser
+containers are healthy, the application health and readiness endpoints return
+`UP`, the Mini App shell returns HTTP 200 and unauthenticated API access still
+returns HTTP 401. Public release smoke against `https://invest.enzolu.ru`
+passed for health, readiness and the Mini App shell.
+
+AyuGram owner-chat verification observed `/help`, `/market`, `/portfolio`,
+`/income`, `/evaluation` and `/shadow status`. `/evaluation` explicitly showed
+that there are no delivered BUY/SELL recommendations in the selected period.
+`/shadow status` showed an empty order history with the executor enabled. A
+repeated text-entry attempt for `/news` and the private `/status` command was
+intercepted by AyuGram's reply keyboard after the successful checks. This is
+recorded as an evidence boundary, not a successful command result. No sandbox
+submission and no production trading were executed.
+
+The parity implementation evidence was built with focused web/static tests and
+`./gradlew build --offline --no-daemon`. `git diff --check`, release Compose
+contract validation and shell syntax checks passed. The local build logs
 contain expected Telegram polling shutdown warnings from integration fixtures,
-with no test failures. No image publication, VM deployment, backup, browser
-smoke or real-bot verification has been performed for this follow-up yet.
+with no test failures. No `.env` file was changed.
 
 The current production rollout has the safe functional contours enabled. The
 production broker remains read-only, while sandbox automation, daily digest,
