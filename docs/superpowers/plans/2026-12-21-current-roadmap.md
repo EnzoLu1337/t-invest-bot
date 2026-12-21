@@ -90,6 +90,8 @@ Telegram-only controls such as `/help`, `/menu`, `/hide`, `/check` and
 refresh/full report, `/shadow submit`, date/detail views for dividends and
 calendar, and free-text `/why` or `/deep` actions also have no browser
 equivalent. These are follow-up UI parity work, not completed Stage 6 scope.
+The execution plan is
+[`2026-12-21-mini-app-command-parity.md`](2026-12-21-mini-app-command-parity.md).
 
 ## Stage 7 — release reliability
 

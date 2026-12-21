@@ -28,6 +28,9 @@ adds 30-day, 90-day and year-to-date income range controls. It does not close
 the command-parity backlog. Production deployment of this follow-up remains
 pending separate release approval.
 
+The detailed implementation plan is
+[`docs/superpowers/plans/2026-12-21-mini-app-command-parity.md`](docs/superpowers/plans/2026-12-21-mini-app-command-parity.md).
+
 The current production rollout has the safe functional contours enabled. The
 production broker remains read-only, while sandbox automation, daily digest,
 research, ideas, assistant explanations and ratings are enabled through the
