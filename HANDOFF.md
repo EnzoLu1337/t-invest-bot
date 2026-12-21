@@ -4,10 +4,10 @@
 
 The authoritative roadmap is
 [`docs/superpowers/plans/2026-12-21-current-roadmap.md`](docs/superpowers/plans/2026-12-21-current-roadmap.md).
-Stages 1 through 5 are complete, including sandbox observability, structured
+Stages 1 through 6 are complete, including sandbox observability, structured
 AI-context expansion, full recommendation reports, recommendation-quality
-evaluation and the daily operational status contour. The next development work
-starts with Stage 6 Mini App development.
+evaluation, the daily operational status contour and the expanded Mini App.
+The next development work starts with Stage 7 release reliability.
 Production remains read-only.
 
 The current production rollout has the safe functional contours enabled. The
