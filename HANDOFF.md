@@ -58,7 +58,10 @@ offline full Gradle build passes. The fix is deployed in image
 the application and PostgreSQL containers are healthy, and a fresh Telegram
 `/status` check shows successful synchronization with neither MOEX source
 warning. The remaining warning is `23/24` market series, which is an
-operational data-coverage issue to investigate separately.
+operational data-coverage issue to investigate separately. Remote inspection
+identified the single missing series as a held instrument on the unsupported
+`SPBRU` board. `MarketDataSync` intentionally collects only mapped MOEX
+boards, so this warning is separate from the fixed MOEX response failures.
 
 Stage 1 is complete. The web response
 now includes a bounded 30-day order history linked to the recommendation run,
