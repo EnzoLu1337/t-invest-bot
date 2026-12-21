@@ -95,4 +95,22 @@ class RecommendationEvaluationTest {
         report.signalExcess shouldBe null
         report.signalSamples shouldBe 0
     }
+
+    @Test
+    fun `report exposes directional hit rate drawdown and action slices`() {
+        val result = RecommendationEvaluator.evaluate(
+            RecommendationEvaluationInput(uid, "SBER", Advice.BUY, issued, 3,
+                BigDecimal("100"), BigDecimal("200"), assetClass = "SHARE"),
+            listOf(observation("2026-12-02", "90", "200"), observation("2026-12-03", "110", "200"),
+                observation("2026-12-04", "105", "200")),
+        )
+
+        result.hit shouldBe true
+        result.maxDrawdown shouldBe BigDecimal("-0.100000000000")
+        val report = RecommendationEvaluator.report(listOf(result))
+        report.hitRate shouldBe BigDecimal("1.000000000000")
+        report.averageDrawdown shouldBe BigDecimal("-0.100000000000")
+        report.byAction.single().key shouldBe "BUY"
+        report.byAssetClass.single().key shouldBe "SHARE"
+    }
 }

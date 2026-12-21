@@ -312,6 +312,39 @@
       { label: "Ожидают", value: data.pending || 0, note: "горизонт ещё не наступил" },
       { label: "Триггер", value: data.triggered || 0, note: "достигнут сценарий" },
     ], "evaluation-grid");
+    var quality = document.createElement("article");
+    quality.className = "card";
+    text(quality, "h3", "Качество результата", "card-title");
+    var qualityFields = [
+      ["Доходность рекомендации", formatPercent(data.forecastReturn)],
+      ["Доходность бенчмарка", formatPercent(data.benchmarkReturn)],
+      ["Среднее превышение", formatPercent(data.forecastExcess)],
+      ["Hit rate", data.hitRate == null ? "—" : formatPercent(data.hitRate) + " (" + (data.hits || 0) + "/" + (data.hitSamples || 0) + ")"],
+      ["Средняя просадка", formatPercent(data.averageDrawdown)],
+    ];
+    var qualityGrid = document.createElement("div");
+    qualityGrid.className = "currency-grid";
+    qualityFields.forEach(function (field) {
+      var fieldCard = document.createElement("div");
+      fieldCard.className = "currency-row";
+      text(fieldCard, "div", field[0], "currency-name");
+      text(fieldCard, "div", field[1], "currency-line");
+      qualityGrid.appendChild(fieldCard);
+    });
+    quality.appendChild(qualityGrid);
+    [
+      ["Срез BUY/SELL", data.byAction],
+      ["Срез по классам", data.byAssetClass],
+    ].forEach(function (group) {
+      if (!Array.isArray(group[1]) || group[1].length === 0) return;
+      text(quality, "h4", group[0], "card-title");
+      group[1].forEach(function (slice) {
+        text(quality, "p", (slice.key || "—") + " · оценено " + (slice.ready || 0) + "/" + (slice.total || 0) +
+          " · доходность " + formatPercent(slice.averageReturn) + " · excess " + formatPercent(slice.averageExcess) +
+          " · hit " + formatPercent(slice.hitRate) + " · просадка " + formatPercent(slice.averageDrawdown), "card-subtitle");
+      });
+    });
+    container.appendChild(quality);
     var card = document.createElement("article");
     card.className = "card";
     text(card, "h3", "Покрытие оценки", "card-title");
@@ -345,7 +378,8 @@
       head.className = "recommendation-head";
       var title = document.createElement("div");
       text(title, "h3", (recommendation.code || "Инструмент") + " · " + (recommendation.action || "—"), "recommendation-title");
-      text(title, "div", "Выпуск " + (recommendation.issuedDate || "—") + " · до " + (recommendation.validUntil || "—") + " · " + (recommendation.horizonDays || "—") + " дн.", "recommendation-meta");
+      text(title, "div", "Выпуск " + (recommendation.issuedDate || "—") + " · версия " + (recommendation.version || 1) +
+        " · до " + (recommendation.validUntil || "—") + " · " + (recommendation.horizonDays || "—") + " дн.", "recommendation-meta");
       head.appendChild(title);
       text(head, "span", recommendation.currentStatus || "—", recommendation.currentStatus === "ACTIVE" ? "badge" : "badge is-warning");
       item.appendChild(head);
@@ -364,6 +398,11 @@
       field("Оценка", recommendation.valuation);
       field("Контраргумент", recommendation.counterArgument);
       field("Неопределённость", recommendation.uncertainty);
+      field("Доходность / бенчмарк", (recommendation.forecastReturn == null ? "—" : formatPercent(recommendation.forecastReturn)) +
+        " / " + (recommendation.benchmarkReturn == null ? "—" : formatPercent(recommendation.benchmarkReturn)) +
+        " · excess " + (recommendation.forecastExcess == null ? "—" : formatPercent(recommendation.forecastExcess)));
+      field("Hit / просадка", (recommendation.hit == null ? "—" : (recommendation.hit ? "да" : "нет")) +
+        " / " + formatPercent(recommendation.maxDrawdown));
       field("Условия входа", (recommendation.entryConditions || []).join(" · "));
       field("Условия отмены", (recommendation.cancellationConditions || []).join(" · "));
       if (recommendation.positionLots != null) {
@@ -379,6 +418,11 @@
       }
       if (recommendation.policyConstraints && recommendation.policyConstraints.length > 0) {
         field("Параметры политики", recommendation.policyConstraints.join(" · "));
+      }
+      if (Array.isArray(recommendation.history) && recommendation.history.length > 1) {
+        field("История изменений", recommendation.history.map(function (version) {
+          return version.issuedDate + " · v" + version.version + " · " + version.action + " · " + version.thesis;
+        }).join(" → "));
       }
       var facts = Array.isArray(recommendation.supportingFacts) ? recommendation.supportingFacts : [];
       if (facts.length > 0) {

@@ -103,6 +103,14 @@ data class WebEvaluationResponse(
     val missingBars: Int,
     val shadowOrders: WebShadowExecution,
     val recommendations: List<WebRecommendationReport> = emptyList(),
+    val forecastReturn: String? = null,
+    val benchmarkReturn: String? = null,
+    val hitRate: String? = null,
+    val hits: Int = 0,
+    val hitSamples: Int = 0,
+    val averageDrawdown: String? = null,
+    val byAction: List<WebEvaluationSlice> = emptyList(),
+    val byAssetClass: List<WebEvaluationSlice> = emptyList(),
 )
 
 data class WebRecommendationFact(
@@ -128,6 +136,8 @@ data class WebRecommendationExecution(
 data class WebRecommendationReport(
     val issuedDate: String,
     val runId: Long,
+    val version: Int,
+    val previousRunId: Long?,
     val code: String,
     val action: String,
     val stance: String,
@@ -151,6 +161,31 @@ data class WebRecommendationReport(
     val policyDraft: Boolean?,
     val currentStatus: String,
     val sandboxExecutions: List<WebRecommendationExecution>,
+    val forecastReturn: String?,
+    val benchmarkReturn: String?,
+    val forecastExcess: String?,
+    val hit: Boolean?,
+    val maxDrawdown: String?,
+    val evaluationStatus: String?,
+    val history: List<WebRecommendationVersion>,
+)
+
+data class WebRecommendationVersion(
+    val issuedDate: String,
+    val runId: Long,
+    val version: Int,
+    val action: String,
+    val thesis: String,
+)
+
+data class WebEvaluationSlice(
+    val key: String,
+    val total: Int,
+    val ready: Int,
+    val averageReturn: String?,
+    val averageExcess: String?,
+    val hitRate: String?,
+    val averageDrawdown: String?,
 )
 
 data class WebShadowExecution(

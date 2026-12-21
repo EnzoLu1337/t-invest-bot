@@ -12,6 +12,8 @@ data class IssuedRecommendation(
     val triggered: Boolean = false,
     val closed: Boolean = false,
     val cancelled: Boolean = false,
+    val version: Int = 1,
+    val previousRunId: Long? = null,
 )
 
 fun interface RecommendationHistory {

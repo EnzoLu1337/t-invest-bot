@@ -8,6 +8,7 @@ import ru.enzolu.invest.analytics.evaluation.ShadowExecutionEvaluator
 import ru.enzolu.invest.analytics.evaluation.ShadowOrderIntent
 import ru.enzolu.invest.analytics.evaluation.EvaluationObservation
 import ru.enzolu.invest.analytics.evaluation.EvaluationReport
+import ru.enzolu.invest.analytics.evaluation.EvaluationSlice
 import ru.enzolu.invest.analytics.evaluation.RecommendationEvaluation
 import ru.enzolu.invest.analytics.evaluation.RecommendationEvaluationInput
 import ru.enzolu.invest.analytics.evaluation.RecommendationEvaluator
@@ -48,9 +49,19 @@ data class RecommendationExecutionReport(
     val executedPrice: BigDecimal?,
 )
 
+data class RecommendationVersionReport(
+    val issuedDate: LocalDate,
+    val runId: Long,
+    val version: Int,
+    val action: Advice,
+    val thesis: String,
+)
+
 data class RecommendationReport(
     val issuedDate: LocalDate,
     val runId: Long,
+    val version: Int,
+    val previousRunId: Long?,
     val code: String,
     val action: Advice,
     val stance: Stance,
@@ -74,6 +85,13 @@ data class RecommendationReport(
     val policyDraft: Boolean?,
     val currentStatus: String,
     val sandboxExecutions: List<RecommendationExecutionReport>,
+    val forecastReturn: BigDecimal? = null,
+    val benchmarkReturn: BigDecimal? = null,
+    val forecastExcess: BigDecimal? = null,
+    val hit: Boolean? = null,
+    val maxDrawdown: BigDecimal? = null,
+    val evaluationStatus: String? = null,
+    val history: List<RecommendationVersionReport> = emptyList(),
 )
 
 data class EvaluationSnapshot(
@@ -101,7 +119,7 @@ data class ExecutionQualitySnapshot(
     }
 }
 
-/** Builds Stage 2 forecast-quality data from persisted official recommendations and local market history. */
+/** Builds recommendation-quality data from persisted official recommendations and local market history. */
 class RecommendationEvaluationReport(
     private val history: RecommendationHistory,
     private val instruments: InstrumentRepository,
@@ -116,7 +134,7 @@ class RecommendationEvaluationReport(
         var missingBars = 0
         val issued = history.issuedDetailed(from, through)
         val orders = shadowOrders?.find(from, through).orEmpty()
-        val rows = issued.mapNotNull { item ->
+        val evaluated = issued.mapNotNull { item ->
             val draft = item.draft
             val trade = draft.trade ?: return@mapNotNull null
             val instrument = instruments.findByUid(draft.uid)
@@ -133,13 +151,19 @@ class RecommendationEvaluationReport(
                 byDate[bar.date]?.let { index -> EvaluationObservation(bar.date, bar.close, index.close) }
             }
             if (observations.isEmpty()) missingBars++
-            RecommendationEvaluator.evaluate(
+            item to RecommendationEvaluator.evaluate(
                 RecommendationEvaluationInput(draft.uid, draft.code, draft.action, trade.referenceAt,
-                    draft.thesis.horizonDays, trade.referenceRub, trade.benchmarkValue), observations,
+                    draft.thesis.horizonDays, trade.referenceRub, trade.benchmarkValue,
+                    runId = item.runId, assetClass = instrument.type.evaluationClass()), observations,
             )
         }
+        val rows = evaluated.map { it.second }
         val execution = orders.takeIf { shadowOrders != null }?.let(::executionSnapshot) ?: ExecutionQualitySnapshot.EMPTY
-        val recommendations = issued.map { item -> recommendationReport(item, through, orders) }
+        val evaluatedByRunId = evaluated.associate { it.first.runId to it.second }
+        val historyByUid = issued.groupBy { it.draft.uid }
+        val recommendations = issued.map { item ->
+            recommendationReport(item, through, orders, evaluatedByRunId[item.runId], historyByUid[item.draft.uid].orEmpty())
+        }
         return EvaluationSnapshot(rows, missingInstruments, missingBars, execution, recommendations)
     }
 
@@ -173,6 +197,12 @@ class RecommendationEvaluationReport(
             if (snapshot.missingInstruments > 0) append("Нет identity инструмента · ${snapshot.missingInstruments}\n")
             if (snapshot.missingBars > 0) append("Нет согласованных баров · ${snapshot.missingBars}\n")
             report.forecastExcess?.let { append("Среднее превышение бенчмарка · ${formatPercent(it)}\n") }
+            report.forecastReturn?.let { append("Средняя доходность рекомендации · ${formatPercent(it)}\n") }
+            report.benchmarkReturn?.let { append("Средняя доходность бенчмарка · ${formatPercent(it)}\n") }
+            report.hitRate?.let { append("Hit rate · ${formatPercent(it)} (${report.hits}/${report.hitSamples})\n") }
+            report.averageDrawdown?.let { append("Средняя просадка · ${formatPercent(it)}\n") }
+            renderSlices("Срез по действиям", report.byAction)
+            renderSlices("Срез по классам", report.byAssetClass)
             if (snapshot.execution.orders > 0) {
                 val execution = snapshot.execution
                 append("Shadow orders · ${execution.orders}, receipts · ${execution.receipts}\n")
@@ -190,11 +220,17 @@ class RecommendationEvaluationReport(
         append("\n<b>Детализация рекомендаций</b>\n")
         rows.forEach { row ->
             append("<b>${escapeHtml(row.code)} · ${row.action.name}</b> · ${escapeHtml(row.currentStatus)}\n")
+            append("Версия · ${row.version}${row.previousRunId?.let { ", после выпуска #$it" } ?: ""}\n")
             append("Тезис · ${escapeHtml(row.thesis)}\n")
             row.valuation?.let { append("Оценка · ${escapeHtml(it)}\n") }
             append("Факты · ${row.sourceFactIds.joinToString(", ").ifBlank { "нет" }}\n")
             append("Контраргумент · ${escapeHtml(row.counterArgument)}\n")
             append("Неопределённость · ${escapeHtml(row.uncertainty)}\n")
+            row.forecastReturn?.let { append("Доходность рекомендации · ${formatPercent(it)}\n") }
+            row.benchmarkReturn?.let { append("Доходность бенчмарка · ${formatPercent(it)}\n") }
+            row.forecastExcess?.let { append("Превышение бенчмарка · ${formatPercent(it)}\n") }
+            row.hit?.let { append("Hit · ${if (it) "да" else "нет"}\n") }
+            row.maxDrawdown?.let { append("Просадка · ${formatPercent(it)}\n") }
             append("Горизонт · ${row.horizonDays} дн. · до ${RuFormat.date(row.validUntil)}\n")
             if (row.entryConditions.isNotEmpty()) append("Вход · ${row.entryConditions.joinToString("; ") { escapeHtml(it) }}\n")
             if (row.cancellationConditions.isNotEmpty()) append("Отмена · ${row.cancellationConditions.joinToString("; ") { escapeHtml(it) }}\n")
@@ -219,6 +255,8 @@ class RecommendationEvaluationReport(
         item: IssuedRecommendation,
         through: LocalDate,
         orders: List<ru.enzolu.invest.domain.port.ShadowOrder>,
+        evaluation: RecommendationEvaluation?,
+        history: List<IssuedRecommendation>,
     ): RecommendationReport {
         val draft = item.draft
         val terms = draft.trade
@@ -237,6 +275,8 @@ class RecommendationEvaluationReport(
         return RecommendationReport(
             issuedDate = item.date,
             runId = item.runId,
+            version = item.version,
+            previousRunId = item.previousRunId,
             code = draft.code,
             action = draft.action,
             stance = draft.thesis.stance,
@@ -266,7 +306,29 @@ class RecommendationEvaluationReport(
             policyDraft = terms?.draft,
             currentStatus = status,
             sandboxExecutions = executions,
+            forecastReturn = evaluation?.forecast?.asset,
+            benchmarkReturn = evaluation?.forecast?.benchmark,
+            forecastExcess = evaluation?.forecast?.excess,
+            hit = evaluation?.hit,
+            maxDrawdown = evaluation?.maxDrawdown,
+            evaluationStatus = evaluation?.status?.name,
+            history = history.sortedBy { it.date }.takeLast(MAX_HISTORY_VERSIONS).map {
+                RecommendationVersionReport(it.date, it.runId, it.version, it.draft.action, it.draft.thesis.businessView)
+            },
         )
+    }
+
+    private fun StringBuilder.renderSlices(title: String, slices: List<EvaluationSlice>) {
+        if (slices.isEmpty()) return
+        append("$title\n")
+        slices.forEach { slice ->
+            append("${slice.key} · ${slice.ready}/${slice.total}")
+            slice.averageReturn?.let { append(", доходность ${formatPercent(it)}") }
+            slice.averageExcess?.let { append(", excess ${formatPercent(it)}") }
+            slice.hitRate?.let { append(", hit ${formatPercent(it)}") }
+            slice.averageDrawdown?.let { append(", просадка ${formatPercent(it)}") }
+            append("\n")
+        }
     }
 
     private fun factReport(fact: Fact): RecommendationFactReport {
@@ -357,5 +419,15 @@ class RecommendationEvaluationReport(
     private fun formatPercent(value: java.math.BigDecimal): String =
         escapeHtml(RuFormat.percentValue(value.multiply(java.math.BigDecimal("100"))))
 
-    private companion object { const val SCALE = 12 }
+    private fun ru.enzolu.invest.domain.instrument.InstrumentType.evaluationClass() = when (this) {
+        ru.enzolu.invest.domain.instrument.InstrumentType.SHARE -> "SHARE"
+        ru.enzolu.invest.domain.instrument.InstrumentType.BOND -> "BOND"
+        ru.enzolu.invest.domain.instrument.InstrumentType.ETF -> "FUND"
+        ru.enzolu.invest.domain.instrument.InstrumentType.CURRENCY -> "CURRENCY"
+    }
+
+    private companion object {
+        const val SCALE = 12
+        const val MAX_HISTORY_VERSIONS = 20
+    }
 }

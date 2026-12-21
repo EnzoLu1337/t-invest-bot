@@ -31,6 +31,8 @@ data class RecommendationEvaluationInput(
     val triggerPrice: BigDecimal? = null,
     val executedAt: Instant? = null,
     val executedPrice: BigDecimal? = null,
+    val runId: Long = 0,
+    val assetClass: String = "UNKNOWN",
 ) {
     init {
         require(code.isNotBlank())
@@ -56,12 +58,27 @@ data class RelativeReturn(
 data class RecommendationEvaluation(
     val uid: InstrumentUid,
     val code: String,
+    val runId: Long,
+    val action: Advice,
+    val assetClass: String,
     val status: EvaluationStatus,
     val horizonDate: LocalDate,
     val endpointDate: LocalDate? = null,
     val forecast: RelativeReturn? = null,
     val signal: RelativeReturn? = null,
     val triggerReached: Boolean = false,
+    val hit: Boolean? = null,
+    val maxDrawdown: BigDecimal? = null,
+)
+
+data class EvaluationSlice(
+    val key: String,
+    val total: Int,
+    val ready: Int,
+    val averageReturn: BigDecimal?,
+    val averageExcess: BigDecimal?,
+    val hitRate: BigDecimal?,
+    val averageDrawdown: BigDecimal?,
 )
 
 data class EvaluationReport(
@@ -73,12 +90,22 @@ data class EvaluationReport(
     val forecastExcess: BigDecimal?,
     val signalExcess: BigDecimal?,
     val signalSamples: Int,
+    val forecastReturn: BigDecimal? = null,
+    val benchmarkReturn: BigDecimal? = null,
+    val hitRate: BigDecimal? = null,
+    val hits: Int = 0,
+    val hitSamples: Int = 0,
+    val averageDrawdown: BigDecimal? = null,
+    val byAction: List<EvaluationSlice> = emptyList(),
+    val byAssetClass: List<EvaluationSlice> = emptyList(),
 ) {
     init {
         require(total >= 0 && ready >= 0 && pending >= 0 && insufficientData >= 0 && triggered >= 0)
         require(ready + pending + insufficientData == total)
         require(triggered in 0..total)
         require(signalSamples in 0..total)
+        require(hits in 0..hitSamples)
+        require(hitSamples in 0..ready)
     }
 }
 
@@ -91,9 +118,11 @@ object RecommendationEvaluator {
         val horizon = input.issuedAt.moscowDate().plusDays(input.horizonDays.toLong())
         val ordered = observations.sortedBy { it.date }
         val endpoint = ordered.firstOrNull { it.date >= horizon }
-            ?: return RecommendationEvaluation(input.uid, input.code, EvaluationStatus.PENDING, horizon)
+            ?: return RecommendationEvaluation(input.uid, input.code, input.runId, input.action, input.assetClass,
+                EvaluationStatus.PENDING, horizon)
         if (endpoint.close.signum() <= 0 || endpoint.benchmark.signum() <= 0) {
-            return RecommendationEvaluation(input.uid, input.code, EvaluationStatus.INSUFFICIENT_DATA, horizon, endpoint.date)
+            return RecommendationEvaluation(input.uid, input.code, input.runId, input.action, input.assetClass,
+                EvaluationStatus.INSUFFICIENT_DATA, horizon, endpoint.date)
         }
 
         val direction = if (input.action == Advice.BUY) BigDecimal.ONE else BigDecimal.ONE.negate()
@@ -106,8 +135,21 @@ object RecommendationEvaluator {
         } else {
             null
         }
-        return RecommendationEvaluation(input.uid, input.code, EvaluationStatus.READY, horizon, endpoint.date,
+        val path = ordered.filter { it.date <= endpoint.date }.map { close ->
+            if (input.action == Advice.BUY) close.close.divide(input.referencePrice, SCALE, RoundingMode.HALF_EVEN)
+            else input.referencePrice.divide(close.close, SCALE, RoundingMode.HALF_EVEN)
+        }
+        var peak = BigDecimal.ONE
+        var maxDrawdown = BigDecimal.ZERO
+        path.forEach { value ->
+            if (value > peak) peak = value
+            val drawdown = value.divide(peak, SCALE, RoundingMode.HALF_EVEN).subtract(BigDecimal.ONE)
+            if (drawdown < maxDrawdown) maxDrawdown = drawdown
+        }
+        return RecommendationEvaluation(input.uid, input.code, input.runId, input.action, input.assetClass,
+            EvaluationStatus.READY, horizon, endpoint.date,
             forecast = forecast, signal = signal, triggerReached = input.triggeredAt != null)
+            .copy(hit = forecast.asset.signum() > 0, maxDrawdown = maxDrawdown)
     }
 
     fun report(results: List<RecommendationEvaluation>): EvaluationReport {
@@ -116,6 +158,18 @@ object RecommendationEvaluator {
         val insufficient = results.count { it.status == EvaluationStatus.INSUFFICIENT_DATA }
         fun average(values: List<BigDecimal>): BigDecimal? = values.takeIf { it.isNotEmpty() }
             ?.reduce(BigDecimal::add)?.divide(BigDecimal(values.size), SCALE, RoundingMode.HALF_EVEN)
+        fun slice(key: String, values: List<RecommendationEvaluation>): EvaluationSlice {
+            val readyValues = values.filter { it.status == EvaluationStatus.READY }
+            val hits = readyValues.count { it.hit == true }
+            val samples = readyValues.count { it.hit != null }
+            return EvaluationSlice(key, values.size, readyValues.size,
+                average(readyValues.mapNotNull { it.forecast?.asset }),
+                average(readyValues.mapNotNull { it.forecast?.excess }),
+                samples.takeIf { it > 0 }?.let { BigDecimal(hits).divide(BigDecimal(it), SCALE, RoundingMode.HALF_EVEN) },
+                average(readyValues.mapNotNull { it.maxDrawdown }))
+        }
+        val hits = ready.count { it.hit == true }
+        val hitSamples = ready.count { it.hit != null }
         return EvaluationReport(
             total = results.size,
             ready = ready.size,
@@ -125,6 +179,14 @@ object RecommendationEvaluator {
             forecastExcess = average(ready.mapNotNull { it.forecast?.excess }),
             signalExcess = average(ready.mapNotNull { it.signal?.excess }),
             signalSamples = ready.count { it.signal != null },
+            forecastReturn = average(ready.mapNotNull { it.forecast?.asset }),
+            benchmarkReturn = average(ready.mapNotNull { it.forecast?.benchmark }),
+            hitRate = hitSamples.takeIf { it > 0 }?.let { BigDecimal(hits).divide(BigDecimal(it), SCALE, RoundingMode.HALF_EVEN) },
+            hits = hits,
+            hitSamples = hitSamples,
+            averageDrawdown = average(ready.mapNotNull { it.maxDrawdown }),
+            byAction = results.groupBy { it.action.name }.toSortedMap().map { (key, values) -> slice(key, values) },
+            byAssetClass = results.groupBy { it.assetClass }.toSortedMap().map { (key, values) -> slice(key, values) },
         )
     }
 

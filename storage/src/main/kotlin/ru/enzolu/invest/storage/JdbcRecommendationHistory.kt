@@ -62,7 +62,8 @@ class JdbcRecommendationHistory(private val jdbc: JdbcClient) : RecommendationHi
         rs.getObject("run_date", LocalDate::class.java) to readRecommendation(rs)
     }.list()
 
-    override fun issuedDetailed(from: LocalDate, through: LocalDate) = jdbc.sql("""
+    override fun issuedDetailed(from: LocalDate, through: LocalDate): List<IssuedRecommendation> {
+        val rows = jdbc.sql("""
         select r.run_date, r.id as run_id, d.*,
             exists (select 1 from digest_trade_trigger t join digest_run f on f.id = t.run_id
                 where t.issued_run_id = d.run_id and t.instrument_uid = d.instrument_uid
@@ -88,6 +89,19 @@ class JdbcRecommendationHistory(private val jdbc: JdbcClient) : RecommendationHi
             rs.getBoolean("cancelled"),
         )
     }.list()
+        return rows.groupBy { it.draft.uid }.flatMap { (_, history) ->
+            var previous: IssuedRecommendation? = null
+            history.sortedBy { it.date }.map { current ->
+                val changed = previous?.draft?.thesis != current.draft.thesis
+                val enriched = current.copy(
+                    version = (previous?.version ?: 0) + if (changed) 1 else 0,
+                    previousRunId = previous?.runId,
+                )
+                previous = enriched
+                enriched
+            }
+        }.sortedWith(compareByDescending<IssuedRecommendation> { it.date }.thenBy { it.draft.code })
+    }
 
     override fun latest(uids: Set<InstrumentUid>, through: LocalDate): List<Recommendation> =
         read(uids, through).filter { it.draft.action != Advice.CANCEL && it.draft.validUntil >= through }

@@ -57,6 +57,10 @@ class WebAppConfig {
                 from = from.toString(), through = through.toString(), total = summary.total, ready = summary.ready,
                 pending = summary.pending, insufficientData = summary.insufficientData, triggered = summary.triggered,
                 forecastExcess = summary.forecastExcess?.toPlainString(), signalExcess = summary.signalExcess?.toPlainString(),
+                forecastReturn = summary.forecastReturn?.toPlainString(), benchmarkReturn = summary.benchmarkReturn?.toPlainString(),
+                hitRate = summary.hitRate?.toPlainString(), hits = summary.hits, hitSamples = summary.hitSamples,
+                averageDrawdown = summary.averageDrawdown?.toPlainString(),
+                byAction = summary.byAction.map { it.toWeb() }, byAssetClass = summary.byAssetClass.map { it.toWeb() },
                 missingInstruments = snapshot.missingInstruments, missingBars = snapshot.missingBars,
                 shadowOrders = WebShadowExecution(
                     orders = snapshot.execution.orders, planned = snapshot.execution.planned,
@@ -129,6 +133,8 @@ private fun FinancialPeriod.currency(currency: CurrencyCode): WebIncomeCurrency?
 private fun RecommendationReport.toWeb() = WebRecommendationReport(
     issuedDate = issuedDate.toString(),
     runId = runId,
+    version = version,
+    previousRunId = previousRunId,
     code = code,
     action = action.name,
     stance = stance.name,
@@ -165,4 +171,23 @@ private fun RecommendationReport.toWeb() = WebRecommendationReport(
             executedPrice = execution.executedPrice?.toPlainString(),
         )
     },
+    forecastReturn = forecastReturn?.toPlainString(),
+    benchmarkReturn = benchmarkReturn?.toPlainString(),
+    forecastExcess = forecastExcess?.toPlainString(),
+    hit = hit,
+    maxDrawdown = maxDrawdown?.toPlainString(),
+    evaluationStatus = evaluationStatus,
+    history = history.map { version ->
+        WebRecommendationVersion(version.issuedDate.toString(), version.runId, version.version, version.action.name, version.thesis)
+    },
+)
+
+private fun ru.enzolu.invest.analytics.evaluation.EvaluationSlice.toWeb() = WebEvaluationSlice(
+    key = key,
+    total = total,
+    ready = ready,
+    averageReturn = averageReturn?.toPlainString(),
+    averageExcess = averageExcess?.toPlainString(),
+    hitRate = hitRate?.toPlainString(),
+    averageDrawdown = averageDrawdown?.toPlainString(),
 )

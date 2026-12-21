@@ -84,6 +84,10 @@ class RecommendationEvaluationReportTest {
         report.forecastExcess shouldBe BigDecimal("0.080000000000")
         snapshot.missingInstruments shouldBe 0
         snapshot.missingBars shouldBe 0
+        snapshot.recommendations.single().forecastReturn shouldBe BigDecimal("0.100000000000")
+        snapshot.recommendations.single().forecastExcess shouldBe BigDecimal("0.080000000000")
+        snapshot.recommendations.single().hit shouldBe true
+        snapshot.recommendations.single().history.single().version shouldBe 1
     }
 
     @Test
