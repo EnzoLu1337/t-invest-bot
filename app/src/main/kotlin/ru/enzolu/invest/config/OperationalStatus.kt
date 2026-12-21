@@ -51,6 +51,9 @@ internal fun supportedInstrumentSeries(instruments: Iterable<Pair<String, String
 internal fun marketStatusDetail(available: Int, total: Int, state: String): String =
     if (state == "STALE") "$available/$total серий, рыночные данные устарели" else "$available/$total серий"
 
+internal fun normalizedOperationalWarnings(warnings: Iterable<String>): List<String> =
+    warnings.filter { it.isNotBlank() }.distinct().take(8)
+
 /** Small in-process state registry used to expose the last scheduler and collection outcome. */
 class OperationalStatusRegistry(private val clock: Clock) {
     private val states = ConcurrentHashMap<String, OperationalJobSnapshot>()
@@ -103,11 +106,11 @@ class OperationalStatusService(
             portfolioStatus(now), marketStatus(now), digestStatus(now), syncStatus(now),
             researchStatus(now, today), sandboxStatus(), aiStatus(now, today),
         )
-        val warnings = components.flatMap { component ->
+        val warnings = normalizedOperationalWarnings(components.flatMap { component ->
             component.warnings + component.detail.orEmpty().takeIf {
                 component.state in setOf("FAILED", "STALE", "INCOMPLETE", "UNAVAILABLE", "LIMIT")
             }.orEmpty()
-        }.distinct().take(MAX_WARNINGS)
+        })
         val overall = when {
             components.any { it.state == "FAILED" } -> "FAILED"
             components.any { it.state in setOf("STALE", "INCOMPLETE", "UNAVAILABLE", "LIMIT") || it.warnings.isNotEmpty() } -> "WARNING"

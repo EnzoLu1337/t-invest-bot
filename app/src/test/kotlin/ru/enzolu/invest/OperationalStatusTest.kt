@@ -7,6 +7,7 @@ import java.time.ZoneOffset
 import org.junit.jupiter.api.Test
 import ru.enzolu.invest.config.OperationalStatusRegistry
 import ru.enzolu.invest.config.marketStatusDetail
+import ru.enzolu.invest.config.normalizedOperationalWarnings
 import ru.enzolu.invest.config.supportedInstrumentSeries
 
 class OperationalStatusTest {
@@ -19,6 +20,12 @@ class OperationalStatusTest {
     @Test
     fun `stale market detail explains freshness separately from series coverage`() {
         marketStatusDetail(23, 23, "STALE") shouldBe "23/23 серий, рыночные данные устарели"
+    }
+
+    @Test
+    fun `operational warnings omit blank entries`() {
+        normalizedOperationalWarnings(listOf("", "  ", "market stale", "market stale")) shouldBe
+            listOf("market stale")
     }
 
     @Test
