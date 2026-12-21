@@ -54,7 +54,7 @@ only `TRADEDATE,CLOSE`, while the TQBR history feed no longer includes
 derives TQBR breadth from the latest two dated history observations over a
 bounded 14-day window. Regression tests cover both response shapes, and the
 offline full Gradle build passes. The fix is deployed in image
-`ghcr.io/enzolu1337/t-invest-bot:sha-7511aaa`. External release smoke passed,
+`ghcr.io/enzolu1337/t-invest-bot:sha-691c309`. External release smoke passed,
 the application and PostgreSQL containers are healthy, startup sync reported
 zero warnings, and a fresh Telegram `/status` check shows `23/23` required
 market series. The previous missing series was a held instrument on the
