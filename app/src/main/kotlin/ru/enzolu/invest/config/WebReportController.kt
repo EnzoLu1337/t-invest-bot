@@ -28,10 +28,14 @@ class WebReportController(
         @RequestHeader("X-Telegram-Init-Data", required = false) initData: String?,
         @RequestParam(required = false) from: String?,
         @RequestParam(required = false) through: String?,
+        @RequestParam(defaultValue = "summary") view: String = "summary",
+        @RequestParam(defaultValue = "1") page: String = "1",
     ): ResponseEntity<Any> {
         if (!authenticated(initData)) return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build()
         val parsed = parseRange(from, through) ?: return ResponseEntity.badRequest().build()
-        return safely { income.read(parsed.first, parsed.second) }
+        val index = page.toIntOrNull()?.takeIf { it >= 1 } ?: return ResponseEntity.badRequest().build()
+        if (view !in INCOME_VIEWS) return ResponseEntity.badRequest().build()
+        return safely { income.read(parsed.first, parsed.second).withView(view, index) }
     }
 
     @GetMapping("/evaluation")
@@ -64,6 +68,18 @@ class WebReportController(
         ResponseEntity.ok(block())
     } catch (_: RuntimeException) {
         ResponseEntity.internalServerError().build()
+    }
+
+    private fun WebIncomeResponse.withView(view: String, page: Int): WebIncomeResponse {
+        val rows = accounts.flatMap { it.securities }
+        val pages = ((rows.size + PAGE_SIZE - 1) / PAGE_SIZE).coerceAtLeast(1)
+        val bounded = page.coerceAtMost(pages)
+        return copy(view = view, page = bounded, pages = pages, rows = rows.drop((bounded - 1) * PAGE_SIZE).take(PAGE_SIZE))
+    }
+
+    private companion object {
+        const val PAGE_SIZE = 25
+        val INCOME_VIEWS = setOf("summary", "securities", "winners", "losers", "dividends", "coupons", "expenses", "taxes", "fees", "details", "days", "months")
     }
 }
 
@@ -100,7 +116,7 @@ data class WebOperationalComponent(
     val warnings: List<String>,
 )
 
-data class WebIncomeResponse(val from: String, val through: String, val accounts: List<WebIncomeAccount>)
+data class WebIncomeResponse(val from: String, val through: String, val accounts: List<WebIncomeAccount>, val view: String = "summary", val page: Int = 1, val pages: Int = 1, val rows: List<WebIncomeSecurity> = emptyList())
 
 data class WebIncomeAccount(
     val name: String,
