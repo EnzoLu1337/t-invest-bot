@@ -48,6 +48,9 @@ data class OperationalJobSnapshot(
 internal fun supportedInstrumentSeries(instruments: Iterable<Pair<String, String>>): List<Pair<String, String>> =
     instruments.filter { (_, board) -> MoexMarket.ofBoard(board) != null }.distinct()
 
+internal fun marketStatusDetail(available: Int, total: Int, state: String): String =
+    if (state == "STALE") "$available/$total серий, рыночные данные устарели" else "$available/$total серий"
+
 /** Small in-process state registry used to expose the last scheduler and collection outcome. */
 class OperationalStatusRegistry(private val clock: Clock) {
     private val states = ConcurrentHashMap<String, OperationalJobSnapshot>()
@@ -142,7 +145,10 @@ class OperationalStatusService(
         if (all.isEmpty()) return OperationalComponent("UNAVAILABLE", detail = "Нет сохранённых рыночных данных")
         val missing = dates.count { it == null }
         val observed = all.minOrNull()!!.atStartOfDay(MOSCOW).toInstant()
-        val base = dated(observed, now, Duration.ofHours(54), "${dates.size - missing}/${dates.size} серий")
+        val freshness = dated(observed, now, Duration.ofHours(54), "")
+        val detail = marketStatusDetail(dates.size - missing, dates.size, freshness.state) +
+            if (missing > 0) ", отсутствуют $missing" else ""
+        val base = freshness.copy(detail = detail)
         return if (missing > 0 && base.state == "FRESH") base.copy(state = "INCOMPLETE",
             detail = "${dates.size - missing}/${dates.size} серий, отсутствуют $missing") else base
     }

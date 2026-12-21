@@ -6,6 +6,7 @@ import java.time.Instant
 import java.time.ZoneOffset
 import org.junit.jupiter.api.Test
 import ru.enzolu.invest.config.OperationalStatusRegistry
+import ru.enzolu.invest.config.marketStatusDetail
 import ru.enzolu.invest.config.supportedInstrumentSeries
 
 class OperationalStatusTest {
@@ -13,6 +14,11 @@ class OperationalStatusTest {
     fun `unsupported instrument boards are excluded from required market series`() {
         supportedInstrumentSeries(listOf("SBER" to "TQBR", "UNSUPPORTED" to "SPBRU")) shouldBe
             listOf("SBER" to "TQBR")
+    }
+
+    @Test
+    fun `stale market detail explains freshness separately from series coverage`() {
+        marketStatusDetail(23, 23, "STALE") shouldBe "23/23 серий, рыночные данные устарели"
     }
 
     @Test
