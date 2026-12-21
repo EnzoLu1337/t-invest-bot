@@ -28,6 +28,14 @@ remains pending separate release approval and verification.
 The detailed implementation plan is
 [`docs/superpowers/plans/2026-12-21-mini-app-command-parity.md`](docs/superpowers/plans/2026-12-21-mini-app-command-parity.md).
 
+Implementation evidence for this follow-up is on `main` through commit
+`114f6ef` and its parents. The focused web/static tests pass, the complete
+`./gradlew build --offline --no-daemon` passes, `git diff --check` passes, and
+the release Compose contract plus `bash -n` checks pass. The local build logs
+contain expected Telegram polling shutdown warnings from integration fixtures,
+with no test failures. No image publication, VM deployment, backup, browser
+smoke or real-bot verification has been performed for this follow-up yet.
+
 The current production rollout has the safe functional contours enabled. The
 production broker remains read-only, while sandbox automation, daily digest,
 research, ideas, assistant explanations and ratings are enabled through the
