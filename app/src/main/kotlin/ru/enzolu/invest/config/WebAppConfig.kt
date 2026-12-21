@@ -84,6 +84,10 @@ class WebAppConfig {
         createWebResearchSource(news, clock)
 
     @Bean
+    fun webMarketSource(overview: ru.enzolu.invest.digest.analysis.MarketOverview): WebMarketSource =
+        createWebMarketSource(overview)
+
+    @Bean
     fun webShadowSource(
         accounts: ru.enzolu.invest.domain.port.AccountRepository,
         orders: ru.enzolu.invest.domain.port.ShadowOrderRepository,

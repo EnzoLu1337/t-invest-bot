@@ -8,6 +8,7 @@
   var tabButtons = document.querySelectorAll("[data-tab]");
   var panels = {
     portfolio: document.getElementById("portfolio"),
+    market: document.getElementById("market"),
     income: document.getElementById("income"),
     evaluation: document.getElementById("evaluation"),
     research: document.getElementById("research"),
@@ -376,6 +377,37 @@
       return { label: account.name || "Счёт", value: value };
     });
     chartCard(container, "График стоимости", chartItems, formatAmount);
+  }
+
+  function renderMarket(data) {
+    var panel = panels.market;
+    panel.replaceChildren();
+    sectionHeading(panel, "СОХРАНЁННЫЙ СНИМОК", "Рынок", "Индексы, курсы ЦБ и ключевая ставка без запуска синхронизации.", dateLabel(data.takenAt));
+    if (data.warnings && data.warnings.length) {
+      var warning = document.createElement("div"); warning.className = "notice is-warning";
+      text(warning, "strong", data.state || "Данные неполные");
+      data.warnings.forEach(function (item) { text(warning, "div", item); });
+      panel.appendChild(warning);
+    }
+    metricGrid(panel, [
+      { label: "Состояние", value: data.state || "—", note: "Источник: сохранённые данные" },
+      { label: "Индексы", value: (data.indices || []).length },
+      { label: "Курсы ЦБ", value: (data.fx || []).length },
+      { label: "Кривая ОФЗ", value: (data.curve || []).length, note: data.curveDate || "Нет даты" },
+    ]);
+    var grid = document.createElement("div"); grid.className = "account-grid";
+    (data.indices || []).concat(data.exchangeCny ? [data.exchangeCny] : []).forEach(function (item) {
+      var card = document.createElement("article"); card.className = "account-card";
+      text(card, "h3", item.secid || item.market, "card-title");
+      text(card, "p", (item.close || "—") + " · " + (item.dayChange == null ? "—" : formatPercent(item.dayChange)), "metric-value");
+      text(card, "p", "Наблюдение: " + (item.date || "нет") + " · " + (item.freshness || "NO_DATA"), "muted");
+      grid.appendChild(card);
+    });
+    if (grid.children.length) panel.appendChild(grid);
+    var macro = document.createElement("div"); macro.className = "account-grid";
+    if (data.keyRate) { var rate = document.createElement("article"); rate.className = "account-card"; text(rate, "h3", "Ключевая ставка", "card-title"); text(rate, "p", data.keyRate.percent + "%", "metric-value"); text(rate, "p", "На дату: " + (data.keyRate.asOf || "нет"), "muted"); macro.appendChild(rate); }
+    (data.fx || []).forEach(function (item) { var card = document.createElement("article"); card.className = "account-card"; text(card, "h3", item.currency, "card-title"); text(card, "p", item.rubPerUnit, "metric-value"); text(card, "p", "На дату: " + item.date, "muted"); macro.appendChild(card); });
+    if (macro.children.length) panel.appendChild(macro);
   }
 
   function renderIncome(data) {
@@ -1006,9 +1038,9 @@
   function loadAll() {
     setBusy(true);
     setStatus("Обновление сохранённого снимка…");
-    var requests = [load("/api/web/portfolio"), load("/api/web/income"), load("/api/web/evaluation"), load("/api/web/research"), load("/api/web/shadow"), load("/api/web/status")];
+    var requests = [load("/api/web/portfolio"), load("/api/web/market"), load("/api/web/income"), load("/api/web/evaluation"), load("/api/web/research"), load("/api/web/shadow"), load("/api/web/status")];
     Promise.allSettled(requests).then(function (results) {
-      var renderers = [renderPortfolio, renderIncome, renderEvaluation, renderResearch, renderShadow, renderStatus];
+      var renderers = [renderPortfolio, renderMarket, renderIncome, renderEvaluation, renderResearch, renderShadow, renderStatus];
       var failures = 0;
       results.forEach(function (result, index) {
         if (result.status === "fulfilled") renderers[index](result.value);
