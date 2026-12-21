@@ -147,7 +147,10 @@ class BootJarSmokeTest {
                     } catch (_: IOException) {
                         null
                     }
-                    if (readinessResponse?.statusCode() == 200 && readinessResponse.body().contains("\"status\":\"UP\"")) return
+                    if (readinessResponse?.statusCode() == 200 && readinessResponse.body().contains("\"status\":\"UP\"")) {
+                        runReleaseSmoke(port.get())
+                        return
+                    }
                 }
                 Thread.sleep(200)
             }
@@ -159,6 +162,22 @@ class BootJarSmokeTest {
                 process.waitFor(10, TimeUnit.SECONDS)
             }
             reader.join(1000)
+        }
+    }
+
+    private fun runReleaseSmoke(port: Int) {
+        val script = Path.of("../scripts/release-smoke.sh").toAbsolutePath()
+        check(script.toFile().isFile) { "Release smoke script is missing: $script" }
+        val smoke = ProcessBuilder("bash", script.toString()).apply {
+            environment()["RELEASE_BASE_URL"] = "http://127.0.0.1:$port"
+            redirectErrorStream(true)
+        }.start()
+        if (!smoke.waitFor(15, TimeUnit.SECONDS)) {
+            smoke.destroyForcibly()
+            error("Release smoke timed out")
+        }
+        check(smoke.exitValue() == 0) {
+            "Release smoke failed: ${smoke.inputStream.bufferedReader().readText()}"
         }
     }
 
