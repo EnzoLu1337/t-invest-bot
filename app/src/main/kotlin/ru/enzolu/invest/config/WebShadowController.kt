@@ -14,6 +14,7 @@ import org.springframework.web.bind.annotation.RequestHeader
 import org.springframework.web.bind.annotation.RequestMapping
 import org.springframework.web.bind.annotation.RestController
 import ru.enzolu.invest.domain.port.AccountRepository
+import ru.enzolu.invest.domain.port.InstrumentRepository
 import ru.enzolu.invest.domain.port.ShadowOrderRepository
 import ru.enzolu.invest.domain.port.ShadowOrderStatus
 import ru.enzolu.invest.domain.port.SandboxPortfolioReader
@@ -99,6 +100,7 @@ fun shadowStatusSource(
     properties: TinvestProperties,
     shadow: Optional<ShadowOrderService>,
     sandboxPortfolio: Optional<SandboxPortfolioReader>,
+    instruments: InstrumentRepository,
     clock: Clock,
 ): WebShadowSource = WebShadowSource {
     val through = clock.instant().atZone(MOSCOW).toLocalDate()
@@ -110,6 +112,9 @@ fun shadowStatusSource(
         runCatching { sandboxPortfolio.get().portfolio(active.single()) }
     } else null
     val portfolio = portfolioResult?.getOrNull()
+    val instrumentByUid = portfolio?.positions.orEmpty().let { positions ->
+        instruments.findByUids(positions.map { it.instrumentUid }).associateBy { it.uid }
+    }
     val fillRatios = rows.mapNotNull { order ->
         order.executedLots.takeIf { it > 0 }?.toBigDecimal()
             ?.divide(order.requestedLots.toBigDecimal(), 8, RoundingMode.HALF_UP)
@@ -134,24 +139,27 @@ fun shadowStatusSource(
             averageFillRatio = averageFillRatio,
             averageAdverseSlippage = null,
         ),
-        portfolio = portfolio?.let { snapshot ->
-            WebSandboxPortfolio(
-                takenAt = snapshot.takenAt.toString(),
-                total = snapshot.observedTotalValue?.let { WebMoney(it.amount.toPlainString(), it.currency.code) },
-                cash = snapshot.observedCash?.let { WebMoney(it.amount.toPlainString(), it.currency.code) },
-                positions = snapshot.positions.map { position ->
-                    WebSandboxPosition(
-                        ticker = null,
-                        name = position.instrumentUid.value,
-                        quantity = position.quantity.toPlainString(),
-                        marketValue = WebMoney(position.marketValue.amount.toPlainString(), position.marketValue.currency.code),
-                        accruedInterest = position.accruedInterest?.let { WebMoney(it.amount.toPlainString(), it.currency.code) },
-                    )
-                },
-            )
-        },
+        portfolio = portfolio?.toWebSandboxPortfolio(instrumentByUid),
         portfolioError = portfolioResult?.isFailure == true,
     )
 }
+
+internal fun ru.enzolu.invest.domain.portfolio.PortfolioSnapshot.toWebSandboxPortfolio(
+    instruments: Map<ru.enzolu.invest.domain.instrument.InstrumentUid, ru.enzolu.invest.domain.instrument.Instrument>,
+) = WebSandboxPortfolio(
+    takenAt = takenAt.toString(),
+    total = observedTotalValue?.let { WebMoney(it.amount.toPlainString(), it.currency.code) },
+    cash = observedCash?.let { WebMoney(it.amount.toPlainString(), it.currency.code) },
+    positions = positions.map { position ->
+        val instrument = instruments[position.instrumentUid]
+        WebSandboxPosition(
+            ticker = instrument?.ticker,
+            name = instrument?.name ?: position.instrumentUid.value,
+            quantity = position.quantity.toPlainString(),
+            marketValue = WebMoney(position.marketValue.amount.toPlainString(), position.marketValue.currency.code),
+            accruedInterest = position.accruedInterest?.let { WebMoney(it.amount.toPlainString(), it.currency.code) },
+        )
+    },
+)
 
 private val MOSCOW: ZoneId = ZoneId.of("Europe/Moscow")

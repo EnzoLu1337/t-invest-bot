@@ -1,5 +1,40 @@
 # Invest Bot handoff: 2026-12-20
 
+## Next development cycle: Sandbox observability and recommendation parity
+
+The current production rollout has the safe functional contours enabled. The
+production broker remains read-only, while sandbox automation, daily digest,
+research, ideas, assistant explanations and ratings are enabled through the
+remote deploy Compose override. The ratings browser is attached to the
+application network and the application health probe is green. Test-only flags
+remain disabled.
+
+The next work is ordered as follows.
+
+1. **Sandbox observability.** Finish readable instrument labels, then add
+   execution-quality history, realized and unrealized result summaries, and
+   explicit stale or unavailable states. Keep all browser responses sanitized
+   and leave manual order submission out of the Mini App.
+2. **Recommendation report parity.** Extend the Evaluation view with the
+   recommendation thesis, evidence status, trigger state, policy constraints,
+   sizing and source links already available in the deterministic backend.
+   Model commentary stays optional and must remain subordinate to stored facts.
+3. **Freshness and daily operations.** Show snapshot age, collection coverage,
+   research freshness and scheduler health in one bounded status card. Add
+   regression checks for stale data and provider outages.
+4. **Mini App usability.** Add scoped period filters and drill-down views for
+   portfolio, income, evaluation and Sandbox, then verify the responsive layout
+   in AyuGram after each user-visible slice.
+5. **Release discipline.** Keep CI, packaged-JAR smoke, remote health, runtime
+   flag inspection and real Telegram verification as completion gates for every
+   slice. Production trading stays disabled until a separate owner-approved
+   design and safety review.
+
+The first slice of item 1 is in progress. Sandbox positions now resolve stored
+tickers and instrument names when available, with the instrument UID retained
+only as a fallback for unknown catalogue rows. A focused mapping regression
+test passes locally. The change is not deployed yet.
+
 ## Telegram Mini App interface redesign
 
 On 2026-12-20 the Mini App shell was redesigned for the existing functional
