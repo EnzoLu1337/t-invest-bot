@@ -368,8 +368,12 @@
       grid.appendChild(card);
     });
     container.appendChild(grid);
-    var chartItems = accounts.filter(function (account) { return account.total; }).map(function (account) {
-      return { label: account.name || "Счёт", value: account.total.amount };
+    var hasPositionFilter = portfolioView.instrument !== "all" || portfolioView.assetClass !== "all" || portfolioView.status !== "all";
+    var chartItems = accounts.filter(function (account) { return account.total || hasPositionFilter; }).map(function (account) {
+      var value = hasPositionFilter ? (account.positions || []).reduce(function (sum, position) {
+        return sum + (Number(position.marketValue && position.marketValue.amount) || 0);
+      }, 0) : account.total.amount;
+      return { label: account.name || "Счёт", value: value };
     });
     chartCard(container, "График стоимости", chartItems, formatAmount);
   }
