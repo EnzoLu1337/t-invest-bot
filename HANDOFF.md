@@ -4,10 +4,10 @@
 
 The authoritative roadmap is
 [`docs/superpowers/plans/2026-12-21-current-roadmap.md`](docs/superpowers/plans/2026-12-21-current-roadmap.md).
-Stage 1 sandbox observability, Stage 2 structured AI-context expansion and
-Stage 3 full recommendation reports are complete. The next development work
-starts with Stage 4 recommendation-quality evaluation. Production remains
-read-only.
+Stages 1 through 4 are complete, including sandbox observability, structured
+AI-context expansion, full recommendation reports and recommendation-quality
+evaluation. The next development work starts with Stage 5 daily operations.
+Production remains read-only.
 
 The current production rollout has the safe functional contours enabled. The
 production broker remains read-only, while sandbox automation, daily digest,
@@ -42,8 +42,9 @@ pass with Colima using the Testcontainers 2.x system property
 `-Ddocker.host=unix://$HOME/.colima/default/docker.sock` and the socket
 override. The complete offline build also passes with the same Colima settings
 (`61 actionable tasks`, `18 executed`, `43 up-to-date`). Stage 3 recommendation
-report parity is now complete. The next open roadmap slice is Stage 4
-recommendation-quality evaluation.
+report parity is now complete. Stage 4 recommendation-quality evaluation is
+also complete. Its aggregate and per-recommendation metrics are shared by
+Telegram and the Mini App.
 Production trading stays disabled until Stage 8 and separate owner approval.
 
 Stage 3 is complete. `RecommendationEvaluationReport` produces one shared
@@ -55,6 +56,15 @@ Mini App receives the same data in `/api/web/evaluation` and renders
 recommendation cards. The contract is covered by digest, storage and web
 tests. The full offline build and Colima-backed integration tests passed after
 the change. No broker write path or production deployment was performed.
+
+Stage 4 is complete. Historical BUY and SELL recommendations now calculate
+directional return, benchmark return, benchmark excess, hit rate and maximum
+path drawdown without filling missing observations. Aggregate evaluation
+contains overall, action and share/bond/fund slices, including pending and
+insufficient-data counts. Each recommendation card carries its evaluation
+metrics and version history. Telegram `/evaluation` and `/api/web/evaluation`
+render the same quality contract. Tests cover directional hit and drawdown
+calculations, slice aggregation and recommendation-card linkage.
 
 ## Telegram Mini App interface redesign
 

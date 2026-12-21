@@ -52,10 +52,13 @@ statuses remain explicit. No broker write path was added.
 
 ## Stage 4 — recommendation quality evaluation
 
-**Status: partial.** Forecast returns, benchmark-relative excess, trigger
-quality, pending states, and execution quality are implemented. Hit rate,
-drawdown, separate BUY/SELL and asset-class slices, recommendation version
-history, and the complete requested aggregate view remain open.
+**Status: complete.** Each evaluated recommendation now exposes directional
+return, benchmark return, excess, hit result and maximum path drawdown. The
+aggregate view includes hit rate, average excess, average drawdown, separate
+BUY/SELL slices, share/bond/fund slices, and pending or incomplete counts.
+Recommendation cards carry version numbers and a bounded version history.
+Telegram `/evaluation` and the Mini App expose the same aggregate and
+per-recommendation quality data. No broker write path was added.
 
 ## Stage 5 — daily operations
 
