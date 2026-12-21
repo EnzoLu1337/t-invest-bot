@@ -57,6 +57,7 @@ data class WebResearchItem(
     val id: Int,
     val title: String,
     val publishedAt: String,
+    val url: String,
 )
 
 fun createWebResearchSource(news: NewsSource, clock: Clock): WebResearchSource = WebResearchSource { limit ->
@@ -77,4 +78,5 @@ private fun Headline.toWebResearchItem() = WebResearchItem(
     id = id,
     title = title,
     publishedAt = publishedAt.toString(),
+    url = "https://www.moex.com/n$id",
 )

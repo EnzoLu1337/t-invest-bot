@@ -383,6 +383,32 @@
     container.replaceChildren();
     var accounts = Array.isArray(data.accounts) ? data.accounts : [];
     sectionHeading(container, "ФИНАНСОВЫЙ РЕЗУЛЬТАТ", "Доходы", "Выплаты, сделки и переоценка по сохранённым данным.", data.from + " — " + data.through);
+    var rangeBar = document.createElement("div");
+    rangeBar.className = "income-range-bar";
+    text(rangeBar, "span", "Период доходов", "filter-title");
+    [
+      ["30 дней", 30], ["90 дней", 90], ["С начала года", "year"],
+    ].forEach(function (range) {
+      var button = document.createElement("button");
+      button.className = "action-button secondary compact-button";
+      button.type = "button";
+      button.textContent = range[0];
+      button.addEventListener("click", function () {
+        var through = new Date((data.through || dateInputValue(new Date())) + "T12:00:00");
+        var from = new Date(through);
+        if (range[1] === "year") from = new Date(through.getFullYear(), 0, 1);
+        else from.setDate(from.getDate() - Number(range[1]) + 1);
+        setBusy(true);
+        setStatus("Загрузка доходов за выбранный период…");
+        load("/api/web/income?from=" + dateInputValue(from) + "&through=" + dateInputValue(through))
+          .then(renderIncome)
+          .then(function () { setStatus("Доходы обновлены: " + new Date().toLocaleString("ru-RU"), "success"); })
+          .catch(function () { errorState(container, "Не удалось загрузить доходы за период"); })
+          .finally(function () { setBusy(false); });
+      });
+      rangeBar.appendChild(button);
+    });
+    container.appendChild(rangeBar);
     metricGrid(container, [
       { label: "Счетов", value: accounts.length, note: "за выбранный период" },
       { label: "Период с", value: data.from || "—", note: "дата начала" },
@@ -405,7 +431,7 @@
         var warning = document.createElement("div");
         warning.className = "notice is-warning";
         text(warning, "strong", "Период неполный");
-        text(warning, "span", " Часть доходных данных отсутствует.");
+        text(warning, "span", " " + (account.warning || "Часть доходных данных отсутствует.") + ".");
         card.appendChild(warning);
       }
       var currencies = account.currencies || [];
@@ -437,8 +463,37 @@
         });
         card.appendChild(grid);
       }
+      var securities = Array.isArray(account.securities) ? account.securities : [];
+      if (securities.length > 0) {
+        var details = document.createElement("details");
+        details.className = "income-securities";
+        var summary = document.createElement("summary");
+        summary.className = "positions-title";
+        summary.textContent = "По инструментам · " + securities.length;
+        details.appendChild(summary);
+        securities.forEach(function (security) {
+          var row = document.createElement("div");
+          row.className = "income-security-row";
+          var label = (security.ticker || security.name || "Инструмент") + " · " + (security.currency || "—");
+          text(row, "strong", label, "position-ticker");
+          text(row, "span", "Количество: " + (security.quantity || "—") +
+            " · сделки: " + (security.realized == null ? "—" : formatAmount(security.realized)) +
+            " · переоценка: " + (security.unrealized == null ? "—" : formatAmount(security.unrealized)) +
+            " · итог: " + (security.total == null ? "—" : formatAmount(security.total)), "income-security-values");
+          if (security.gap) text(row, "span", "Недостаточно данных: " + security.gap, "card-subtitle");
+          details.appendChild(row);
+        });
+        card.appendChild(details);
+      }
       container.appendChild(card);
     });
+  }
+
+  function dateInputValue(date) {
+    var year = date.getFullYear();
+    var month = String(date.getMonth() + 1).padStart(2, "0");
+    var day = String(date.getDate()).padStart(2, "0");
+    return year + "-" + month + "-" + day;
   }
 
   function renderEvaluation(data) {
@@ -725,7 +780,20 @@
       var card = document.createElement("article");
       card.className = "news-card";
       text(card, "span", index + 1, "news-number");
-      text(card, "h3", item.title || "Без заголовка", "news-title");
+      var title = document.createElement("h3");
+      title.className = "news-title";
+      var url = typeof item.url === "string" && /^https:\/\/www\.moex\.com\/n[1-9][0-9]*$/.test(item.url) ? item.url : null;
+      if (url) {
+        var link = document.createElement("a");
+        link.href = url;
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+        link.textContent = item.title || "Без заголовка";
+        title.appendChild(link);
+      } else {
+        title.textContent = item.title || "Без заголовка";
+      }
+      card.appendChild(title);
       text(card, "p", dateLabel(item.publishedAt), "news-date");
       list.appendChild(card);
     });

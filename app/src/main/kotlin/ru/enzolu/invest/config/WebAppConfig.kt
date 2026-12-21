@@ -16,6 +16,7 @@ import ru.enzolu.invest.domain.money.Money
 import ru.enzolu.invest.digest.analysis.IncomeView
 import ru.enzolu.invest.digest.analysis.IncomeAccount
 import ru.enzolu.invest.analytics.portfolio.FinancialPeriod
+import ru.enzolu.invest.analytics.portfolio.ResultGap
 import ru.enzolu.invest.domain.time.moscowDate
 import ru.enzolu.invest.telegram.web.TelegramWebAppAuth
 import ru.enzolu.invest.domain.port.SandboxPortfolioReader
@@ -105,6 +106,15 @@ private fun IncomeView.toWeb() = WebIncomeResponse(
 private fun IncomeAccount.toWeb(from: LocalDate, through: LocalDate): WebIncomeAccount {
     val end = takenAt?.moscowDate()?.let { minOf(it, through) }
     val period = end?.takeIf { it >= from }?.let { history?.period(from, it) }
+    val gap = period?.gap
+    val warning = when {
+        end == null -> "Нет сохранённого снимка портфеля"
+        end < from -> "Снимок портфеля раньше начала выбранного периода"
+        end < through -> "Снимок устарел, расчёт выполнен по ${end}"
+        period == null -> "История доходов недоступна для выбранного периода"
+        gap != null -> "Недостаточно данных: ${gap.explainForWeb()}"
+        else -> null
+    }
     return WebIncomeAccount(
         name = name,
         takenAt = takenAt?.toString(),
@@ -113,7 +123,36 @@ private fun IncomeAccount.toWeb(from: LocalDate, through: LocalDate): WebIncomeA
         currencies = period?.currencies.orEmpty().sortedBy { it.code }.mapNotNull { currency ->
             period?.currency(currency)
         },
+        warning = warning,
+        securities = period?.securities.orEmpty().map { row ->
+            val instrument = instruments[row.uid]
+            WebIncomeSecurity(
+                ticker = instrument?.ticker,
+                name = instrument?.name,
+                assetClass = instrument?.type?.name,
+                currency = row.currency.code,
+                quantity = row.quantity?.toPlainString(),
+                opening = row.opening?.amount?.toPlainString(),
+                closing = row.closing?.amount?.toPlainString(),
+                realized = row.realized?.amount?.toPlainString(),
+                unrealized = row.unrealizedChange?.amount?.toPlainString(),
+                total = row.net?.amount?.toPlainString(),
+                gap = row.gap?.explainForWeb(),
+            )
+        },
     )
+}
+
+private fun ResultGap.explainForWeb() = when (this) {
+    ResultGap.HISTORY -> "не удалось сверить историю позиции"
+    ResultGap.QUOTE -> "нет цены, номинала или НКД на границе периода"
+    ResultGap.QUOTE_MISSING -> "нет котировки, номинала или НКД на границе периода"
+    ResultGap.QUOTE_STALE -> "последняя котировка старше допустимого окна"
+    ResultGap.SNAPSHOT -> "сверка снимка или операций не подтверждена"
+    ResultGap.INSTRUMENT -> "нет надёжных данных об инструменте"
+    ResultGap.CURRENCY -> "разные валюты"
+    ResultGap.ACTIONS -> "недоступны данные о преобразованиях"
+    ResultGap.MOVEMENT -> "есть неразобранные операции"
 }
 
 private fun FinancialPeriod.currency(currency: CurrencyCode): WebIncomeCurrency? {

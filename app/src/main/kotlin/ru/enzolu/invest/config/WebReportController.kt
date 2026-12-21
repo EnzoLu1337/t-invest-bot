@@ -108,6 +108,8 @@ data class WebIncomeAccount(
     val availableThrough: String?,
     val complete: Boolean,
     val currencies: List<WebIncomeCurrency>,
+    val warning: String? = null,
+    val securities: List<WebIncomeSecurity> = emptyList(),
 )
 
 data class WebIncomeCurrency(
@@ -119,6 +121,20 @@ data class WebIncomeCurrency(
     val realized: String?,
     val unrealized: String?,
     val total: String?,
+)
+
+data class WebIncomeSecurity(
+    val ticker: String?,
+    val name: String?,
+    val assetClass: String?,
+    val currency: String,
+    val quantity: String?,
+    val opening: String?,
+    val closing: String?,
+    val realized: String?,
+    val unrealized: String?,
+    val total: String?,
+    val gap: String?,
 )
 
 data class WebEvaluationResponse(
