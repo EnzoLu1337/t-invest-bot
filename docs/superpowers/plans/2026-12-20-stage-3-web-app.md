@@ -1,5 +1,11 @@
 # Stage 3: Telegram Mini App foundation
 
+**Status: complete for this plan.** Authentication, read-only report routes,
+the responsive shell, research view, sandbox observation section, and the
+verified UI surface are implemented. Further filters, drill-downs, charts and
+status views belong to Stage 6 of the current product roadmap. Use
+`2026-12-21-current-roadmap.md` for current work.
+
 ## Goal
 
 Provide a read-only HTTP contract for a future Telegram Mini App while keeping
@@ -8,7 +14,10 @@ The web surface is disabled by default and authenticates every request with
 Telegram Web App `initData` verified against the configured bot token and owner
 chat ID.
 
-## Delivery order
+## Delivery order (completed)
+
+The five delivery steps below are complete for this plan. Future UI work is
+tracked in Stage 6 of the current roadmap.
 
 1. **Authentication**
    - Verify the Telegram HMAC-SHA256 `data_check_string`.

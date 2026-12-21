@@ -1,5 +1,7 @@
 # Plan 1 — Foundation Implementation Plan
 
+> Historical implementation record. The original checklist is preserved for traceability and is not an active task list. Use `2026-12-21-current-roadmap.md` and `HANDOFF.md` for current status.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Replace the Gradle template with the project skeleton: convention plugins, the `domain` module with money/price value types and the portfolio model, the `storage` module with Liquibase migrations and JPA repository adapters, the bootable `app` module, Docker deployment and the project instruction files.
@@ -2359,7 +2361,7 @@ git commit -m "Add Docker deployment with PostgreSQL"
 # Invest Bot
 
 Personal bot for T-Bank Invest: evening market digest with live portfolio data, Telegram Q&A,
-later sandbox and real trading. Stage 1 spec: `docs/superpowers/specs/2026-10-29-invest-bot-digest-design.md`.
+sandbox observation and opt-in automation, with real trading deferred. Stage 1 spec: `docs/superpowers/specs/2026-10-29-invest-bot-digest-design.md`.
 Implementation plans: `docs/superpowers/plans/`.
 
 ## Language

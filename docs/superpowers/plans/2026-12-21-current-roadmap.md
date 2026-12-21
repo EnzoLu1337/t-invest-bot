@@ -1,0 +1,89 @@
+# Current product roadmap
+
+This document is the authoritative status map for the current investment-bot
+roadmap. Historical implementation plans retain their original checklists and
+are not active task lists. Runtime evidence belongs in
+[`HANDOFF.md`](../../../HANDOFF.md).
+
+## Stage 1 — sandbox observability
+
+**Status: complete.** The Mini App and bot observation surfaces now cover the
+bounded sandbox order history, `planned`/`filled`/`partial`/`rejected`/`unknown`
+statuses, requested and executed lots, fill ratio, adverse slippage,
+recommendation-run links, realized and unrealized P&L, and explicit
+`FRESH`/`STALE`/`UNAVAILABLE`/`NO_ACCOUNT`/`DISABLED` states. Missing cost basis
+and incomplete results remain explicit. Manual order submission is absent from
+the Mini App. The live sandbox account was checked through the bot and the
+Mini App without submitting an order.
+
+Evidence is recorded in `HANDOFF.md` and covered by
+`ShadowPortfolioMetricsTest`, `ShadowExecutionQualityTest`,
+`WebShadowPortfolioMappingTest`, and the static Mini App tests.
+
+## Stage 2 — AI context expansion
+
+**Status: complete.** `DecisionRequest` now carries a bounded structured
+context with sandbox freshness, positions, requested and executed lots, fill
+ratio, adverse slippage and recommendation-run links. It also includes prior
+recommendation outcomes, risk profile, horizon, contribution plan, liquidity
+limits, structured corporate events, selected issuer-report facts, and policy
+block codes. Missing sandbox data stays explicit as `DISABLED`, `NO_ACCOUNT`,
+`FRESH`, `STALE`, `UNAVAILABLE` or `INCOMPLETE`. The OmniRoute payload uses
+prompt/schema version `digest-decisions-v8` and sends no raw text, provider
+account identifiers or unverified news.
+
+The context is assembled in `DigestInput.modelRequest()` and wired into the
+scheduled digest in `DailyDigestConfig`. It is bounded to 50 positions, 30
+executions, 30 outcomes, 40 corporate events, 30 issuers and 50 policy blocks.
+Focused digest and LLM tests pass. Docker-backed app integration tests pass in
+the local Colima/Testcontainers environment when the Docker socket system
+property and socket override are supplied.
+
+## Stage 3 — full recommendation report
+
+**Status: complete.** The shared evaluation contract now exposes one bounded
+card per official recommendation with instrument and action, thesis and
+valuation, supporting facts and sources, counterargument, uncertainty,
+horizon, entry and cancellation conditions, position sizing, maximum budget,
+policy constraints, current lifecycle status, and linked Sandbox execution
+results. The same cards are rendered by Telegram `/evaluation` and the Mini
+App Evaluation section. Blocked, expired, triggered, executed and Sandbox
+statuses remain explicit. No broker write path was added.
+
+## Stage 4 — recommendation quality evaluation
+
+**Status: partial.** Forecast returns, benchmark-relative excess, trigger
+quality, pending states, and execution quality are implemented. Hit rate,
+drawdown, separate BUY/SELL and asset-class slices, recommendation version
+history, and the complete requested aggregate view remain open.
+
+## Stage 5 — daily operations
+
+**Status: partial.** Sandbox freshness and incomplete/unavailable states exist.
+A unified operational status contract still needs portfolio and market-data
+age, digest time, collection coverage, research freshness, scheduler state,
+provider partial failures, AI daily limit, Telegram warnings, and a Mini App
+status section.
+
+## Stage 6 — Mini App development
+
+**Status: partial.** The responsive tabbed shell, Portfolio, Income,
+Evaluation, MOEX News, and Sandbox sections are live. Account/instrument/class/
+status filters, instrument details, recommendation history drill-down,
+dedicated sandbox analytics, charts, source freshness, and final design polish
+remain open.
+
+## Stage 7 — release reliability
+
+**Status: partial.** CI, Docker health checks, packaged-JAR checks, remote
+health checks, authorization checks, and browser smoke verification exist.
+Tracked deploy Compose, automated deploy smoke, migration/readiness checks,
+backup verification, OmniRoute cost controls, and one release checklist remain
+open.
+
+## Stage 8 — real trading preparation
+
+**Status: not started.** Production remains read-only. Any future trading work
+requires a separate trading policy, manual confirmation, kill switch, daily and
+position limits, duplicate-order protection, dry-run, audit, reconcile/rollback,
+and explicit owner approval.

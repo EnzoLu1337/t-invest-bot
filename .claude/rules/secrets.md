@@ -19,7 +19,7 @@
   Keep unknown prices distinct from explicit zero and use exact model names for estimated rates.
 - OmniRoute settings are optional and default off; never log their key, URL, model, request, response, or exception details.
   Enabling the adapter transfers compact portfolio facts to the configured provider. Keep its activation independent from automatic scheduling.
-  The digest-decisions-v7 request retains the v5 public BOND_YIELD projection.
+  The digest-decisions-v8 request retains the v5 public BOND_YIELD projection.
   Price levels, event conditions and review type are response fields only.
   Keep prior terms, review links, dividend checks and execution reasons local.
   Never project tradeOperations, tradeActions, TradeTerms or TradeClose to the provider.

@@ -1,7 +1,8 @@
 # Invest Bot
 
 Личный бот для T-Bank Инвестиций: вечерняя сводка по рынку с точными данными портфеля,
-ответы на вопросы в Telegram, в дальнейшем — торговля в песочнице и на отдельном счёте.
+ответы на вопросы в Telegram, наблюдение и автоматизация песочницы, а в дальнейшем —
+торговля на отдельном счёте.
 
 Дизайн первого этапа: `docs/superpowers/specs/2026-10-29-invest-bot-digest-design.md`.
 
@@ -769,7 +770,7 @@ docker compose -f docker-compose.yml -f docker-compose.ratings.yml up -d --build
 # Только macOS с Colima
 export DOCKER_HOST="unix://$HOME/.colima/default/docker.sock"
 export TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE=/var/run/docker.sock
-./gradlew build
+./gradlew build -Ddocker.host="unix://$HOME/.colima/default/docker.sock"
 ```
 
 ## Запуск на сервере

@@ -1,5 +1,8 @@
 # Plan 7. Recommendations and evidence
 
+**Status: complete.** This is a historical implementation record. Use
+`2026-12-21-current-roadmap.md` for current work.
+
 Scope: [Stage 1](../specs/2026-10-29-invest-bot-digest-design.md) §§8–14.
 Use the [coverage map](2026-12-19-stage-1-coverage.md) for other remaining work.
 Keep broker access read-only. Do not send a new category of private data to a provider.

@@ -1,5 +1,10 @@
 # Stage 1 coverage and remaining work
 
+**Status: complete for the original Stage 1 contract.** This coverage map is
+an audit of the earlier digest contract. Sandbox execution and evaluation were
+implemented later in the historical Stage 2 plan. Use
+`2026-12-21-current-roadmap.md` for the current product roadmap.
+
 Use this map before choosing work from the [design](../specs/2026-10-29-invest-bot-digest-design.md).
 Reviewed against Kotlin sources, SQL migrations through 056 and executable tests. Entries name searchable classes and test suites.
 Coverage describes code paths. Provider access, live data availability and enabled flags vary.
@@ -46,7 +51,7 @@ in [secrets.md](../../../.claude/rules/secrets.md).
 
 | Sections | Existing behavior and evidence | Remaining work or boundary |
 |---|---|---|
-| 0–5, 20–21 | Read-only BrokerPort, ten modules in settings.gradle.kts, InvestApplicationTest. | Assistant reads snapshots without broker calls. Trading, sandbox and evaluation reports belong to later stages. |
+| 0–5, 20–21 | Read-only BrokerPort, ten modules in settings.gradle.kts, InvestApplicationTest. | Assistant reads snapshots without broker calls. Sandbox execution and evaluation reports were delivered by the historical Stage 2 plan. Real trading remains a later stage. |
 | 6, 8.1–8.2 | StoredFactSheetTest, FreshnessTest, PortfolioSyncTest, MarketDataSyncTest and ClaimVerifierTest cover collection and local evidence. DigestArchiveJson now stores typed facts, commentary evidence, bounded preview research replay metadata and a structured local run-state section for reviewed UIDs, instrument identity, recommendations, closes, triggers and reviews. | Migration 045 adds delivery-scoped price confirmation. Archive read consumers remain limited to existing `/why`, recovery and replay paths. |
 | 7.1–7.2 | MarketOverviewTest, InstrumentStatsTest, CorporateCalendarTest, MoexIssClientTest, MarketBreadthRepositoryTest and CommodityFutureRepositoryTest. Indices, rates, G-curve, equity statistics, TQBR breadth and traded value, FORTS front-month Brent/Gold/Natural Gas, CBR USD/CNY/EUR rates, MOEX CNYRUB_TOM, calendar and weekly financials. `TinvestConsensus` exposes bounded typed analyst estimates. `StoredFactSheet` projects current weekly target price, target range, recommendation counts and recommendation code as estimate-only facts. PostgreSQL migration `054-fundamentals-consensus` preserves them across restarts. | Broader macro evidence. |
 | 7.3–7.5 | BondMathTest, ProfileBuilderTest, IssueRatingIntegrationTest, PortfolioReportTest, IncomeReportTest. Bond metrics, exposure, policy, returns and cash reports. Candidate share, bond and fund screens add exact catalogue identity, current market evidence and first-lot preflight checks. Share candidates also carry optional broker dividend-yield evidence into the bounded BUY context. | Historical identity and price gaps remain explicit in income reports. Broader rating and fund valuation sources remain open. |

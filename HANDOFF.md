@@ -1,6 +1,13 @@
-# Invest Bot handoff: 2026-12-20
+# Invest Bot handoff: 2026-12-21
 
-## Next development cycle: Sandbox observability and recommendation parity
+## Current roadmap status
+
+The authoritative roadmap is
+[`docs/superpowers/plans/2026-12-21-current-roadmap.md`](docs/superpowers/plans/2026-12-21-current-roadmap.md).
+Stage 1 sandbox observability, Stage 2 structured AI-context expansion and
+Stage 3 full recommendation reports are complete. The next development work
+starts with Stage 4 recommendation-quality evaluation. Production remains
+read-only.
 
 The current production rollout has the safe functional contours enabled. The
 production broker remains read-only, while sandbox automation, daily digest,
@@ -9,33 +16,7 @@ remote deploy Compose override. The ratings browser is attached to the
 application network and the application health probe is green. Test-only flags
 remain disabled.
 
-The next work is ordered as follows.
-
-1. **Sandbox observability.** Finish readable instrument labels, then add
-   execution-quality history, realized and unrealized result summaries, and
-   explicit stale or unavailable states. Keep all browser responses sanitized
-   and leave manual order submission out of the Mini App.
-2. **Recommendation report parity.** Extend the Evaluation view with the
-   recommendation thesis, evidence status, trigger state, policy constraints,
-   sizing and source links already available in the deterministic backend.
-   Model commentary stays optional and must remain subordinate to stored facts.
-3. **Freshness and daily operations.** Show snapshot age, collection coverage,
-   research freshness and scheduler health in one bounded status card. Add
-   regression checks for stale data and provider outages.
-4. **Mini App usability.** Add scoped period filters and drill-down views for
-   portfolio, income, evaluation and Sandbox, then verify the responsive layout
-   in AyuGram after each user-visible slice.
-5. **Release discipline.** Keep CI, packaged-JAR smoke, remote health, runtime
-   flag inspection and real Telegram verification as completion gates for every
-   slice. Production trading stays disabled until a separate owner-approved
-   design and safety review.
-
-The first slice of item 1 is complete. Sandbox positions now resolve stored
-tickers and instrument names when available, with the instrument UID retained
-only as a fallback for unknown catalogue rows. The focused mapping regression
-test, production deployment, CI and real AyuGram Mini App verification passed.
-
-The next Sandbox observability slice is implemented locally. The web response
+Stage 1 is complete. The web response
 now includes a bounded 30-day order history linked to the recommendation run,
 requested and executed lots, fill ratio, adverse slippage and sanitized
 instrument labels. It also exposes realized P&L from persisted sandbox fills
@@ -48,6 +29,32 @@ was deployed to the VM, GitHub Actions completed successfully, and the real
 AyuGram Mini App check passed. The live Sandbox account had a fresh snapshot
 and one position, with no recent orders, so the history empty state was
 verified. No sandbox order was submitted during the check.
+
+Stage 2 is complete. `DecisionRequest` carries bounded structured context for
+sandbox state and executions, prior recommendation outcomes, policy profile,
+contribution plan, liquidity limits, corporate events, issuer facts and policy
+block codes. Each execution keeps its recommendation-run link. The context
+uses explicit sandbox availability states and excludes raw text, provider
+account identifiers and unverified news. OmniRoute uses prompt/schema version
+`digest-decisions-v8`. Focused `digest` and `llm` suites plus app test-source
+compilation pass. The two affected Docker-backed app integration classes also
+pass with Colima using the Testcontainers 2.x system property
+`-Ddocker.host=unix://$HOME/.colima/default/docker.sock` and the socket
+override. The complete offline build also passes with the same Colima settings
+(`61 actionable tasks`, `18 executed`, `43 up-to-date`). Stage 3 recommendation
+report parity is now complete. The next open roadmap slice is Stage 4
+recommendation-quality evaluation.
+Production trading stays disabled until Stage 8 and separate owner approval.
+
+Stage 3 is complete. `RecommendationEvaluationReport` produces one shared
+structured card per official recommendation with thesis, supporting facts,
+counterargument, uncertainty, horizon, entry and cancellation conditions,
+position sizing, maximum budget, policy constraints, lifecycle status and
+Sandbox execution quality. Telegram `/evaluation` renders the cards, and the
+Mini App receives the same data in `/api/web/evaluation` and renders
+recommendation cards. The contract is covered by digest, storage and web
+tests. The full offline build and Colima-backed integration tests passed after
+the change. No broker write path or production deployment was performed.
 
 ## Telegram Mini App interface redesign
 
@@ -184,9 +191,10 @@ fail-closed valuation behaviour while giving the Russian income report a useful
 diagnostic. Regression coverage uses a checked holding with a stale bar and the
 same holding without any bar. Analytics and digest test suites passed.
 
-This is a source-only improvement. No broker write, sandbox order, deployment,
-or configuration change was made. The next functional slice remains bounded
-historical identity and price recovery, followed by sandbox lifecycle work.
+This was a source-only improvement. No broker write, sandbox order, deployment,
+or configuration change was made at that time. The next functional slice was
+then bounded historical identity and price recovery, followed by sandbox
+lifecycle work. Later entries record those subsequent changes.
 
 ## Stage 3 first slice: Telegram Mini App foundation
 
@@ -231,10 +239,10 @@ After the final image restore, AyuGram received a real owner-chat `/help`
 response with the expected Russian command list. The Telegram regression check
 did not enable Web App or sandbox flags and did not submit any order.
 
-The stage plan is `docs/superpowers/plans/2026-12-20-stage-3-web-app.md`.
+The stage plan at that time was `docs/superpowers/plans/2026-12-20-stage-3-web-app.md`.
 The authentication, read-only portfolio API and first static Mini App shell
-slice are complete. The next slice is bounded read-only income and evaluation
-coverage. Real bot checks remain part of each user-visible slice. No `.env`,
+slice were complete. The next slice was bounded read-only income and evaluation
+coverage. Real bot checks remained part of each user-visible slice. No `.env`,
 production token, deployment or push was changed.
 
 ## Stage 3 second slice: read-only reports
@@ -278,8 +286,9 @@ test tasks passed. The application context smoke passed with Colima. A separate
 container trying to bind the macOS Colima Unix socket. This is an environment
 failure before the Spring context starts, not a menu assertion failure.
 
-The next slice is richer read-only navigation and then configuring a real
-HTTPS deployment URL before enabling the Telegram menu in the running stack.
+At that time the next slice was richer read-only navigation and then
+configuring a real HTTPS deployment URL before enabling the Telegram menu in
+the running stack. Later entries record that launch-path work.
 
 ## Stage 3 fourth slice: Mini App navigation
 
@@ -295,9 +304,10 @@ was rebuilt and the running Compose app returned health HTTP 200, shell HTTP
 200 with the navigation markup and HTTP 404 for the disabled income endpoint.
 The real AyuGram owner-chat `/help` check passed after the image update.
 
-No deployment HTTPS URL is configured, so the native Telegram menu remains
-disabled in the running stack. The next step is to choose or provision the
-actual HTTPS hosting URL, then enable and verify the Mini App launch button.
+No deployment HTTPS URL was configured at that time, so the native Telegram
+menu remained disabled in the running stack. The next step was to choose or
+provision the actual HTTPS hosting URL, then enable and verify the Mini App
+launch button. Later entries record that verification.
 
 ## Stage 2 verification refresh: sandbox Telegram wiring
 
@@ -398,9 +408,10 @@ returned the command list, `/market` returned the stored market and macro
 overview, `/portfolio` returned the stored portfolio report with incomplete
 history clearly marked, `/income 01.12.2026 15.12.2026` returned the bounded
 financial report, and `/evaluation` returned the empty recommendation-quality
-state. These checks were read-only and did not trigger a broker refresh or
-order. Mini App activation remains intentionally deferred until the remaining
-functional backlog is explicitly closed.
+state. These checks were read-only and did not trigger a broker refresh or order.
+At that time Mini App activation remained intentionally deferred until the
+remaining functional backlog was explicitly closed. Later entries record its
+activation and verification.
 
 ## Stage 2 continuation: sandbox order reconciliation
 
@@ -460,9 +471,9 @@ It calculates signed BUY/SELL returns, benchmark-relative excess, horizon
 endpoints, trigger-without-fill results and explicit pending states. The digest
 layer joins persisted official recommendation terms with instrument and MOEX
 bars in `RecommendationEvaluationReport`; Telegram exposes the private
-`/evaluation` command. Missing identity and missing synchronized bars remain
-visible in the report. Execution quality is intentionally deferred until
-shadow fills exist.
+`/evaluation` command. Missing identity and missing synchronized bars remained visible in the report.
+At that time execution quality was intentionally deferred until shadow fills
+existed.
 
 `ShadowOrderPlanner` creates stable sandbox-only intents and rejects real
 accounts, blocked recommendations, unreached conditions, missing persisted
@@ -474,10 +485,11 @@ the `SANDBOX_SHADOW` account kind and verifies broker lot counts. A separate
 Spring bean can expose the sandbox adapter only when `TINVEST_SANDBOX_ENABLED`
 is explicitly true. No active route or Telegram command invokes it.
 
-`ShadowExecutionEvaluator` now turns a sandbox receipt into filled, partial,
+`ShadowExecutionEvaluator` then turned a sandbox receipt into filled, partial,
 rejected or unknown status, fill ratio and adverse slippage against the stored
-recommendation reference. Missing execution price remains unknown. Persisting
-receipts and exposing execution-quality aggregates remain a later Stage 2 step.
+recommendation reference. Missing execution price remained unknown. At that
+time persisting receipts and exposing execution-quality aggregates remained a
+later Stage 2 step. Later entries record their completion.
 
 The focused analytics, digest and Telegram suites pass. The local Stage 1
 follow-up backlog is tracked in
@@ -1256,7 +1268,7 @@ After the catalogue-fallback change, the rebuilt local app passed a fresh AyuGra
 4. Local read-only verification exercised five periods. Daily and December-to-date results matched the independent change in account value minus signed external transfers. The December opening mark was recovered, not an observed exchange close. Annual cash reconciled, but annual total profit remained **incomplete** due to missing historical quotes, catalogue or movement evidence. The 30-day window lacked marks for an unsupported venue and an amortizing bond. Missing is not zero. Do not publish partial aggregates as complete or substitute a different venue's history.
 5. Local follow-up after 57cb545 reduced annual gaps from 18 to 6. Three opening marks are missing, one unsupported venue has a movement discrepancy and two historical UIDs are missing from the catalogue. Alternative identifiers resolve to different UIDs. Combined quantities reconcile at synced checkpoints but cannot establish a conversion date. Require dated evidence before joining histories. See .claude/rules/tinvest.md and .claude/rules/domain-types.md.
 6. Full market sync rotates historical quote requests including sold series and repairs missing sessions before the first stored bar. Portfolio sync retries missing historical catalogue entries and rejects broker catalogue responses whose UID differs from the requested current or historical UID. Both have separate three-request repair budgets. Report reads remain local. Financial replay now covers unchanged amortizing holdings between checked marks and narrowly bounded intraday shorts.
-7. Next candidates, subject to owner priorities: investigate missing price and instrument history, review legacy and bond boundaries, and verify Telegram usability. 6.1.6 financial issuer breakdown verified via /portfolio in Telegram. The banks policy key still covers the financial sector by default. See .claude/rules/policy.md for the separate issuer mapping. 6.1.7 main sessions and RUB bond T+1 deployed locally. The static 2025-2027 schedule matched all 495 IMOEX sessions through 2026-12-14. See .claude/rules/market-data.md before extending coverage. 6.2 compact /portfolio and stored details verified via Telegram. Fund distributions are a subset of broker dividends in /income. Prompt digest-watch-v3 uses unchanged schema and evidence scope. Local synthetic tests passed, live commentary quality remains unverified. News, dialogue and ideas are in progress. Sandbox and live trading are later stages, not authorized here.
+7. Next candidates, subject to owner priorities: investigate missing price and instrument history, review legacy and bond boundaries, and verify Telegram usability. 6.1.6 financial issuer breakdown verified via /portfolio in Telegram. The banks policy key still covers the financial sector by default. See .claude/rules/policy.md for the separate issuer mapping. 6.1.7 main sessions and RUB bond T+1 deployed locally. The static 2025-2027 schedule matched all 495 IMOEX sessions through 2026-12-14. See .claude/rules/market-data.md before extending coverage. 6.2 compact /portfolio and stored details verified via Telegram. Fund distributions are a subset of broker dividends in /income. Prompt digest-watch-v3 uses unchanged schema and evidence scope. Local synthetic tests passed, live commentary quality remains unverified. News, dialogue and ideas are in progress. At that earlier point, sandbox and live trading were later stages, and no trading was authorized.
 
 ## Research and dialogue increment
 

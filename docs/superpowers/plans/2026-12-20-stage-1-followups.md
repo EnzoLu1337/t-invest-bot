@@ -1,5 +1,10 @@
 # Stage 1 follow-up backlog
 
+This is the follow-up backlog for the original investment-bot Stage 1
+coverage map. It is separate from the current product roadmap Stage 1, which
+is the completed sandbox-observability slice. Use
+`2026-12-21-current-roadmap.md` for current work.
+
 These are verified Stage 1 coverage boundaries. Keep them tracked while Stage 2–4 work proceeds. They do not block the completed Stage 1 contract.
 
 | Area | Follow-up | Current effect | Priority after main stages |

@@ -1,7 +1,7 @@
 # Invest Bot
 
 Personal bot for T-Bank Invest: evening market digest with live portfolio data, Telegram Q&A,
-later sandbox and real trading. Stage 1 spec: `docs/superpowers/specs/2026-10-29-invest-bot-digest-design.md`.
+sandbox observation and opt-in automation, with real trading deferred. Stage 1 spec: `docs/superpowers/specs/2026-10-29-invest-bot-digest-design.md`.
 Implementation plans: `docs/superpowers/plans/`.
 
 ## Language
@@ -28,9 +28,12 @@ Implementation plans: `docs/superpowers/plans/`.
 - The app needs `TINVEST_TOKEN` (read-only), `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` in `.env`;
   `TELEGRAM_ENABLED=false` starts it without the bot. Never create or overwrite `.env`.
 
-Docker runs through Colima. Integration tests (Testcontainers) need:
+Docker runs through Colima. Integration tests (Testcontainers 2.x) need:
 `colima start`, `DOCKER_HOST=unix://$HOME/.colima/default/docker.sock`,
-`TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE=/var/run/docker.sock`.
+`TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE=/var/run/docker.sock`, and
+`-Ddocker.host=unix://$HOME/.colima/default/docker.sock` on the Gradle command.
+The system property is required when the local Docker socket is outside
+`/var/run/docker.sock`.
 
 - Commit with explicit paths (`git add <paths>`), not `git add -A`: IntelliJ writes `.idea/*` files that must not be committed.
 - Tests use JUnit Jupiter (version from the Boot BOM, 6.x).

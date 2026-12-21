@@ -1,5 +1,7 @@
 # Plan 4 — Investment Policy, Instrument Profile, `/check` Implementation Plan
 
+> Historical implementation record. The original checklist is preserved for traceability and is not an active task list. Use `2026-12-21-current-roadmap.md` and `HANDOFF.md` for current status.
+
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** Load and validate the owner's investment policy (`config/policy.yaml`), build an automatic instrument

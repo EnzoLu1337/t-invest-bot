@@ -1,5 +1,12 @@
 # Stage 2: shadow portfolio and recommendation evaluation
 
+**Status: complete.** This historical project Stage 2 is implemented through
+the deterministic evaluation report, sandbox planning and executor, persisted
+receipts, reconciliation, execution-quality aggregates, and the authorized
+live sandbox smoke. It is separate from Stage 2 of the current product roadmap,
+which is structured AI-context expansion. Use
+`2026-12-21-current-roadmap.md` for current work.
+
 ## Objective
 
 Use official Stage 1 recommendations to build a shadow portfolio and measure recommendation quality without touching the real account.
@@ -11,7 +18,10 @@ Stage 2 has two separate boundaries:
 
 The first boundary must remain useful when the sandbox is unavailable. The second boundary must target only accounts marked `SANDBOX_SHADOW`, reject real accounts, and require a persisted idempotency key for every order attempt.
 
-## Delivery order
+## Delivery order (completed)
+
+All six delivery steps below are complete. They are retained as the historical
+implementation sequence.
 
 1. Add pure forecast and signal evaluation over stored reference prices, benchmark values and dated closes.
 2. Add a read-only evaluation report and Telegram command backed by synthetic integration coverage.
