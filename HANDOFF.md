@@ -55,6 +55,35 @@ contract validation and shell syntax checks passed. The local build logs
 contain expected Telegram polling shutdown warnings from integration fixtures,
 with no test failures. No `.env` file was changed.
 
+## Mini App calendar and dividend vertical slice
+
+Commit `7a27666` connects the authenticated `/api/web/calendar` and
+`/api/web/dividends` routes to the saved `CorporateCalendar` service. The
+structured response now includes account snapshots, timeline rows, dividend
+terms, estimates, matching and credit evidence, booked income, and explicit
+`FRESH`/`PARTIAL`/`UNAVAILABLE` states. The Calendar tab renders those saved
+rows without triggering broker synchronization. The dividend `view` parameter
+is allowlisted and remains read-only. Detailed date controls, account filters
+and monthly grouping remain a later UI slice.
+
+Focused web tests, static shell tests and `node --check` passed. The local
+Gradle compilation and `:app:build -x test` passed. The local full build could
+not start Docker-backed integration contexts because Docker was unavailable,
+while CI run `50892220111` passed JVM build and tests, boot-jar migration and
+readiness smoke, release contract validation and container publication.
+
+The deployed image is `ghcr.io/enzolu1337/t-invest-bot:sha-7a27666` with the
+published amd64 manifest digest
+`sha256:27f14bcff145ef317ffbc13aec0fae7e7003d263fe8c56cad2e206ef26b52bb0`.
+Before rollout, PostgreSQL backup
+`/root/invest-backups/invest-20261221T203512Z.dump` was created and verified
+inside the PostgreSQL container with `pg_restore --list`. The application,
+PostgreSQL and ratings-browser containers are healthy. Local health and
+readiness returned `UP`, the public release smoke against
+`https://invest.enzolu.ru` passed, the Mini App shell contains Calendar,
+Income, Sandbox and Status, and unauthenticated `/api/web/calendar` returned
+HTTP 401. No production broker write or sandbox submission was executed.
+
 The current production rollout has the safe functional contours enabled. The
 production broker remains read-only, while sandbox automation, daily digest,
 research, ideas, assistant explanations and ratings are enabled through the

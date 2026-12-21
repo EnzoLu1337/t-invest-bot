@@ -86,13 +86,13 @@ Interfaces:
 ## Task 4: Transfer Calendar and Dividends views
 
 Files:
-- Create app/src/main/kotlin/ru/enzolu/invest/config/WebCalendarController.kt
-- Create app/src/main/kotlin/ru/enzolu/invest/config/WebDividendController.kt
+- Modify app/src/main/kotlin/ru/enzolu/invest/config/WebCalendarController.kt
+- Modify app/src/main/kotlin/ru/enzolu/invest/config/WebDividendController.kt
+- Create app/src/main/kotlin/ru/enzolu/invest/config/WebCorporateCalendar.kt
 - Modify app/src/main/kotlin/ru/enzolu/invest/config/WebAppConfig.kt
-- Modify app/src/main/resources/static/web/index.html
 - Modify app/src/main/resources/static/web/app.js
-- Test app/src/test/kotlin/ru/enzolu/invest/WebCalendarControllerTest.kt
-- Test app/src/test/kotlin/ru/enzolu/invest/WebDividendControllerTest.kt
+- Test app/src/test/kotlin/ru/enzolu/invest/WebParityControllerTest.kt
+- Test app/src/test/kotlin/ru/enzolu/invest/WebCorporateCalendarTest.kt
 
 Interfaces:
 - Consumes saved calendar and dividend analysis services used by CorporateCommand and IncomeReport.
@@ -101,7 +101,8 @@ Interfaces:
 - [x] Add failing tests for Moscow-inclusive date bounds, empty schedules, partial schedules and account-level dividend rows.
 - [x] Run the focused controller tests and verify the endpoints are absent.
 - [x] Map persisted calendar and payout records into structured DTOs with source freshness and missing coverage.
-- [x] Add Calendar and Dividends tabs with date controls, account filters, instrument details, payout history and monthly/daily grouping.
+- [x] Render saved Calendar and Dividends rows in the existing Calendar tab with account snapshot and warning states.
+- [ ] Add date controls, account filters, instrument details, payout history and monthly/daily grouping to the Mini App.
 - [x] Keep refresh actions separate from read-only views. An explicit refresh must use the existing owner policy.
 - [x] Run focused tests and commit with git commit -m "Add calendar and dividends views to Mini App".
 

@@ -83,13 +83,16 @@ release.
 The command-parity follow-up is implemented and deployed in separate
 authenticated read-only endpoints and navigation. Market uses the stored
 `MarketOverview`, news exposes canonical source metadata, income has bounded
-view/page parameters, and Calendar, Dividends, Ideas, Watchlist, Position,
-Assistant, Cost and Digest have explicit structured states. Portfolio detail
-and refresh also have separate routes. Some of these routes deliberately
-return `UNAVAILABLE` or `DISABLED` when no saved source exists or policy
-disallows a side effect. `/shadow submit`, production trading, and
-Telegram-only controls remain deferred by design. The immutable deployment
-and public shell smoke are recorded in `HANDOFF.md`. The execution plan is
+view/page parameters, and Calendar and Dividends now read the saved
+`CorporateCalendar` through structured DTOs. Ideas, Watchlist, Position,
+Assistant, Cost and Digest retain explicit structured states, with some
+sources still unavailable by design. Portfolio detail and refresh also have
+separate routes. The Calendar UI still needs date controls, account filters and
+monthly/daily grouping. Some routes deliberately return `UNAVAILABLE` or
+`DISABLED` when no saved source exists or policy disallows a side effect.
+`/shadow submit`, production trading, and Telegram-only controls remain
+deferred by design. The immutable deployment and public shell smoke are
+recorded in `HANDOFF.md`. The execution plan is
 [`2026-12-21-mini-app-command-parity.md`](2026-12-21-mini-app-command-parity.md).
 
 ## Stage 7 — release reliability
