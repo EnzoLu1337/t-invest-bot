@@ -4,10 +4,11 @@
 
 The authoritative roadmap is
 [`docs/superpowers/plans/2026-12-21-current-roadmap.md`](docs/superpowers/plans/2026-12-21-current-roadmap.md).
-Stages 1 through 6 are complete, including sandbox observability, structured
+Stages 1 through 7 are complete, including sandbox observability, structured
 AI-context expansion, full recommendation reports, recommendation-quality
-evaluation, the daily operational status contour and the expanded Mini App.
-The next development work starts with Stage 7 release reliability.
+evaluation, the daily operational status contour, the expanded Mini App and
+the tracked release reliability contract. The next development work starts
+with Stage 8 real trading preparation.
 Production remains read-only.
 
 The current production rollout has the safe functional contours enabled. The
@@ -103,6 +104,16 @@ expands recommendation version history, and provides dedicated Sandbox
 analytics with value, P&L and execution charts. The Status panel includes an
 explicit source-freshness view. The responsive bottom navigation remains
 available on mobile, and the static shell continues to use text nodes only.
+
+Stage 7 is complete. `docker-compose.release.yml` is a tracked deploy contract
+that requires an immutable `INVEST_IMAGE`, keeps the config mount read-only,
+and defaults all OmniRoute routes off with an explicit daily AI limit. CI now
+runs the boot-jar migration/readiness smoke and validates the release Compose
+contract. `scripts/release-smoke.sh` checks health, readiness and the Mini App
+shell, while `scripts/verify-postgres-backup.sh` validates a PostgreSQL
+custom-format archive. The operator path is documented in
+`docs/release-checklist.md`. The release artifacts are locally verified and
+have not been deployed or pushed.
 
 ## Web App entry redirect and remote verification
 

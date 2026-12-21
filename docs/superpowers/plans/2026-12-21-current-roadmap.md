@@ -81,11 +81,15 @@ The Stage 6 changes are locally verified and have not been deployed.
 
 ## Stage 7 — release reliability
 
-**Status: partial.** CI, Docker health checks, packaged-JAR checks, remote
-health checks, authorization checks, and browser smoke verification exist.
-Tracked deploy Compose, automated deploy smoke, migration/readiness checks,
-backup verification, OmniRoute cost controls, and one release checklist remain
-open.
+**Status: complete.** The tracked `docker-compose.release.yml` requires an
+immutable `INVEST_IMAGE` and keeps the application config read-only. CI runs a
+boot-jar migration/readiness smoke, validates the release Compose contract and
+checks the release scripts. `scripts/release-smoke.sh` verifies health,
+readiness and the Mini App shell. `scripts/verify-postgres-backup.sh` checks a
+PostgreSQL custom-format archive. OmniRoute routes default off with an
+explicit daily call limit, and the operator sequence is recorded in
+`docs/release-checklist.md`. No production deploy was performed for this
+stage.
 
 ## Stage 8 — real trading preparation
 
