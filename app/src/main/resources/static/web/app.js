@@ -16,6 +16,8 @@
   };
   var tabs = Object.keys(panels);
   var portfolioView = { data: null, account: "all", instrument: "all", assetClass: "all", status: "all" };
+  var evaluationView = { instrument: "all", action: "all", status: "all" };
+  var shadowView = { instrument: "all", status: "all" };
 
   if (telegram) {
     telegram.ready();
@@ -439,8 +441,19 @@
     var container = panels.evaluation;
     container.replaceChildren();
     sectionHeading(container, "КОНТРОЛЬ РЕКОМЕНДАЦИЙ", "Качество рекомендаций", "Что уже можно оценить по историческим выпускам.", data.from + " — " + data.through);
+    var allRecommendations = Array.isArray(data.recommendations) ? data.recommendations : [];
+    filterBar(container, "Фильтры рекомендаций", [
+      { id: "evaluation-instrument-filter", label: "Инструмент", value: evaluationView.instrument, options: filterOptions(allRecommendations.map(function (item) { return item.code || "Неизвестно"; })), change: function (value) { evaluationView.instrument = value; renderEvaluation(data); } },
+      { id: "evaluation-action-filter", label: "Действие", value: evaluationView.action, options: filterOptions(allRecommendations.map(function (item) { return item.action || "Неизвестно"; })), change: function (value) { evaluationView.action = value; renderEvaluation(data); } },
+      { id: "evaluation-status-filter", label: "Статус", value: evaluationView.status, options: filterOptions(allRecommendations.map(function (item) { return item.currentStatus || "Неизвестно"; })), change: function (value) { evaluationView.status = value; renderEvaluation(data); } },
+    ]);
+    var recommendations = allRecommendations.filter(function (recommendation) {
+      return (evaluationView.instrument === "all" || (recommendation.code || "Неизвестно") === evaluationView.instrument) &&
+        (evaluationView.action === "all" || (recommendation.action || "Неизвестно") === evaluationView.action) &&
+        (evaluationView.status === "all" || (recommendation.currentStatus || "Неизвестно") === evaluationView.status);
+    });
     metricGrid(container, [
-      { label: "Выпусков", value: data.total || 0, note: "в выбранном периоде" },
+      { label: "Выпусков", value: recommendations.length || data.total || 0, note: "после фильтров" },
       { label: "Оценено", value: data.ready || 0, note: "есть горизонт" },
       { label: "Ожидают", value: data.pending || 0, note: "горизонт ещё не наступил" },
       { label: "Триггер", value: data.triggered || 0, note: "достигнут сценарий" },
@@ -496,7 +509,6 @@
     }
     container.appendChild(card);
 
-    var recommendations = Array.isArray(data.recommendations) ? data.recommendations : [];
     if (recommendations.length === 0) {
       emptyState(container, "◔", "Детализация пока пуста", "Подробные карточки появятся после сохранения официальных рекомендаций.");
       return;
@@ -720,7 +732,18 @@
     var container = panels.shadow;
     container.replaceChildren();
     var execution = data.execution || {};
+    var allHistory = Array.isArray(data.history) ? data.history : [];
+    var history = allHistory.filter(function (order) {
+      var instrument = order.instrument || "Неизвестно";
+      var orderStatus = order.status || "UNKNOWN";
+      return (shadowView.instrument === "all" || instrument === shadowView.instrument) &&
+        (shadowView.status === "all" || orderStatus === shadowView.status);
+    });
     sectionHeading(container, "ТЕСТОВЫЙ КОНТУР", "Sandbox", "Автоматический эксперимент отделён от production-счёта.", data.from + " — " + data.through);
+    filterBar(container, "Фильтры Sandbox", [
+      { id: "sandbox-instrument-filter", label: "Инструмент", value: shadowView.instrument, options: filterOptions(allHistory.map(function (order) { return order.instrument || "Неизвестно"; })), change: function (value) { shadowView.instrument = value; renderShadow(data); } },
+      { id: "sandbox-status-filter", label: "Статус", value: shadowView.status, options: filterOptions(allHistory.map(function (order) { return order.status || "UNKNOWN"; })), change: function (value) { shadowView.status = value; renderShadow(data); } },
+    ]);
     var card = document.createElement("article");
     card.className = "sandbox-card";
     var head = document.createElement("div");
@@ -832,7 +855,6 @@
       text(portfolioNotice, "span", " Сводка заявок доступна, повторите обновление для чтения портфеля.");
       card.appendChild(portfolioNotice);
     }
-    var history = Array.isArray(data.history) ? data.history : [];
     if (history.length > 0) {
       var historyBlock = document.createElement("div");
       historyBlock.className = "shadow-history";
