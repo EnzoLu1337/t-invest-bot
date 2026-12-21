@@ -75,18 +75,37 @@ class MoexIssClientTest {
     @Test
     fun `TQBR breadth counts valid close pairs and sums traded value`() {
         val url = "$base/iss/history/engines/stock/markets/shares/boards/TQBR/securities.json" +
-            "?iss.meta=off&iss.only=history,history.cursor&history.columns=SECID,BOARDID,TRADEDATE,LEGALCLOSEPRICE,PREVLEGALCLOSEPRICE,VALUE" +
-            "&from=2026-12-08&till=2026-12-08&start=0"
+            "?iss.meta=off&iss.only=history,history.cursor&history.columns=SECID,BOARDID,TRADEDATE,LEGALCLOSEPRICE,VALUE" +
+            "&from=2026-11-24&till=2026-12-08&start=0"
         expect(url, """
-            {"history":{"columns":["SECID","BOARDID","TRADEDATE","LEGALCLOSEPRICE","PREVLEGALCLOSEPRICE","VALUE"],"data":[
-              ["SBER","TQBR","2026-12-08",100,90,100],
-              ["GAZP","TQBR","2026-12-08",80,90,20],
-              ["LKOH","TQBR","2026-12-08",70,70,10],
-              ["VOID","TQBR","2026-12-08",null,70,999]]},
-             "history.cursor":{"columns":["INDEX","TOTAL","PAGESIZE"],"data":[[0,4,4]]}}
+            {"history":{"columns":["SECID","BOARDID","TRADEDATE","LEGALCLOSEPRICE","VALUE"],"data":[
+              ["SBER","TQBR","2026-12-01",90,90],
+              ["GAZP","TQBR","2026-12-01",90,20],
+              ["LKOH","TQBR","2026-12-01",70,10],
+              ["SBER","TQBR","2026-12-08",100,100],
+              ["GAZP","TQBR","2026-12-08",80,20],
+              ["LKOH","TQBR","2026-12-08",70,10]]},
+             "history.cursor":{"columns":["INDEX","TOTAL","PAGESIZE"],"data":[[0,6,6]]}}
         """.trimIndent())
 
         client.breadth(date("2026-12-08")) shouldBe MarketBreadth(date("2026-12-08"), 1, 1, 1, BigDecimal("130"))
+    }
+
+    @Test
+    fun `currency history uses the currency engine and CLOSE`() {
+        val url = "$base/iss/history/engines/currency/markets/selt/boards/CETS/securities/CNYRUB_TOM.json" +
+            "?iss.meta=off&iss.only=history,history.cursor&history.columns=TRADEDATE,CLOSE,VALUE" +
+            "&from=2026-10-28&till=2026-10-30&start=0"
+        expect(url, """
+            {"history":{"columns":["TRADEDATE","CLOSE","VALUE"],"data":[
+              ["2026-10-30",12.08,1000000]]},
+             "history.cursor":{"columns":["INDEX","TOTAL","PAGESIZE"],"data":[[0,1,100]]}}
+        """.trimIndent())
+
+        client.history(MoexMarket.CURRENCY, "CETS", "CNYRUB_TOM", date("2026-10-28"), date("2026-10-30")) shouldContainExactly listOf(
+            DailyBar("CNYRUB_TOM", "CETS", date("2026-10-30"), BigDecimal("12.08"), QuoteUnit.CURRENCY,
+                BigDecimal("1000000")),
+        )
     }
 
     @Test

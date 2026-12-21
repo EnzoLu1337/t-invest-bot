@@ -138,16 +138,18 @@ class MoexIssClient(builder: RestClient.Builder, baseUrl: String, private val cl
 
     override fun history(market: MoexMarket, board: String, secid: String, from: LocalDate, till: LocalDate): List<DailyBar> =
         call("history of $secid") {
-            val closeColumn = if (market == MoexMarket.INDEX) "CLOSE" else "LEGALCLOSEPRICE"
+            val closeColumn = if (market == MoexMarket.INDEX || market == MoexMarket.CURRENCY) "CLOSE" else "LEGALCLOSEPRICE"
             val bondColumns = if (market == MoexMarket.BONDS) ",ACCINT,YIELDCLOSE,DURATION" else ""
+            val engine = if (market == MoexMarket.CURRENCY) "currency" else "stock"
+            val marketPath = if (market == MoexMarket.CURRENCY) "selt" else market.path
             val bars = mutableListOf<DailyBar>()
             var start = 0
             while (true) {
                 val blocks = get(
-                    "/iss/history/engines/stock/markets/{market}/boards/{board}/securities/{secid}.json" +
+                    "/iss/history/engines/{engine}/markets/{market}/boards/{board}/securities/{secid}.json" +
                         "?iss.meta=off&iss.only=history,history.cursor&history.columns=TRADEDATE,$closeColumn,VALUE$bondColumns" +
                         "&from={from}&till={till}&start={start}",
-                    market.path, board, secid, from, till, start,
+                    engine, marketPath, board, secid, from, till, start,
                 )
                 val history = blocks.getValue("history")
                 val cursor = blocks.getValue("history.cursor")
@@ -182,20 +184,18 @@ class MoexIssClient(builder: RestClient.Builder, baseUrl: String, private val cl
         }
 
     override fun breadth(date: LocalDate): MarketBreadth? = call("TQBR breadth") {
-        val columns = listOf("SECID", "BOARDID", "TRADEDATE", "LEGALCLOSEPRICE", "PREVLEGALCLOSEPRICE", "VALUE")
-        val seen = mutableSetOf<String>()
+        val columns = listOf("SECID", "BOARDID", "TRADEDATE", "LEGALCLOSEPRICE", "VALUE")
+        data class Row(val ticker: String, val date: LocalDate, val close: BigDecimal?, val value: BigDecimal?)
+        val observations = mutableListOf<Row>()
+        val seen = mutableSetOf<Pair<String, LocalDate>>()
+        val from = date.minusDays(BREADTH_LOOKBACK_DAYS)
         var start = 0
         var total = 0
-        var advancers = 0
-        var decliners = 0
-        var unchanged = 0
-        var turnover = BigDecimal.ZERO
-        var missingTurnover = false
         do {
             val blocks = get(
                 "/iss/history/engines/stock/markets/shares/boards/TQBR/securities.json" +
                     "?iss.meta=off&iss.only=history,history.cursor&history.columns=${columns.joinToString(",")}" +
-                    "&from={date}&till={date}&start={start}", date, date, start,
+                    "&from={from}&till={date}&start={start}", from, date, start,
             )
             val history = blocks.getValue("history")
             val cursor = blocks.getValue("history.cursor")
@@ -205,36 +205,45 @@ class MoexIssClient(builder: RestClient.Builder, baseUrl: String, private val cl
             val pageSize = requireNotNull(cursor.int(page, "PAGESIZE"))
             val count = requireNotNull(cursor.int(page, "TOTAL"))
             if (count == 0) return@call null
-            require(index == start && pageSize > 0 && count in 1..10_000)
+            require(index == start && pageSize > 0 && count in 1..100_000)
             require(total == 0 || count == total)
             total = count
             require(history.rows.size == minOf(pageSize, total - start))
             with(history) {
                 rows.forEach { row ->
                     val ticker = requireNotNull(string(row, "SECID"))
+                    val tradeDate = requireNotNull(date(row, "TRADEDATE"))
                     require(ticker.matches(Regex("[A-Z0-9._-]{1,32}")) && string(row, "BOARDID") == "TQBR" &&
-                        date(row, "TRADEDATE") == date && seen.add(ticker))
+                        tradeDate <= date && seen.add(ticker to tradeDate))
                     val close = decimal(row, "LEGALCLOSEPRICE")
-                    val previous = decimal(row, "PREVLEGALCLOSEPRICE")
-                    if (close == null || previous == null) return@forEach
-                    require(close.signum() > 0 && previous.signum() > 0)
-                    when (close.compareTo(previous)) {
-                        1 -> advancers++
-                        -1 -> decliners++
-                        else -> unchanged++
-                    }
+                    require(close == null || close.signum() > 0)
                     val value = decimal(row, "VALUE")
-                    if (value == null) missingTurnover = true
-                    else {
-                        require(value.signum() >= 0)
-                        turnover += value
-                    }
+                    require(value == null || value.signum() >= 0)
+                    observations += Row(ticker, tradeDate, close, value)
                 }
             }
             val next = Math.addExact(index, pageSize)
             if (next >= total) break
             start = next
         } while (true)
+        val current = observations.filter { it.date == date }
+        val previousDate = observations.asSequence().map { it.date }.filter { it < date }.maxOrNull() ?: return@call null
+        val previous = observations.filter { it.date == previousDate }.associateBy { it.ticker }
+        var advancers = 0
+        var decliners = 0
+        var unchanged = 0
+        var turnover = BigDecimal.ZERO
+        var missingTurnover = false
+        current.forEach { row ->
+            val close = row.close ?: return@forEach
+            val previousClose = previous[row.ticker]?.close ?: return@forEach
+            when (close.compareTo(previousClose)) {
+                1 -> advancers++
+                -1 -> decliners++
+                else -> unchanged++
+            }
+            if (row.value == null) missingTurnover = true else turnover += row.value
+        }
         if (advancers + decliners + unchanged == 0) null
         else MarketBreadth(date, advancers, decliners, unchanged, turnover.takeUnless { missingTurnover })
     }
@@ -292,6 +301,7 @@ class MoexIssClient(builder: RestClient.Builder, baseUrl: String, private val cl
 
     private companion object {
         const val COMMODITY_LOOKBACK_DAYS = 10L
+        const val BREADTH_LOOKBACK_DAYS = 14L
     }
 
     override fun mainSession(secid: String, date: LocalDate): ru.enzolu.invest.domain.market.SessionPrices? =

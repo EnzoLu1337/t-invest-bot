@@ -45,6 +45,17 @@ returned bounded source warnings, while the remaining market collection
 continued. The application and PostgreSQL containers stayed healthy and
 release smoke passed again. Production trading remains read-only.
 
+## MOEX source compatibility follow-up
+
+On 2026-12-21 the public MOEX response shape changed for two collected series.
+`CNYRUB_TOM` now requires the currency engine (`currency/selt`) and returns
+`CLOSE`, while the TQBR history feed no longer includes
+`PREVLEGALCLOSEPRICE`. `MoexIssClient` now uses the currency endpoint and
+derives TQBR breadth from the latest two dated history observations over a
+bounded 14-day window. Regression tests cover both response shapes, and the
+offline full Gradle build passes. A new image and deployment are still needed
+before the live `/status` warning can be rechecked.
+
 Stage 1 is complete. The web response
 now includes a bounded 30-day order history linked to the recommendation run,
 requested and executed lots, fill ratio, adverse slippage and sanitized
