@@ -71,11 +71,13 @@ section. No production write path was added.
 
 ## Stage 6 — Mini App development
 
-**Status: partial.** The responsive tabbed shell, Portfolio, Income,
-Evaluation, MOEX News, and Sandbox sections are live. Account/instrument/class/
-status filters, instrument details, recommendation history drill-down,
-dedicated sandbox analytics, charts, source freshness, and final design polish
-remain open.
+**Status: complete.** The responsive tabbed shell now provides Portfolio,
+Income, Evaluation, MOEX News, Sandbox and Status sections. Portfolio
+positions can be filtered by account, instrument, class and status. Instrument
+details, expandable recommendation history, dedicated Sandbox analytics,
+value/P&L/execution charts and source-freshness details are available in the
+Mini App. The mobile bottom navigation and read-only design remain intact.
+The Stage 6 changes are locally verified and have not been deployed.
 
 ## Stage 7 — release reliability
 

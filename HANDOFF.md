@@ -84,21 +84,25 @@ layout uses Telegram theme variables, responsive cards, metric blocks, a
 sticky tab strip and a mobile bottom navigation. The refresh action and tab
 hashes remain available for the existing Telegram entry point.
 
-The browser controller renders DOM text nodes only and loads the five API
+The browser controller renders DOM text nodes only and loads the six API
 sections independently with `Promise.allSettled`, so one unavailable feed no
 longer hides the other sections. The static-shell regression test covers the
 tab structure, bottom navigation, controller entry points and the existing
 endpoint and token-safety assertions.
 
-Verification completed with the focused static test, JavaScript syntax check,
-`git diff --check`, the full offline Gradle build and the opt-in BootJar smoke
-test. GitHub CI for commit `f7cd988` completed successfully. The packaged JAR
-was deployed to the remote VM, the application container reported `healthy`,
-and the external health and authorization checks passed. AyuGram was then used
-to open the live Mini App and manually switch through all five tabs. The new
-shell, responsive cards, bottom navigation, MOEX news cards and active Sandbox
-status were visible. No production or sandbox order was submitted during the
-UI verification.
+The earlier remote verification covered the original five-tab shell before
+the Status section was added. The current six-tab shell, filters, instrument
+details, recommendation history, Sandbox analytics, charts and source
+freshness are covered locally by the static test, JavaScript syntax check,
+`git diff --check` and the Colima-backed app test. The Stage 6 commits have not
+been deployed. No production or sandbox order was submitted.
+
+Stage 6 is complete. The Mini App now filters portfolio positions by account,
+instrument, class and status, exposes a detail card for each position,
+expands recommendation version history, and provides dedicated Sandbox
+analytics with value, P&L and execution charts. The Status panel includes an
+explicit source-freshness view. The responsive bottom navigation remains
+available on mobile, and the static shell continues to use text nodes only.
 
 ## Web App entry redirect and remote verification
 
