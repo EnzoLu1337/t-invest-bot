@@ -46,6 +46,97 @@ internal object DecisionJson {
         putJsonObject("instrumentCodes") {
             request.instrumentCodes.toSortedMap().forEach { (ref, code) -> put(ref, code) }
         }
+        putJsonObject("context") {
+            val context = request.context
+            putJsonObject("sandbox") {
+                put("state", context.sandbox.state.name)
+                context.sandbox.ageDays?.let { put("ageDays", it) }
+                context.sandbox.total?.let { putJsonObject("total") { moneyJson(it).forEach { (key, value) -> put(key, value) } } }
+                context.sandbox.cash?.let { putJsonObject("cash") { moneyJson(it).forEach { (key, value) -> put(key, value) } } }
+                putJsonArray("positions") {
+                    context.sandbox.positions.forEach { position ->
+                        add(buildJsonObject {
+                            put("instrumentRef", position.instrumentRef)
+                            put("quantity", decimal(position.quantity))
+                            position.marketValue?.let { putJsonObject("marketValue") { moneyJson(it).forEach { (key, value) -> put(key, value) } } }
+                            position.averagePrice?.let { putJsonObject("averagePrice") { moneyJson(it).forEach { (key, value) -> put(key, value) } } }
+                            put("costBasisComplete", position.costBasisComplete)
+                        })
+                    }
+                }
+                putJsonArray("executions") {
+                    context.sandbox.executions.forEach { execution ->
+                        add(buildJsonObject {
+                            put("recommendationRunId", execution.recommendationRunId)
+                            put("instrumentRef", execution.instrumentRef)
+                            put("side", execution.side.name)
+                            put("requestedLots", execution.requestedLots)
+                            put("executedLots", execution.executedLots)
+                            put("status", execution.status.name)
+                            execution.fillRatio?.let { put("fillRatio", decimal(it)) }
+                            execution.adverseSlippage?.let { put("adverseSlippage", decimal(it)) }
+                            put("ageDays", execution.ageDays)
+                        })
+                    }
+                }
+            }
+            putJsonArray("outcomes") {
+                context.outcomes.forEach { outcome ->
+                    add(buildJsonObject {
+                        put("instrumentRef", outcome.instrumentRef)
+                        put("action", outcome.action.name)
+                        put("status", outcome.status)
+                        put("version", outcome.version)
+                        put("horizonDays", outcome.horizonDays)
+                        outcome.confidence?.let { put("confidence", it.name) }
+                        put("validUntil", outcome.validUntil.toString())
+                        put("triggered", outcome.triggered)
+                        put("closed", outcome.closed)
+                        outcome.executedQuantity?.let { put("executedQuantity", decimal(it)) }
+                        outcome.averagePriceRub?.let { put("averagePriceRub", decimal(it)) }
+                        outcome.closeReason?.let { put("closeReason", it.name) }
+                    })
+                }
+            }
+            context.riskProfile?.let { put("riskProfile", it.name) }
+            context.horizonYears?.let { put("horizonYears", it) }
+            context.monthlyContributionRub?.let { put("monthlyContributionRub", decimal(it)) }
+            context.contributionDay?.let { put("contributionDay", it) }
+            context.liquidity?.let { liquidity ->
+                putJsonObject("liquidity") {
+                    put("sharesMinAvgDailyValueRub", decimal(liquidity.sharesMinAvgDailyValueRub))
+                    put("bondsMinAvgDailyValueRub", decimal(liquidity.bondsMinAvgDailyValueRub))
+                }
+            }
+            putJsonArray("corporateEvents") {
+                context.corporateEvents.forEach { event ->
+                    add(buildJsonObject {
+                        put("accountRef", event.accountRef)
+                        event.instrumentRef?.let { put("instrumentRef", it) }
+                        put("role", event.role)
+                        event.date?.let { put("date", it.toString()) }
+                        putJsonObject("values") { event.values.toSortedMap().forEach { (key, value) -> put(key, value) } }
+                    })
+                }
+            }
+            putJsonArray("issuerReports") {
+                context.issuerReports.forEach { report ->
+                    add(buildJsonObject {
+                        put("instrumentRef", report.instrumentRef)
+                        putJsonArray("facts") { report.facts.forEach { add(factJson(it, false)) } }
+                    })
+                }
+            }
+            putJsonArray("policyBlocks") {
+                context.policyBlocks.forEach { block ->
+                    add(buildJsonObject {
+                        block.accountRef?.let { put("accountRef", it) }
+                        block.instrumentRef?.let { put("instrumentRef", it) }
+                        put("code", block.code)
+                    })
+                }
+            }
+        }
     }.toString()
 
     fun decode(text: String): DecisionSet {
@@ -122,6 +213,11 @@ internal object DecisionJson {
         fact.accountRef?.let { put("accountRef", it) }
         fact.instrumentRef?.let { put("instrumentRef", it) }
         fact.dimension?.let { put("dimension", it) }
+    }
+
+    private fun moneyJson(value: ru.enzolu.invest.domain.digest.ContextMoney): JsonObject = buildJsonObject {
+        put("amount", decimal(value.amount))
+        put("currency", value.currency.code)
     }
 
     private fun statement(value: JsonElement): EvidenceStatement {

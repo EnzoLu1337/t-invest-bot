@@ -63,6 +63,12 @@ import ru.enzolu.invest.domain.port.IdeaAction
 import ru.enzolu.invest.domain.port.IdeaSupport
 import ru.enzolu.invest.domain.digest.Commentary
 import ru.enzolu.invest.domain.digest.DecisionRequest
+import ru.enzolu.invest.domain.digest.Advice
+import ru.enzolu.invest.domain.digest.CorporateEventContext
+import ru.enzolu.invest.domain.digest.IssuerReportContext
+import ru.enzolu.invest.domain.digest.LiquidityContext
+import ru.enzolu.invest.domain.digest.PolicyBlockContext
+import ru.enzolu.invest.domain.digest.RecommendationOutcomeContext
 import ru.enzolu.invest.domain.digest.Fact
 import ru.enzolu.invest.domain.digest.FactMetric
 import ru.enzolu.invest.domain.digest.FactSource
@@ -70,6 +76,13 @@ import ru.enzolu.invest.domain.digest.FactUnit
 import ru.enzolu.invest.domain.digest.FactValue
 import ru.enzolu.invest.domain.digest.NoCommentary
 import ru.enzolu.invest.domain.digest.PolicyContext
+import ru.enzolu.invest.domain.digest.ContextAvailability
+import ru.enzolu.invest.domain.digest.ContextMoney
+import ru.enzolu.invest.domain.digest.RecommendationContext
+import ru.enzolu.invest.domain.digest.SandboxExecutionContext
+import ru.enzolu.invest.domain.digest.SandboxRecommendationContext
+import ru.enzolu.invest.domain.port.ShadowOrderStatus
+import ru.enzolu.invest.domain.policy.TradeSide
 import ru.enzolu.invest.domain.price.PriceBasis
 import ru.enzolu.invest.domain.money.CurrencyCode
 import ru.enzolu.invest.domain.money.Ratio
@@ -121,6 +134,51 @@ class OmniRouteDecisionAdapterTest {
         facts.first().jsonObject.containsKey("rechecked") shouldBe false
         facts.last().jsonObject.getValue("rechecked").jsonPrimitive.content shouldBe "true"
         payload shouldNotContain "https://"
+    }
+
+    @Test
+    fun `structured recommendation context is serialized without raw text or broker identifiers`() {
+        val request = syntheticRequest.copy(
+            context = RecommendationContext(
+                sandbox = SandboxRecommendationContext(
+                    state = ContextAvailability.STALE,
+                    ageDays = 2,
+                    total = ContextMoney(java.math.BigDecimal("1200"), CurrencyCode.RUB),
+                    executions = listOf(
+                        SandboxExecutionContext(17, "I1", TradeSide.BUY, 2, 1, ShadowOrderStatus.PARTIAL,
+                            java.math.BigDecimal("0.5"), java.math.BigDecimal("0.01"), 1),
+                    ),
+                ),
+                outcomes = listOf(RecommendationOutcomeContext(
+                    instrumentRef = "I1", action = Advice.BUY, status = "EXECUTED", version = 4,
+                    horizonDays = 30, confidence = null, validUntil = LocalDate.parse("2026-12-31"),
+                    triggered = true, closed = true,
+                )),
+                riskProfile = ru.enzolu.invest.domain.policy.RiskProfile.MODERATE,
+                horizonYears = 5,
+                monthlyContributionRub = java.math.BigDecimal("10000"),
+                contributionDay = 10,
+                liquidity = LiquidityContext(java.math.BigDecimal("1000000"), java.math.BigDecimal("500000")),
+                corporateEvents = listOf(CorporateEventContext("A1", "I1", "PAYMENT", LocalDate.parse("2026-12-10"),
+                    mapOf("basis" to "RECONSTRUCTED"))),
+                issuerReports = listOf(IssuerReportContext("I1", listOf(syntheticRequest.facts.first()))),
+                policyBlocks = listOf(PolicyBlockContext("A1", "I1", "IlliquidHeld")),
+            ),
+        )
+        val encoded = DecisionJson.encode(request)
+        val context = Json.parseToJsonElement(encoded).jsonObject.getValue("context").jsonObject
+        context.getValue("sandbox").jsonObject.getValue("state").jsonPrimitive.content shouldBe "STALE"
+        context.getValue("sandbox").jsonObject.getValue("executions").jsonArray.single()
+            .jsonObject.getValue("fillRatio").jsonPrimitive.content shouldBe "0.5"
+        context.getValue("sandbox").jsonObject.getValue("executions").jsonArray.single()
+            .jsonObject.getValue("recommendationRunId").jsonPrimitive.content shouldBe "17"
+        context.getValue("outcomes").jsonArray.single().jsonObject.getValue("status").jsonPrimitive.content shouldBe "EXECUTED"
+        context.getValue("riskProfile").jsonPrimitive.content shouldBe "MODERATE"
+        context.getValue("corporateEvents").jsonArray.single().jsonObject.getValue("role").jsonPrimitive.content shouldBe "PAYMENT"
+        context.getValue("issuerReports").jsonArray.single().jsonObject.getValue("facts").jsonArray.size shouldBe 1
+        context.getValue("policyBlocks").jsonArray.single().jsonObject.getValue("code").jsonPrimitive.content shouldBe "IlliquidHeld"
+        encoded shouldNotContain "brokerAccountId"
+        encoded shouldNotContain "raw news"
     }
 
     @Test
@@ -180,7 +238,7 @@ class OmniRouteDecisionAdapterTest {
         val format = request.body.jsonObject.getValue("response_format").jsonObject
         format.getValue("type").jsonPrimitive.content shouldBe "json_schema"
         val schema = format.getValue("json_schema").jsonObject
-        schema.getValue("name").jsonPrimitive.content shouldBe "digest_decisions_v7"
+        schema.getValue("name").jsonPrimitive.content shouldBe "digest_decisions_v8"
         schema.getValue("strict").jsonPrimitive.content shouldBe "true"
         val rootSchema = schema.getValue("schema").jsonObject
         rootSchema.getValue("type").jsonPrimitive.content shouldBe "object"

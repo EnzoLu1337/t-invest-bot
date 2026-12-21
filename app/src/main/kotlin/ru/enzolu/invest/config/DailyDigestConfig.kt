@@ -18,6 +18,7 @@ import ru.enzolu.invest.digest.analysis.PortfolioAnalysis
 import ru.enzolu.invest.digest.collect.PortfolioSync
 import ru.enzolu.invest.digest.corporate.CorporateCalendar
 import ru.enzolu.invest.digest.facts.StoredFactSheet
+import ru.enzolu.invest.digest.facts.withSandboxContext
 import ru.enzolu.invest.digest.render.DailyDigestRenderer
 import ru.enzolu.invest.digest.render.ResearchCommand
 import ru.enzolu.invest.digest.render.ShareIdeas
@@ -29,6 +30,10 @@ import ru.enzolu.invest.domain.port.DigestSender
 import ru.enzolu.invest.domain.port.TradingCalendar
 import ru.enzolu.invest.domain.port.LlmLedger
 import ru.enzolu.invest.domain.port.FundamentalsHistory
+import ru.enzolu.invest.domain.port.AccountRepository
+import ru.enzolu.invest.domain.port.ShadowOrderRepository
+import ru.enzolu.invest.domain.port.SandboxPortfolioReader
+import ru.enzolu.invest.domain.digest.ContextAvailability
 import ru.enzolu.invest.domain.port.ProviderBudgetSource
 import ru.enzolu.invest.llm.CallMeter
 import ru.enzolu.invest.llm.OmniRouteBudgetClient
@@ -119,13 +124,50 @@ class DailyDigestConfig {
         corporateCalendar: CorporateCalendar?,
         ideas: ShareIdeas? = null,
         events: ru.enzolu.invest.domain.port.CorporateEventsRepository? = null,
+        accounts: AccountRepository,
+        shadowOrders: ShadowOrderRepository,
+        sandboxPortfolio: ObjectProvider<SandboxPortfolioReader>,
+        tinvest: TinvestProperties,
     ): DigestRunner {
         val facts = StoredFactSheet(sync, analysis, overview, policy, overrides, corporateCalendar, fundamentals)
         return DigestRunner(
             clock = clock,
             store = store,
             calendar = calendar,
-            build = { at -> facts.build(at).withCandidateBuyContexts(ideas?.candidateBuyContexts(at).orEmpty()) },
+            build = { at ->
+                val base = facts.build(at).withCandidateBuyContexts(ideas?.candidateBuyContexts(at).orEmpty())
+                val today = at.atZone(java.time.ZoneId.of("Europe/Moscow")).toLocalDate()
+                val orderResult = runCatching { shadowOrders.find(today.minusDays(30), today) }
+                val accountResult = runCatching {
+                    accounts.findAllActive().filter { it.kind == ru.enzolu.invest.domain.portfolio.AccountKind.SANDBOX_SHADOW }
+                }
+                val active = accountResult.getOrDefault(emptyList())
+                val rows = orderResult.getOrDefault(emptyList()).let { all ->
+                    if (active.size == 1) {
+                        active.single().id?.let { accountId -> all.filter { it.accountId == accountId } }.orEmpty()
+                    } else all
+                }
+                val reader = sandboxPortfolio.getIfAvailable()
+                when {
+                    !tinvest.sandboxEnabled -> base.withSandboxContext(ContextAvailability.DISABLED, null, rows, at)
+                    accountResult.isFailure || orderResult.isFailure ->
+                        base.withSandboxContext(ContextAvailability.INCOMPLETE, null, rows, at)
+                    active.isEmpty() -> base.withSandboxContext(ContextAvailability.NO_ACCOUNT, null, rows, at)
+                    active.size > 1 -> base.withSandboxContext(ContextAvailability.INCOMPLETE, null, rows, at)
+                    reader == null -> base.withSandboxContext(ContextAvailability.UNAVAILABLE, null, rows, at)
+                    else -> {
+                        val portfolio = runCatching { reader.portfolio(active.single()) }.getOrNull()
+                        val state = when {
+                            portfolio == null -> ContextAvailability.UNAVAILABLE
+                            portfolio.takenAt.isAfter(at) -> ContextAvailability.UNAVAILABLE
+                            java.time.Duration.between(portfolio.takenAt, at).toHours() > 24 -> ContextAvailability.STALE
+                            !portfolio.totalValueObserved || !portfolio.cashObserved -> ContextAvailability.INCOMPLETE
+                            else -> ContextAvailability.FRESH
+                        }
+                        base.withSandboxContext(state, portfolio, rows, at)
+                    }
+                }
+            },
             history = history,
             bars = bars,
             events = events.takeIf { corporateCalendar != null },

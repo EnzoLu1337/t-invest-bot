@@ -1,18 +1,42 @@
 package ru.enzolu.invest.digest.facts
 
 import java.time.LocalDate
+import java.time.Instant
+import java.time.temporal.ChronoUnit
+import java.math.BigDecimal
+import java.math.RoundingMode
 import java.util.Collections
+import ru.enzolu.invest.analytics.policy.ForbiddenFeatureHeld
+import ru.enzolu.invest.analytics.policy.IlliquidHeld
+import ru.enzolu.invest.analytics.policy.LimitBreach
+import ru.enzolu.invest.analytics.policy.QualifiedOnlyHeld
+import ru.enzolu.invest.analytics.policy.RatingBelowMinimum
+import ru.enzolu.invest.analytics.policy.RatingUnknownHeld
 import ru.enzolu.invest.digest.analysis.AccountAnalysis
 import ru.enzolu.invest.digest.decision.CandidateBuyContext
 import ru.enzolu.invest.digest.analysis.MarketCalendar
 import ru.enzolu.invest.domain.digest.DecisionRequest
+import ru.enzolu.invest.domain.digest.CloseReason
+import ru.enzolu.invest.domain.digest.ContextAvailability
+import ru.enzolu.invest.domain.digest.ContextMoney
 import ru.enzolu.invest.domain.digest.Fact
 import ru.enzolu.invest.domain.digest.FactMetric
 import ru.enzolu.invest.domain.digest.FactSheet
 import ru.enzolu.invest.domain.digest.FactSource
 import ru.enzolu.invest.domain.digest.FactValue
 import ru.enzolu.invest.domain.digest.PolicyContext
+import ru.enzolu.invest.domain.digest.RecommendationContext
+import ru.enzolu.invest.domain.digest.RecommendationOutcomeContext
+import ru.enzolu.invest.domain.digest.SandboxExecutionContext
+import ru.enzolu.invest.domain.digest.SandboxPositionContext
+import ru.enzolu.invest.domain.digest.SandboxRecommendationContext
+import ru.enzolu.invest.domain.digest.CorporateEventContext
+import ru.enzolu.invest.domain.digest.IssuerReportContext
+import ru.enzolu.invest.domain.digest.PolicyBlockContext
 import ru.enzolu.invest.domain.instrument.InstrumentUid
+import ru.enzolu.invest.domain.money.Money
+import ru.enzolu.invest.domain.port.ShadowOrder
+import ru.enzolu.invest.domain.portfolio.PortfolioSnapshot
 import ru.enzolu.invest.domain.policy.InvestmentPolicy
 import ru.enzolu.invest.domain.port.MacroEvent
 
@@ -37,12 +61,64 @@ data class DigestInput(
     internal val tradeEvents: Map<InstrumentUid, List<ru.enzolu.invest.analytics.policy.ConfirmedEvent>> = emptyMap(),
     internal val tradeNotices: List<String> = emptyList(),
     internal val calendarEvents: List<MacroEvent> = emptyList(),
+    internal val sandboxContext: SandboxRecommendationContext = SandboxRecommendationContext(),
     /** Candidate contexts are admitted only after exact identity and evidence checks. */
     internal val candidateBuyContexts: Map<String, CandidateBuyContext> = emptyMap(),
 ) {
     /** Add local candidate contexts after the portfolio sheet is built. */
     fun withCandidateBuyContexts(contexts: Map<String, CandidateBuyContext>): DigestInput =
         copy(candidateBuyContexts = contexts)
+}
+
+/** Adds a sanitized sandbox projection after the local instrument refs are known. */
+fun DigestInput.withSandboxContext(
+    state: ContextAvailability,
+    portfolio: PortfolioSnapshot?,
+    orders: List<ShadowOrder>,
+    now: Instant,
+): DigestInput {
+    val refs = instrumentUids.entries.associate { it.value to it.key }
+    fun Money.context() = ContextMoney(amount, currency)
+    val positions = portfolio?.positions.orEmpty().mapNotNull { position ->
+        val ref = refs[position.instrumentUid] ?: return@mapNotNull null
+        SandboxPositionContext(
+            instrumentRef = ref,
+            quantity = position.quantity,
+            marketValue = position.marketValue.context(),
+            averagePrice = position.averagePrice?.context(),
+            costBasisComplete = position.averagePrice != null,
+        )
+    }.sortedBy { it.instrumentRef }.take(MAX_CONTEXT_POSITIONS)
+    val executions = orders.mapNotNull { order ->
+        val ref = refs[order.instrumentUid] ?: return@mapNotNull null
+        val ratio = BigDecimal(order.executedLots).divide(BigDecimal(order.requestedLots), 12, RoundingMode.HALF_EVEN)
+        val slippage = order.executedPrice?.let { executed ->
+            val delta = if (order.side == ru.enzolu.invest.domain.policy.TradeSide.BUY) {
+                executed - order.referencePrice
+            } else order.referencePrice - executed
+            delta.divide(order.referencePrice, 12, RoundingMode.HALF_EVEN)
+        }
+        SandboxExecutionContext(
+            recommendationRunId = order.recommendationRunId,
+            instrumentRef = ref,
+            side = order.side,
+            requestedLots = order.requestedLots,
+            executedLots = order.executedLots,
+            status = order.status,
+            fillRatio = ratio,
+            adverseSlippage = slippage,
+            ageDays = ChronoUnit.DAYS.between(order.issuedDate, sheet.date).coerceAtLeast(0),
+        )
+    }.sortedWith(compareBy<SandboxExecutionContext> { it.ageDays }.thenBy { it.instrumentRef })
+        .take(MAX_CONTEXT_EXECUTIONS)
+    return copy(sandboxContext = SandboxRecommendationContext(
+        state = state,
+        ageDays = portfolio?.let { ChronoUnit.DAYS.between(it.takenAt, now).coerceAtLeast(0) },
+        total = portfolio?.totalValue?.context(),
+        cash = portfolio?.cash?.context(),
+        positions = positions,
+        executions = executions,
+    ))
 }
 
 /** Exact observations bind verification to values and dates, even if a different sheet reuses IDs. */
@@ -120,11 +196,98 @@ fun DigestInput.modelRequest(): DecisionRequest? {
     val candidateCodes = candidateBuyContexts.values.associate { it.binding.instrumentRef to it.binding.code }
     val immutableCodes = Collections.unmodifiableMap(LinkedHashMap(codeMap + candidateCodes))
     val immutableAllocation = Collections.unmodifiableMap(LinkedHashMap(policy.strategic.allocation))
+    val refs = instrumentUids.entries.associate { it.value to it.key }
+    val closes = tradeCloses.groupBy { it.uid }.mapValues { (_, rows) -> rows.maxBy { it.at } }
+    val triggers = tradeTriggers.mapTo(mutableSetOf()) { it.uid }
+    val cancelled = tradeReviews.filter { it.kind == ru.enzolu.invest.domain.digest.ReviewKind.CANCELLED }.mapTo(mutableSetOf()) { it.uid }
+    val outcomes = previousRecommendations.mapNotNull { recommendation ->
+        val ref = refs[recommendation.draft.uid] ?: return@mapNotNull null
+        val close = closes[recommendation.draft.uid]
+        val status = when {
+            close?.reason == CloseReason.EXECUTED -> "EXECUTED"
+            close?.reason == CloseReason.INVALIDATED || recommendation.draft.uid in cancelled -> "INVALIDATED"
+            close?.reason == CloseReason.EXPIRED -> "EXPIRED"
+            recommendation.draft.uid in triggers -> "TRIGGERED"
+            recommendation.draft.validUntil < sheet.date -> "EXPIRED"
+            else -> "ACTIVE"
+        }
+        RecommendationOutcomeContext(
+            instrumentRef = ref,
+            action = recommendation.draft.action,
+            status = status,
+            version = recommendation.version,
+            horizonDays = recommendation.draft.thesis.horizonDays,
+            confidence = recommendation.draft.trade?.confidence,
+            validUntil = recommendation.draft.validUntil,
+            triggered = recommendation.draft.uid in triggers,
+            closed = close != null,
+            executedQuantity = close?.quantity,
+            averagePriceRub = close?.averageRub,
+            closeReason = close?.reason,
+        )
+    }.sortedBy { it.instrumentRef }.take(MAX_CONTEXT_OUTCOMES)
+    val policyBlocks = buildList {
+        sheet.issues.forEach { add(PolicyBlockContext(null, null, "INPUT_${it.name}")) }
+        analyses.forEach { (accountRef, analysis) ->
+            analysis.policy?.deviations.orEmpty().forEach { deviation ->
+                val uid = when (deviation) {
+                    is ForbiddenFeatureHeld -> refs[deviation.uid]
+                    is RatingUnknownHeld -> refs[deviation.uid]
+                    is RatingBelowMinimum -> refs[deviation.uid]
+                    is IlliquidHeld -> refs[deviation.uid]
+                    is QualifiedOnlyHeld -> refs[deviation.uid]
+                    is LimitBreach -> refs.entries.firstOrNull { it.key.value == deviation.subject }?.value
+                    else -> null
+                }
+                add(PolicyBlockContext(accountRef, uid, deviation::class.simpleName ?: "POLICY"))
+            }
+        }
+    }.distinct()
+        .sortedWith(compareBy<PolicyBlockContext> { it.accountRef.orEmpty() }
+            .thenBy { it.instrumentRef.orEmpty() }
+            .thenBy { it.code })
+        .take(MAX_CONTEXT_BLOCKS)
+    val corporate = sheet.corporate.orEmpty().mapNotNull { row ->
+        val ref = row.subject?.takeIf { it in instrumentUids.keys }
+        val values = row.values.filterKeys { it in CORPORATE_VALUE_KEYS }
+        if (row.role.isBlank() || (ref == null && row.values.isEmpty())) null
+        else CorporateEventContext(row.accountRef, ref, row.role, row.date, values)
+    }.take(MAX_CONTEXT_CORPORATE)
+    val issuerMetrics = setOf(
+        FactMetric.PE_RATIO, FactMetric.DIVIDEND_YIELD, FactMetric.CONSENSUS_TARGET_PRICE,
+        FactMetric.CONSENSUS_TARGET_LOW, FactMetric.CONSENSUS_TARGET_HIGH,
+        FactMetric.CONSENSUS_BUY_COUNT, FactMetric.CONSENSUS_HOLD_COUNT,
+        FactMetric.CONSENSUS_SELL_COUNT, FactMetric.CONSENSUS_RECOMMENDATION,
+    )
+    val issuerReports = currentFacts.filter { it.instrumentRef != null && it.metric in issuerMetrics }
+        .groupBy { it.instrumentRef!! }
+        .entries.sortedBy { it.key }
+        .take(MAX_CONTEXT_ISSUERS)
+        .map { (ref, facts) ->
+            IssuerReportContext(ref, facts.sortedWith(compareBy<Fact> { it.metric.name }.thenBy { it.date }.thenBy { it.id })
+                .take(MAX_CONTEXT_ISSUER_FACTS))
+        }
+    val strategic = policy.strategic
     return DecisionRequest(
         facts = Collections.unmodifiableList(ArrayList(currentFacts)),
         instrumentCodes = immutableCodes,
         rechecked = Collections.unmodifiableSet(observations.filter { it in research.verified }.map { it.id }.toSet()),
         policy = PolicyContext(policy.status, immutableAllocation, policy.strategic.maxDrawdownAlert),
+        context = RecommendationContext(
+            sandbox = sandboxContext,
+            outcomes = outcomes,
+            riskProfile = strategic.riskProfile,
+            horizonYears = strategic.horizonYears,
+            monthlyContributionRub = strategic.contributions.monthlyRub,
+            contributionDay = strategic.contributions.dayOfMonth,
+            liquidity = ru.enzolu.invest.domain.digest.LiquidityContext(
+                policy.limits.liquidity.sharesMinAvgDailyValueRub,
+                policy.limits.liquidity.bondsMinAvgDailyValueRub,
+            ),
+            corporateEvents = corporate,
+            issuerReports = issuerReports,
+            policyBlocks = policyBlocks,
+        ),
     )
 }
 
@@ -134,3 +297,16 @@ internal fun List<Fact>.highlights(): Set<String> = filter { it.metric in RANKED
     .groupBy { it.accountRef to it.metric }.values.flatMap { group ->
         group.sortedByDescending { (it.value as FactValue.Decimal).amount.abs() }.take(3).map { it.id }
     }.toSet()
+
+private const val MAX_CONTEXT_POSITIONS = 50
+private const val MAX_CONTEXT_EXECUTIONS = 30
+private const val MAX_CONTEXT_OUTCOMES = 30
+private const val MAX_CONTEXT_BLOCKS = 50
+private const val MAX_CONTEXT_CORPORATE = 40
+private const val MAX_CONTEXT_ISSUERS = 30
+private const val MAX_CONTEXT_ISSUER_FACTS = 12
+private val CORPORATE_VALUE_KEYS = setOf(
+    "checkStatus", "lastBuy", "record", "payment", "reportPeriod", "perShare", "currency",
+    "quantity", "snapshotAt", "anchorAt", "reconciledAt", "basis", "estimatedAmount", "warningCode",
+    "eventKind", "dateField", "sourceAt", "utcDate", "moscowDate", "detectedAt",
+)

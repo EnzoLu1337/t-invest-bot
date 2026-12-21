@@ -118,6 +118,9 @@ import ru.enzolu.invest.domain.time.moscowDate
 class StoredFactSheetTest {
     private val now = Instant.parse("2026-12-08T16:15:00Z")
     private val today = LocalDate.parse("2026-12-08")
+
+    private fun ru.enzolu.invest.domain.digest.DecisionRequest.withoutCorporateContext() =
+        copy(context = context.copy(corporateEvents = emptyList()))
     private val rub = CurrencyCode.RUB
     private val usd = CurrencyCode.USD
     private val share = InstrumentUid("uid-share")
@@ -656,8 +659,8 @@ class StoredFactSheetTest {
         val input = analyticalSource(accounts, corporateCalendar(listOf(equity))).build(now)
         val without = input.copy(sheet = input.sheet.copy(corporate = null))
 
-        input.modelRequest() shouldBe without.modelRequest()
-        input.modelRequest() shouldBe disabled.modelRequest()
+        input.modelRequest()!!.withoutCorporateContext() shouldBe without.modelRequest()!!.withoutCorporateContext()
+        input.modelRequest()!!.withoutCorporateContext() shouldBe disabled.modelRequest()!!.withoutCorporateContext()
         input.sheet.facts shouldBe without.sheet.facts
         input.sheet.facts shouldBe disabled.sheet.facts
         input.sheet.instruments shouldBe without.sheet.instruments
@@ -820,7 +823,8 @@ class StoredFactSheetTest {
         values["snapshotAt"] shouldBe null
         values["lastBuy"] shouldBe yesterday.toString()
         render(input) shouldContain "по операциям"
-        input.modelRequest() shouldBe analyticalSource(accounts).build(now).modelRequest()
+        input.modelRequest()!!.withoutCorporateContext() shouldBe
+            analyticalSource(accounts).build(now).modelRequest()!!.withoutCorporateContext()
     }
 
     @Test
@@ -1039,7 +1043,7 @@ class StoredFactSheetTest {
         val input = analyticalSource(accounts, corporateCalendar(listOf(equity))).build(now)
         val base = analyticalSource(accounts).build(now)
 
-        input.modelRequest() shouldBe base.modelRequest()
+        input.modelRequest()!!.withoutCorporateContext() shouldBe base.modelRequest()!!.withoutCorporateContext()
         input.sheet.copy(corporate = null) shouldBe base.sheet
         input.sheet.corporate!!.single().values["warningCode"] shouldBe "READ_FAILED"
         val text = render(input)

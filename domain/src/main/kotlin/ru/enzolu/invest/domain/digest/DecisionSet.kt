@@ -69,6 +69,7 @@ data class DecisionRequest(
     val instrumentCodes: Map<String, String>,
     val policy: PolicyContext,
     val rechecked: Set<String> = emptySet(),
+    val context: RecommendationContext = RecommendationContext(),
 ) {
     init {
         require(rechecked.all { id ->
@@ -94,4 +95,4 @@ sealed interface Commentary {
     data class Absent(val reason: NoCommentary) : Commentary
 }
 
-const val DIGEST_PROMPT_VERSION = "digest-decisions-v7"
+const val DIGEST_PROMPT_VERSION = "digest-decisions-v8"

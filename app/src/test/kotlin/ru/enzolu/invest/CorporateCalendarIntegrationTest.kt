@@ -38,6 +38,7 @@ import ru.enzolu.invest.DailyDigestIntegrationTest.NoCallMoex
 import ru.enzolu.invest.config.DailyDigestConfig
 import ru.enzolu.invest.config.DailyDigestProperties
 import ru.enzolu.invest.config.TelegramProperties
+import ru.enzolu.invest.config.TinvestProperties
 import ru.enzolu.invest.digest.analysis.MarketOverview
 import ru.enzolu.invest.digest.analysis.PortfolioAnalysis
 import ru.enzolu.invest.digest.collect.CorporateEventsSync
@@ -78,6 +79,8 @@ import ru.enzolu.invest.domain.operation.Operation
 import ru.enzolu.invest.domain.operation.OperationState
 import ru.enzolu.invest.domain.operation.OperationType
 import ru.enzolu.invest.domain.port.AccountRepository
+import ru.enzolu.invest.domain.port.SandboxPortfolioReader
+import ru.enzolu.invest.domain.port.ShadowOrderRepository
 import ru.enzolu.invest.domain.port.BondScheduleRepository
 import ru.enzolu.invest.domain.port.CorporateEventsRepository
 import ru.enzolu.invest.domain.port.CorporateEventsSource
@@ -175,7 +178,7 @@ class CorporateCalendarIntegrationTest @Autowired constructor(
     }
 
     @Test
-    fun `enabled calendar refreshes after fixtures and keeps digest evidence off the provider wire`() {
+    fun `enabled calendar refreshes after fixtures and keeps provider context structured`() {
         context.getBeansOfType(CorporateEventsSync::class.java).size shouldBe 1
         val job = context.getBean(CorporateEventsJob::class.java)
         val queue = worker as QueuedCorporateWorker
@@ -249,7 +252,10 @@ class CorporateCalendarIntegrationTest @Autowired constructor(
         val enabledBody = transport.bodies.single()
         val text = enabledBody.decodeToString()
         text shouldContain "CLOSE_CHANGE"
-        for (local in listOf("corporate", "ADJUSTED_CLOSE", "perShare", "SOLD", "INPUT_TOTAL", "RECONSTRUCTED", "anchorAt", "reconciledAt")) {
+        text shouldContain "corporateEvents"
+        text shouldContain "ADJUSTED_CLOSE"
+        text shouldContain "RECONSTRUCTED"
+        for (local in listOf("private-account-", "internal repository detail", "https://")) {
             text shouldNotContain local
         }
         val archive = verifyArchive(delivered)
@@ -272,7 +278,10 @@ class CorporateCalendarIntegrationTest @Autowired constructor(
         fallback shouldNotContain "Ближайшие 14 дней по акциям"
         fallback shouldNotContain "synthetic private failure"
         transport.bodies.size shouldBe 2
-        transport.bodies[1].contentEquals(enabledBody) shouldBe true
+        val failedBody = transport.bodies[1].decodeToString()
+        failedBody shouldContain "corporateEvents"
+        failedBody shouldContain "READ_FAILED"
+        failedBody shouldNotContain "synthetic private failure"
         verifyArchive(delivered) shouldBe archive
         jdbc.sql("""
             select count(*) from digest_run r
@@ -288,7 +297,9 @@ class CorporateCalendarIntegrationTest @Autowired constructor(
         disabledPreview shouldContain "Комментарий модели"
         disabledPreview shouldNotContain "по акциям"
         transport.bodies.size shouldBe 3
-        transport.bodies[2].contentEquals(enabledBody) shouldBe true
+        transport.bodies[2].decodeToString() shouldContain "corporateEvents"
+        transport.bodies[2].decodeToString() shouldNotContain "ADJUSTED_CLOSE"
+        transport.bodies[2].decodeToString() shouldNotContain "READ_FAILED"
         corporateRepository.readCounts shouldBe readsBeforeDisabled
         jdbc.sql("""
             select count(*) from digest_run
@@ -405,6 +416,10 @@ class CorporateCalendarIntegrationTest @Autowired constructor(
             sender = disabledSender,
             fundamentals = context.getBean(ru.enzolu.invest.domain.port.FundamentalsHistory::class.java),
             corporateCalendar = null,
+            accounts = accounts,
+            shadowOrders = context.getBean(ShadowOrderRepository::class.java),
+            sandboxPortfolio = context.getBeanProvider(SandboxPortfolioReader::class.java),
+            tinvest = context.getBean(TinvestProperties::class.java),
         )
         runner.manual("synthetic-disabled-calendar-baseline") shouldBe RunReply.Delivered
         return disabledSender.sent.joinToString("\n")
@@ -447,7 +462,7 @@ class CorporateCalendarIntegrationTest @Autowired constructor(
         """.trimIndent()).param("day", TODAY).param("sold", SOLD.value)
             .param("anchor", NOW.minusSeconds(5 * 86400L).toString()).param("latest", NOW.toString()).query { rs, _ ->
             rs.getString("version") shouldBe "2"
-            rs.getString("prompt") shouldBe "digest-decisions-v7"
+            rs.getString("prompt") shouldBe "digest-decisions-v8"
             rs.getString("captured") shouldBe NOW.toString()
             rs.getBoolean("linked_move") shouldBe true
             rs.getBoolean("sold_payment") shouldBe true
