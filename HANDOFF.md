@@ -4,9 +4,10 @@
 
 The authoritative roadmap is
 [`docs/superpowers/plans/2026-12-21-current-roadmap.md`](docs/superpowers/plans/2026-12-21-current-roadmap.md).
-Stages 1 through 4 are complete, including sandbox observability, structured
-AI-context expansion, full recommendation reports and recommendation-quality
-evaluation. The next development work starts with Stage 5 daily operations.
+Stages 1 through 5 are complete, including sandbox observability, structured
+AI-context expansion, full recommendation reports, recommendation-quality
+evaluation and the daily operational status contour. The next development work
+starts with Stage 6 Mini App development.
 Production remains read-only.
 
 The current production rollout has the safe functional contours enabled. The
@@ -66,11 +67,19 @@ metrics and version history. Telegram `/evaluation` and `/api/web/evaluation`
 render the same quality contract. Tests cover directional hit and drawdown
 calculations, slice aggregation and recommendation-card linkage.
 
+Stage 5 is complete. `OperationalStatusService` provides one status contract
+for portfolio age, market-data age, last digest delivery, collection and
+digest scheduler state, research freshness, sandbox executor state and the
+local daily AI limit. Partial market-source failures are bounded and retained
+as warnings. Telegram exposes the private `/status` command, and the Mini App
+renders the same contract in its Status section. The endpoint and registry
+behavior are covered by app and Telegram tests. Production remains read-only.
+
 ## Telegram Mini App interface redesign
 
 On 2026-12-20 the Mini App shell was redesigned for the existing functional
 surface. The single long page is now a responsive tabbed interface with
-separate Portfolio, Income, Evaluation, MOEX News and Sandbox panels. The
+separate Portfolio, Income, Evaluation, MOEX News, Sandbox and Status panels. The
 layout uses Telegram theme variables, responsive cards, metric blocks, a
 sticky tab strip and a mobile bottom navigation. The refresh action and tab
 hashes remain available for the existing Telegram entry point.

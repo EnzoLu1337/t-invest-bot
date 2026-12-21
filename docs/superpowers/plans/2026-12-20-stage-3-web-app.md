@@ -2,8 +2,9 @@
 
 **Status: complete for this plan.** Authentication, read-only report routes,
 the responsive shell, research view, sandbox observation section, and the
-verified UI surface are implemented. Further filters, drill-downs, charts and
-status views belong to Stage 6 of the current product roadmap. Use
+verified UI surface are implemented. The operational status view was delivered
+in Stage 5 of the current product roadmap. Further filters, drill-downs and
+charts belong to Stage 6. Use
 `2026-12-21-current-roadmap.md` for current work.
 
 ## Goal

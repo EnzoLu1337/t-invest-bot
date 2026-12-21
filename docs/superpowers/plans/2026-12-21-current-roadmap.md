@@ -62,11 +62,12 @@ per-recommendation quality data. No broker write path was added.
 
 ## Stage 5 — daily operations
 
-**Status: partial.** Sandbox freshness and incomplete/unavailable states exist.
-A unified operational status contract still needs portfolio and market-data
-age, digest time, collection coverage, research freshness, scheduler state,
-provider partial failures, AI daily limit, Telegram warnings, and a Mini App
-status section.
+**Status: complete.** The operational status contract reports portfolio and
+market-data age, last delivered digest time, collection and digest scheduler
+state, bounded partial-source warnings, research freshness, sandbox executor
+state and the local daily AI call limit. Telegram exposes the private `/status`
+command with warnings, and the Mini App exposes the same data in its Status
+section. No production write path was added.
 
 ## Stage 6 — Mini App development
 
