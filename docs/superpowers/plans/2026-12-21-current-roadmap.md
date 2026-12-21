@@ -90,7 +90,7 @@ readiness and the Mini App shell. `scripts/verify-postgres-backup.sh` checks a
 PostgreSQL custom-format archive. OmniRoute routes default off with an
 explicit daily call limit, and the operator sequence is recorded in
 `docs/release-checklist.md`. The release was deployed with immutable image
-`sha-691c309`, backed up before rollout, and externally verified. The follow-up
+`sha-b5c6342`, backed up before rollout, and externally verified. The follow-up
 MOEX compatibility and operational-status fixes were also deployed and
 confirmed through Telegram `/status`; production trading remains read-only.
 

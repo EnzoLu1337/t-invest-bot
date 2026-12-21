@@ -54,7 +54,7 @@ only `TRADEDATE,CLOSE`, while the TQBR history feed no longer includes
 derives TQBR breadth from the latest two dated history observations over a
 bounded 14-day window. Regression tests cover both response shapes, and the
 offline full Gradle build passes. The fix is deployed in image
-`ghcr.io/enzolu1337/t-invest-bot:sha-691c309`. External release smoke passed,
+`ghcr.io/enzolu1337/t-invest-bot:sha-b5c6342`. External release smoke passed,
 the application and PostgreSQL containers are healthy, startup sync reported
 zero warnings, and a fresh Telegram `/status` check shows `23/23` required
 market series. The previous missing series was a held instrument on the
@@ -62,7 +62,9 @@ unsupported `SPBRU` board. `MarketDataSync` intentionally collects only mapped
 MOEX boards, so the operational status now excludes that unsupported board.
 The market component can still be `STALE` when the last close is older than
 the freshness threshold, but this is separate from missing-series coverage
-and the fixed MOEX response failures.
+and the fixed MOEX response failures. The remote deploy override explicitly
+enables startup market sync and the financials, ratings and corporate-events
+schedules.
 
 Stage 1 is complete. The web response
 now includes a bounded 30-day order history linked to the recommendation run,
