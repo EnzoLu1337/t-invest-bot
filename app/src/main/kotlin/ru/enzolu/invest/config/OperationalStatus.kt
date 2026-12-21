@@ -7,6 +7,7 @@ import java.time.LocalDate
 import java.util.concurrent.ConcurrentHashMap
 import ru.enzolu.invest.digest.collect.MarketStore
 import ru.enzolu.invest.digest.collect.PortfolioSync
+import ru.enzolu.invest.domain.market.MoexMarket
 import ru.enzolu.invest.domain.port.LastIssue
 import ru.enzolu.invest.domain.port.LlmLedger
 import ru.enzolu.invest.domain.port.ResearchHistory
@@ -43,6 +44,9 @@ data class OperationalJobSnapshot(
     val detail: String? = null,
     val warnings: List<String> = emptyList(),
 )
+
+internal fun supportedInstrumentSeries(instruments: Iterable<Pair<String, String>>): List<Pair<String, String>> =
+    instruments.filter { (_, board) -> MoexMarket.ofBoard(board) != null }.distinct()
 
 /** Small in-process state registry used to expose the last scheduler and collection outcome. */
 class OperationalStatusRegistry(private val clock: Clock) {
@@ -126,9 +130,10 @@ class OperationalStatusService(
             "IMOEX" to "SNDX", "MCFTR" to "RTSI", "RGBI" to "SNDX", "MOEXFN" to "SNDX",
             "CNYRUB_TOM" to "CETS",
         )
-        stored.flatMap { it.instruments.values }.distinctBy { it.uid }.forEach { instrument ->
-            required += instrument.ticker to instrument.classCode
-        }
+        supportedInstrumentSeries(
+            stored.flatMap { it.instruments.values }.distinctBy { it.uid }
+                .map { it.ticker to it.classCode },
+        ).forEach(required::add)
         val dates = required.map { (secid, board) -> market.bars.latestDate(secid, board) }
         val macroDates = listOf(
             market.keyRates.latestDate(), market.fxRates.latestDate(), market.gCurve.latestDates(1).firstOrNull(),

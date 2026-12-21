@@ -6,8 +6,15 @@ import java.time.Instant
 import java.time.ZoneOffset
 import org.junit.jupiter.api.Test
 import ru.enzolu.invest.config.OperationalStatusRegistry
+import ru.enzolu.invest.config.supportedInstrumentSeries
 
 class OperationalStatusTest {
+    @Test
+    fun `unsupported instrument boards are excluded from required market series`() {
+        supportedInstrumentSeries(listOf("SBER" to "TQBR", "UNSUPPORTED" to "SPBRU")) shouldBe
+            listOf("SBER" to "TQBR")
+    }
+
     @Test
     fun `registry keeps the latest scheduler outcome and bounded warnings`() {
         val registry = OperationalStatusRegistry(Clock.fixed(Instant.parse("2026-12-21T10:00:00Z"), ZoneOffset.UTC))
