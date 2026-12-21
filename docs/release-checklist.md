@@ -1,0 +1,50 @@
+# Release checklist
+
+This checklist is the operator boundary for a read-only production release.
+The tracked release Compose file consumes an immutable `INVEST_IMAGE` tag or
+digest. It never builds an image on the target host.
+
+## Before release
+
+- Confirm the intended commit is on `main` and the CI JVM verification and
+  container publication jobs are green.
+- Run `./gradlew build` with the repository's Colima/Testcontainers settings.
+- Run `bash -n scripts/release-smoke.sh scripts/verify-postgres-backup.sh`.
+- Render the tracked contract without starting services.
+
+  ```bash
+  INVEST_IMAGE=ghcr.io/OWNER/REPOSITORY:COMMIT_SHA \
+  DB_USER=invest DB_PASSWORD=placeholder \
+  docker compose -f docker-compose.release.yml config --quiet
+  ```
+
+- Verify a fresh PostgreSQL custom-format backup with
+  `scripts/verify-postgres-backup.sh`. Keep the backup outside the repository.
+- Confirm `DIGEST_OMNIROUTE_ENABLED`, `IDEAS_OMNIROUTE_ENABLED` and
+  `ASSISTANT_OMNIROUTE_ENABLED` are intentional. Keep
+  `LLM_MAX_CALLS_PER_DAY` at the approved local limit.
+- Confirm the production broker remains read-only. No Stage 7 step enables
+  production trading.
+
+## Deploy and smoke
+
+- Use `docker-compose.release.yml` with the exact image tag or digest.
+- Wait for PostgreSQL and application health checks to become healthy.
+- Run `scripts/release-smoke.sh` with `RELEASE_BASE_URL` pointing at the
+  application. Set `RELEASE_WEB_API_EXPECTED=true` only when the web API is
+  enabled for that release.
+- Verify `/actuator/health/readiness` is `UP`, `/web/index.html` is HTTP 200,
+  and the unauthenticated web API is HTTP 401 when enabled.
+- Check the Mini App browser smoke and the private Telegram `/status` command.
+
+## After release
+
+- Record the image tag or digest, migration result, health result and smoke
+  result in the deployment log.
+- Check `/cost` and the Mini App Status panel for the AI daily limit and source
+  freshness.
+- Keep the previous immutable image available for rollback.
+- If readiness or smoke fails, stop the rollout, restore the previous image and
+  reconcile the database state before retrying.
+
+Production trading remains read-only until Stage 8 and separate owner approval.

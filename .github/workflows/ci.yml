@@ -39,6 +39,14 @@ jobs:
           RUN_TINVEST_SANDBOX_SMOKE: 'false'
         run: ./gradlew build --no-daemon --console=plain
 
+      - name: Build boot jar for release smoke
+        run: ./gradlew :app:bootJar --no-daemon --console=plain
+
+      - name: Run boot jar migration and readiness smoke
+        env:
+          RUN_BOOT_JAR_SMOKE: 'true'
+        run: ./gradlew :app:test --tests 'ru.enzolu.invest.BootJarSmokeTest' --no-daemon --console=plain
+
       - name: Upload application artifact
         uses: actions/upload-artifact@v4
         with:
@@ -47,9 +55,31 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  release-contract:
+    name: Verify release contract
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v5
+
+      - name: Render tracked release Compose
+        run: |
+          release_env="$(mktemp)"
+          trap 'rm -f "$release_env"' EXIT
+          printf '%s\n' 'TELEGRAM_ENABLED=false' 'TINVEST_TOKEN=test-token' > "$release_env"
+          INVEST_ENV_FILE="$release_env" \
+          INVEST_IMAGE="ghcr.io/${{ github.repository }}:${{ github.sha }}" \
+          DB_USER=invest DB_PASSWORD=placeholder \
+          docker compose -f docker-compose.release.yml config --quiet
+
+      - name: Check release scripts
+        run: bash -n scripts/release-smoke.sh scripts/verify-postgres-backup.sh
+
   container:
     name: Build and publish container
-    needs: verify
+    needs: [verify, release-contract]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:

@@ -139,7 +139,16 @@ class BootJarSmokeTest {
                 } catch (_: IOException) {
                     null
                 }
-                if (response?.statusCode() == 200 && response.body().contains("\"status\":\"UP\"")) return
+                if (response?.statusCode() == 200 && response.body().contains("\"status\":\"UP\"")) {
+                    val readiness = HttpRequest.newBuilder(URI("http://127.0.0.1:${port.get()}/actuator/health/readiness"))
+                        .timeout(Duration.ofSeconds(2)).GET().build()
+                    val readinessResponse = try {
+                        client.send(readiness, HttpResponse.BodyHandlers.ofString())
+                    } catch (_: IOException) {
+                        null
+                    }
+                    if (readinessResponse?.statusCode() == 200 && readinessResponse.body().contains("\"status\":\"UP\"")) return
+                }
                 Thread.sleep(200)
             }
             error("Boot jar health did not become UP")

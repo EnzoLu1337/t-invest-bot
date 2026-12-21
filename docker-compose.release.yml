@@ -1,0 +1,44 @@
+# Tracked production-shaped compose contract.
+# The operator supplies INVEST_IMAGE with an immutable registry tag or digest.
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: invest
+      POSTGRES_USER: ${DB_USER:?DB_USER is required}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD is required}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d invest"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  app:
+    image: ${INVEST_IMAGE:?INVEST_IMAGE must be an immutable registry tag or digest}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    env_file: ${INVEST_ENV_FILE:-.env}
+    environment:
+      DB_URL: jdbc:postgresql://postgres:5432/invest
+      TZ: Europe/Moscow
+      DIGEST_OMNIROUTE_ENABLED: ${DIGEST_OMNIROUTE_ENABLED:-false}
+      IDEAS_OMNIROUTE_ENABLED: ${IDEAS_OMNIROUTE_ENABLED:-false}
+      ASSISTANT_OMNIROUTE_ENABLED: ${ASSISTANT_OMNIROUTE_ENABLED:-false}
+      LLM_MAX_CALLS_PER_DAY: ${LLM_MAX_CALLS_PER_DAY:-80}
+    volumes:
+      - ./config:/app/config:ro
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fs http://localhost:8080/actuator/health/readiness || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
+    restart: unless-stopped
+    stop_grace_period: 30s
+
+volumes:
+  pgdata:
