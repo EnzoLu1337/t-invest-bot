@@ -22,6 +22,7 @@ import ru.enzolu.invest.telegram.web.TelegramWebAppAuth
 import ru.enzolu.invest.domain.port.SandboxPortfolioReader
 import ru.enzolu.invest.domain.port.InstrumentRepository
 import ru.enzolu.invest.digest.evaluation.RecommendationReport
+import ru.enzolu.invest.digest.corporate.CorporateCalendar
 
 @Configuration(proxyBeanMethods = false)
 @ConditionalOnProperty(name = ["invest.web.enabled"], havingValue = "true")
@@ -33,6 +34,10 @@ class WebAppConfig {
 
     @Bean
     fun webPortfolioSource(sync: PortfolioSync): WebPortfolioSource = WebPortfolioSource(sync::latestStored)
+
+    @Bean
+    fun webCorporateCalendarSource(sync: PortfolioSync, calendar: Optional<CorporateCalendar>, clock: Clock): WebCorporateCalendarSource =
+        WebCorporateCalendarSource(sync, calendar.orElse(null), clock)
 
     @Bean
     fun webIncomeSource(sync: PortfolioSync, snapshots: ru.enzolu.invest.domain.port.PortfolioSnapshotRepository,

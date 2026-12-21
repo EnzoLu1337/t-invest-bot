@@ -6,7 +6,10 @@ import java.time.Instant
 import java.time.ZoneOffset
 import org.junit.jupiter.api.Test
 import ru.enzolu.invest.config.WebCalendarController
+import ru.enzolu.invest.config.WebCalendarResponse
 import ru.enzolu.invest.config.WebDividendController
+import ru.enzolu.invest.config.WebCorporateCalendarSource
+import ru.enzolu.invest.digest.corporate.CalendarPage
 import ru.enzolu.invest.telegram.web.TelegramWebAppAuth
 
 class WebParityControllerTest {
@@ -15,14 +18,19 @@ class WebParityControllerTest {
 
     @Test
     fun `calendar and dividends require auth and validate bounded views`() {
-        val calendar = WebCalendarController(auth)
-        val dividends = WebDividendController(auth)
+        val source = WebCorporateCalendarSource { page, from, through ->
+            WebCalendarResponse("FRESH", now.toString(), warnings = listOf("${page.name}:${from}:${through}"))
+        }
+        val calendar = WebCalendarController(auth, source)
+        val dividends = WebDividendController(auth, source)
         calendar.calendar(null, null, null).statusCode.value() shouldBe 401
         dividends.dividends(null, null, null, "summary").statusCode.value() shouldBe 401
         val signed = signedInitData()
         calendar.calendar(signed, "2026-12-21", "2026-12-20").statusCode.value() shouldBe 400
         dividends.dividends(signed, null, null, "unknown").statusCode.value() shouldBe 400
         dividends.dividends(signed, null, null, "details").statusCode.value() shouldBe 200
+        (dividends.dividends(signed, "2026-12-20", "2026-12-21", "details").body as WebCalendarResponse)
+            .warnings.single() shouldBe "DIVIDEND_DETAILS:2026-12-20:2026-12-21"
     }
 
     private fun signedInitData(): String {

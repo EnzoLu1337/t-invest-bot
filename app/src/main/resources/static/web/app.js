@@ -424,6 +424,70 @@
     panel.appendChild(notice);
   }
 
+  function calendarMoney(value) {
+    if (!value) return "сумма неизвестна";
+    return formatAmount(value.amount) + " " + (value.currency || "");
+  }
+
+  function renderCalendar(data) {
+    var panel = panels.calendar;
+    panel.replaceChildren();
+    var accounts = Array.isArray(data.accounts) ? data.accounts : [];
+    sectionHeading(panel, "СОХРАНЁННЫЕ ДАННЫЕ", "Календарь и дивиденды",
+      "События, выплаты и зачисления из последнего сохранённого состояния.", dateLabel(data.asOf));
+    metricGrid(panel, [
+      { label: "Состояние", value: data.state || "UNAVAILABLE", note: "без нового запроса к брокеру" },
+      { label: "Счетов", value: accounts.length },
+      { label: "Событий", value: accounts.reduce(function (total, account) { return total + (account.timeline || []).length; }, 0) },
+      { label: "Дивидендов", value: accounts.reduce(function (total, account) { return total + (account.dividends || []).length; }, 0) },
+    ]);
+    if (data.warnings && data.warnings.length) {
+      var notice = document.createElement("div"); notice.className = "notice is-warning";
+      text(notice, "strong", data.state || "Данные неполные");
+      data.warnings.forEach(function (item) { text(notice, "div", item); });
+      panel.appendChild(notice);
+    }
+    if (accounts.length === 0) {
+      emptyState(panel, "▣", "Календарь недоступен", "События появятся после сохранения корпоративных расписаний.");
+      return;
+    }
+    accounts.forEach(function (account) {
+      var card = document.createElement("article"); card.className = "card";
+      var header = document.createElement("div"); header.className = "card-header-row";
+      text(header, "h3", account.name || account.ref || "Счёт", "card-title");
+      text(header, "span", account.snapshotAt ? "Снимок: " + dateLabel(account.snapshotAt) : "Снимок отсутствует", account.snapshotAt ? "badge" : "badge is-warning");
+      card.appendChild(header);
+      (account.warnings || []).forEach(function (warningText) {
+        var warning = document.createElement("div"); warning.className = "notice is-warning"; text(warning, "span", warningText); card.appendChild(warning);
+      });
+      var timeline = account.timeline || [];
+      if (timeline.length) {
+        text(card, "h4", "Ближайшие события", "positions-title");
+        timeline.slice(0, 20).forEach(function (item) {
+          var row = document.createElement("div"); row.className = "income-security-row";
+          text(row, "strong", (item.date || "Дата неизвестна") + " · " + (item.label || "Инструмент"), "position-ticker");
+          text(row, "span", (item.role || "Событие") + " · " + calendarMoney(item.amount || item.estimate), "income-security-values");
+          card.appendChild(row);
+        });
+      }
+      var dividends = account.dividends || [];
+      if (dividends.length) {
+        text(card, "h4", "Дивиденды", "positions-title");
+        dividends.slice(0, 20).forEach(function (item) {
+          var row = document.createElement("div"); row.className = "income-security-row";
+          text(row, "strong", (item.date || "Дата неизвестна") + " · " + (item.label || "Инструмент"), "position-ticker");
+          var details = "Размер: " + calendarMoney(item.amount) + " · оценка: " + calendarMoney(item.estimate) + " · " + (item.estimateBasis || "UNKNOWN");
+          if (item.paymentDate) details += " · выплата: " + item.paymentDate;
+          if (item.match) details += " · связь: " + item.match;
+          text(row, "span", details, "income-security-values");
+          card.appendChild(row);
+        });
+      }
+      if (!timeline.length && !dividends.length) text(card, "p", "За выбранный период событий нет.", "muted");
+      panel.appendChild(card);
+    });
+  }
+
   function renderIncome(data) {
     var container = panels.income;
     container.replaceChildren();
@@ -1054,7 +1118,7 @@
     setStatus("Обновление сохранённого снимка…");
     var requests = [load("/api/web/portfolio"), load("/api/web/market"), load("/api/web/calendar"), load("/api/web/ideas"), load("/api/web/cost"), load("/api/web/income"), load("/api/web/evaluation"), load("/api/web/research"), load("/api/web/shadow"), load("/api/web/status")];
     Promise.allSettled(requests).then(function (results) {
-      var renderers = [renderPortfolio, renderMarket, function (d) { renderParity(d, panels.calendar, "Календарь и дивиденды"); }, function (d) { renderParity(d, panels.ideas, "Идеи и Watchlist"); }, function (d) { renderParity(d, panels.assistant, "Assistant и расходы AI"); }, renderIncome, renderEvaluation, renderResearch, renderShadow, renderStatus];
+      var renderers = [renderPortfolio, renderMarket, renderCalendar, function (d) { renderParity(d, panels.ideas, "Идеи и Watchlist"); }, function (d) { renderParity(d, panels.assistant, "Assistant и расходы AI"); }, renderIncome, renderEvaluation, renderResearch, renderShadow, renderStatus];
       var failures = 0;
       results.forEach(function (result, index) {
         if (result.status === "fulfilled") renderers[index](result.value);

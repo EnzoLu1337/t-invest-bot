@@ -1,5 +1,6 @@
 package ru.enzolu.invest.config
 
+import java.time.LocalDate
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.http.HttpStatus
 import org.springframework.http.ResponseEntity
@@ -13,11 +14,16 @@ import ru.enzolu.invest.telegram.web.TelegramWebAppAuth
 @RestController
 @RequestMapping("/api/web")
 @ConditionalOnProperty(name = ["invest.web.enabled"], havingValue = "true")
-class WebDividendController(private val auth: TelegramWebAppAuth) {
+class WebDividendController(private val auth: TelegramWebAppAuth, private val source: WebCorporateCalendarSource) {
     @GetMapping("/dividends")
     fun dividends(@RequestHeader("X-Telegram-Init-Data", required = false) initData: String?, @RequestParam(required = false) from: String?, @RequestParam(required = false) through: String?, @RequestParam(defaultValue = "summary") view: String): ResponseEntity<Any> {
         if (initData == null || auth.authenticate(initData) == null) return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build()
         if (!validRange(from, through) || view !in setOf("summary", "details", "history", "days", "months")) return ResponseEntity.badRequest().build()
-        return ResponseEntity.ok(WebUnavailableResponse(message = "Сохранённые выплаты отсутствуют", items = emptyList()))
+        val page = when (view) {
+            "details" -> ru.enzolu.invest.digest.corporate.CalendarPage.DIVIDEND_DETAILS
+            "history" -> ru.enzolu.invest.digest.corporate.CalendarPage.DIVIDEND_HISTORY
+            else -> ru.enzolu.invest.digest.corporate.CalendarPage.DIVIDENDS
+        }
+        return ResponseEntity.ok(source.read(page, from?.let(LocalDate::parse), through?.let(LocalDate::parse)))
     }
 }
