@@ -51,6 +51,8 @@ fun interface WebResearchSource {
 data class WebResearchResponse(
     val partial: Boolean,
     val items: List<WebResearchItem>,
+    val state: String = if (partial) "INCOMPLETE" else "FRESH",
+    val sources: List<String> = listOf("MOEX"),
 )
 
 data class WebResearchItem(
@@ -58,6 +60,10 @@ data class WebResearchItem(
     val title: String,
     val publishedAt: String,
     val url: String,
+    val source: String = "MOEX",
+    val publisher: String = "MOEX",
+    val verified: Boolean = true,
+    val detailAvailable: Boolean = false,
 )
 
 fun createWebResearchSource(news: NewsSource, clock: Clock): WebResearchSource = WebResearchSource { limit ->
