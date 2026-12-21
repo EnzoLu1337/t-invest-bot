@@ -773,6 +773,16 @@ export TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE=/var/run/docker.sock
 ./gradlew build -Ddocker.host="unix://$HOME/.colima/default/docker.sock"
 ```
 
+## Контур релиза
+
+Для production используется tracked `docker-compose.release.yml`. Он принимает
+только заранее опубликованный образ через `INVEST_IMAGE` и не выполняет build
+на сервере. Перед обновлением выполните [release checklist](docs/release-checklist.md),
+проверьте backup командой `scripts/verify-postgres-backup.sh` и запустите
+`scripts/release-smoke.sh` после старта контейнера. Smoke проверяет health,
+readiness и Mini App shell. Значения OmniRoute и дневной лимит AI задаются
+явно, а по умолчанию модели отключены и лимит равен 80 вызовам.
+
 ## Запуск на сервере
 
 ```bash
