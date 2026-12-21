@@ -111,7 +111,8 @@
     .snapshot { margin-top: 14px; color: var(--muted); font-size: .78rem; line-height: 1.4; }
     .positions { display: grid; gap: 8px; margin-top: 17px; }
     .positions-title { margin: 0 0 3px; color: var(--muted); font-size: .73rem; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; }
-    .position-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 11px 12px; border-radius: 12px; background: var(--surface-soft); }
+    .position-row { display: flex; width: 100%; align-items: center; justify-content: space-between; gap: 12px; padding: 11px 12px; border: 0; border-radius: 12px; color: inherit; background: var(--surface-soft); cursor: pointer; text-align: left; }
+    .position-row:hover { background: var(--surface-raised); }
     .position-main { min-width: 0; }
     .position-ticker { font-weight: 800; }
     .position-name { overflow: hidden; color: var(--muted); font-size: .76rem; text-overflow: ellipsis; white-space: nowrap; }
@@ -122,6 +123,22 @@
     .card-header-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
     .card-title { margin: 0; font-size: 1rem; font-weight: 800; }
     .card-subtitle { margin: 5px 0 0; color: var(--muted); font-size: .8rem; }
+    .filter-bar { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 9px; margin-bottom: 16px; padding: 12px; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--surface); }
+    .filter-title { grid-column: 1 / -1; color: var(--muted); font-size: .72rem; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; }
+    .filter-field { display: grid; gap: 5px; min-width: 0; }
+    .filter-label { color: var(--muted); font-size: .7rem; font-weight: 700; }
+    .filter-select { width: 100%; min-height: 38px; padding: 0 9px; border: 1px solid var(--line); border-radius: 10px; color: var(--text); background: var(--surface-soft); font: inherit; font-size: .78rem; }
+    .detail-row { display: flex; align-items: baseline; justify-content: space-between; gap: 14px; padding: 9px 0; border-top: 1px solid var(--line); }
+    .detail-row:first-of-type { margin-top: 13px; }
+    .compact-button { min-height: 34px; padding: 0 10px; font-size: .75rem; }
+    .chart-card { min-height: 200px; padding: 18px; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--surface); box-shadow: var(--shadow); }
+    .chart-bars { display: flex; align-items: end; gap: 10px; height: 145px; margin-top: 18px; padding: 0 6px; border-bottom: 1px solid var(--line); }
+    .chart-column { display: grid; min-width: 0; flex: 1; height: 100%; align-content: end; justify-items: center; gap: 5px; }
+    .chart-bar { width: min(44px, 70%); min-height: 5px; border-radius: 9px 9px 0 0; background: linear-gradient(180deg, var(--accent), var(--positive)); }
+    .chart-bar.is-negative { background: linear-gradient(180deg, var(--danger), var(--warning)); }
+    .chart-value { max-width: 100%; overflow: hidden; font-size: .68rem; text-overflow: ellipsis; white-space: nowrap; }
+    .chart-label { max-width: 100%; overflow: hidden; color: var(--muted); font-size: .68rem; text-overflow: ellipsis; white-space: nowrap; }
+    .chart-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 14px; }
     .recommendation-list { display: grid; gap: 12px; margin-top: 18px; }
     .recommendation-card { padding: 18px; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--surface); box-shadow: var(--shadow); }
     .recommendation-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
@@ -137,6 +154,9 @@
     .recommendation-execution { display: grid; gap: 6px; margin-top: 7px; font-size: .78rem; }
     .recommendation-execution-row { display: flex; justify-content: space-between; gap: 10px; }
     .recommendation-execution-row span:first-child { color: var(--muted); }
+    .recommendation-history summary { cursor: pointer; }
+    .recommendation-history-list { display: grid; gap: 8px; margin-top: 10px; }
+    .recommendation-history-row { display: grid; gap: 3px; padding-top: 8px; border-top: 1px solid var(--line); font-size: .78rem; }
     .currency-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 9px; margin-top: 15px; }
     .currency-row { padding: 13px; border-radius: 13px; background: var(--surface-soft); }
     .currency-name { font-weight: 800; }
@@ -192,8 +212,10 @@
       .tab-bar { top: 6px; margin-inline: -4px; }
       .metric-grid, .evaluation-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
       .account-grid, .news-list { grid-template-columns: 1fr; }
+      .filter-bar { grid-template-columns: repeat(2, minmax(0, 1fr)); }
       .income-fields { grid-template-columns: 1fr; }
       .shadow-pnl-grid { grid-template-columns: 1fr; }
+      .chart-grid { grid-template-columns: 1fr; }
       .shadow-order-row { align-items: flex-start; flex-direction: column; }
       .shadow-order-details { width: 100%; grid-template-columns: auto 1fr 1fr; justify-items: start; text-align: left; }
       .section-heading { align-items: flex-start; flex-direction: column; gap: 8px; }
@@ -216,7 +238,7 @@
       </div>
       <button id="refresh" class="icon-button" type="button" aria-label="Обновить данные" title="Обновить">↻<span class="visually-hidden">Обновить</span></button>
     </header>
-    <p id="status" class="status-line" role="status"><span class="status-dot" aria-hidden="true"></span><span id="status-text">Загрузка сохранённого снимка…</span></p>
+    <p id="system-status" class="status-line" role="status"><span class="status-dot" aria-hidden="true"></span><span id="status-text">Загрузка сохранённого снимка…</span></p>
 
     <nav class="tab-bar" aria-label="Разделы" role="tablist">
       <div class="tab-list">

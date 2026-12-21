@@ -2,7 +2,7 @@
   "use strict";
 
   var telegram = window.Telegram && window.Telegram.WebApp;
-  var status = document.getElementById("status");
+  var status = document.getElementById("system-status");
   var statusText = document.getElementById("status-text");
   var refresh = document.getElementById("refresh");
   var tabButtons = document.querySelectorAll("[data-tab]");
@@ -15,6 +15,7 @@
     status: document.getElementById("status"),
   };
   var tabs = Object.keys(panels);
+  var portfolioView = { data: null, account: "all", instrument: "all", assetClass: "all", status: "all" };
 
   if (telegram) {
     telegram.ready();
@@ -133,6 +134,67 @@
     container.appendChild(grid);
   }
 
+  function filterBar(container, title, fields) {
+    var bar = document.createElement("div");
+    bar.className = "filter-bar";
+    text(bar, "div", title, "filter-title");
+    fields.forEach(function (field) {
+      var label = document.createElement("label");
+      label.className = "filter-field";
+      text(label, "span", field.label, "filter-label");
+      var select = document.createElement("select");
+      select.id = field.id;
+      select.className = "filter-select";
+      select.setAttribute("aria-label", field.label);
+      (field.options || []).forEach(function (option) {
+        var item = document.createElement("option");
+        item.value = option.value;
+        item.textContent = option.label;
+        item.selected = option.value === field.value;
+        select.appendChild(item);
+      });
+      select.addEventListener("change", function () { field.change(select.value); });
+      label.appendChild(select);
+      bar.appendChild(label);
+    });
+    container.appendChild(bar);
+  }
+
+  function filterOptions(values, emptyLabel) {
+    return [{ value: "all", label: "Все" }].concat(Array.from(new Set(values)).sort().map(function (value) {
+      return { value: value, label: value || emptyLabel || "Неизвестно" };
+    }));
+  }
+
+  function chartCard(container, title, items, formatter) {
+    var card = document.createElement("article");
+    card.className = "chart-card";
+    text(card, "h3", title, "card-title");
+    if (!items || items.length === 0) {
+      text(card, "p", "Нет данных для графика.", "muted");
+      container.appendChild(card);
+      return;
+    }
+    var max = Math.max.apply(null, items.map(function (item) { return Math.abs(Number(item.value)) || 0; })) || 1;
+    var bars = document.createElement("div");
+    bars.className = "chart-bars";
+    items.forEach(function (item) {
+      var column = document.createElement("div");
+      column.className = "chart-column";
+      var value = Number(item.value);
+      var bar = document.createElement("div");
+      bar.className = "chart-bar" + (value < 0 ? " is-negative" : "");
+      bar.style.height = Math.max(5, Math.round(Math.abs(value) / max * 100)) + "%";
+      bar.title = item.label + " · " + formatter(item.value);
+      column.appendChild(bar);
+      text(column, "strong", formatter(item.value), "chart-value");
+      text(column, "span", item.label, "chart-label");
+      bars.appendChild(column);
+    });
+    card.appendChild(bars);
+    container.appendChild(card);
+  }
+
   function emptyState(container, icon, title, message) {
     var card = document.createElement("div");
     card.className = "empty-state";
@@ -159,7 +221,43 @@
     });
   }
 
+  function showInstrumentDetail(position, accountName) {
+    var existing = panels.portfolio.querySelector(".instrument-detail");
+    if (existing) existing.remove();
+    var detail = document.createElement("article");
+    detail.className = "card instrument-detail";
+    var header = document.createElement("div");
+    header.className = "card-header-row";
+    text(header, "h3", "Подробнее об инструменте", "card-title");
+    var close = document.createElement("button");
+    close.className = "action-button secondary compact-button";
+    close.type = "button";
+    close.textContent = "Закрыть";
+    close.addEventListener("click", function () { detail.remove(); });
+    header.appendChild(close);
+    detail.appendChild(header);
+    var fields = [
+      ["Инструмент", (position.ticker || "—") + (position.name ? " · " + position.name : "")],
+      ["Счёт", accountName || "—"],
+      ["Класс", position.assetClass || "Неизвестен"],
+      ["Статус", position.status || "HELD"],
+      ["Количество", position.quantity || "—"],
+      ["Стоимость", money(position.marketValue)],
+      ["НКД", position.accruedInterest ? money(position.accruedInterest) : "—"],
+    ];
+    fields.forEach(function (field) {
+      var row = document.createElement("div");
+      row.className = "detail-row";
+      text(row, "span", field[0], "meta-label");
+      text(row, "strong", field[1], "meta-value");
+      detail.appendChild(row);
+    });
+    panels.portfolio.prepend(detail);
+    detail.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+
   function renderPortfolio(data) {
+    portfolioView.data = data;
     var container = panels.portfolio;
     container.replaceChildren();
     var accounts = Array.isArray(data.accounts) ? data.accounts : [];
@@ -168,6 +266,33 @@
       emptyState(container, "▦", "Снимков пока нет", "Когда бот сохранит портфель, счета и позиции появятся здесь отдельными карточками.");
       return;
     }
+
+    var allPositions = accounts.reduce(function (result, account) {
+      return result.concat((account.positions || []).map(function (position) {
+        return Object.assign({ accountName: account.name }, position);
+      }));
+    }, []);
+    var accountNames = accounts.map(function (account) { return account.name; });
+    var instruments = allPositions.map(function (position) { return position.ticker || position.name || "Неизвестно"; });
+    var classes = allPositions.map(function (position) { return position.assetClass || "Неизвестен"; });
+    var statuses = allPositions.map(function (position) { return position.status || "HELD"; });
+    filterBar(container, "Фильтры портфеля", [
+      { id: "account-filter", label: "Счёт", value: portfolioView.account, options: filterOptions(accountNames), change: function (value) { portfolioView.account = value; renderPortfolio(data); } },
+      { id: "instrument-filter", label: "Инструмент", value: portfolioView.instrument, options: filterOptions(instruments), change: function (value) { portfolioView.instrument = value; renderPortfolio(data); } },
+      { id: "class-filter", label: "Класс", value: portfolioView.assetClass, options: filterOptions(classes), change: function (value) { portfolioView.assetClass = value; renderPortfolio(data); } },
+      { id: "status-filter", label: "Статус", value: portfolioView.status, options: filterOptions(statuses), change: function (value) { portfolioView.status = value; renderPortfolio(data); } },
+    ]);
+    accounts = accounts.map(function (account) {
+      return Object.assign({}, account, { positions: (account.positions || []).filter(function (position) {
+        var ticker = position.ticker || position.name || "Неизвестно";
+        var assetClass = position.assetClass || "Неизвестен";
+        var positionStatus = position.status || "HELD";
+        return (portfolioView.account === "all" || account.name === portfolioView.account) &&
+          (portfolioView.instrument === "all" || ticker === portfolioView.instrument) &&
+          (portfolioView.assetClass === "all" || assetClass === portfolioView.assetClass) &&
+          (portfolioView.status === "all" || positionStatus === portfolioView.status);
+      }) });
+    }).filter(function (account) { return portfolioView.account === "all" || account.name === portfolioView.account || account.positions.length > 0; });
 
     var positionsCount = accounts.reduce(function (sum, account) { return sum + (account.positions || []).length; }, 0);
     var staleCount = accounts.filter(function (account) { return snapshotInfo(account.takenAt).stale; }).length;
@@ -223,14 +348,17 @@
         list.className = "positions";
         text(list, "div", "Позиции", "positions-title");
         positions.forEach(function (position) {
-          var row = document.createElement("div");
+          var row = document.createElement("button");
           row.className = "position-row";
+          row.type = "button";
+          row.title = "Подробнее об инструменте";
           var main = document.createElement("div");
           main.className = "position-main";
           text(main, "div", position.ticker || position.name || "Позиция", "position-ticker");
           text(main, "div", position.name || ("Количество: " + (position.quantity || "—")), "position-name");
           row.appendChild(main);
           text(row, "div", money(position.marketValue), "position-value");
+          row.addEventListener("click", function () { showInstrumentDetail(position, account.name); });
           list.appendChild(row);
         });
         card.appendChild(list);
@@ -238,6 +366,10 @@
       grid.appendChild(card);
     });
     container.appendChild(grid);
+    var chartItems = accounts.filter(function (account) { return account.total; }).map(function (account) {
+      return { label: account.name || "Счёт", value: account.total.amount };
+    });
+    chartCard(container, "График стоимости", chartItems, formatAmount);
   }
 
   function renderIncome(data) {
@@ -421,9 +553,23 @@
         field("Параметры политики", recommendation.policyConstraints.join(" · "));
       }
       if (Array.isArray(recommendation.history) && recommendation.history.length > 1) {
-        field("История изменений", recommendation.history.map(function (version) {
-          return version.issuedDate + " · v" + version.version + " · " + version.action + " · " + version.thesis;
-        }).join(" → "));
+        var history = document.createElement("details");
+        history.className = "recommendation-field recommendation-history";
+        var summary = document.createElement("summary");
+        summary.className = "recommendation-field-label";
+        summary.textContent = "История рекомендации · " + recommendation.history.length + " версий";
+        history.appendChild(summary);
+        var historyList = document.createElement("div");
+        historyList.className = "recommendation-history-list";
+        recommendation.history.forEach(function (version) {
+          var versionRow = document.createElement("div");
+          versionRow.className = "recommendation-history-row";
+          text(versionRow, "strong", "v" + version.version + " · " + (version.action || "—"));
+          text(versionRow, "span", (version.issuedDate || "—") + " · " + (version.thesis || "—"), "recommendation-meta");
+          historyList.appendChild(versionRow);
+        });
+        history.appendChild(historyList);
+        body.appendChild(history);
       }
       var facts = Array.isArray(recommendation.supportingFacts) ? recommendation.supportingFacts : [];
       if (facts.length > 0) {
@@ -506,6 +652,23 @@
       card.appendChild(row);
     });
     container.appendChild(card);
+    var freshness = document.createElement("article");
+    freshness.className = "card source-freshness";
+    text(freshness, "h3", "Источники и свежесть", "card-title");
+    components.forEach(function (entry) {
+      var component = entry[1] || {};
+      var row = document.createElement("div");
+      row.className = "detail-row";
+      text(row, "span", entry[0], "meta-label");
+      var value = (component.observedAt ? dateLabel(component.observedAt) : "Наблюдение отсутствует") +
+        (component.ageSeconds == null ? "" : " · " + formatAge(component.ageSeconds));
+      text(row, "strong", value, "meta-value");
+      freshness.appendChild(row);
+      if (Array.isArray(component.warnings)) component.warnings.forEach(function (warning) {
+        text(freshness, "div", "⚠ " + warning, "card-subtitle");
+      });
+    });
+    container.appendChild(freshness);
     var warnings = Array.isArray(data.warnings) ? data.warnings : [];
     if (warnings.length > 0) {
       var warning = document.createElement("article");
@@ -609,6 +772,24 @@
       pnlGrid.appendChild(pnlCard);
     });
     card.appendChild(pnlGrid);
+    var analytics = document.createElement("article");
+    analytics.className = "card sandbox-analytics";
+    text(analytics, "h3", "Аналитика Sandbox", "card-title");
+    var charts = document.createElement("div");
+    charts.className = "chart-grid";
+    chartCard(charts, "График P&L", [
+      { label: "Realized", value: pnl.realized ? pnl.realized.amount : 0 },
+      { label: "Unrealized", value: pnl.unrealized ? pnl.unrealized.amount : 0 },
+    ], formatAmount);
+    chartCard(charts, "График исполнения", [
+      { label: "Filled", value: execution.filled || 0 },
+      { label: "Partial", value: execution.partial || 0 },
+      { label: "Rejected", value: execution.rejected || 0 },
+      { label: "Unknown", value: execution.unknown || 0 },
+      { label: "Planned", value: execution.planned || 0 },
+    ], function (value) { return String(value); });
+    analytics.appendChild(charts);
+    card.appendChild(analytics);
     var portfolio = data.portfolio;
     if (portfolio) {
       var portfolioCard = document.createElement("div");

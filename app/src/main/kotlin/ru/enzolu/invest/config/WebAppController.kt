@@ -34,6 +34,7 @@ class WebAppController(
                         WebPositionResponse(
                             ticker = account.instruments[position.instrumentUid]?.ticker,
                             name = account.instruments[position.instrumentUid]?.name,
+                            assetClass = account.instruments[position.instrumentUid]?.type?.name,
                             quantity = position.quantity.toPlainString(),
                             marketValue = webMoney(position.marketValue),
                             accruedInterest = position.accruedInterest?.let(::webMoney),
@@ -72,6 +73,7 @@ data class WebPositionResponse(
     val quantity: String,
     val marketValue: WebMoney,
     val accruedInterest: WebMoney?,
+    val assetClass: String? = null,
 )
 
 data class WebMoney(val amount: String, val currency: String)
