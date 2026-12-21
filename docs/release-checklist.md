@@ -36,6 +36,12 @@ digest. It never builds an image on the target host.
 - Verify `/actuator/health/readiness` is `UP`, `/web/index.html` is HTTP 200,
   and the unauthenticated web API is HTTP 401 when enabled.
 - Check the Mini App browser smoke and the private Telegram `/status` command.
+- Verify the authenticated Mini App parity routes separately. Check `/market`,
+  `/calendar`, `/dividends`, `/ideas`, `/watch`, `/position`, `/cost` and
+  `/digest/latest`. Record `UNAVAILABLE` or `DISABLED` states as explicit
+  results when stored data or policy does not permit the view.
+- Do not call `/api/web/portfolio/refresh`, `/api/web/watch` mutations,
+  `/api/web/assistant` or any sandbox submission during a read-only smoke.
 
 ## After release
 

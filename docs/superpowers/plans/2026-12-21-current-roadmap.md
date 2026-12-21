@@ -80,17 +80,15 @@ Mini App. The mobile bottom navigation and read-only design remain intact.
 The Stage 6 changes are deployed and externally verified with the Stage 7
 release.
 
-This completion covers the listed read-only sections and their current
-contracts. It does not claim parity with every Telegram command. The command
-parity audit on 2026-12-21 found that the Mini App still has no Market,
-Calendar, Dividends, Ideas, Watchlist, Position, Assistant, Cost or Digest
-sections. The News section currently exposes the MOEX headline feed only.
-Telegram-only controls such as `/help`, `/menu`, `/hide`, `/check` and
-`/cancel` remain outside the Mini App. News research subcommands, `/portfolio`
-refresh/full report, `/shadow submit`, date/detail views for dividends and
-calendar, and free-text `/why` or `/deep` actions also have no browser
-equivalent. These are follow-up UI parity work, not completed Stage 6 scope.
-The execution plan is
+The command-parity follow-up is now implemented in separate authenticated
+read-only endpoints and navigation. Market uses the stored `MarketOverview`,
+news exposes canonical source metadata, income has bounded view/page
+parameters, and Calendar, Dividends, Ideas, Watchlist, Position, Assistant,
+Cost and Digest have explicit structured states. Portfolio detail and refresh
+also have separate routes. Some of these routes deliberately return
+`UNAVAILABLE` or `DISABLED` when no saved source exists or policy disallows a
+side effect. `/shadow submit`, production trading, and Telegram-only controls
+remain deferred by design. The execution plan is
 [`2026-12-21-mini-app-command-parity.md`](2026-12-21-mini-app-command-parity.md).
 
 ## Stage 7 — release reliability

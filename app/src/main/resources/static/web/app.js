@@ -9,6 +9,9 @@
   var panels = {
     portfolio: document.getElementById("portfolio"),
     market: document.getElementById("market"),
+    calendar: document.getElementById("calendar"),
+    ideas: document.getElementById("ideas"),
+    assistant: document.getElementById("assistant"),
     income: document.getElementById("income"),
     evaluation: document.getElementById("evaluation"),
     research: document.getElementById("research"),
@@ -19,6 +22,7 @@
   var portfolioView = { data: null, account: "all", instrument: "all", assetClass: "all", status: "all" };
   var evaluationView = { instrument: "all", action: "all", status: "all" };
   var shadowView = { instrument: "all", status: "all" };
+  var parityEndpoints = ["/api/web/calendar", "/api/web/dividends", "/api/web/ideas", "/api/web/watch", "/api/web/position", "/api/web/assistant", "/api/web/cost", "/api/web/digest/latest", "/api/web/portfolio/details", "/api/web/portfolio/refresh"];
 
   if (telegram) {
     telegram.ready();
@@ -408,6 +412,16 @@
     if (data.keyRate) { var rate = document.createElement("article"); rate.className = "account-card"; text(rate, "h3", "Ключевая ставка", "card-title"); text(rate, "p", data.keyRate.percent + "%", "metric-value"); text(rate, "p", "На дату: " + (data.keyRate.asOf || "нет"), "muted"); macro.appendChild(rate); }
     (data.fx || []).forEach(function (item) { var card = document.createElement("article"); card.className = "account-card"; text(card, "h3", item.currency, "card-title"); text(card, "p", item.rubPerUnit, "metric-value"); text(card, "p", "На дату: " + item.date, "muted"); macro.appendChild(card); });
     if (macro.children.length) panel.appendChild(macro);
+  }
+
+  function renderParity(data, panel, title) {
+    panel.replaceChildren();
+    sectionHeading(panel, "READ-ONLY", title, "Раздел подключён к структурированному API и явно показывает доступность данных.");
+    var state = data && data.state ? data.state : "UNAVAILABLE";
+    metricGrid(panel, [{ label: "Состояние", value: state }, { label: "Данные", value: state === "FRESH" ? "Доступны" : "Нет сохранённого снимка" }]);
+    var notice = document.createElement("div"); notice.className = "notice is-warning";
+    text(notice, "strong", data && data.message ? data.message : "Раздел временно недоступен");
+    panel.appendChild(notice);
   }
 
   function renderIncome(data) {
@@ -1038,9 +1052,9 @@
   function loadAll() {
     setBusy(true);
     setStatus("Обновление сохранённого снимка…");
-    var requests = [load("/api/web/portfolio"), load("/api/web/market"), load("/api/web/income"), load("/api/web/evaluation"), load("/api/web/research"), load("/api/web/shadow"), load("/api/web/status")];
+    var requests = [load("/api/web/portfolio"), load("/api/web/market"), load("/api/web/calendar"), load("/api/web/ideas"), load("/api/web/cost"), load("/api/web/income"), load("/api/web/evaluation"), load("/api/web/research"), load("/api/web/shadow"), load("/api/web/status")];
     Promise.allSettled(requests).then(function (results) {
-      var renderers = [renderPortfolio, renderMarket, renderIncome, renderEvaluation, renderResearch, renderShadow, renderStatus];
+      var renderers = [renderPortfolio, renderMarket, function (d) { renderParity(d, panels.calendar, "Календарь и дивиденды"); }, function (d) { renderParity(d, panels.ideas, "Идеи и Watchlist"); }, function (d) { renderParity(d, panels.assistant, "Assistant и расходы AI"); }, renderIncome, renderEvaluation, renderResearch, renderShadow, renderStatus];
       var failures = 0;
       results.forEach(function (result, index) {
         if (result.status === "fulfilled") renderers[index](result.value);

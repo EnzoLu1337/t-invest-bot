@@ -7,26 +7,23 @@ The authoritative roadmap is
 Stages 1 through 7 baseline scope is complete, including sandbox observability, structured
 AI-context expansion, full recommendation reports, recommendation-quality
 evaluation, the daily operational status contour, the expanded Mini App and
-the tracked release reliability contract. The next development work starts
-with Mini App command-parity work before Stage 8 real trading preparation.
+the tracked release reliability contract. The Mini App command-parity
+follow-up is implemented and awaits its own build, image, deployment and
+bot/browser verification. Stage 8 real trading preparation remains separate.
 Production remains read-only.
 
 ## Mini App command-parity audit and follow-up
 
-The baseline Stage 6 Mini App intentionally covers Portfolio, Income,
-Evaluation, MOEX News, Sandbox and Status. A full Telegram-to-Mini-App audit
-on 2026-12-21 found no browser equivalent for Market, Calendar, Dividends,
-Ideas, Watchlist, Position, Assistant, Cost or Digest. The News panel currently
-shows the MOEX headline feed only. Telegram-only controls remain `/help`,
-`/menu`, `/hide`, `/check` and `/cancel`. The audit also found missing browser
-flows for news research subcommands, portfolio refresh/full report, sandbox
-`submit`, dividend and calendar detail views, and `/why` or `/deep` questions.
+The parity implementation adds Market, Calendar, Dividends, Ideas, Watchlist,
+Position, Assistant, Cost and Digest navigation plus authenticated structured
+routes. It adds bounded Income views, canonical News metadata, portfolio detail
+and an explicitly disabled refresh route. Missing stored sources are returned
+as `UNAVAILABLE` and policy-blocked mutations as `DISABLED`. Telegram-only
+controls remain `/help`, `/menu`, `/hide`, `/check` and `/cancel`.
 
-Commit `c9d100c` adds canonical MOEX URLs to Mini App news cards, exposes
-per-account income completeness reasons and per-instrument income details, and
-adds 30-day, 90-day and year-to-date income range controls. It does not close
-the command-parity backlog. Production deployment of this follow-up remains
-pending separate release approval.
+Commits `40e32bb`, `2852e84`, `497fa90`, `c87e9a8`, `d93136a`, `627f97d` and
+`b94e2ef` implement the parity slices. Production deployment of this follow-up
+remains pending separate release approval and verification.
 
 The detailed implementation plan is
 [`docs/superpowers/plans/2026-12-21-mini-app-command-parity.md`](docs/superpowers/plans/2026-12-21-mini-app-command-parity.md).
