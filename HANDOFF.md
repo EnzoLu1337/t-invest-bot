@@ -53,8 +53,12 @@ only `TRADEDATE,CLOSE`, while the TQBR history feed no longer includes
 `PREVLEGALCLOSEPRICE`. `MoexIssClient` now uses the currency endpoint and
 derives TQBR breadth from the latest two dated history observations over a
 bounded 14-day window. Regression tests cover both response shapes, and the
-offline full Gradle build passes. A new image and deployment are still needed
-before the live `/status` warning can be rechecked.
+offline full Gradle build passes. The fix is deployed in image
+`ghcr.io/enzolu1337/t-invest-bot:sha-764ccd8`. External release smoke passed,
+the application and PostgreSQL containers are healthy, and a fresh Telegram
+`/status` check shows successful synchronization with neither MOEX source
+warning. The remaining warning is `23/24` market series, which is an
+operational data-coverage issue to investigate separately.
 
 Stage 1 is complete. The web response
 now includes a bounded 30-day order history linked to the recommendation run,
