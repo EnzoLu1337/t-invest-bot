@@ -4,12 +4,29 @@
 
 The authoritative roadmap is
 [`docs/superpowers/plans/2026-12-21-current-roadmap.md`](docs/superpowers/plans/2026-12-21-current-roadmap.md).
-Stages 1 through 7 are complete, including sandbox observability, structured
+Stages 1 through 7 baseline scope is complete, including sandbox observability, structured
 AI-context expansion, full recommendation reports, recommendation-quality
 evaluation, the daily operational status contour, the expanded Mini App and
 the tracked release reliability contract. The next development work starts
-with Stage 8 real trading preparation.
+with Mini App command-parity work before Stage 8 real trading preparation.
 Production remains read-only.
+
+## Mini App command-parity audit and follow-up
+
+The baseline Stage 6 Mini App intentionally covers Portfolio, Income,
+Evaluation, MOEX News, Sandbox and Status. A full Telegram-to-Mini-App audit
+on 2026-12-21 found no browser equivalent for Market, Calendar, Dividends,
+Ideas, Watchlist, Position, Assistant, Cost or Digest. The News panel currently
+shows the MOEX headline feed only. Telegram-only controls remain `/help`,
+`/menu`, `/hide`, `/check` and `/cancel`. The audit also found missing browser
+flows for news research subcommands, portfolio refresh/full report, sandbox
+`submit`, dividend and calendar detail views, and `/why` or `/deep` questions.
+
+Commit `c9d100c` adds canonical MOEX URLs to Mini App news cards, exposes
+per-account income completeness reasons and per-instrument income details, and
+adds 30-day, 90-day and year-to-date income range controls. It does not close
+the command-parity backlog. Production deployment of this follow-up remains
+pending separate release approval.
 
 The current production rollout has the safe functional contours enabled. The
 production broker remains read-only, while sandbox automation, daily digest,
