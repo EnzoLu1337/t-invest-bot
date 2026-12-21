@@ -329,6 +329,101 @@
       text(card, "p", "Sandbox shadow orders: " + data.shadowOrders.orders + " · filled: " + data.shadowOrders.filled + " · partial: " + data.shadowOrders.partial, "card-subtitle");
     }
     container.appendChild(card);
+
+    var recommendations = Array.isArray(data.recommendations) ? data.recommendations : [];
+    if (recommendations.length === 0) {
+      emptyState(container, "◔", "Детализация пока пуста", "Подробные карточки появятся после сохранения официальных рекомендаций.");
+      return;
+    }
+    sectionHeading(container, "ОФИЦИАЛЬНЫЕ ВЫПУСКИ", "Рекомендации", "Тезис, доказательства, условия, ограничения и результат Sandbox.", recommendations.length + " рекомендаций");
+    var list = document.createElement("div");
+    list.className = "recommendation-list";
+    recommendations.forEach(function (recommendation) {
+      var item = document.createElement("article");
+      item.className = "recommendation-card";
+      var head = document.createElement("div");
+      head.className = "recommendation-head";
+      var title = document.createElement("div");
+      text(title, "h3", (recommendation.code || "Инструмент") + " · " + (recommendation.action || "—"), "recommendation-title");
+      text(title, "div", "Выпуск " + (recommendation.issuedDate || "—") + " · до " + (recommendation.validUntil || "—") + " · " + (recommendation.horizonDays || "—") + " дн.", "recommendation-meta");
+      head.appendChild(title);
+      text(head, "span", recommendation.currentStatus || "—", recommendation.currentStatus === "ACTIVE" ? "badge" : "badge is-warning");
+      item.appendChild(head);
+
+      var body = document.createElement("div");
+      body.className = "recommendation-body";
+      function field(label, value) {
+        if (value == null || value === "") return;
+        var row = document.createElement("div");
+        row.className = "recommendation-field";
+        text(row, "div", label, "recommendation-field-label");
+        text(row, "div", value, "recommendation-field-value");
+        body.appendChild(row);
+      }
+      field("Тезис", recommendation.thesis);
+      field("Оценка", recommendation.valuation);
+      field("Контраргумент", recommendation.counterArgument);
+      field("Неопределённость", recommendation.uncertainty);
+      field("Условия входа", (recommendation.entryConditions || []).join(" · "));
+      field("Условия отмены", (recommendation.cancellationConditions || []).join(" · "));
+      if (recommendation.positionLots != null) {
+        field("Размер позиции", recommendation.positionLots + " лот." + (recommendation.lotSize ? " по " + recommendation.lotSize + " шт." : "") +
+          (recommendation.requestedLots != null ? " · запрос " + recommendation.requestedLots : ""));
+      }
+      if (recommendation.amountRub != null || recommendation.maxBudgetRub != null) {
+        field("Бюджет", "Сумма " + (recommendation.amountRub == null ? "—" : formatAmount(recommendation.amountRub) + " RUB") +
+          " · максимум " + (recommendation.maxBudgetRub == null ? "—" : formatAmount(recommendation.maxBudgetRub) + " RUB"));
+      }
+      if (recommendation.policyBlocks && recommendation.policyBlocks.length > 0) {
+        field("Ограничения политики", recommendation.policyBlocks.join(" · "));
+      }
+      if (recommendation.policyConstraints && recommendation.policyConstraints.length > 0) {
+        field("Параметры политики", recommendation.policyConstraints.join(" · "));
+      }
+      var facts = Array.isArray(recommendation.supportingFacts) ? recommendation.supportingFacts : [];
+      if (facts.length > 0) {
+        var factsRow = document.createElement("div");
+        factsRow.className = "recommendation-field";
+        text(factsRow, "div", "Подтверждающие факты", "recommendation-field-label");
+        var factsList = document.createElement("div");
+        factsList.className = "recommendation-facts";
+        facts.forEach(function (fact) {
+          var factRow = document.createElement("div");
+          factRow.className = "recommendation-fact";
+          text(factRow, "span", (fact.id || "Факт") + " · " + (fact.metric || "—"));
+          text(factRow, "strong", (fact.value || "—") + (fact.unit ? " · " + fact.unit : ""));
+          factsList.appendChild(factRow);
+        });
+        factsRow.appendChild(factsList);
+        body.appendChild(factsRow);
+      } else {
+        field("Источники", (recommendation.sourceFactIds || []).join(" · ") || "Нет подтверждённых фактов");
+      }
+      var executions = Array.isArray(recommendation.sandboxExecutions) ? recommendation.sandboxExecutions : [];
+      var executionValue = document.createElement("div");
+      executionValue.className = "recommendation-field";
+      text(executionValue, "div", "Результат Sandbox", "recommendation-field-label");
+      if (executions.length === 0) {
+        text(executionValue, "div", "Исполнение не зафиксировано", "recommendation-field-value");
+      } else {
+        var executionList = document.createElement("div");
+        executionList.className = "recommendation-execution";
+        executions.forEach(function (execution) {
+          var executionRow = document.createElement("div");
+          executionRow.className = "recommendation-execution-row";
+          text(executionRow, "span", execution.status || "—");
+          text(executionRow, "strong", "Лоты " + (execution.executedLots || 0) + "/" + (execution.requestedLots || 0) +
+            " · fill " + formatPercent(execution.fillRatio) +
+            (execution.adverseSlippage == null ? "" : " · slippage " + formatPercent(execution.adverseSlippage)));
+          executionList.appendChild(executionRow);
+        });
+        executionValue.appendChild(executionList);
+      }
+      body.appendChild(executionValue);
+      item.appendChild(body);
+      list.appendChild(item);
+    });
+    container.appendChild(list);
   }
 
   function renderResearch(data) {

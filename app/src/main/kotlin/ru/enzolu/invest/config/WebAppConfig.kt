@@ -20,6 +20,7 @@ import ru.enzolu.invest.domain.time.moscowDate
 import ru.enzolu.invest.telegram.web.TelegramWebAppAuth
 import ru.enzolu.invest.domain.port.SandboxPortfolioReader
 import ru.enzolu.invest.domain.port.InstrumentRepository
+import ru.enzolu.invest.digest.evaluation.RecommendationReport
 
 @Configuration(proxyBeanMethods = false)
 @ConditionalOnProperty(name = ["invest.web.enabled"], havingValue = "true")
@@ -64,6 +65,7 @@ class WebAppConfig {
                     averageFillRatio = snapshot.execution.averageFillRatio?.toPlainString(),
                     averageAdverseSlippage = snapshot.execution.averageAdverseSlippage?.toPlainString(),
                 ),
+                recommendations = snapshot.recommendations.map(RecommendationReport::toWeb),
             )
         }
 
@@ -123,3 +125,44 @@ private fun FinancialPeriod.currency(currency: CurrencyCode): WebIncomeCurrency?
         total = this.total(currency)?.amount?.toPlainString(),
     )
 }
+
+private fun RecommendationReport.toWeb() = WebRecommendationReport(
+    issuedDate = issuedDate.toString(),
+    runId = runId,
+    code = code,
+    action = action.name,
+    stance = stance.name,
+    thesis = thesis,
+    valuation = valuation,
+    supportingFacts = supportingFacts.map { fact ->
+        WebRecommendationFact(fact.id, fact.metric, fact.value, fact.unit, fact.date.toString(), fact.source)
+    },
+    sourceFactIds = sourceFactIds,
+    counterArgument = counterArgument,
+    uncertainty = uncertainty,
+    horizonDays = horizonDays,
+    validUntil = validUntil.toString(),
+    entryConditions = entryConditions,
+    cancellationConditions = cancellationConditions,
+    requestedLots = requestedLots,
+    positionLots = positionLots,
+    lotSize = lotSize,
+    amountRub = amountRub?.toPlainString(),
+    maxBudgetRub = maxBudgetRub?.toPlainString(),
+    policyBlocks = policyBlocks,
+    policyConstraints = policyConstraints,
+    policyDraft = policyDraft,
+    currentStatus = currentStatus,
+    sandboxExecutions = sandboxExecutions.map { execution ->
+        WebRecommendationExecution(
+            recommendationRunId = execution.recommendationRunId,
+            status = execution.status,
+            requestedLots = execution.requestedLots,
+            executedLots = execution.executedLots,
+            fillRatio = execution.fillRatio.toPlainString(),
+            adverseSlippage = execution.adverseSlippage?.toPlainString(),
+            referencePrice = execution.referencePrice.toPlainString(),
+            executedPrice = execution.executedPrice?.toPlainString(),
+        )
+    },
+)

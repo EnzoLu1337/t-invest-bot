@@ -1,6 +1,7 @@
 package ru.enzolu.invest.digest.evaluation
 
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
 import java.math.BigDecimal
 import java.time.Clock
 import java.time.Instant
@@ -8,6 +9,11 @@ import java.time.LocalDate
 import java.time.ZoneOffset
 import org.junit.jupiter.api.Test
 import ru.enzolu.invest.domain.digest.Advice
+import ru.enzolu.invest.domain.digest.EvidenceStatement
+import ru.enzolu.invest.domain.digest.Fact
+import ru.enzolu.invest.domain.digest.FactMetric
+import ru.enzolu.invest.domain.digest.FactSource
+import ru.enzolu.invest.domain.digest.FactValue
 import ru.enzolu.invest.domain.digest.InvestmentThesis
 import ru.enzolu.invest.domain.digest.RecommendationDraft
 import ru.enzolu.invest.domain.digest.Recommendation
@@ -21,13 +27,17 @@ import ru.enzolu.invest.domain.market.QuoteUnit
 import ru.enzolu.invest.domain.money.CurrencyCode
 import ru.enzolu.invest.domain.money.Money
 import ru.enzolu.invest.domain.port.InstrumentRepository
+import ru.enzolu.invest.domain.port.DigestObservation
+import ru.enzolu.invest.domain.port.IssuedRecommendation
 import ru.enzolu.invest.domain.port.MarketBarRepository
+import ru.enzolu.invest.domain.port.ObservationHistory
 import ru.enzolu.invest.domain.port.RecommendationHistory
 import ru.enzolu.invest.domain.port.SandboxOrderReceipt
 import ru.enzolu.invest.domain.port.ShadowOrder
 import ru.enzolu.invest.domain.port.ShadowOrderRepository
 import ru.enzolu.invest.domain.port.ShadowOrderStatus
 import ru.enzolu.invest.domain.policy.TradeSide
+import ru.enzolu.invest.domain.digest.WatchEntry
 
 class RecommendationEvaluationReportTest {
     private val uid = InstrumentUid("share-1")
@@ -121,5 +131,70 @@ class RecommendationEvaluationReportTest {
         snapshot.execution.averageFillRatio shouldBe BigDecimal("0.500000000000")
         snapshot.execution.averageAdverseSlippage shouldBe BigDecimal("0.015000000000")
         service.render(20).contains("Shadow orders · 4, receipts · 3") shouldBe true
+    }
+
+    @Test
+    fun `report exposes a complete recommendation card linked to sandbox receipt`() {
+        val detailed = IssuedRecommendation(LocalDate.parse("2026-12-01"), 42, draft)
+        val history = object : RecommendationHistory {
+            override fun issued(from: LocalDate, through: LocalDate) = listOf(detailed.date to draft)
+            override fun issuedDetailed(from: LocalDate, through: LocalDate) = listOf(detailed)
+            override fun latest(uids: Set<InstrumentUid>, through: LocalDate): List<Recommendation> = emptyList()
+        }
+        val fact = Fact(
+            "F1", FactMetric.CLOSE_CHANGE,
+            FactValue.Decimal(BigDecimal("0.12"), ru.enzolu.invest.domain.digest.FactUnit.PERCENT),
+            FactSource.MOEX_ISS, detailed.date,
+        )
+        val observations = ObservationHistory { _, _ ->
+            DigestObservation(
+                detailed.date, "SBER",
+                ru.enzolu.invest.domain.digest.WatchEntry(
+                    "I1", EvidenceStatement("Причина", listOf("F1")),
+                    EvidenceStatement("Риск", listOf("F1")), EvidenceStatement("Неопределённость", listOf("F1")),
+                ), listOf(fact), null,
+            )
+        }
+        val order = ShadowOrder(
+            "linked", 42, detailed.date, 7, uid, TradeSide.BUY, 2, BigDecimal("2"), BigDecimal("100"),
+            BigDecimal("100"), issued, ShadowOrderStatus.PARTIAL, "broker", 1, BigDecimal("101"), issued,
+        )
+        val orders = object : ShadowOrderRepository {
+            override fun insertPlanned(order: ShadowOrder) = false
+            override fun recordReceipt(idempotencyKey: String, receipt: SandboxOrderReceipt, status: ShadowOrderStatus) = false
+            override fun find(from: LocalDate, through: LocalDate) = listOf(order)
+        }
+        val service = RecommendationEvaluationReport(
+            history, object : InstrumentRepository {
+                override fun upsert(instrument: Instrument) = Unit
+                override fun findByUid(uid: InstrumentUid) = null
+                override fun findByUids(uids: Collection<InstrumentUid>) = emptyList<Instrument>()
+            }, object : MarketBarRepository {
+                override fun saveAll(bars: List<DailyBar>) = Unit
+                override fun findRange(secid: String, board: String, from: LocalDate, to: LocalDate) = emptyList<DailyBar>()
+                override fun latestDate(secid: String, board: String) = null
+            }, Clock.fixed(Instant.parse("2026-12-05T12:00:00Z"), ZoneOffset.UTC), orders, observations,
+        )
+
+        val report = service.snapshot(detailed.date, detailed.date).recommendations.single()
+
+        report.runId shouldBe 42
+        report.code shouldBe "SBER"
+        report.action shouldBe Advice.BUY
+        report.thesis shouldBe "Рост"
+        report.valuation shouldBe "Дешёвая"
+        report.supportingFacts.single().id shouldBe "F1"
+        report.sourceFactIds shouldBe listOf("F1")
+        report.horizonDays shouldBe 2
+        report.positionLots shouldBe 1L
+        report.maxBudgetRub shouldBe BigDecimal("1000")
+        report.policyConstraints.contains("maxBudgetRub=1000") shouldBe true
+        report.currentStatus shouldBe "SANDBOX_PARTIAL"
+        report.sandboxExecutions.single().executedLots shouldBe 1L
+        report.sandboxExecutions.single().fillRatio shouldBe BigDecimal("0.500000000000")
+        report.sandboxExecutions.single().adverseSlippage shouldBe BigDecimal("0.010000000000")
+        service.render(1) shouldContain "Детализация рекомендаций"
+        service.render(1) shouldContain "Sandbox · PARTIAL"
+        service.render(1) shouldContain "Тезис · Рост"
     }
 }

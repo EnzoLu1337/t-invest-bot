@@ -11,9 +11,16 @@ import ru.enzolu.invest.analytics.evaluation.EvaluationReport
 import ru.enzolu.invest.analytics.evaluation.RecommendationEvaluation
 import ru.enzolu.invest.analytics.evaluation.RecommendationEvaluationInput
 import ru.enzolu.invest.analytics.evaluation.RecommendationEvaluator
-import ru.enzolu.invest.domain.instrument.InstrumentUid
+import ru.enzolu.invest.domain.money.CurrencyCode
+import ru.enzolu.invest.domain.money.Money
+import ru.enzolu.invest.domain.digest.Advice
+import ru.enzolu.invest.domain.digest.Fact
+import ru.enzolu.invest.domain.digest.FactValue
+import ru.enzolu.invest.domain.digest.Stance
 import ru.enzolu.invest.domain.port.InstrumentRepository
+import ru.enzolu.invest.domain.port.IssuedRecommendation
 import ru.enzolu.invest.domain.port.MarketBarRepository
+import ru.enzolu.invest.domain.port.ObservationHistory
 import ru.enzolu.invest.domain.port.RecommendationHistory
 import ru.enzolu.invest.domain.port.SandboxOrderReceipt
 import ru.enzolu.invest.domain.port.ShadowOrderRepository
@@ -21,11 +28,60 @@ import ru.enzolu.invest.domain.time.moscowDate
 import ru.enzolu.invest.digest.render.RuFormat
 import ru.enzolu.invest.digest.render.escapeHtml
 
+data class RecommendationFactReport(
+    val id: String,
+    val metric: String,
+    val value: String,
+    val unit: String,
+    val date: LocalDate,
+    val source: String,
+)
+
+data class RecommendationExecutionReport(
+    val recommendationRunId: Long,
+    val status: String,
+    val requestedLots: Long,
+    val executedLots: Long,
+    val fillRatio: BigDecimal,
+    val adverseSlippage: BigDecimal?,
+    val referencePrice: BigDecimal,
+    val executedPrice: BigDecimal?,
+)
+
+data class RecommendationReport(
+    val issuedDate: LocalDate,
+    val runId: Long,
+    val code: String,
+    val action: Advice,
+    val stance: Stance,
+    val thesis: String,
+    val valuation: String?,
+    val supportingFacts: List<RecommendationFactReport>,
+    val sourceFactIds: List<String>,
+    val counterArgument: String,
+    val uncertainty: String,
+    val horizonDays: Int,
+    val validUntil: LocalDate,
+    val entryConditions: List<String>,
+    val cancellationConditions: List<String>,
+    val requestedLots: Long?,
+    val positionLots: Long?,
+    val lotSize: Int?,
+    val amountRub: BigDecimal?,
+    val maxBudgetRub: BigDecimal?,
+    val policyBlocks: List<String>,
+    val policyConstraints: List<String>,
+    val policyDraft: Boolean?,
+    val currentStatus: String,
+    val sandboxExecutions: List<RecommendationExecutionReport>,
+)
+
 data class EvaluationSnapshot(
     val rows: List<RecommendationEvaluation>,
     val missingInstruments: Int,
     val missingBars: Int,
     val execution: ExecutionQualitySnapshot = ExecutionQualitySnapshot.EMPTY,
+    val recommendations: List<RecommendationReport> = emptyList(),
 )
 
 data class ExecutionQualitySnapshot(
@@ -52,12 +108,16 @@ class RecommendationEvaluationReport(
     private val bars: MarketBarRepository,
     private val clock: Clock,
     private val shadowOrders: ShadowOrderRepository? = null,
+    private val observations: ObservationHistory? = null,
 ) {
     fun snapshot(from: LocalDate, through: LocalDate): EvaluationSnapshot {
         require(from <= through)
         var missingInstruments = 0
         var missingBars = 0
-        val rows = history.issued(from, through).mapNotNull { (_, draft) ->
+        val issued = history.issuedDetailed(from, through)
+        val orders = shadowOrders?.find(from, through).orEmpty()
+        val rows = issued.mapNotNull { item ->
+            val draft = item.draft
             val trade = draft.trade ?: return@mapNotNull null
             val instrument = instruments.findByUid(draft.uid)
             if (instrument == null) {
@@ -78,8 +138,9 @@ class RecommendationEvaluationReport(
                     draft.thesis.horizonDays, trade.referenceRub, trade.benchmarkValue), observations,
             )
         }
-        val execution = shadowOrders?.find(from, through)?.let(::executionSnapshot) ?: ExecutionQualitySnapshot.EMPTY
-        return EvaluationSnapshot(rows, missingInstruments, missingBars, execution)
+        val execution = orders.takeIf { shadowOrders != null }?.let(::executionSnapshot) ?: ExecutionQualitySnapshot.EMPTY
+        val recommendations = issued.map { item -> recommendationReport(item, through, orders) }
+        return EvaluationSnapshot(rows, missingInstruments, missingBars, execution, recommendations)
     }
 
     fun report(from: LocalDate, through: LocalDate): Pair<EvaluationSnapshot, EvaluationReport> {
@@ -97,7 +158,9 @@ class RecommendationEvaluationReport(
         val (snapshot, report) = report(days)
         val through = clock.instant().moscowDate()
         val from = through.minusDays(days - 1)
-        if (report.total == 0 && snapshot.missingInstruments == 0 && snapshot.execution.orders == 0) {
+        if (report.total == 0 && snapshot.missingInstruments == 0 && snapshot.execution.orders == 0 &&
+            snapshot.recommendations.isEmpty()
+        ) {
             return "<b>Качество рекомендаций</b>\nНет доставленных BUY/SELL рекомендаций за ${RuFormat.date(from)}–${RuFormat.date(through)}."
         }
         return buildString {
@@ -118,35 +181,160 @@ class RecommendationEvaluationReport(
                 execution.averageAdverseSlippage?.let { append("Среднее adverse slippage · ${formatPercent(it)}\n") }
                 if (execution.planned > 0) append("Ожидают receipt · ${execution.planned}\n")
             }
+            renderRecommendations(snapshot.recommendations)
         }
+    }
+
+    private fun StringBuilder.renderRecommendations(rows: List<RecommendationReport>) {
+        if (rows.isEmpty()) return
+        append("\n<b>Детализация рекомендаций</b>\n")
+        rows.forEach { row ->
+            append("<b>${escapeHtml(row.code)} · ${row.action.name}</b> · ${escapeHtml(row.currentStatus)}\n")
+            append("Тезис · ${escapeHtml(row.thesis)}\n")
+            row.valuation?.let { append("Оценка · ${escapeHtml(it)}\n") }
+            append("Факты · ${row.sourceFactIds.joinToString(", ").ifBlank { "нет" }}\n")
+            append("Контраргумент · ${escapeHtml(row.counterArgument)}\n")
+            append("Неопределённость · ${escapeHtml(row.uncertainty)}\n")
+            append("Горизонт · ${row.horizonDays} дн. · до ${RuFormat.date(row.validUntil)}\n")
+            if (row.entryConditions.isNotEmpty()) append("Вход · ${row.entryConditions.joinToString("; ") { escapeHtml(it) }}\n")
+            if (row.cancellationConditions.isNotEmpty()) append("Отмена · ${row.cancellationConditions.joinToString("; ") { escapeHtml(it) }}\n")
+            row.positionLots?.let { lots ->
+                append("Позиция · $lots лот.${row.lotSize?.let { " по $it шт." } ?: ""}\n")
+            }
+            row.amountRub?.let { append("Сумма · ${RuFormat.money(Money(it, CurrencyCode.RUB))}\n") }
+            row.maxBudgetRub?.let { append("Максимальный бюджет · ${RuFormat.money(Money(it, CurrencyCode.RUB))}\n") }
+            if (row.policyBlocks.isNotEmpty()) append("Ограничения политики · ${row.policyBlocks.joinToString(", ") { escapeHtml(it) }}\n")
+            if (row.policyConstraints.isNotEmpty()) append("Параметры политики · ${row.policyConstraints.joinToString(", ") { escapeHtml(it) }}\n")
+            if (row.sandboxExecutions.isEmpty()) append("Sandbox · нет результата\n")
+            row.sandboxExecutions.forEach { execution ->
+                append("Sandbox · ${execution.status}, лоты ${execution.executedLots}/${execution.requestedLots}, fill ${formatPercent(execution.fillRatio)}")
+                execution.adverseSlippage?.let { append(", slippage ${formatPercent(it)}") }
+                append("\n")
+            }
+            append("Источники · ${row.sourceFactIds.joinToString(", ").ifBlank { "нет" }}\n\n")
+        }
+    }
+
+    private fun recommendationReport(
+        item: IssuedRecommendation,
+        through: LocalDate,
+        orders: List<ru.enzolu.invest.domain.port.ShadowOrder>,
+    ): RecommendationReport {
+        val draft = item.draft
+        val terms = draft.trade
+        val evidence = terms?.ordinal?.let { observations?.find(it, item.date)?.facts }.orEmpty().take(40)
+        val executions = orders.filter { item.runId > 0 && it.recommendationRunId == item.runId }
+            .map(::executionReport)
+        val status = when {
+            draft.blocks.isNotEmpty() -> "BLOCKED"
+            item.cancelled -> "CANCELLED"
+            item.closed -> "EXECUTED"
+            item.triggered -> "TRIGGERED"
+            executions.isNotEmpty() -> executions.map { "SANDBOX_${it.status}" }.distinct().joinToString(",")
+            draft.validUntil < through -> "EXPIRED"
+            else -> "ACTIVE"
+        }
+        return RecommendationReport(
+            issuedDate = item.date,
+            runId = item.runId,
+            code = draft.code,
+            action = draft.action,
+            stance = draft.thesis.stance,
+            thesis = draft.thesis.businessView,
+            valuation = draft.thesis.valuationView,
+            supportingFacts = evidence.map(::factReport),
+            sourceFactIds = draft.evidence,
+            counterArgument = draft.counterArgument,
+            uncertainty = draft.uncertainty,
+            horizonDays = draft.thesis.horizonDays,
+            validUntil = draft.validUntil,
+            entryConditions = terms?.entryConditions().orEmpty(),
+            cancellationConditions = terms?.cancellationConditions().orEmpty(),
+            requestedLots = terms?.requestedLots?.toLong(),
+            positionLots = terms?.lots?.toLong(),
+            lotSize = terms?.lotSize,
+            amountRub = terms?.amountRub,
+            maxBudgetRub = terms?.maxBudgetRub,
+            policyBlocks = draft.blocks.sorted(),
+            policyConstraints = terms?.let {
+                buildList {
+                    add("maxBudgetRub=${it.maxBudgetRub.toPlainString()}")
+                    add("cashAfterRub=${it.cashAfterRub.toPlainString()}")
+                    if (it.draft) add("DRAFT_POLICY")
+                }
+            }.orEmpty(),
+            policyDraft = terms?.draft,
+            currentStatus = status,
+            sandboxExecutions = executions,
+        )
+    }
+
+    private fun factReport(fact: Fact): RecommendationFactReport {
+        val (value, unit) = when (val typed = fact.value) {
+            is FactValue.Decimal -> typed.amount.toPlainString() + (typed.currency?.let { " ${it.code}" } ?: "") to typed.unit.name
+            is FactValue.Day -> typed.date.toString() to "DATE"
+        }
+        return RecommendationFactReport(fact.id, fact.metric.name, value, unit, fact.date, fact.source.name)
+    }
+
+    private fun ru.enzolu.invest.domain.port.ShadowOrder.toExecutionIntent() = ShadowOrderIntent(
+        idempotencyKey = idempotencyKey,
+        recommendationRunId = recommendationRunId,
+        accountId = accountId,
+        instrumentUid = instrumentUid,
+        side = side,
+        quantityLots = requestedLots,
+        quantityUnits = quantityUnits,
+        limitPriceRub = limitPrice,
+        bond = bond,
+        referencePriceRub = referencePrice,
+        issuedDate = issuedDate,
+    )
+
+    private fun ru.enzolu.invest.domain.port.ShadowOrder.executionQuality() = ShadowExecutionEvaluator.evaluate(
+        toExecutionIntent(),
+        SandboxOrderReceipt(
+            orderId = brokerOrderId ?: idempotencyKey,
+            requestedLots = requestedLots,
+            executedLots = executedLots,
+            status = status.name,
+            executedPrice = executedPrice,
+            receivedAt = receivedAt ?: createdAt,
+        ),
+    )
+
+    private fun executionReport(order: ru.enzolu.invest.domain.port.ShadowOrder): RecommendationExecutionReport {
+        val quality = order.executionQuality()
+        return RecommendationExecutionReport(
+            recommendationRunId = order.recommendationRunId,
+            status = order.status.name,
+            requestedLots = order.requestedLots,
+            executedLots = order.executedLots,
+            fillRatio = quality.fillRatio,
+            adverseSlippage = quality.adverseSlippage,
+            referencePrice = order.referencePrice,
+            executedPrice = order.executedPrice,
+        )
+    }
+
+    private fun ru.enzolu.invest.domain.digest.TradeTerms.entryConditions(): List<String> = buildList {
+        onEvent?.let { add("подтверждение события ${it.name}") }
+        val priceLevels = levels ?: return@buildList
+        val min = priceLevels.min
+        val max = priceLevels.max
+        if (min != null && max != null) add("цена ${min.toPlainString()}–${max.toPlainString()} RUB")
+    }
+
+    private fun ru.enzolu.invest.domain.digest.TradeTerms.cancellationConditions(): List<String> = buildList {
+        invalidateOn?.let { add("подтверждение события ${it.name}") }
+        levels?.below?.let { add("цена ниже ${it.toPlainString()} RUB") }
+        levels?.above?.let { add("цена выше ${it.toPlainString()} RUB") }
     }
 
     private fun executionSnapshot(orders: List<ru.enzolu.invest.domain.port.ShadowOrder>): ExecutionQualitySnapshot {
         val planned = orders.count { it.status == ru.enzolu.invest.domain.port.ShadowOrderStatus.PLANNED }
         val qualities = orders.filter { it.status != ru.enzolu.invest.domain.port.ShadowOrderStatus.PLANNED }.map { order ->
-            ShadowExecutionEvaluator.evaluate(
-                ShadowOrderIntent(
-                    idempotencyKey = order.idempotencyKey,
-                    recommendationRunId = order.recommendationRunId,
-                    accountId = order.accountId,
-                    instrumentUid = order.instrumentUid,
-                    side = order.side,
-                    quantityLots = order.requestedLots,
-                    quantityUnits = order.quantityUnits,
-                    limitPriceRub = order.limitPrice,
-                    bond = order.bond,
-                    referencePriceRub = order.referencePrice,
-                    issuedDate = order.issuedDate,
-                ),
-                SandboxOrderReceipt(
-                    orderId = order.brokerOrderId ?: order.idempotencyKey,
-                    requestedLots = order.requestedLots,
-                    executedLots = order.executedLots,
-                    status = order.status.name,
-                    executedPrice = order.executedPrice,
-                    receivedAt = order.receivedAt ?: order.createdAt,
-                ),
-            )
+            order.executionQuality()
         }
         return ExecutionQualitySnapshot(
             orders = orders.size,

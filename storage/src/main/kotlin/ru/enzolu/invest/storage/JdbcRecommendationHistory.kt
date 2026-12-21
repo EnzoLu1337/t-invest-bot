@@ -16,6 +16,7 @@ import ru.enzolu.invest.domain.digest.RecommendationDraft
 import ru.enzolu.invest.domain.digest.Stance
 import ru.enzolu.invest.domain.instrument.InstrumentUid
 import ru.enzolu.invest.domain.port.RecommendationHistory
+import ru.enzolu.invest.domain.port.IssuedRecommendation
 
 /** The SENT transition publishes all rows atomically, including after recovery. */
 @Repository
@@ -59,6 +60,33 @@ class JdbcRecommendationHistory(private val jdbc: JdbcClient) : RecommendationHi
         order by r.run_date desc, d.code
     """.trimIndent()).param("start", from).param("end", through).query { rs, _ ->
         rs.getObject("run_date", LocalDate::class.java) to readRecommendation(rs)
+    }.list()
+
+    override fun issuedDetailed(from: LocalDate, through: LocalDate) = jdbc.sql("""
+        select r.run_date, r.id as run_id, d.*,
+            exists (select 1 from digest_trade_trigger t join digest_run f on f.id = t.run_id
+                where t.issued_run_id = d.run_id and t.instrument_uid = d.instrument_uid
+                  and f.run_date <= :through and f.role = 'OFFICIAL' and f.status = 'SENT') as triggered,
+            exists (select 1 from digest_trade_close c join digest_run f on f.id = c.run_id
+                where c.issued_run_id = d.run_id and c.instrument_uid = d.instrument_uid
+                  and f.run_date <= :through and f.role = 'OFFICIAL' and f.status = 'SENT') as closed,
+            exists (select 1 from digest_trade_review v join digest_run f on f.id = v.run_id
+                where v.issued_run_id = d.run_id and v.instrument_uid = d.instrument_uid
+                  and v.kind = 'CANCELLED' and f.run_date <= :through
+                  and f.role = 'OFFICIAL' and f.status = 'SENT') as cancelled
+        from digest_recommendation d join digest_run r on d.run_id = r.id
+        where r.role = 'OFFICIAL' and r.status = 'SENT'
+            and r.run_date between :start and :end
+        order by r.run_date desc, d.code
+    """.trimIndent()).param("start", from).param("end", through).param("through", through).query { rs, _ ->
+        IssuedRecommendation(
+            rs.getObject("run_date", LocalDate::class.java),
+            rs.getLong("run_id"),
+            readRecommendation(rs),
+            rs.getBoolean("triggered"),
+            rs.getBoolean("closed"),
+            rs.getBoolean("cancelled"),
+        )
     }.list()
 
     override fun latest(uids: Set<InstrumentUid>, through: LocalDate): List<Recommendation> =
@@ -185,5 +213,6 @@ internal fun readRecommendation(rs: java.sql.ResultSet): RecommendationDraft {
         rs.getObject("valid_until", LocalDate::class.java),
         Json.parseToJsonElement(rs.getString("evidence")).jsonArray.map { it.jsonPrimitive.content },
         rs.getString("reason"), rs.getString("counter_argument"), rs.getString("uncertainty"),
+        Json.parseToJsonElement(rs.getString("blocks")).jsonArray.map { it.jsonPrimitive.content }.toSet(),
         trade = rs.getString("trade_terms")?.let(TradeTermsJson::decode))
 }

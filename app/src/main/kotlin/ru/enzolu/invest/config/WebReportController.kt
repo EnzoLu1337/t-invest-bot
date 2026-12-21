@@ -102,6 +102,55 @@ data class WebEvaluationResponse(
     val missingInstruments: Int,
     val missingBars: Int,
     val shadowOrders: WebShadowExecution,
+    val recommendations: List<WebRecommendationReport> = emptyList(),
+)
+
+data class WebRecommendationFact(
+    val id: String,
+    val metric: String,
+    val value: String,
+    val unit: String,
+    val date: String,
+    val source: String,
+)
+
+data class WebRecommendationExecution(
+    val recommendationRunId: Long,
+    val status: String,
+    val requestedLots: Long,
+    val executedLots: Long,
+    val fillRatio: String,
+    val adverseSlippage: String?,
+    val referencePrice: String,
+    val executedPrice: String?,
+)
+
+data class WebRecommendationReport(
+    val issuedDate: String,
+    val runId: Long,
+    val code: String,
+    val action: String,
+    val stance: String,
+    val thesis: String,
+    val valuation: String?,
+    val supportingFacts: List<WebRecommendationFact>,
+    val sourceFactIds: List<String>,
+    val counterArgument: String,
+    val uncertainty: String,
+    val horizonDays: Int,
+    val validUntil: String,
+    val entryConditions: List<String>,
+    val cancellationConditions: List<String>,
+    val requestedLots: Long?,
+    val positionLots: Long?,
+    val lotSize: Int?,
+    val amountRub: String?,
+    val maxBudgetRub: String?,
+    val policyBlocks: List<String>,
+    val policyConstraints: List<String>,
+    val policyDraft: Boolean?,
+    val currentStatus: String,
+    val sandboxExecutions: List<WebRecommendationExecution>,
 )
 
 data class WebShadowExecution(
