@@ -35,6 +35,16 @@ No production broker write or sandbox order was submitted. Telegram `/status`
 was not reissued during this rollout because the browser-side Telegram check
 was not available in the release shell.
 
+The first post-deploy `/status` check exposed an operational override that
+had disabled market startup sync and all scheduled collection jobs. On
+2026-12-21 the VM deploy override was corrected to restore startup market sync,
+the 19:05 Moscow weekday collection, ratings at 19:08, corporate events at
+19:09 and financial review at 10:15. After the restart, the startup collection
+stored 7,559 market bars through 2026-12-18. MOEX TQBR breadth and CNYRUB_TOM
+returned bounded source warnings, while the remaining market collection
+continued. The application and PostgreSQL containers stayed healthy and
+release smoke passed again. Production trading remains read-only.
+
 Stage 1 is complete. The web response
 now includes a bounded 30-day order history linked to the recommendation run,
 requested and executed lots, fill ratio, adverse slippage and sanitized
