@@ -145,6 +145,16 @@
     .sandbox-status { display: flex; align-items: center; justify-content: space-between; gap: 15px; }
     .sandbox-status h3 { margin: 0; font-size: 1.2rem; }
     .sandbox-status p { margin: 6px 0 0; color: var(--muted); font-size: .82rem; }
+    .shadow-pnl-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; margin-top: 16px; }
+    .shadow-pnl-card { padding: 13px; border-radius: 13px; background: var(--surface-soft); }
+    .shadow-pnl-value { display: block; margin-top: 7px; font-size: 1.12rem; font-variant-numeric: tabular-nums; }
+    .shadow-pnl-note { margin-top: 6px; color: var(--muted); font-size: .72rem; }
+    .shadow-pnl-note.is-positive { color: var(--positive); }
+    .shadow-history { display: grid; gap: 8px; margin-top: 18px; padding-top: 17px; border-top: 1px solid var(--line); }
+    .shadow-order-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px; border-radius: 13px; background: var(--surface-soft); }
+    .shadow-order-main { min-width: 0; display: grid; gap: 4px; }
+    .shadow-order-meta, .shadow-order-price { color: var(--muted); font-size: .72rem; }
+    .shadow-order-details { display: grid; flex: 0 0 auto; gap: 4px; justify-items: end; text-align: right; }
     .actions { display: flex; flex-wrap: wrap; gap: 9px; margin-top: 18px; }
     .action-button { min-height: 42px; padding: 0 14px; border: 0; border-radius: 12px; color: var(--accent-text); background: var(--accent); cursor: pointer; font-weight: 750; transition: filter .18s ease, transform .18s ease; }
     .action-button.secondary { color: var(--text); background: var(--surface-raised); }
@@ -168,6 +178,9 @@
       .metric-grid, .evaluation-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
       .account-grid, .news-list { grid-template-columns: 1fr; }
       .income-fields { grid-template-columns: 1fr; }
+      .shadow-pnl-grid { grid-template-columns: 1fr; }
+      .shadow-order-row { align-items: flex-start; flex-direction: column; }
+      .shadow-order-details { width: 100%; grid-template-columns: auto 1fr 1fr; justify-items: start; text-align: left; }
       .section-heading { align-items: flex-start; flex-direction: column; gap: 8px; }
       .bottom-nav { position: fixed; right: 10px; bottom: calc(10px + env(safe-area-inset-bottom)); left: 10px; z-index: 30; display: block; padding: 5px; overflow-x: auto; border: 1px solid var(--line); border-radius: 18px; background: color-mix(in srgb, var(--surface) 90%, transparent); box-shadow: var(--shadow); backdrop-filter: blur(18px); }
       .bottom-nav .tab-list { justify-content: space-between; min-width: 0; }

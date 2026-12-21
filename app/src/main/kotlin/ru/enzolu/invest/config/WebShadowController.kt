@@ -1,6 +1,7 @@
 package ru.enzolu.invest.config
 
 import java.time.Clock
+import java.time.Duration
 import java.time.ZoneId
 import java.math.BigDecimal
 import java.math.RoundingMode
@@ -18,6 +19,10 @@ import ru.enzolu.invest.domain.port.InstrumentRepository
 import ru.enzolu.invest.domain.port.ShadowOrderRepository
 import ru.enzolu.invest.domain.port.ShadowOrderStatus
 import ru.enzolu.invest.domain.port.SandboxPortfolioReader
+import ru.enzolu.invest.domain.port.SandboxOrderReceipt
+import ru.enzolu.invest.analytics.evaluation.ShadowExecutionEvaluator
+import ru.enzolu.invest.analytics.evaluation.ShadowOrderIntent
+import ru.enzolu.invest.analytics.evaluation.ShadowPortfolioMetrics
 import ru.enzolu.invest.domain.portfolio.AccountKind
 import ru.enzolu.invest.telegram.web.TelegramWebAppAuth
 
@@ -75,6 +80,10 @@ data class WebShadowStatusResponse(
     val execution: WebShadowExecution,
     val portfolio: WebSandboxPortfolio? = null,
     val portfolioError: Boolean = false,
+    val portfolioState: String = "UNAVAILABLE",
+    val portfolioAgeSeconds: Long? = null,
+    val history: List<WebShadowOrder> = emptyList(),
+    val pnl: WebShadowPnl = WebShadowPnl(),
 )
 
 data class WebSandboxPortfolio(
@@ -92,6 +101,30 @@ data class WebSandboxPosition(
     val accruedInterest: WebMoney?,
 )
 
+data class WebShadowOrder(
+    val issuedDate: String,
+    val recommendationRunId: Long,
+    val instrument: String,
+    val side: String,
+    val requestedLots: Long,
+    val executedLots: Long,
+    val status: String,
+    val referencePrice: String,
+    val limitPrice: String,
+    val executedPrice: String?,
+    val fillRatio: String?,
+    val adverseSlippage: String?,
+    val createdAt: String,
+    val receivedAt: String?,
+)
+
+data class WebShadowPnl(
+    val realized: WebMoney? = null,
+    val unrealized: WebMoney? = null,
+    val realizedComplete: Boolean = false,
+    val unrealizedComplete: Boolean = false,
+)
+
 data class WebShadowActionResponse(val message: String)
 
 fun shadowStatusSource(
@@ -106,6 +139,7 @@ fun shadowStatusSource(
     val through = clock.instant().atZone(MOSCOW).toLocalDate()
     val from = through.minusDays(29)
     val rows = orders.find(from, through)
+    val pnlRows = orders.find(through.minusDays(365), through)
     val enabled = properties.sandboxEnabled && shadow.isPresent
     val active = accounts.findAllActive().filter { it.kind == AccountKind.SANDBOX_SHADOW }
     val portfolioResult = if (active.size == 1 && sandboxPortfolio.isPresent) {
@@ -113,16 +147,16 @@ fun shadowStatusSource(
     } else null
     val portfolio = portfolioResult?.getOrNull()
     val instrumentByUid = portfolio?.positions.orEmpty().let { positions ->
-        instruments.findByUids(positions.map { it.instrumentUid }).associateBy { it.uid }
+        instruments.findByUids((positions.map { it.instrumentUid } + rows.map { it.instrumentUid }).distinct())
+            .associateBy { it.uid }
     }
-    val fillRatios = rows.mapNotNull { order ->
-        order.executedLots.takeIf { it > 0 }?.toBigDecimal()
-            ?.divide(order.requestedLots.toBigDecimal(), 8, RoundingMode.HALF_UP)
-    }
-    val averageFillRatio = fillRatios.takeIf { it.isNotEmpty() }
-        ?.reduce(BigDecimal::add)
-        ?.divide(fillRatios.size.toBigDecimal(), 4, RoundingMode.HALF_UP)
-        ?.toPlainString()
+    val quality = rows.filter { it.status != ShadowOrderStatus.PLANNED }
+        .map { order -> order to order.quality() }
+    val averageFillRatio = quality.map { it.second.fillRatio }.averageDecimal()?.toPlainString()
+    val averageAdverseSlippage = quality.mapNotNull { it.second.adverseSlippage }.averageDecimal()?.toPlainString()
+    val portfolioState = webPortfolioState(enabled, active.size, portfolioResult, portfolio, clock.instant())
+    val portfolioAgeSeconds = portfolio?.let { ageSeconds(it.takenAt, clock.instant()) }
+    val metrics = ShadowPortfolioMetrics.calculate(portfolio, pnlRows)
     WebShadowStatusResponse(
         enabled = enabled,
         automaticEnabled = enabled && properties.sandboxAutomaticEnabled,
@@ -137,12 +171,88 @@ fun shadowStatusSource(
             rejected = rows.count { it.status == ShadowOrderStatus.REJECTED },
             unknown = rows.count { it.status == ShadowOrderStatus.UNKNOWN },
             averageFillRatio = averageFillRatio,
-            averageAdverseSlippage = null,
+            averageAdverseSlippage = averageAdverseSlippage,
         ),
         portfolio = portfolio?.toWebSandboxPortfolio(instrumentByUid),
         portfolioError = portfolioResult?.isFailure == true,
+        portfolioState = portfolioState,
+        portfolioAgeSeconds = portfolioAgeSeconds,
+        history = rows.asReversed().take(30).map { it.toWebShadowOrder(instrumentByUid) },
+        pnl = WebShadowPnl(
+            realized = metrics.realized?.let { WebMoney(it.amount.toPlainString(), it.currency.code) },
+            unrealized = metrics.unrealized?.let { WebMoney(it.amount.toPlainString(), it.currency.code) },
+            realizedComplete = metrics.realizedComplete,
+            unrealizedComplete = metrics.unrealizedComplete,
+        ),
     )
 }
+
+private fun ru.enzolu.invest.domain.port.ShadowOrder.quality() =
+    ShadowExecutionEvaluator.evaluate(
+        ShadowOrderIntent(
+            idempotencyKey = idempotencyKey,
+            recommendationRunId = recommendationRunId,
+            accountId = accountId,
+            instrumentUid = instrumentUid,
+            side = side,
+            quantityLots = requestedLots,
+            quantityUnits = quantityUnits,
+            limitPriceRub = limitPrice,
+            bond = bond,
+            referencePriceRub = referencePrice,
+            issuedDate = issuedDate,
+        ),
+        SandboxOrderReceipt(
+            orderId = brokerOrderId ?: idempotencyKey,
+            requestedLots = requestedLots,
+            executedLots = executedLots,
+            status = status.name,
+            executedPrice = executedPrice,
+            receivedAt = receivedAt ?: createdAt,
+        ),
+    )
+
+internal fun ru.enzolu.invest.domain.port.ShadowOrder.toWebShadowOrder(
+    instruments: Map<ru.enzolu.invest.domain.instrument.InstrumentUid, ru.enzolu.invest.domain.instrument.Instrument>,
+) = WebShadowOrder(
+    issuedDate = issuedDate.toString(),
+    recommendationRunId = recommendationRunId,
+    instrument = instruments[instrumentUid]?.let { "${it.ticker} · ${it.name}" } ?: "Инструмент без названия",
+    side = side.name,
+    requestedLots = requestedLots,
+    executedLots = executedLots,
+    status = status.name,
+    referencePrice = referencePrice.toPlainString(),
+    limitPrice = limitPrice.toPlainString(),
+    executedPrice = executedPrice?.toPlainString(),
+    fillRatio = quality().fillRatio.toPlainString(),
+    adverseSlippage = quality().adverseSlippage?.toPlainString(),
+    createdAt = createdAt.toString(),
+    receivedAt = receivedAt?.toString(),
+)
+
+internal fun webPortfolioState(
+    enabled: Boolean,
+    activeAccounts: Int,
+    result: Result<ru.enzolu.invest.domain.portfolio.PortfolioSnapshot>?,
+    portfolio: ru.enzolu.invest.domain.portfolio.PortfolioSnapshot?,
+    now: java.time.Instant,
+): String = when {
+    !enabled -> "DISABLED"
+    activeAccounts == 0 -> "NO_ACCOUNT"
+    activeAccounts != 1 -> "UNAVAILABLE"
+    result == null || result.isFailure || portfolio == null -> "UNAVAILABLE"
+    portfolio.takenAt.isAfter(now) -> "UNAVAILABLE"
+    ageSeconds(portfolio.takenAt, now) > STALE_AFTER_SECONDS -> "STALE"
+    else -> "FRESH"
+}
+
+private fun ageSeconds(takenAt: java.time.Instant, now: java.time.Instant): Long =
+    Duration.between(takenAt, now).seconds.coerceAtLeast(0)
+
+private fun List<BigDecimal>.averageDecimal(): BigDecimal? = takeIf { it.isNotEmpty() }
+    ?.reduce(BigDecimal::add)
+    ?.divide(size.toBigDecimal(), 8, RoundingMode.HALF_UP)
 
 internal fun ru.enzolu.invest.domain.portfolio.PortfolioSnapshot.toWebSandboxPortfolio(
     instruments: Map<ru.enzolu.invest.domain.instrument.InstrumentUid, ru.enzolu.invest.domain.instrument.Instrument>,
@@ -163,3 +273,4 @@ internal fun ru.enzolu.invest.domain.portfolio.PortfolioSnapshot.toWebSandboxPor
 )
 
 private val MOSCOW: ZoneId = ZoneId.of("Europe/Moscow")
+private const val STALE_AFTER_SECONDS = 24 * 60 * 60L

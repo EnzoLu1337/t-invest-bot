@@ -35,6 +35,17 @@ tickers and instrument names when available, with the instrument UID retained
 only as a fallback for unknown catalogue rows. The focused mapping regression
 test, production deployment, CI and real AyuGram Mini App verification passed.
 
+The next Sandbox observability slice is implemented locally. The web response
+now includes a bounded 30-day order history linked to the recommendation run,
+requested and executed lots, fill ratio, adverse slippage and sanitized
+instrument labels. It also exposes realized P&L from persisted sandbox fills
+and unrealized P&L from the broker-reported average cost. Missing cost basis is
+reported as incomplete instead of being treated as zero. Portfolio freshness is
+explicitly classified as `FRESH`, `STALE`, `UNAVAILABLE`, `NO_ACCOUNT` or
+`DISABLED`; the Mini App renders these states and keeps manual order submission
+out of the UI. Focused tests and the full offline Gradle build pass. Deployment
+and real AyuGram verification for this slice remain to be completed.
+
 ## Telegram Mini App interface redesign
 
 On 2026-12-20 the Mini App shell was redesigned for the existing functional

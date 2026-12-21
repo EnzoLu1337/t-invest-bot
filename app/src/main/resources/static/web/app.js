@@ -47,6 +47,16 @@
     }).format(amount);
   }
 
+  function formatPercent(value) {
+    if (value == null) return "—";
+    var amount = Number(String(value).replace(",", "."));
+    if (!Number.isFinite(amount)) return String(value);
+    return new Intl.NumberFormat("ru-RU", {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    }).format(amount * 100) + "%";
+  }
+
   function dateLabel(value) {
     if (!value) return "Дата неизвестна";
     var time = Date.parse(value);
@@ -361,9 +371,11 @@
     head.className = "sandbox-status";
     var copy = document.createElement("div");
     text(copy, "h3", data.enabled ? "Sandbox активен" : "Sandbox отключён");
-    text(copy, "p", data.enabled ? "Можно наблюдать только агрегированные статусы." : "Включение выполняется только серверной настройкой.");
+    text(copy, "p", data.enabled ? "История, качество исполнения и P&L доступны только из сохранённых данных." : "Включение выполняется только серверной настройкой.");
     head.appendChild(copy);
-    text(head, "span", data.enabled ? "Включён" : "Выключен", data.enabled ? "badge" : "badge is-warning");
+    var stateLabels = { FRESH: "Свежий", STALE: "Устарел", UNAVAILABLE: "Недоступен", NO_ACCOUNT: "Нет счёта", DISABLED: "Выключен" };
+    var portfolioState = data.portfolioState || (data.enabled ? "UNAVAILABLE" : "DISABLED");
+    text(head, "span", stateLabels[portfolioState] || portfolioState, portfolioState === "FRESH" ? "badge" : "badge is-warning");
     card.appendChild(head);
     if (!data.enabled) {
       container.appendChild(card);
@@ -374,10 +386,36 @@
       { label: "Заявок", value: execution.orders || 0, note: "за период" },
       { label: "Исполнено", value: execution.filled || 0, note: "полностью" },
       { label: "Частично", value: execution.partial || 0, note: "сверка нужна" },
-      { label: "Средняя доля исполнения", value: execution.averageFillRatio ? formatAmount(execution.averageFillRatio) : "—", note: "по исполненным заявкам" },
+      { label: "Средняя доля исполнения", value: execution.averageFillRatio ? formatPercent(execution.averageFillRatio) : "—", note: "по полученным ответам" },
     ]);
     text(card, "p", "Отклонены: " + (execution.rejected || 0) + " · неизвестны: " + (execution.unknown || 0) + " · планируются: " + (execution.planned || 0), "card-subtitle");
+    text(card, "p", "Среднее отклонение цены: " + (execution.averageAdverseSlippage == null ? "—" : formatPercent(execution.averageAdverseSlippage)), "card-subtitle");
     text(card, "p", data.automaticEnabled ? "Автоматический executor включён для Sandbox." : "Автоматический executor выключен.", data.automaticEnabled ? "sandbox-auto is-on" : "sandbox-auto");
+    if (portfolioState === "STALE") {
+      var stale = document.createElement("div");
+      stale.className = "notice is-warning";
+      text(stale, "strong", "Портфель Sandbox устарел");
+      text(stale, "span", " Последний снимок старше 24 часов. P&L и позиции требуют обновления.");
+      card.appendChild(stale);
+    } else if (portfolioState === "UNAVAILABLE" || portfolioState === "NO_ACCOUNT") {
+      var unavailable = document.createElement("div");
+      unavailable.className = "notice is-warning";
+      text(unavailable, "strong", "Портфель Sandbox недоступен");
+      text(unavailable, "span", " Сводка заявок остаётся доступной, но текущие позиции и P&L не подтверждены.");
+      card.appendChild(unavailable);
+    }
+    var pnl = data.pnl || {};
+    var pnlGrid = document.createElement("div");
+    pnlGrid.className = "shadow-pnl-grid";
+    [["Realized P&L", pnl.realized, pnl.realizedComplete], ["Unrealized P&L", pnl.unrealized, pnl.unrealizedComplete]].forEach(function (item) {
+      var pnlCard = document.createElement("div");
+      pnlCard.className = "shadow-pnl-card";
+      text(pnlCard, "div", item[0], "metric-label");
+      text(pnlCard, "strong", item[1] ? money(item[1]) : "—", "shadow-pnl-value");
+      text(pnlCard, "div", item[1] && item[2] ? "Покрытие полное" : "Недостаточно подтверждённых данных", item[1] && item[2] ? "shadow-pnl-note is-positive" : "shadow-pnl-note");
+      pnlGrid.appendChild(pnlCard);
+    });
+    card.appendChild(pnlGrid);
     var portfolio = data.portfolio;
     if (portfolio) {
       var portfolioCard = document.createElement("div");
@@ -419,6 +457,32 @@
       text(portfolioNotice, "strong", "Портфель Sandbox недоступен");
       text(portfolioNotice, "span", " Сводка заявок доступна, повторите обновление для чтения портфеля.");
       card.appendChild(portfolioNotice);
+    }
+    var history = Array.isArray(data.history) ? data.history : [];
+    if (history.length > 0) {
+      var historyBlock = document.createElement("div");
+      historyBlock.className = "shadow-history";
+      text(historyBlock, "div", "История заявок", "positions-title");
+      history.forEach(function (order) {
+        var row = document.createElement("div");
+        row.className = "shadow-order-row";
+        var main = document.createElement("div");
+        main.className = "shadow-order-main";
+        text(main, "strong", (order.instrument || "Инструмент") + " · " + (order.side || "—"));
+        text(main, "span", "Рекомендация #" + (order.recommendationRunId || "—") + " · " + (order.issuedDate || "—"), "shadow-order-meta");
+        text(main, "span", "Лоты: " + (order.executedLots || 0) + "/" + (order.requestedLots || 0) + " · fill " + formatPercent(order.fillRatio), "shadow-order-meta");
+        row.appendChild(main);
+        var details = document.createElement("div");
+        details.className = "shadow-order-details";
+        text(details, "span", order.status || "—", order.status === "FILLED" ? "badge" : "badge is-warning");
+        text(details, "span", "Цена " + (order.executedPrice ? formatAmount(order.executedPrice) : "—"), "shadow-order-price");
+        text(details, "span", "slippage " + formatPercent(order.adverseSlippage), "shadow-order-price");
+        row.appendChild(details);
+        historyBlock.appendChild(row);
+      });
+      card.appendChild(historyBlock);
+    } else {
+      text(card, "p", "История заявок за последние 30 дней пуста.", "muted");
     }
     var actions = document.createElement("div");
     actions.className = "actions";
