@@ -139,6 +139,7 @@ class MoexIssClient(builder: RestClient.Builder, baseUrl: String, private val cl
     override fun history(market: MoexMarket, board: String, secid: String, from: LocalDate, till: LocalDate): List<DailyBar> =
         call("history of $secid") {
             val closeColumn = if (market == MoexMarket.INDEX || market == MoexMarket.CURRENCY) "CLOSE" else "LEGALCLOSEPRICE"
+            val valueColumn = if (market == MoexMarket.CURRENCY) "" else ",VALUE"
             val bondColumns = if (market == MoexMarket.BONDS) ",ACCINT,YIELDCLOSE,DURATION" else ""
             val engine = if (market == MoexMarket.CURRENCY) "currency" else "stock"
             val marketPath = if (market == MoexMarket.CURRENCY) "selt" else market.path
@@ -147,7 +148,7 @@ class MoexIssClient(builder: RestClient.Builder, baseUrl: String, private val cl
             while (true) {
                 val blocks = get(
                     "/iss/history/engines/{engine}/markets/{market}/boards/{board}/securities/{secid}.json" +
-                        "?iss.meta=off&iss.only=history,history.cursor&history.columns=TRADEDATE,$closeColumn,VALUE$bondColumns" +
+                        "?iss.meta=off&iss.only=history,history.cursor&history.columns=TRADEDATE,$closeColumn$valueColumn$bondColumns" +
                         "&from={from}&till={till}&start={start}",
                     engine, marketPath, board, secid, from, till, start,
                 )
@@ -169,7 +170,7 @@ class MoexIssClient(builder: RestClient.Builder, baseUrl: String, private val cl
                             date = history.date(row, "TRADEDATE")!!,
                             close = close,
                             unit = market.unit,
-                            tradedValue = history.decimal(row, "VALUE"),
+                            tradedValue = valueColumn.takeIf { it.isNotEmpty() }?.let { history.decimal(row, "VALUE") },
                             accruedInterest = if (bond) history.decimal(row, "ACCINT") else null,
                             yieldPercent = if (bond) history.decimal(row, "YIELDCLOSE") else null,
                             durationDays = if (bond) history.int(row, "DURATION") else null,

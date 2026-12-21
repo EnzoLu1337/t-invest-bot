@@ -94,17 +94,16 @@ class MoexIssClientTest {
     @Test
     fun `currency history uses the currency engine and CLOSE`() {
         val url = "$base/iss/history/engines/currency/markets/selt/boards/CETS/securities/CNYRUB_TOM.json" +
-            "?iss.meta=off&iss.only=history,history.cursor&history.columns=TRADEDATE,CLOSE,VALUE" +
+            "?iss.meta=off&iss.only=history,history.cursor&history.columns=TRADEDATE,CLOSE" +
             "&from=2026-10-28&till=2026-10-30&start=0"
         expect(url, """
-            {"history":{"columns":["TRADEDATE","CLOSE","VALUE"],"data":[
-              ["2026-10-30",12.08,1000000]]},
+            {"history":{"columns":["TRADEDATE","CLOSE"],"data":[
+              ["2026-10-30",12.08]]},
              "history.cursor":{"columns":["INDEX","TOTAL","PAGESIZE"],"data":[[0,1,100]]}}
         """.trimIndent())
 
         client.history(MoexMarket.CURRENCY, "CETS", "CNYRUB_TOM", date("2026-10-28"), date("2026-10-30")) shouldContainExactly listOf(
-            DailyBar("CNYRUB_TOM", "CETS", date("2026-10-30"), BigDecimal("12.08"), QuoteUnit.CURRENCY,
-                BigDecimal("1000000")),
+            DailyBar("CNYRUB_TOM", "CETS", date("2026-10-30"), BigDecimal("12.08"), QuoteUnit.CURRENCY, null),
         )
     }
 

@@ -49,7 +49,7 @@ release smoke passed again. Production trading remains read-only.
 
 On 2026-12-21 the public MOEX response shape changed for two collected series.
 `CNYRUB_TOM` now requires the currency engine (`currency/selt`) and returns
-`CLOSE`, while the TQBR history feed no longer includes
+only `TRADEDATE,CLOSE`, while the TQBR history feed no longer includes
 `PREVLEGALCLOSEPRICE`. `MoexIssClient` now uses the currency endpoint and
 derives TQBR breadth from the latest two dated history observations over a
 bounded 14-day window. Regression tests cover both response shapes, and the
