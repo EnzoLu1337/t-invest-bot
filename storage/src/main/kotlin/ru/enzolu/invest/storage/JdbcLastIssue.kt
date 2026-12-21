@@ -1,6 +1,7 @@
 package ru.enzolu.invest.storage
 
 import java.time.LocalDate
+import java.time.Instant
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.stereotype.Repository
 import ru.enzolu.invest.domain.port.IssueExcerpt
@@ -16,4 +17,11 @@ class JdbcLastIssue(private val jdbc: JdbcClient) : LastIssue {
     """.trimIndent()).query { rs, _ ->
         IssueExcerpt(rs.getObject(1, LocalDate::class.java), rs.getString(2), rs.getBoolean(3))
     }.optional().orElse(null)
+
+    override fun lastPublishedAt(): Instant? = jdbc.sql("""
+        select r.finished_at
+        from digest_run r
+        where r.role = 'OFFICIAL' and r.status = 'SENT' and r.finished_at is not null
+        order by r.run_date desc, r.id desc limit 1
+    """.trimIndent()).query { rs, _ -> rs.getTimestamp(1).toInstant() }.optional().orElse(null)
 }

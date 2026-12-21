@@ -1409,4 +1409,16 @@ class CommandRouterTest {
         full.commands.any { it.command == "evaluation" } shouldBe true
         router.handle("/evaluation") shouldBe "Неизвестная команда. Список команд: /help"
     }
+
+    @Test
+    fun `status command is private and uses injected operational report`() {
+        val full = CommandRouter(
+            portfolio, MarketCommand({ emptyMarket }, MarketRenderer()), check,
+            status = { "STATUS" },
+        )
+
+        full.handle("/status") shouldBe "STATUS"
+        full.handle("/status extra") shouldBe "Использование /status"
+        full.message(1, "/status", false)!!.html shouldBe "Неизвестная команда. Список команд: /help"
+    }
 }

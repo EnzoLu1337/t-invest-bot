@@ -32,6 +32,7 @@ class WebReportControllerTest {
     fun `web reports reject requests without valid Telegram init data`() {
         controller.income(null, null, null).statusCode.value() shouldBe 401
         controller.evaluation("bad", null).statusCode.value() shouldBe 401
+        controller.status("bad").statusCode.value() shouldBe 401
     }
 
     @Test

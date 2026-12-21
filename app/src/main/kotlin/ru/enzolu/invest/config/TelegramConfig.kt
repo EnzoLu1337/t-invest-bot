@@ -218,6 +218,7 @@ class TelegramConfig {
         renderer: PortfolioRenderer, overview: MarketOverview, marketRenderer: MarketRenderer,
         checkService: CheckService, checkRenderer: CheckRenderer, clock: Clock,
         observations: ObservationHistory, daily: DailyDigestRenderer, evaluation: RecommendationEvaluationReport,
+        operational: OperationalStatusService,
         digest: ObjectProvider<DigestCommand>, corporate: ObjectProvider<CorporateCommand>,
         shadow: ObjectProvider<ShadowOrderService>,
     ) = CommandRouter(
@@ -245,6 +246,7 @@ class TelegramConfig {
             costReport(day, route.maxCallsPerDay, ledger.calls(day), budgetSource.getIfAvailable()?.read())
         },
         evaluation = evaluation::render,
+        status = { operational.read().renderTelegram() },
         shadow = shadow.getIfAvailable()?.let { it::run },
     )
 

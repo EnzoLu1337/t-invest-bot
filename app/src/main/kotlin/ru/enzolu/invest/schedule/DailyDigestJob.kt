@@ -11,6 +11,7 @@ import org.springframework.context.event.EventListener
 import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler
 import org.springframework.scheduling.support.CronTrigger
 import ru.enzolu.invest.digest.run.DigestRunner
+import ru.enzolu.invest.config.OperationalStatusRegistry
 import ru.enzolu.invest.domain.digest.DigestRunKind
 import ru.enzolu.invest.domain.time.MOSCOW
 
@@ -20,8 +21,10 @@ class DailyDigestJob internal constructor(
     private val automaticEnabled: Boolean,
     private val clock: Clock,
     private val schedulerFactory: () -> DigestJobScheduler,
+    private val status: OperationalStatusRegistry? = null,
 ) : AutoCloseable {
-    constructor(runner: DigestRunner, automaticEnabled: Boolean, clock: Clock) : this(
+    constructor(runner: DigestRunner, automaticEnabled: Boolean, clock: Clock,
+        status: OperationalStatusRegistry? = null) : this(
         actions = object : DigestJobActions {
             override fun recover() = runner.recover()
             override fun automatic(kind: DigestRunKind) { runner.automatic(kind) }
@@ -29,6 +32,7 @@ class DailyDigestJob internal constructor(
         automaticEnabled = automaticEnabled,
         clock = clock,
         schedulerFactory = { ThreadPoolDigestScheduler(clock) },
+        status = status,
     )
 
     private val started = AtomicBoolean()
@@ -63,11 +67,14 @@ class DailyDigestJob internal constructor(
     }
 
     private fun safely(operation: String, block: () -> Unit): Boolean = try {
+        status?.start("digest", automaticEnabled)
         block()
+        status?.success("digest", operation)
         true
     } catch (e: Exception) {
         if (e is InterruptedException) Thread.currentThread().interrupt()
         log.error("Daily digest {} failed ({})", operation, e.javaClass.simpleName)
+        status?.failure("digest", "$operation: ${e.javaClass.simpleName}")
         false
     }
 

@@ -1,5 +1,6 @@
 package ru.enzolu.invest.domain.port
 
+import java.time.Instant
 import java.time.LocalDate
 
 enum class Topic { PORTFOLIO, POSITION, QUOTE, BOND, MARKET, EVENTS, DIGEST, RECOMMENDATIONS, THESIS, WATCHLIST, RESEARCH, CANDIDATES }
@@ -15,6 +16,7 @@ interface DialogueMemory {
 data class IssueExcerpt(val day: LocalDate, val html: String, val more: Boolean)
 fun interface LastIssue {
     fun firstPart(): IssueExcerpt?
+    fun lastPublishedAt(): Instant? = null
 }
 
 /** No free text, identifiers, private values or tool arguments cross this port. */

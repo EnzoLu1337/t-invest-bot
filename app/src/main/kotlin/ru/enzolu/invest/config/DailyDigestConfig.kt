@@ -202,6 +202,7 @@ class DailyDigestConfig {
     )
 
     @Bean(destroyMethod = "close")
-    fun dailyDigestJob(runner: DigestRunner, properties: DailyDigestProperties, clock: Clock) =
-        ru.enzolu.invest.schedule.DailyDigestJob(runner, properties.automaticEnabled, clock)
+    fun dailyDigestJob(runner: DigestRunner, properties: DailyDigestProperties, clock: Clock,
+        status: OperationalStatusRegistry) =
+        ru.enzolu.invest.schedule.DailyDigestJob(runner, properties.automaticEnabled, clock, status)
 }

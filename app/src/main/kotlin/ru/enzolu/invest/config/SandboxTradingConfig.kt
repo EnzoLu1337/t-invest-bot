@@ -59,6 +59,6 @@ class SandboxTradingConfig {
 
     @Bean(destroyMethod = "close")
     @ConditionalOnProperty(name = ["invest.tinvest.sandbox-automatic-enabled"], havingValue = "true")
-    fun sandboxAutomaticTradingJob(service: ShadowOrderService, clock: Clock) =
-        SandboxAutomaticTradingJob(true, service::automatic, clock)
+    fun sandboxAutomaticTradingJob(service: ShadowOrderService, clock: Clock, status: OperationalStatusRegistry) =
+        SandboxAutomaticTradingJob(true, service::automatic, clock, status = status)
 }

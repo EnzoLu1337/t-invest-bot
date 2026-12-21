@@ -12,6 +12,7 @@
     evaluation: document.getElementById("evaluation"),
     research: document.getElementById("research"),
     shadow: document.getElementById("shadow"),
+    status: document.getElementById("status"),
   };
   var tabs = Object.keys(panels);
 
@@ -470,6 +471,59 @@
     container.appendChild(list);
   }
 
+  function renderStatus(data) {
+    var container = panels.status;
+    container.replaceChildren();
+    sectionHeading(container, "ОПЕРАЦИОННЫЙ КОНТУР", "Состояние системы", "Свежесть данных, синхронизация, лимиты и предупреждения.", dateLabel(data.generatedAt));
+    metricGrid(container, [
+      { label: "Общий статус", value: data.overall || "—", note: "операционный контур" },
+      { label: "Портфель", value: data.portfolio && data.portfolio.state || "—", note: data.portfolio && data.portfolio.detail || "" },
+      { label: "Рынок", value: data.marketData && data.marketData.state || "—", note: data.marketData && data.marketData.detail || "" },
+      { label: "AI", value: data.ai && data.ai.state || "—", note: data.ai && data.ai.detail || "" },
+    ], "evaluation-grid");
+    var card = document.createElement("article");
+    card.className = "card";
+    text(card, "h3", "Компоненты", "card-title");
+    var components = [
+      ["Портфель", data.portfolio], ["Рынок", data.marketData], ["Сводка", data.digest],
+      ["Синхронизация", data.synchronization], ["Research", data.research],
+      ["Sandbox executor", data.sandboxExecutor], ["AI", data.ai],
+    ];
+    components.forEach(function (entry) {
+      var component = entry[1] || {};
+      var row = document.createElement("div");
+      row.className = "shadow-order-row";
+      var main = document.createElement("div");
+      main.className = "shadow-order-main";
+      text(main, "strong", entry[0]);
+      text(main, "span", component.detail || "—", "shadow-order-meta");
+      row.appendChild(main);
+      var details = document.createElement("div");
+      details.className = "shadow-order-details";
+      text(details, "strong", component.state || "—");
+      if (component.ageSeconds != null) text(details, "span", formatAge(component.ageSeconds), "shadow-order-meta");
+      row.appendChild(details);
+      card.appendChild(row);
+    });
+    container.appendChild(card);
+    var warnings = Array.isArray(data.warnings) ? data.warnings : [];
+    if (warnings.length > 0) {
+      var warning = document.createElement("article");
+      warning.className = "notice is-warning";
+      text(warning, "strong", "Предупреждения");
+      warnings.forEach(function (item) { text(warning, "div", "• " + item); });
+      container.appendChild(warning);
+    }
+  }
+
+  function formatAge(seconds) {
+    var value = Number(seconds);
+    if (!Number.isFinite(value)) return "—";
+    if (value < 60) return Math.round(value) + " с";
+    if (value < 3600) return Math.floor(value / 60) + " мин";
+    return Math.floor(value / 3600) + " ч";
+  }
+
   function renderResearch(data) {
     var container = panels.research;
     container.replaceChildren();
@@ -677,9 +731,9 @@
   function loadAll() {
     setBusy(true);
     setStatus("Обновление сохранённого снимка…");
-    var requests = [load("/api/web/portfolio"), load("/api/web/income"), load("/api/web/evaluation"), load("/api/web/research"), load("/api/web/shadow")];
+    var requests = [load("/api/web/portfolio"), load("/api/web/income"), load("/api/web/evaluation"), load("/api/web/research"), load("/api/web/shadow"), load("/api/web/status")];
     Promise.allSettled(requests).then(function (results) {
-      var renderers = [renderPortfolio, renderIncome, renderEvaluation, renderResearch, renderShadow];
+      var renderers = [renderPortfolio, renderIncome, renderEvaluation, renderResearch, renderShadow, renderStatus];
       var failures = 0;
       results.forEach(function (result, index) {
         if (result.status === "fulfilled") renderers[index](result.value);

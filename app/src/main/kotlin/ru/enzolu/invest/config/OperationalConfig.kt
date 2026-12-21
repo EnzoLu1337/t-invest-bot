@@ -1,0 +1,32 @@
+package ru.enzolu.invest.config
+
+import java.time.Clock
+import org.springframework.beans.factory.ObjectProvider
+import org.springframework.context.annotation.Bean
+import org.springframework.context.annotation.Configuration
+import ru.enzolu.invest.digest.collect.MarketStore
+import ru.enzolu.invest.digest.collect.PortfolioSync
+import ru.enzolu.invest.domain.port.LastIssue
+import ru.enzolu.invest.domain.port.LlmLedger
+import ru.enzolu.invest.domain.port.ResearchHistory
+
+@Configuration(proxyBeanMethods = false)
+class OperationalConfig {
+    @Bean
+    fun operationalStatusRegistry(clock: Clock) = OperationalStatusRegistry(clock)
+
+    @Bean
+    fun operationalStatusService(
+        portfolio: PortfolioSync,
+        market: MarketStore,
+        research: ObjectProvider<ResearchHistory>,
+        issue: LastIssue,
+        ledger: LlmLedger,
+        registry: OperationalStatusRegistry,
+        clock: Clock,
+        digest: DailyDigestProperties,
+        route: OmniRouteProperties,
+        tinvest: TinvestProperties,
+    ) = OperationalStatusService(portfolio, market, { research.getIfAvailable() }, issue, ledger, registry, clock,
+        digest, route, tinvest)
+}

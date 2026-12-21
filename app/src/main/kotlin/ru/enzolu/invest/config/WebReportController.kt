@@ -21,6 +21,7 @@ class WebReportController(
     private val income: WebIncomeSource,
     private val evaluation: WebEvaluationSource,
     private val clock: Clock,
+    private val status: WebStatusSource? = null,
 ) {
     @GetMapping("/income")
     fun income(
@@ -41,6 +42,12 @@ class WebReportController(
         if (!authenticated(initData)) return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build()
         val parsed = days?.toLongOrNull()?.takeIf { it in 1..3650 } ?: if (days == null) 365L else null
         return parsed?.let { safely { evaluation.read(it) } } ?: ResponseEntity.badRequest().build()
+    }
+
+    @GetMapping("/status")
+    fun status(@RequestHeader("X-Telegram-Init-Data", required = false) initData: String?): ResponseEntity<Any> {
+        if (!authenticated(initData)) return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build()
+        return safely { checkNotNull(status).read() }
     }
 
     private fun authenticated(initData: String?) = initData != null && auth.authenticate(initData) != null
@@ -67,6 +74,31 @@ fun interface WebIncomeSource {
 fun interface WebEvaluationSource {
     fun read(days: Long): WebEvaluationResponse
 }
+
+fun interface WebStatusSource {
+    fun read(): WebOperationalStatus
+}
+
+data class WebOperationalStatus(
+    val generatedAt: String,
+    val overall: String,
+    val portfolio: WebOperationalComponent,
+    val marketData: WebOperationalComponent,
+    val digest: WebOperationalComponent,
+    val synchronization: WebOperationalComponent,
+    val research: WebOperationalComponent,
+    val sandboxExecutor: WebOperationalComponent,
+    val ai: WebOperationalComponent,
+    val warnings: List<String>,
+)
+
+data class WebOperationalComponent(
+    val state: String,
+    val observedAt: String?,
+    val ageSeconds: Long?,
+    val detail: String?,
+    val warnings: List<String>,
+)
 
 data class WebIncomeResponse(val from: String, val through: String, val accounts: List<WebIncomeAccount>)
 

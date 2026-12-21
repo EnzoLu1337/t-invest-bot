@@ -8,12 +8,14 @@ import org.springframework.boot.context.event.ApplicationReadyEvent
 import org.springframework.context.event.EventListener
 import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler
 import ru.enzolu.invest.config.AutomaticShadowRun
+import ru.enzolu.invest.config.OperationalStatusRegistry
 
 /** Runs the explicitly enabled sandbox experiment without exposing the production broker. */
 class SandboxAutomaticTradingJob internal constructor(
     private val automaticEnabled: Boolean,
     private val action: () -> AutomaticShadowRun,
     private val clock: Clock,
+    private val status: OperationalStatusRegistry? = null,
     private val schedulerFactory: () -> SandboxTradingScheduler = { ThreadPoolSandboxTradingScheduler(clock) },
 ) : AutoCloseable {
     private val started = AtomicBoolean()
@@ -37,12 +39,15 @@ class SandboxAutomaticTradingJob internal constructor(
     }
 
     private fun safelyRun() {
+        status?.start("sandbox-executor", true)
         try {
             val result = action()
+            status?.success("sandbox-executor", "submitted=${result.submitted}, skipped=${result.skipped}, reconciled=${result.reconciled}")
             logger.info("Automatic sandbox run completed: submitted={}, skipped={}, reconciled={}",
                 result.submitted, result.skipped, result.reconciled)
         } catch (e: Exception) {
             if (e is InterruptedException) Thread.currentThread().interrupt()
+            status?.failure("sandbox-executor", e.javaClass.simpleName)
             logger.error("Automatic sandbox run failed ({})", e.javaClass.simpleName)
         }
     }

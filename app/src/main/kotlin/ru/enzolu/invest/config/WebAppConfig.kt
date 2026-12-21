@@ -74,6 +74,11 @@ class WebAppConfig {
         }
 
     @Bean
+    fun webStatusSource(service: OperationalStatusService): WebStatusSource = WebStatusSource {
+        service.read().toWeb()
+    }
+
+    @Bean
     fun webResearchSource(news: ru.enzolu.invest.domain.port.NewsSource, clock: Clock): WebResearchSource =
         createWebResearchSource(news, clock)
 
@@ -180,6 +185,27 @@ private fun RecommendationReport.toWeb() = WebRecommendationReport(
     history = history.map { version ->
         WebRecommendationVersion(version.issuedDate.toString(), version.runId, version.version, version.action.name, version.thesis)
     },
+)
+
+private fun OperationalStatus.toWeb() = WebOperationalStatus(
+    generatedAt = generatedAt.toString(),
+    overall = overall,
+    portfolio = portfolio.toWeb(),
+    marketData = marketData.toWeb(),
+    digest = digest.toWeb(),
+    synchronization = synchronization.toWeb(),
+    research = research.toWeb(),
+    sandboxExecutor = sandboxExecutor.toWeb(),
+    ai = ai.toWeb(),
+    warnings = warnings,
+)
+
+private fun OperationalComponent.toWeb() = WebOperationalComponent(
+    state = state,
+    observedAt = observedAt?.toString(),
+    ageSeconds = ageSeconds,
+    detail = detail,
+    warnings = warnings,
 )
 
 private fun ru.enzolu.invest.analytics.evaluation.EvaluationSlice.toWeb() = WebEvaluationSlice(

@@ -1,0 +1,24 @@
+package ru.enzolu.invest
+
+import io.kotest.matchers.shouldBe
+import java.time.Clock
+import java.time.Instant
+import java.time.ZoneOffset
+import org.junit.jupiter.api.Test
+import ru.enzolu.invest.config.OperationalStatusRegistry
+
+class OperationalStatusTest {
+    @Test
+    fun `registry keeps the latest scheduler outcome and bounded warnings`() {
+        val registry = OperationalStatusRegistry(Clock.fixed(Instant.parse("2026-12-21T10:00:00Z"), ZoneOffset.UTC))
+        registry.start("market-sync")
+        registry.success("market-sync", "2/3 серий", List(20) { "warning-$it" })
+
+        val state = registry.snapshot("market-sync")
+
+        state.state shouldBe "SUCCESS"
+        state.detail shouldBe "2/3 серий"
+        state.warnings.size shouldBe 8
+        state.completedAt shouldBe Instant.parse("2026-12-21T10:00:00Z")
+    }
+}

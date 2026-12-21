@@ -6,6 +6,7 @@ import org.springframework.context.event.EventListener
 import org.springframework.scheduling.annotation.Scheduled
 import org.springframework.stereotype.Component
 import ru.enzolu.invest.config.MarketProperties
+import ru.enzolu.invest.config.OperationalStatusRegistry
 import ru.enzolu.invest.digest.collect.MarketDataSync
 import ru.enzolu.invest.digest.collect.PortfolioSync
 import ru.enzolu.invest.domain.port.BrokerException
@@ -20,6 +21,7 @@ class DailyCollectionJob(
     private val portfolio: PortfolioSync,
     private val market: MarketDataSync,
     private val properties: MarketProperties,
+    private val status: OperationalStatusRegistry? = null,
 ) {
 
     /** 19:05 MSK on weekdays; `invest.schedule.collection-cron` overrides the cron and "-" disables it (app tests). */
@@ -36,15 +38,19 @@ class DailyCollectionJob(
     }
 
     private fun collectPortfolio() {
+        status?.start("portfolio-sync")
         val synced = try {
             portfolio.syncAll()
         } catch (e: BrokerException) {
             log.error("Daily snapshot failed: {}", e.message)
+            status?.failure("portfolio-sync", e.javaClass.simpleName)
             return
         } catch (e: Exception) {
             log.error("Daily snapshot failed", e)
+            status?.failure("portfolio-sync", e.javaClass.simpleName)
             return
         }
+        status?.success("portfolio-sync", "${synced.size} счет.")
         synced.forEach {
             if (it.consistency.ok) {
                 log.info("Snapshot stored for account {}: {} positions, {} operations synced",
@@ -56,10 +62,13 @@ class DailyCollectionJob(
     }
 
     private fun collectMarket() {
+        status?.start("market-sync")
         try {
-            market.sync()
+            val result = market.sync()
+            status?.success("market-sync", "${result.savedBars} баров", result.warnings)
         } catch (e: Exception) {
             log.error("Market data sync failed", e)
+            status?.failure("market-sync", e.javaClass.simpleName)
         }
     }
 
