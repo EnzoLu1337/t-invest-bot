@@ -30,10 +30,10 @@ The next work is ordered as follows.
    slice. Production trading stays disabled until a separate owner-approved
    design and safety review.
 
-The first slice of item 1 is in progress. Sandbox positions now resolve stored
+The first slice of item 1 is complete. Sandbox positions now resolve stored
 tickers and instrument names when available, with the instrument UID retained
-only as a fallback for unknown catalogue rows. A focused mapping regression
-test passes locally. The change is not deployed yet.
+only as a fallback for unknown catalogue rows. The focused mapping regression
+test, production deployment, CI and real AyuGram Mini App verification passed.
 
 ## Telegram Mini App interface redesign
 
