@@ -4,7 +4,7 @@ services:
   postgres:
     image: postgres:17-alpine
     environment:
-      POSTGRES_DB: invest
+      POSTGRES_DB: ${POSTGRES_DB:?POSTGRES_DB is required}
       POSTGRES_USER: ${DB_USER:?DB_USER is required}
       POSTGRES_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD is required}
     volumes:
@@ -22,13 +22,6 @@ services:
       postgres:
         condition: service_healthy
     env_file: ${INVEST_ENV_FILE:-.env}
-    environment:
-      DB_URL: jdbc:postgresql://postgres:5432/invest
-      TZ: Europe/Moscow
-      DIGEST_OMNIROUTE_ENABLED: ${DIGEST_OMNIROUTE_ENABLED:-false}
-      IDEAS_OMNIROUTE_ENABLED: ${IDEAS_OMNIROUTE_ENABLED:-false}
-      ASSISTANT_OMNIROUTE_ENABLED: ${ASSISTANT_OMNIROUTE_ENABLED:-false}
-      LLM_MAX_CALLS_PER_DAY: ${LLM_MAX_CALLS_PER_DAY:-80}
     volumes:
       - ./config:/app/config:ro
     healthcheck:

@@ -2,7 +2,8 @@
 
 This checklist is the operator boundary for a read-only production release.
 The tracked release Compose file consumes an immutable `INVEST_IMAGE` tag or
-digest. It never builds an image on the target host.
+digest from the operator-managed `.env` file. It never builds an image on the
+target host.
 
 ## Before release
 
@@ -28,7 +29,7 @@ digest. It never builds an image on the target host.
 
 ## Deploy and smoke
 
-- Use `docker-compose.release.yml` with the exact image tag or digest.
+- Use `docker-compose.release.yml` with the exact image tag or digest from `.env`.
 - Wait for PostgreSQL and application health checks to become healthy.
 - Run `scripts/release-smoke.sh` with `RELEASE_BASE_URL` pointing at the
   application. Set `RELEASE_WEB_API_EXPECTED=true` only when the web API is

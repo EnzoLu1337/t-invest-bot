@@ -1,0 +1,20 @@
+# VM-only runtime overlay. Values belong in the ignored .env file on the host.
+services:
+  app:
+    ports:
+      - "${INVEST_WEB_BIND_PORT:?INVEST_WEB_BIND_PORT is required}:8080"
+    networks:
+      - default
+      - proxy-net
+    environment:
+      INVEST_WEB_URL: ${INVEST_WEB_URL:?INVEST_WEB_URL is required}
+      INVEST_MARKET_SYNC_ON_STARTUP: ${INVEST_MARKET_SYNC_ON_STARTUP:?INVEST_MARKET_SYNC_ON_STARTUP is required}
+      INVEST_SCHEDULE_COLLECTION_CRON: ${INVEST_SCHEDULE_COLLECTION_CRON:?INVEST_SCHEDULE_COLLECTION_CRON is required}
+      INVEST_RATINGS_CRON: ${INVEST_RATINGS_CRON:?INVEST_RATINGS_CRON is required}
+      INVEST_FINANCIALS_CRON: ${INVEST_FINANCIALS_CRON:?INVEST_FINANCIALS_CRON is required}
+      INVEST_CORPORATE_EVENTS_CRON: ${INVEST_CORPORATE_EVENTS_CRON:?INVEST_CORPORATE_EVENTS_CRON is required}
+      JAVA_TOOL_OPTIONS: ${JAVA_TOOL_OPTIONS:?JAVA_TOOL_OPTIONS is required}
+
+networks:
+  proxy-net:
+    external: true

@@ -1,9 +1,6 @@
 # Explicit opt-in. The browser gets no database, broker, Telegram or model configuration.
 services:
   app:
-    environment:
-      RATINGS_ENABLED: "true"
-      RATINGS_BROWSER_URL: http://ratings-browser:8787
     depends_on:
       ratings-browser:
         condition: service_started

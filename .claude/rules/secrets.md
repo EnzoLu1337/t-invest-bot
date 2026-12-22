@@ -1,8 +1,9 @@
 # Secrets
 
 - Secrets come only from environment variables (`.env`, git-ignored). `.env.example` lists every variable the owner
-  sets; secret values (tokens, chat id, passwords) are empty or placeholders. `DB_URL` is not listed:
-  `docker-compose.yml` sets it, and its `environment` overrides `env_file`. Never create, overwrite or print `.env`.
+  sets; secret values (tokens, chat id, passwords) are empty or placeholders. Runtime connection and deployment
+  settings such as `DB_URL`, `TZ` and collection schedules also belong in `.env`; Compose files only wire them into
+  services. Never create, overwrite or print `.env`.
 - The T-Invest token is read-only in stage 1.
 - Tokens never reach logs or exception messages: property classes override `toString()`; the Telegram client drops
   transport messages (the URL contains the token), raw API descriptions, decoder diagnostics and exception causes.

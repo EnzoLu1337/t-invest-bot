@@ -11,11 +11,13 @@ class ReleaseContractTest {
     @Test
     fun `tracked release contract pins image and keeps runtime checks explicit`() {
         val compose = Path("../docker-compose.release.yml")
+        val deployCompose = Path("../docker-compose.deploy.yml")
         val smoke = Path("../scripts/release-smoke.sh")
         val backup = Path("../scripts/verify-postgres-backup.sh")
         val checklist = Path("../docs/release-checklist.md")
 
         compose.exists() shouldBe true
+        deployCompose.exists() shouldBe true
         smoke.exists() shouldBe true
         backup.exists() shouldBe true
         checklist.exists() shouldBe true
@@ -23,10 +25,16 @@ class ReleaseContractTest {
         val composeText = compose.readText()
         composeText shouldContain "image: \${INVEST_IMAGE:?"
         composeText shouldContain "healthcheck:"
-        composeText shouldContain "DIGEST_OMNIROUTE_ENABLED: \${DIGEST_OMNIROUTE_ENABLED:-false}"
-        composeText shouldContain "LLM_MAX_CALLS_PER_DAY: \${LLM_MAX_CALLS_PER_DAY:-80}"
+        composeText.contains("DIGEST_OMNIROUTE_ENABLED:") shouldBe false
+        composeText.contains("LLM_MAX_CALLS_PER_DAY:") shouldBe false
         composeText.contains("build:") shouldBe false
         composeText.contains("image: invest-bot:latest") shouldBe false
+
+        val deployText = deployCompose.readText()
+        deployText shouldContain "INVEST_SCHEDULE_COLLECTION_CRON: \${INVEST_SCHEDULE_COLLECTION_CRON:?"
+        deployText shouldContain "JAVA_TOOL_OPTIONS: \${JAVA_TOOL_OPTIONS:?"
+        deployText.contains("cx/gpt-6.2-sol") shouldBe false
+        deployText.contains("mihomo") shouldBe false
 
         smoke.readText() shouldContain "/actuator/health/readiness"
         smoke.readText() shouldContain "/web/index.html"
