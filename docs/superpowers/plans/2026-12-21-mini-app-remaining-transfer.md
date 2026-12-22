@@ -20,7 +20,7 @@ jobs with progress states and cooldowns.
 The remaining explicit boundaries are the following.
 
 - Research sections without a saved structured provider return `UNAVAILABLE`.
-- `/why`, `/check` and navigation dialogs remain Telegram-only. `/deep` is available in the Mini App Assistant form.
+- Navigation dialogs remain Telegram-only. `/why`, `/check` and `/deep` are available in the Mini App with explicit read-only or policy-check boundaries.
 - `/shadow submit`, production trading and all broker writes remain deferred
   to Stage 8.
 
