@@ -62,6 +62,7 @@ invest:
       prices: ${LLM_PRICES_USD_PER_MILLION:}
       max-calls-per-day: ${LLM_MAX_CALLS_PER_DAY:80}
       assistant-enabled: ${ASSISTANT_OMNIROUTE_ENABLED:false}
+      assistant-router-enabled: ${ASSISTANT_ROUTER_ENABLED:false}
       assistant-model: ${OMNIROUTE_ASSISTANT_MODEL:}
       deep-model: ${OMNIROUTE_DEEP_MODEL:}
       deep-reasoning-effort: ${OMNIROUTE_DEEP_REASONING_EFFORT:high}

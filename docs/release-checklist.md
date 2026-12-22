@@ -22,7 +22,7 @@ target host.
 - Verify a fresh PostgreSQL custom-format backup with
   `scripts/verify-postgres-backup.sh`. Keep the backup outside the repository.
 - Confirm `DIGEST_OMNIROUTE_ENABLED`, `IDEAS_OMNIROUTE_ENABLED` and
-  `ASSISTANT_OMNIROUTE_ENABLED` are intentional. Keep
+  `ASSISTANT_OMNIROUTE_ENABLED` and `ASSISTANT_ROUTER_ENABLED` are intentional. Keep
   `LLM_MAX_CALLS_PER_DAY` at the approved local limit.
 - Confirm the production broker remains read-only. No Stage 7 step enables
   production trading.

@@ -12,6 +12,7 @@ class DigestPropertiesTest {
         DailyDigestProperties().manualCap shouldBe 3
         OmniRouteProperties().enabled shouldBe false
         OmniRouteProperties().ideasEnabled shouldBe false
+        OmniRouteProperties().assistantRouterEnabled shouldBe false
     }
 
     @Test

@@ -10,6 +10,7 @@ class Assistant(
     private val memory: DialogueMemory,
     private val read: (Query) -> Finding,
     private val model: Explainer? = null,
+    private val router: ToolRouter? = null,
 ) {
     // Private poller serializes questions. Cache only the exact anonymous explanation input.
     private val cache = linkedMapOf<Explanation, Pair<Long, ExplanationResult.Text>>()
@@ -25,6 +26,14 @@ class Assistant(
         val follow = followUp.containsMatchIn(words)
         if (topics.isEmpty() && follow) topics.addAll(history.lastOrNull()?.topics.orEmpty())
         if (topics.isEmpty() && codes.isNotEmpty() && follow) topics += Topic.POSITION
+        if (topics.isEmpty() && router != null) {
+            val route = try { router.route(text, topics.toSet()) } catch (_: Exception) { ToolRoute(ToolRouteStatus.UNAVAILABLE) }
+            when (route.status) {
+                ToolRouteStatus.SELECTED -> if (route.topics.isNotEmpty()) topics += route.topics
+                ToolRouteStatus.UNCERTAIN -> return CLARIFY
+                ToolRouteStatus.UNAVAILABLE -> Unit
+            }
+        }
         if (topics.isEmpty()) return HELP
         if (Topic.RESEARCH in topics && codes.size > 1) return "Для поиска новостей укажите один тикер."
         val period = periodDays.find(words)?.groupValues?.get(1)
@@ -100,6 +109,7 @@ class Assistant(
     private companion object {
         const val MAX_CALLS = 12
         const val HELP = "Спросите «Какая цена SBER?», «Что в портфеле?» или «События на 7 дней». Для разбора используйте /deep и вопрос."
+        const val CLARIFY = "Уточните, что показать: портфель, рынок, календарь, рекомендации или конкретный тикер."
         val scoped = setOf(Topic.POSITION, Topic.QUOTE, Topic.BOND, Topic.THESIS)
         val ticker = Regex("""(?<![\p{L}\d._@-])[A-Z][A-Z0-9._@-]{1,23}(?![\p{L}\d._@-])""")
         val board = Regex("""TQ[A-Z0-9]{2}|SPB[A-Z0-9]*""")

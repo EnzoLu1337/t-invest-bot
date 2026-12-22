@@ -24,6 +24,7 @@ import ru.enzolu.invest.domain.port.LastIssue
 import ru.enzolu.invest.domain.port.RecommendationHistory
 import ru.enzolu.invest.domain.port.ShadowOrderRepository
 import ru.enzolu.invest.llm.OmniRouteAssistant
+import ru.enzolu.invest.llm.OmniRouteToolRouter
 import ru.enzolu.invest.domain.port.MacroCalendar
 import ru.enzolu.invest.domain.port.ResearchHistory
 import ru.enzolu.invest.domain.port.ResearchPages
@@ -210,7 +211,9 @@ class TelegramConfig {
         val model = if (route.assistantEnabled) OmniRouteAssistant(URI(route.baseUrl), route.apiKey,
             route.assistantModel.ifBlank { route.model }, route.deepModel.ifBlank { route.model },
             route.deepReasoningEffort, meter) else null
-        return Assistant(memory, tools::read, model)
+        val router = if (route.assistantRouterEnabled) OmniRouteToolRouter(URI(route.baseUrl), route.apiKey,
+            route.assistantModel.ifBlank { route.model }, meter) else null
+        return Assistant(memory, tools::read, model, router)
     }
 
     @Bean

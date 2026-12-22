@@ -28,3 +28,12 @@ sealed interface ExplanationResult {
 fun interface Explainer {
     fun explain(request: Explanation): ExplanationResult
 }
+
+enum class ToolRouteStatus { SELECTED, UNCERTAIN, UNAVAILABLE }
+
+/** Chooses only from the read-only Assistant topics. Query arguments stay local to the Assistant. */
+data class ToolRoute(val status: ToolRouteStatus, val topics: Set<Topic> = emptySet())
+
+fun interface ToolRouter {
+    fun route(question: String, localTopics: Set<Topic>): ToolRoute
+}

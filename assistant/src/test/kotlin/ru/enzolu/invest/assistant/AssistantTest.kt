@@ -129,4 +129,45 @@ class AssistantTest {
 
         calls.map { it.topic } shouldBe listOf(Topic.PORTFOLIO, Topic.CANDIDATES)
     }
+
+    @Test fun `router supplies a read-only topic for a semantic question`() {
+        val routed = mutableListOf<Pair<String, Set<Topic>>>()
+        val bot = Assistant(memory, { query ->
+            calls += query
+            Finding("данные", setOf(Signal.DATED))
+        }, router = ToolRouter { question, localTopics ->
+            routed += question to localTopics
+            ToolRoute(ToolRouteStatus.SELECTED, setOf(Topic.CANDIDATES))
+        })
+
+        bot.ask("Как перераспределить структуру?", false) shouldContain "данные"
+        calls.single().topic shouldBe Topic.CANDIDATES
+        routed.single() shouldBe ("Как перераспределить структуру?" to emptySet())
+    }
+
+    @Test fun `uncertain router result asks for clarification without broadening access`() {
+        val bot = Assistant(memory, { query ->
+            calls += query
+            Finding("данные", setOf(Signal.DATED))
+        }, router = ToolRouter { _, _ -> ToolRoute(ToolRouteStatus.UNCERTAIN) })
+
+        bot.ask("Что с этим?", false) shouldBe
+            "Уточните, что показать: портфель, рынок, календарь, рекомендации или конкретный тикер."
+        calls shouldBe emptyList()
+    }
+
+    @Test fun `router failure keeps the deterministic local route`() {
+        var routerCalls = 0
+        val bot = Assistant(memory, { query ->
+            calls += query
+            Finding("данные", setOf(Signal.DATED))
+        }, router = ToolRouter { _, _ ->
+            routerCalls++
+            ToolRoute(ToolRouteStatus.UNAVAILABLE)
+        })
+
+        bot.ask("Что в портфеле?", false) shouldContain "данные"
+        calls.single().topic shouldBe Topic.PORTFOLIO
+        routerCalls shouldBe 0
+    }
 }

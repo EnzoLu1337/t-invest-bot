@@ -78,6 +78,7 @@ data class OmniRouteProperties(
     val apiKey: String = "",
     val model: String = "",
     val assistantEnabled: Boolean = false,
+    val assistantRouterEnabled: Boolean = false,
     val assistantModel: String = "",
     val deepModel: String = "",
     val deepReasoningEffort: String = "high",
