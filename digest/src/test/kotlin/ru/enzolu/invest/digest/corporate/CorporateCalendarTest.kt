@@ -115,7 +115,9 @@ class CorporateCalendarTest {
         result.histories.keys shouldBe setOf(div(a), report(a), div(preferred), report(preferred))
         result.timeline.map { it.uid }.toSet() shouldBe setOf(a, preferred)
         result.dividends.associate { it.uid to it.estimate.amount } shouldBe mapOf(a to rub("20"), preferred to rub("20"))
-        result.warnings shouldBe listOf("Акции вне календаря (инструменты вне охвата): 4.")
+        result.warnings shouldBe listOf(
+            "Акции вне календаря (инструменты вне охвата): 4. Охват: обычные и привилегированные акции TQBR в RUB.",
+        )
         result.booked.map { it.instrumentUid to it.amount } shouldBe listOf(gdr to rub("20"))
         calendar.readIncome(listOf(first), asOf).accounts.single().booked shouldBe result.booked
     }

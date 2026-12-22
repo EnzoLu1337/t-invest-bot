@@ -240,7 +240,10 @@ private fun CalendarAccountSelection.exclusionWarnings(): List<String> = exclude
             CalendarExclusion.UNSUPPORTED -> "инструменты вне охвата"
             CalendarExclusion.SHORT -> "короткие позиции"
         }
-        "Акции вне календаря ($label): $count."
+        "Акции вне календаря ($label): $count." + when (reason) {
+            CalendarExclusion.UNSUPPORTED -> " Охват: обычные и привилегированные акции TQBR в RUB."
+            else -> ""
+        }
     }
 
 private const val CANCELLED = "Cancelled"
