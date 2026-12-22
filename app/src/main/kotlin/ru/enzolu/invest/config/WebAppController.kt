@@ -17,6 +17,7 @@ import ru.enzolu.invest.telegram.web.TelegramWebAppAuth
 class WebAppController(
     private val auth: TelegramWebAppAuth,
     private val source: WebPortfolioSource,
+    private val refreshService: WebRefreshService? = null,
 ) {
     @GetMapping("/portfolio")
     fun portfolio(@RequestHeader("X-Telegram-Init-Data", required = false) initData: String?): ResponseEntity<Any> {
@@ -54,7 +55,8 @@ class WebAppController(
     @org.springframework.web.bind.annotation.PostMapping("/portfolio/refresh")
     fun refresh(@RequestHeader("X-Telegram-Init-Data", required = false) initData: String?): ResponseEntity<Any> {
         if (initData == null || auth.authenticate(initData) == null) return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build()
-        return ResponseEntity.ok(WebUnavailableResponse("DISABLED", "Автоматическое обновление из Mini App отключено политикой read-only"))
+        return ResponseEntity.accepted().body(refreshService?.start("portfolio")
+            ?: WebUnavailableResponse("DISABLED", "Сервис ручного обновления недоступен"))
     }
 
     private fun webMoney(money: ru.enzolu.invest.domain.money.Money) = WebMoney(

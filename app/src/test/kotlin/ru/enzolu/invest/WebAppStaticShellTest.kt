@@ -47,6 +47,8 @@ class WebAppStaticShellTest {
         script shouldContain "/api/web/research"
         script shouldContain "/api/web/shadow"
         script shouldContain "/api/web/status"
+        script shouldContain "/api/web/refresh/"
+        script shouldContain "/api/web/refresh"
         script shouldContain "Состояние системы"
         script shouldContain "/api/web/shadow/import"
         script shouldContain "/api/web/shadow/reconcile"

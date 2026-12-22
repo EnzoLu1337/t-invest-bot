@@ -80,16 +80,16 @@ Mini App. The mobile bottom navigation and read-only design remain intact.
 The Stage 6 changes are deployed and externally verified with the Stage 7
 release.
 
-The command-parity follow-up is implemented and deployed in separate
-authenticated read-only endpoints and navigation. Market uses the stored
-`MarketOverview`, news exposes canonical source metadata, income has bounded
-view/page parameters, and Calendar and Dividends now read the saved
-`CorporateCalendar` through structured DTOs. Ideas, Watchlist, Position,
-Assistant, Cost and Digest retain explicit structured states, with some
-sources still unavailable by design. Portfolio detail and refresh also have
-separate routes. The Calendar UI still needs date controls, account filters and
-monthly/daily grouping. Some routes deliberately return `UNAVAILABLE` or
-`DISABLED` when no saved source exists or policy disallows a side effect.
+The command-parity follow-up is implemented in separate authenticated
+read-only endpoints and navigation. Market uses the stored `MarketOverview`,
+news exposes canonical source metadata and filtered sections, income has
+bounded category/view/page parameters, and Calendar and Dividends read the
+saved `CorporateCalendar` through structured DTOs with coverage and revision
+metadata. Ideas, Watchlist, Position, Assistant, Cost and Digest expose their
+stored contracts. Portfolio, market and calendar have explicit owner-triggered
+refresh controls with admission, cooldown and job states. Some research
+sections deliberately return `UNAVAILABLE` when no saved structured provider
+exists. `UNAVAILABLE`, `PARTIAL`, `INCOMPLETE` and `DISABLED` remain explicit.
 `/shadow submit`, production trading, and Telegram-only controls remain
 deferred by design. The immutable deployment and public shell smoke are
 recorded in `HANDOFF.md`. The execution plan is

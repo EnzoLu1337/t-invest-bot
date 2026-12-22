@@ -18,9 +18,38 @@ preparation remains separate. Production remains read-only.
 The parity implementation adds Market, Calendar, Dividends, Ideas, Watchlist,
 Position, Assistant, Cost and Digest navigation plus authenticated structured
 routes. It adds bounded Income views, canonical News metadata, portfolio detail
-and an explicitly disabled refresh route. Missing stored sources are returned
-as `UNAVAILABLE` and policy-blocked mutations as `DISABLED`. Telegram-only
-controls remain `/help`, `/menu`, `/hide`, `/check` and `/cancel`.
+and explicit owner-triggered refresh jobs with cooldown and admission locking.
+Missing structured sources are returned as `UNAVAILABLE` and policy-blocked
+mutations as `DISABLED`. Telegram-only controls remain `/help`, `/menu`,
+`/hide`, `/check` and `/cancel`.
+
+## Mini App remaining-transfer slices
+
+The following code commits were completed separately after the earlier parity
+rollout. Each kept the production broker read-only boundary.
+
+- `7488a04` adds the Assistant form, redacted AI ledger totals, daily budget
+  fields and the latest persisted digest parts. Focused tests and compile
+  passed. The local Docker-backed application context could not run because no
+  Docker daemon was available.
+- `7b2ce72` completes Calendar, Dividends and Income views with bounded date,
+  account, instrument, class and status filters, category and pagination
+  controls, coverage states, revisions, credit matching and booked rows.
+  Focused tests, JavaScript syntax check and app build passed. CI run
+  `50987316535` passed.
+- `0ff991b` adds Research section selectors, publisher/instrument/freshness
+  filters, canonical URL metadata and explicit `UNAVAILABLE` responses for
+  sections without saved structured providers.
+- `8f2f691` adds authenticated `POST /api/web/refresh/{portfolio|market|calendar}`
+  and `GET /api/web/refresh`. Jobs return `QUEUED`, `RUNNING`, `SUCCESS`,
+  `PARTIAL`, `FAILED` or `UNAVAILABLE`, use a single admission lock and a
+  30-second cooldown. The legacy portfolio refresh route delegates when the
+  service is wired. Focused compile and static shell tests passed.
+
+The source branch currently contains these commits through `8f2f691`. CI for
+`7b2ce72` passed. CI for `8f2f691` was queued at the last check. VM deployment
+of these new slices is pending because `192.168.88.79:22` timed out and ICMP
+was unreachable. No claim of post-deploy verification is made for them.
 
 Commits `40e32bb`, `2852e84`, `497fa90`, `c87e9a8`, `d93136a`, `627f97d` and
 `b94e2ef` implement the parity slices. The release contract and handoff updates

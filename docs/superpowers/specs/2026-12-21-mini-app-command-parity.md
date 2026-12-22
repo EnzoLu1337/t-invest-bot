@@ -1,40 +1,47 @@
 # Mini App command parity specification
 
-## Purpose
+The Mini App exposes structured, authenticated views over the same saved data
+used by Telegram. Page load is read-only. It does not collect broker data,
+deliver a digest, call an AI model or submit a Sandbox order.
 
-The Mini App exposes structured read-only views over the same stored investment
-data used by Telegram. It must not silently acquire data, deliver a digest,
-invoke an AI action or submit a sandbox order on page load.
+## Current command matrix
 
-## Command matrix
-
-| Telegram surface | Mini App status | Planned surface |
+| Telegram surface | Mini App status | Notes |
 | --- | --- | --- |
-| `/portfolio` | Partial | Portfolio tab reads the stored snapshot. Refresh and full report are separate planned actions. |
-| `/market` | Missing | Market tab with stored indices, FX, key rate and freshness. |
-| `/news` | Partial | MOEX feed exists. CBR feed, filters and research actions are planned. |
-| `/news fundamentals`, `changes`, `events`, `macro`, `rates`, `web`, `financials` | Missing | Allowlisted read-only research actions. |
-| `/ideas` | Missing | Ideas and evidence tab. |
-| `/watch`, `/unwatch` | Missing | Validated owner watchlist controls. |
-| `/position` | Missing | Exact instrument and board position view. |
-| `/why`, `/deep` | Missing | Bounded explanation and evidence views. |
-| `/cost` | Missing | Redacted local AI ledger view. |
-| `/evaluation` | Implemented | Aggregate quality and recommendation cards. |
-| `/status` | Implemented | Operational state and source freshness. |
-| `/shadow status` | Implemented | History, execution quality, P&L and freshness. |
-| `/shadow import`, `/shadow reconcile` | Implemented | Explicit buttons in Sandbox. |
-| `/shadow submit` | Deferred | Requires a separate confirmation, idempotency and audit design. |
-| `/digest` | Missing | Latest persisted digest view. Delivery remains Telegram-owned. |
-| `/calendar` | Missing | Calendar view with bounded date range. |
-| `/income` | Partial | Summary, ranges and instrument gaps exist. Category, daily, monthly and pagination views are planned. |
-| `/dividends` and detail/history views | Missing | Structured payout and schedule views. |
-| `/check` | Telegram-only | Interactive deal checker stays in Telegram. |
-| `/menu`, `/help`, `/hide`, `/cancel`, `/start` | Telegram-only | Navigation and dialog controls stay in Telegram. |
+| `/portfolio` and `full` | implemented | Stored portfolio, filters, position details and explicit refresh controls |
+| `/market` | implemented | Stored indices, FX, key rate and freshness |
+| `/news` | implemented | MOEX headlines, canonical links and source/freshness filters |
+| `/news fundamentals`, `changes`, `events`, `macro`, `rates`, `web`, `financials` | explicit unavailable | Section selectors exist. A section is unavailable when no saved structured provider is wired |
+| `/ideas` | implemented | Candidate state, policy and research timestamps |
+| `/watch`, `/unwatch` | implemented | Owner-authenticated, idempotent explicit actions |
+| `/position` | implemented | Exact ticker and board lookup with ambiguity and staleness states |
+| `/why`, `/deep` | Telegram-only | Bounded assistant question flow remains in Telegram |
+| `/cost` | implemented | Redacted local ledger, token totals, daily limit and remaining budget |
+| `/evaluation` | implemented | Recommendation quality, history and Sandbox execution result |
+| `/status` | implemented | Operational freshness, synchronization and warnings |
+| `/shadow status` | implemented | History, execution quality and P&L |
+| `/shadow import`, `/shadow reconcile` | implemented | Explicit read-only observation actions |
+| `/shadow submit` | deferred | Requires a separate confirmation, idempotency and audit design |
+| `/digest` | implemented | Latest persisted digest parts. Delivery remains Telegram-owned |
+| `/calendar` | implemented | Date, account, instrument and status filters, coverage and revisions |
+| `/income` | implemented | Date range, categories, pagination, account/instrument/class/status filters and gap reasons |
+| `/dividends` and detail/history views | implemented | Summary, details and history with estimate basis, credit match and booked income |
+| `/check` | Telegram-only | Interactive deal checker |
+| `/menu`, `/help`, `/hide`, `/cancel`, `/start` | Telegram-only | Telegram navigation and dialog controls |
+
+## Manual refresh contract
+
+`POST /api/web/refresh/portfolio`, `market` and `calendar` are explicit
+owner-authenticated actions. They use a single admission lock, a 30-second
+cooldown and return `QUEUED`, `RUNNING`, `SUCCESS`, `PARTIAL`, `FAILED` or
+`UNAVAILABLE`. `GET /api/web/refresh` returns the last job. The legacy
+`POST /api/web/portfolio/refresh` route delegates to the same service when it
+is wired and otherwise returns `DISABLED`.
 
 ## Safety rules
 
 - Every endpoint requires authenticated Telegram Web App init data.
-- Every source URL is generated or allowlisted server-side.
-- Missing, stale, partial and unavailable data remain explicit in the response.
-- The first parity release adds no production trading endpoint and does not add
-  automatic sandbox submission.
+- URLs are generated from fixed server-side allowlists.
+- Missing, stale, partial, incomplete and unavailable data remain explicit.
+- Production broker access remains read-only. No Mini App route submits an order.
+- Raw texts and unverified headlines are not sent to the AI context.
