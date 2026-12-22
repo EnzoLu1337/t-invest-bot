@@ -123,4 +123,10 @@ class AssistantTest {
         result.contains("Уточните тикер") shouldBe false
         calls.map { it.topic } shouldBe listOf(Topic.PORTFOLIO, Topic.CANDIDATES)
     }
+
+    @Test fun `change questions use portfolio and candidate data`() {
+        assistant().ask("Что происходит с портфелем, что стоит изменить?", true)
+
+        calls.map { it.topic } shouldBe listOf(Topic.PORTFOLIO, Topic.CANDIDATES)
+    }
 }

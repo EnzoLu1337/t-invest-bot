@@ -120,7 +120,7 @@ class Assistant(
             Topic.THESIS to Regex("тезис"),
             Topic.WATCHLIST to Regex("наблюд|вотчлист"),
             Topic.RESEARCH to Regex("новост|публикаци|исследу|сверь"),
-            Topic.CANDIDATES to Regex("отбор|кандидат|иде[яи]|приобрест|купить|инвестир"),
+            Topic.CANDIDATES to Regex("отбор|кандидат|иде[яи]|приобрест|купить|инвестир|измен\\w*"),
         )
     }
 }
