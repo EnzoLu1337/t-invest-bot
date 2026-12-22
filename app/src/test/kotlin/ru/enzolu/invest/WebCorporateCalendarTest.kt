@@ -9,6 +9,11 @@ import ru.enzolu.invest.analytics.corporate.Estimate
 import ru.enzolu.invest.analytics.corporate.EstimateBasis
 import ru.enzolu.invest.analytics.corporate.EventHistory
 import ru.enzolu.invest.analytics.corporate.Match
+import ru.enzolu.invest.analytics.corporate.Revision
+import ru.enzolu.invest.analytics.corporate.RevisionKind
+import ru.enzolu.invest.digest.corporate.CorporateCoverage
+import ru.enzolu.invest.domain.market.CorporateKey
+import ru.enzolu.invest.domain.market.CorporateKind
 import ru.enzolu.invest.config.toWebCalendar
 import ru.enzolu.invest.digest.collect.AccountSync
 import ru.enzolu.invest.digest.corporate.AccountCalendar
@@ -48,6 +53,23 @@ class WebCorporateCalendarTest {
     @org.junit.jupiter.api.Test
     fun `empty calendar is explicitly unavailable`() {
         CalendarView(now, emptyList()).toWebCalendar().state shouldBe "UNAVAILABLE"
+    }
+
+    @org.junit.jupiter.api.Test
+    fun `calendar mapper exposes coverage and revisions for advanced views`() {
+        val account = AccountCalendar(
+            CalendarAccount("A1", null, emptyList(), emptyList(), emptyMap(), "Broker"),
+            timeline = emptyList(), dividends = emptyList(), booked = emptyList(), warnings = emptyList(), histories = emptyMap(),
+            coverage = mapOf(CorporateKey(uid, CorporateKind.DIVIDEND) to CorporateCoverage.PARTIAL),
+            revisions = listOf(ru.enzolu.invest.digest.corporate.DividendRevision(
+                uid, "SBER", Revision(LocalDate.of(2026, 12, 20), now, RevisionKind.CHANGED, null, null),
+            )),
+        )
+
+        val response = CalendarView(now, listOf(account)).toWebCalendar()
+
+        response.accounts.single().coverage.single().state shouldBe "PARTIAL"
+        response.accounts.single().revisions.single().kind shouldBe "CHANGED"
     }
 
     private fun rub(value: String) = Money.of(value, CurrencyCode.RUB)

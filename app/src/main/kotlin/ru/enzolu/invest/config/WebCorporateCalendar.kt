@@ -31,7 +31,19 @@ data class WebCalendarAccount(
     val timeline: List<WebCalendarTimelineRow> = emptyList(),
     val dividends: List<WebCalendarDividend> = emptyList(),
     val booked: List<WebCalendarOperation> = emptyList(),
+    val coverage: List<WebCalendarCoverage> = emptyList(),
+    val revisions: List<WebCalendarRevision> = emptyList(),
     val warnings: List<String> = emptyList(),
+)
+
+data class WebCalendarCoverage(val key: String, val state: String)
+
+data class WebCalendarRevision(
+    val date: String,
+    val kind: String,
+    val detectedAt: String,
+    val previousDate: String? = null,
+    val currentDate: String? = null,
 )
 
 data class WebCalendarTimelineRow(
@@ -39,6 +51,7 @@ data class WebCalendarTimelineRow(
     val role: String,
     val label: String,
     val amount: WebMoney?,
+    val assetClass: String? = null,
     val perShare: WebMoney? = null,
     val estimate: WebMoney? = null,
     val reportPeriod: String? = null,
@@ -48,6 +61,7 @@ data class WebCalendarDividend(
     val date: String,
     val label: String,
     val amount: WebMoney?,
+    val assetClass: String? = null,
     val recordDate: String? = null,
     val lastBuy: String? = null,
     val paymentDate: String? = null,
@@ -65,6 +79,27 @@ data class WebCalendarOperation(
     val label: String,
     val amount: WebMoney,
 )
+
+internal fun WebCalendarResponse.filtered(
+    account: String? = null,
+    instrument: String? = null,
+    assetClass: String? = null,
+    status: String? = null,
+): WebCalendarResponse {
+    fun matches(value: String?, expected: String?) = expected.isNullOrBlank() || expected == "all" ||
+        value.orEmpty().contains(expected, ignoreCase = true)
+    val filteredAccounts = accounts.filter { matches(it.ref, account) || matches(it.name, account) }.map { item ->
+        item.copy(
+            timeline = item.timeline.filter { row -> matches(row.label, instrument) && matches(row.assetClass, assetClass) && matches(row.role, status) },
+            dividends = item.dividends.filter { row ->
+                matches(row.label, instrument) && matches(row.assetClass, assetClass) &&
+                    (status.isNullOrBlank() || status == "all" || matches(row.match, status) || matches(row.estimateBasis, status))
+            },
+            booked = item.booked.filter { row -> matches(row.label, instrument) && matches(row.type, status) },
+        )
+    }
+    return copy(accounts = filteredAccounts)
+}
 
 internal fun WebCorporateCalendarSource(
     sync: PortfolioSync,
@@ -102,21 +137,31 @@ private fun AccountCalendar.toWebCalendar(from: LocalDate?, through: LocalDate?)
         ref = account.ref,
         name = account.label.ifBlank { account.ref },
         snapshotAt = snapshot,
-        timeline = timeline.filter { inRange(it.date) }.map(TimelineRow::toWeb),
-        dividends = dividends.filter { inRange(it.row.day) }.map(DividendDetail::toWeb),
+        timeline = timeline.filter { inRange(it.date) }.map { it.toWeb(account) },
+        dividends = dividends.filter { inRange(it.row.day) }.map { it.toWeb(account) },
         booked = booked.filter { inRange(it.ts.moscowDate()) }.map { it.toWeb(account) },
+        coverage = coverage.entries.map { (key, state) -> WebCalendarCoverage(key.toString(), state.name) },
+        revisions = revisions.filter { inRange(it.revision.day) }.map { revision ->
+            WebCalendarRevision(
+                date = revision.revision.day.toString(), kind = revision.revision.kind.name,
+                detectedAt = revision.revision.detected.toString(), previousDate = revision.revision.previous?.day?.toString(),
+                currentDate = revision.revision.current?.day?.toString(),
+            )
+        },
         warnings = (warnings + bondWarnings + if (scheduleUnavailable) listOf("Календарь акций недоступен.") else emptyList()).distinct(),
     )
 }
 
-private fun TimelineRow.toWeb() = WebCalendarTimelineRow(
+private fun TimelineRow.toWeb(account: ru.enzolu.invest.digest.corporate.CalendarAccount) = WebCalendarTimelineRow(
     date = date.toString(), role = role.name, label = label, amount = amount.toWeb(), perShare = perShare.toWeb(),
+    assetClass = account.known[uid]?.type?.name,
     estimate = estimate?.amount.toWeb(),
     reportPeriod = reportPeriod?.let { "${it.year}-${it.number}-${it.type}" },
 )
 
-private fun DividendDetail.toWeb() = WebCalendarDividend(
-    date = row.day.toString(), label = label, amount = row.amount.toWeb(), recordDate = row.at.moscowDate().toString(),
+private fun DividendDetail.toWeb(account: ru.enzolu.invest.digest.corporate.CalendarAccount) = WebCalendarDividend(
+    date = row.day.toString(), label = label, amount = row.amount.toWeb(), assetClass = account.known[uid]?.type?.name,
+    recordDate = row.at.moscowDate().toString(),
     lastBuy = row.lastBuy?.moscowDate()?.toString(), paymentDate = row.payment?.moscowDate()?.toString(),
     estimate = estimate.amount.toWeb(), estimateBasis = estimate.basis.name, match = match.name,
     credit = credit?.amount.toWeb(), creditDate = credit?.day?.toString(), earlyCredit = hasEarlyCredit,

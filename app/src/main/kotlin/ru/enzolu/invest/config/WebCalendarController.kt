@@ -16,11 +16,11 @@ import ru.enzolu.invest.telegram.web.TelegramWebAppAuth
 @ConditionalOnProperty(name = ["invest.web.enabled"], havingValue = "true")
 class WebCalendarController(private val auth: TelegramWebAppAuth, private val source: WebCorporateCalendarSource) {
     @GetMapping("/calendar")
-    fun calendar(@RequestHeader("X-Telegram-Init-Data", required = false) initData: String?, @RequestParam(required = false) from: String?, @RequestParam(required = false) through: String?): ResponseEntity<Any> {
+    fun calendar(@RequestHeader("X-Telegram-Init-Data", required = false) initData: String?, @RequestParam(required = false) from: String?, @RequestParam(required = false) through: String?, @RequestParam(required = false) account: String? = null, @RequestParam(required = false) instrument: String? = null, @RequestParam(required = false) assetClass: String? = null, @RequestParam(required = false) status: String? = null): ResponseEntity<Any> {
         if (initData == null || auth.authenticate(initData) == null) return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build()
         if (!validRange(from, through)) return ResponseEntity.badRequest().build()
         return ResponseEntity.ok(source.read(ru.enzolu.invest.digest.corporate.CalendarPage.CALENDAR,
-            from?.let(LocalDate::parse), through?.let(LocalDate::parse)))
+            from?.let(LocalDate::parse), through?.let(LocalDate::parse)).filtered(account, instrument, assetClass, status))
     }
 }
 

@@ -22,6 +22,8 @@
   var tabs = Object.keys(panels);
   var portfolioView = { data: null, account: "all", instrument: "all", assetClass: "all", status: "all" };
   var ideasView = { category: "all", status: "all" };
+  var calendarView = { from: "", through: "", view: "calendar", account: "all", instrument: "", assetClass: "all", status: "all" };
+  var incomeView = { from: "", through: "", view: "summary", page: 1, account: "all", instrument: "", assetClass: "all", status: "all" };
   var evaluationView = { instrument: "all", action: "all", status: "all" };
   var shadowView = { instrument: "all", status: "all" };
   var parityEndpoints = ["/api/web/calendar", "/api/web/dividends", "/api/web/ideas", "/api/web/watch", "/api/web/position", "/api/web/assistant", "/api/web/cost", "/api/web/digest/latest", "/api/web/portfolio/details", "/api/web/portfolio/refresh"];
@@ -608,6 +610,27 @@
     var accounts = Array.isArray(data.accounts) ? data.accounts : [];
     sectionHeading(panel, "СОХРАНЁННЫЕ ДАННЫЕ", "Календарь и дивиденды",
       "События, выплаты и зачисления из последнего сохранённого состояния.", dateLabel(data.asOf));
+    var controls = document.createElement("div"); controls.className = "filter-bar";
+    text(controls, "div", "Параметры календаря", "filter-title");
+    function dateControl(label, value, key) {
+      var field = document.createElement("label"); field.className = "filter-field"; text(field, "span", label, "filter-label");
+      var input = document.createElement("input"); input.type = "date"; input.className = "filter-select"; input.value = value || ""; input.addEventListener("change", function () { calendarView[key] = input.value; });
+      field.appendChild(input); controls.appendChild(field);
+    }
+    dateControl("С", calendarView.from, "from"); dateControl("По", calendarView.through, "through");
+    var viewField = document.createElement("label"); viewField.className = "filter-field"; text(viewField, "span", "Раздел", "filter-label");
+    var viewSelect = document.createElement("select"); viewSelect.className = "filter-select";
+    [{ value: "calendar", label: "События" }, { value: "summary", label: "Дивиденды" }, { value: "details", label: "Детали выплат" }, { value: "history", label: "История изменений" }].forEach(function (item) { var option = document.createElement("option"); option.value = item.value; option.textContent = item.label; option.selected = calendarView.view === item.value; viewSelect.appendChild(option); });
+    viewSelect.addEventListener("change", function () { calendarView.view = viewSelect.value; }); viewField.appendChild(viewSelect); controls.appendChild(viewField);
+    var accountField = document.createElement("label"); accountField.className = "filter-field"; text(accountField, "span", "Счёт", "filter-label");
+    var accountSelect = document.createElement("select"); accountSelect.className = "filter-select"; [{ value: "all", label: "Все" }].concat(accounts.map(function (item) { return { value: item.ref, label: item.name || item.ref }; })).forEach(function (item) { var option = document.createElement("option"); option.value = item.value; option.textContent = item.label; option.selected = calendarView.account === item.value; accountSelect.appendChild(option); });
+    accountSelect.addEventListener("change", function () { calendarView.account = accountSelect.value; }); accountField.appendChild(accountSelect); controls.appendChild(accountField);
+    var instrumentInput = document.createElement("input"); instrumentInput.className = "filter-select"; instrumentInput.placeholder = "Инструмент"; instrumentInput.value = calendarView.instrument; instrumentInput.addEventListener("change", function () { calendarView.instrument = instrumentInput.value; }); controls.appendChild(instrumentInput);
+    var apply = document.createElement("button"); apply.type = "button"; apply.className = "action-button compact-button"; apply.textContent = "Применить"; apply.addEventListener("click", function () {
+      var query = new URLSearchParams(); if (calendarView.from) query.set("from", calendarView.from); if (calendarView.through) query.set("through", calendarView.through); if (calendarView.account !== "all") query.set("account", calendarView.account); if (calendarView.instrument) query.set("instrument", calendarView.instrument);
+      var endpoint = calendarView.view === "calendar" ? "/api/web/calendar" : "/api/web/dividends"; if (calendarView.view !== "calendar") query.set("view", calendarView.view);
+      setBusy(true); load(endpoint + "?" + query.toString()).then(renderCalendar).catch(function () { errorState(panel, "Не удалось загрузить календарь"); }).finally(function () { setBusy(false); });
+    }); controls.appendChild(apply); panel.appendChild(controls);
     metricGrid(panel, [
       { label: "Состояние", value: data.state || "UNAVAILABLE", note: "без нового запроса к брокеру" },
       { label: "Счетов", value: accounts.length },
@@ -642,6 +665,18 @@
           text(row, "span", (item.role || "Событие") + " · " + calendarMoney(item.amount || item.estimate), "income-security-values");
           card.appendChild(row);
         });
+      }
+      if ((account.coverage || []).length) {
+        text(card, "h4", "Покрытие источников", "positions-title");
+        account.coverage.forEach(function (item) { text(card, "div", item.key + " · " + item.state, item.state === "FRESH" ? "muted" : "notice is-warning"); });
+      }
+      if ((account.revisions || []).length) {
+        text(card, "h4", "Изменения расписания", "positions-title");
+        account.revisions.forEach(function (item) { text(card, "div", item.date + " · " + item.kind + " · обнаружено " + dateLabel(item.detectedAt), "income-security-values"); });
+      }
+      if ((account.booked || []).length) {
+        text(card, "h4", "Зачисления", "positions-title");
+        account.booked.slice(0, 20).forEach(function (item) { text(card, "div", item.date + " · " + item.type + " · " + item.label + " · " + calendarMoney(item.amount), "income-security-values"); });
       }
       var dividends = account.dividends || [];
       if (dividends.length) {
@@ -692,6 +727,29 @@
       rangeBar.appendChild(button);
     });
     container.appendChild(rangeBar);
+    var controls = document.createElement("div"); controls.className = "filter-bar"; text(controls, "div", "Срез отчёта", "filter-title");
+    function dateField(label, value, key) { var field = document.createElement("label"); field.className = "filter-field"; text(field, "span", label, "filter-label"); var input = document.createElement("input"); input.type = "date"; input.className = "filter-select"; input.value = value || ""; input.addEventListener("change", function () { incomeView[key] = input.value; }); field.appendChild(input); controls.appendChild(field); }
+    dateField("С", incomeView.from || data.from, "from"); dateField("По", incomeView.through || data.through, "through");
+    var viewField = document.createElement("label"); viewField.className = "filter-field"; text(viewField, "span", "Категория", "filter-label");
+    var viewSelect = document.createElement("select"); viewSelect.className = "filter-select";
+    [{ value: "summary", label: "Итоги" }, { value: "securities", label: "По бумагам" }, { value: "winners", label: "Прибыльные" }, { value: "losers", label: "Убыточные" }, { value: "dividends", label: "Дивиденды" }, { value: "coupons", label: "Купоны" }, { value: "expenses", label: "Расходы" }, { value: "taxes", label: "Налоги" }, { value: "fees", label: "Комиссии" }, { value: "details", label: "Детализация" }, { value: "days", label: "По дням" }, { value: "months", label: "По месяцам" }].forEach(function (item) { var option = document.createElement("option"); option.value = item.value; option.textContent = item.label; option.selected = data.view === item.value; viewSelect.appendChild(option); });
+    viewField.appendChild(viewSelect); controls.appendChild(viewField);
+    function selectControl(label, value, options, key) { var field = document.createElement("label"); field.className = "filter-field"; text(field, "span", label, "filter-label"); var select = document.createElement("select"); select.className = "filter-select"; options.forEach(function (item) { var option = document.createElement("option"); option.value = item.value; option.textContent = item.label; option.selected = value === item.value; select.appendChild(option); }); select.addEventListener("change", function () { incomeView[key] = select.value; }); field.appendChild(select); controls.appendChild(field); }
+    selectControl("Счёт", incomeView.account, [{ value: "all", label: "Все" }].concat(accounts.map(function (item) { return { value: item.name, label: item.name }; })), "account");
+    selectControl("Класс", incomeView.assetClass, filterOptions(accounts.flatMap(function (item) { return (item.securities || []).map(function (row) { return row.assetClass; }); }), "Неизвестно"), "assetClass");
+    selectControl("Статус", incomeView.status, [{ value: "all", label: "Все" }, { value: "complete", label: "Полные" }, { value: "incomplete", label: "Неполные" }], "status");
+    var instrumentInput = document.createElement("input"); instrumentInput.className = "filter-select"; instrumentInput.placeholder = "Инструмент"; instrumentInput.value = incomeView.instrument; controls.appendChild(instrumentInput);
+    var apply = document.createElement("button"); apply.type = "button"; apply.className = "action-button compact-button"; apply.textContent = "Применить"; apply.addEventListener("click", function () {
+      incomeView.view = viewSelect.value; incomeView.instrument = instrumentInput.value; incomeView.page = 1;
+      var query = new URLSearchParams({ view: incomeView.view, page: String(incomeView.page) }); if (incomeView.from) query.set("from", incomeView.from); if (incomeView.through) query.set("through", incomeView.through); if (incomeView.account !== "all") query.set("account", incomeView.account); if (incomeView.assetClass !== "all") query.set("assetClass", incomeView.assetClass); if (incomeView.status !== "all") query.set("status", incomeView.status); if (incomeView.instrument) query.set("instrument", incomeView.instrument);
+      setBusy(true); load("/api/web/income?" + query.toString()).then(renderIncome).catch(function () { errorState(container, "Не удалось загрузить срез доходов"); }).finally(function () { setBusy(false); });
+    }); controls.appendChild(apply);
+    if ((data.pages || 1) > 1) {
+      var previous = document.createElement("button"); previous.type = "button"; previous.className = "action-button secondary compact-button"; previous.textContent = "←"; previous.disabled = data.page <= 1; previous.addEventListener("click", function () { incomeView.page = data.page - 1; load("/api/web/income?view=" + encodeURIComponent(data.view || "summary") + "&page=" + incomeView.page).then(renderIncome); }); controls.appendChild(previous);
+      text(controls, "span", "Страница " + data.page + " из " + data.pages, "muted");
+      var next = document.createElement("button"); next.type = "button"; next.className = "action-button secondary compact-button"; next.textContent = "→"; next.disabled = data.page >= data.pages; next.addEventListener("click", function () { incomeView.page = data.page + 1; load("/api/web/income?view=" + encodeURIComponent(data.view || "summary") + "&page=" + incomeView.page).then(renderIncome); }); controls.appendChild(next);
+    }
+    container.appendChild(controls);
     metricGrid(container, [
       { label: "Счетов", value: accounts.length, note: "за выбранный период" },
       { label: "Период с", value: data.from || "—", note: "дата начала" },
@@ -701,6 +759,11 @@
     if (accounts.length === 0) {
       emptyState(container, "↗", "Доходных данных нет", "Сохранённые доходные строки появятся после завершения соответствующего периода.");
       return;
+    }
+    if (data.view && data.view !== "summary" && Array.isArray(data.rows) && data.rows.length) {
+      var rowsCard = document.createElement("article"); rowsCard.className = "card"; text(rowsCard, "h3", "Строки: " + data.view, "card-title");
+      data.rows.forEach(function (security) { text(rowsCard, "div", (security.ticker || security.name || "Инструмент") + " · итог " + (security.total == null ? "—" : formatAmount(security.total)) + (security.gap ? " · неполно: " + security.gap : ""), "income-security-values"); });
+      container.appendChild(rowsCard);
     }
     accounts.forEach(function (account) {
       var card = document.createElement("article");

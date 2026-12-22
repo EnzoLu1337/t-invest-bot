@@ -30,12 +30,16 @@ class WebReportController(
         @RequestParam(required = false) through: String?,
         @RequestParam(defaultValue = "summary") view: String = "summary",
         @RequestParam(defaultValue = "1") page: String = "1",
+        @RequestParam(required = false) account: String? = null,
+        @RequestParam(required = false) instrument: String? = null,
+        @RequestParam(required = false) assetClass: String? = null,
+        @RequestParam(required = false) status: String? = null,
     ): ResponseEntity<Any> {
         if (!authenticated(initData)) return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build()
         val parsed = parseRange(from, through) ?: return ResponseEntity.badRequest().build()
         val index = page.toIntOrNull()?.takeIf { it >= 1 } ?: return ResponseEntity.badRequest().build()
         if (view !in INCOME_VIEWS) return ResponseEntity.badRequest().build()
-        return safely { income.read(parsed.first, parsed.second).withView(view, index) }
+        return safely { income.read(parsed.first, parsed.second).withView(view, index).filtered(account, instrument, assetClass, status) }
     }
 
     @GetMapping("/evaluation")
@@ -71,7 +75,13 @@ class WebReportController(
     }
 
     private fun WebIncomeResponse.withView(view: String, page: Int): WebIncomeResponse {
-        val rows = accounts.flatMap { it.securities }
+        val allRows = accounts.flatMap { it.securities }
+        val rows = when (view) {
+            "winners" -> allRows.filter { it.total?.toBigDecimalOrNull()?.signum() ?: 0 > 0 }
+            "losers" -> allRows.filter { it.total?.toBigDecimalOrNull()?.signum() ?: 0 < 0 }
+            "dividends", "coupons", "expenses", "taxes", "fees" -> emptyList()
+            else -> allRows
+        }
         val pages = ((rows.size + PAGE_SIZE - 1) / PAGE_SIZE).coerceAtLeast(1)
         val bounded = page.coerceAtMost(pages)
         return copy(view = view, page = bounded, pages = pages, rows = rows.drop((bounded - 1) * PAGE_SIZE).take(PAGE_SIZE))
@@ -117,6 +127,22 @@ data class WebOperationalComponent(
 )
 
 data class WebIncomeResponse(val from: String, val through: String, val accounts: List<WebIncomeAccount>, val view: String = "summary", val page: Int = 1, val pages: Int = 1, val rows: List<WebIncomeSecurity> = emptyList())
+
+internal fun WebIncomeResponse.filtered(account: String?, instrument: String?, assetClass: String?, status: String?): WebIncomeResponse {
+    fun matches(value: String?, expected: String?) = expected.isNullOrBlank() || expected == "all" ||
+        value.orEmpty().contains(expected, ignoreCase = true)
+    val filteredAccounts = accounts.filter { item -> matches(item.name, account) }.map { item ->
+        item.copy(securities = item.securities.filter { row ->
+            matches(row.ticker ?: row.name, instrument) && matches(row.assetClass, assetClass) &&
+                (status.isNullOrBlank() || status == "all" || (status.equals("complete", true) && item.complete) ||
+                    (status.equals("incomplete", true) && !item.complete) || matches(row.gap, status))
+        })
+    }
+    return copy(accounts = filteredAccounts, rows = rows.filter { row ->
+        matches(row.ticker ?: row.name, instrument) && matches(row.assetClass, assetClass) &&
+            (status.isNullOrBlank() || status == "all" || matches(row.gap, status))
+    })
+}
 
 data class WebIncomeAccount(
     val name: String,

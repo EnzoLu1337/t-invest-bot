@@ -16,7 +16,7 @@ import ru.enzolu.invest.telegram.web.TelegramWebAppAuth
 @ConditionalOnProperty(name = ["invest.web.enabled"], havingValue = "true")
 class WebDividendController(private val auth: TelegramWebAppAuth, private val source: WebCorporateCalendarSource) {
     @GetMapping("/dividends")
-    fun dividends(@RequestHeader("X-Telegram-Init-Data", required = false) initData: String?, @RequestParam(required = false) from: String?, @RequestParam(required = false) through: String?, @RequestParam(defaultValue = "summary") view: String): ResponseEntity<Any> {
+    fun dividends(@RequestHeader("X-Telegram-Init-Data", required = false) initData: String?, @RequestParam(required = false) from: String?, @RequestParam(required = false) through: String?, @RequestParam(defaultValue = "summary") view: String = "summary", @RequestParam(required = false) account: String? = null, @RequestParam(required = false) instrument: String? = null, @RequestParam(required = false) assetClass: String? = null, @RequestParam(required = false) status: String? = null): ResponseEntity<Any> {
         if (initData == null || auth.authenticate(initData) == null) return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build()
         if (!validRange(from, through) || view !in setOf("summary", "details", "history", "days", "months")) return ResponseEntity.badRequest().build()
         val page = when (view) {
@@ -24,6 +24,6 @@ class WebDividendController(private val auth: TelegramWebAppAuth, private val so
             "history" -> ru.enzolu.invest.digest.corporate.CalendarPage.DIVIDEND_HISTORY
             else -> ru.enzolu.invest.digest.corporate.CalendarPage.DIVIDENDS
         }
-        return ResponseEntity.ok(source.read(page, from?.let(LocalDate::parse), through?.let(LocalDate::parse)))
+        return ResponseEntity.ok(source.read(page, from?.let(LocalDate::parse), through?.let(LocalDate::parse)).filtered(account, instrument, assetClass, status))
     }
 }
