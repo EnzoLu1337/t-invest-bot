@@ -453,9 +453,17 @@ class DailyDigestRenderer {
     }
 
     private fun expandStatement(statement: ru.enzolu.invest.domain.digest.EvidenceStatement, facts: Map<String, Fact>): String {
-        val expanded = FACT_REFERENCE.replace(statement.text) { match ->
-            val id = match.value.substring(1, match.value.length - 1)
-            facts[id]?.let(::formatValue) ?: "нет данных"
+        val references = FACT_REFERENCE.findAll(statement.text).toList()
+        val expanded = buildString(statement.text.length) {
+            var cursor = 0
+            references.forEachIndexed { index, match ->
+                append(statement.text, cursor, match.range.first)
+                if (index > 0 && match.range.first == references[index - 1].range.last + 1) append(" · ")
+                val id = match.value.substring(1, match.value.length - 1)
+                append(facts[id]?.let(::formatValue) ?: "нет данных")
+                cursor = match.range.last + 1
+            }
+            append(statement.text, cursor, statement.text.length)
         }
         return safeMarkup(boundSingleLine(expanded, STATEMENT_LIMIT + 1))
     }

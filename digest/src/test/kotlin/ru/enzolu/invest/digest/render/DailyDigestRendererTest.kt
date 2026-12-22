@@ -301,6 +301,20 @@ class DailyDigestRendererTest {
     }
 
     @Test
+    fun `adjacent fact placeholders are separated after expansion`() {
+        val outcome = Commentary.Valid(
+            DecisionSet(
+                false,
+                listOf(EvidenceStatement("Значения [F1][F2]", listOf("F1", "F2"))),
+                emptyList(), emptyList(),
+            ),
+        )
+
+        renderer.render(input(), DigestRole.PREVIEW, outcome).joinToString("\n") shouldContain
+            "Значения 1 000,00 ₽ · 100,00 ₽"
+    }
+
+    @Test
     fun `positions follow descending base currency value including compatible accrued interest`() {
         val holdings = listOf(
             DigestHolding(null, "SMALL", emptyList(), Money.of("100", rub), Money.of("900", cny)),
