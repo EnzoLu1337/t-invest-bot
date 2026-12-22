@@ -178,6 +178,55 @@ class DecisionValidatorTest {
     }
 
     @Test
+    fun `scoped draft commentary with dated comparison and watch event is accepted`() {
+        val facts = listOf(
+            fact("F224", FactMetric.OUTSIDE_BAND, accountRef = "A1", instrumentRef = null),
+            fact("F227", FactMetric.OUTSIDE_BAND, accountRef = "A1", instrumentRef = null),
+            fact("F230", FactMetric.OUTSIDE_BAND, accountRef = "A1", instrumentRef = null),
+            fact("F438", FactMetric.CASH_SHARE, accountRef = "A3", instrumentRef = null),
+            fact("F455", FactMetric.OUTSIDE_BAND, accountRef = "A3", instrumentRef = null),
+            fact("F458", FactMetric.OUTSIDE_BAND, accountRef = "A3", instrumentRef = null),
+            fact("F461", FactMetric.OUTSIDE_BAND, accountRef = "A3", instrumentRef = null),
+            fact("F464", FactMetric.OUTSIDE_BAND, accountRef = "A3", instrumentRef = null),
+            fact("F69", FactMetric.COMPARISON_FROM, accountRef = "A1", instrumentRef = null),
+            fact("F71", FactMetric.VALUE_CHANGE, accountRef = "A1", instrumentRef = null),
+            fact("F72", FactMetric.NET_EXTERNAL_FLOW, accountRef = "A1", instrumentRef = null),
+            fact("F73", FactMetric.FLOW_ADJUSTED_CHANGE, accountRef = "A1", instrumentRef = null),
+            fact("F439", FactMetric.COMPARISON_FROM, accountRef = "A3", instrumentRef = null),
+            fact("F441", FactMetric.VALUE_CHANGE, accountRef = "A3", instrumentRef = null),
+            fact("F442", FactMetric.NET_EXTERNAL_FLOW, accountRef = "A3", instrumentRef = null),
+            fact("F443", FactMetric.FLOW_ADJUSTED_CHANGE, accountRef = "A3", instrumentRef = null),
+            fact("F378", FactMetric.EVENT_DATE, accountRef = "A1", instrumentRef = "I16"),
+            fact("F380", FactMetric.EVENT_AMOUNT, accountRef = "A1", instrumentRef = "I16"),
+        )
+        val scoped = request().copy(facts = facts, instrumentCodes = mapOf("I16" to "SU26250RMFS9"))
+        val result = candidate(
+            headline = listOf(
+                EvidenceStatement("A1: черновые лимиты требуют условной трактовки; CASH выше границы, BONDS и SHARES ниже.",
+                    listOf("F224", "F227", "F230")),
+                EvidenceStatement("A3: текущая структура полностью денежная и отклонена от границ по всем классам.",
+                    listOf("F438", "F455", "F458", "F461", "F464")),
+            ),
+            changes = listOf(
+                EvidenceStatement("A1: изменение за период [F69] полностью отражено FLOW_ADJUSTED_CHANGE; внешних переводов за период нет.",
+                    listOf("F69", "F71", "F72", "F73")),
+                EvidenceStatement("A3: за период [F439] изменение стоимости отсутствует, внешних переводов также нет.",
+                    listOf("F439", "F441", "F442", "F443")),
+            ),
+            watch = listOf(
+                WatchEntry(
+                    "I16",
+                    EvidenceStatement("По SU26250RMFS9 в A1 есть купонное событие по графику с датой и суммой.", listOf("F378", "F380")),
+                    EvidenceStatement("Событие по графику не гарантирует получение выплаты.", listOf("F378", "F380")),
+                    EvidenceStatement("Что проверить: зачисление суммы после даты события.", listOf("F378", "F380")),
+                ),
+            ),
+        )
+
+        DecisionValidator.validate(scoped, result) shouldBe result
+    }
+
+    @Test
     fun `invalid placeholders numerals controls and empty evidence reject full candidate`() {
         val invalidTexts = listOf("[F3]", "[F01]", "１２", "[-F1]", "строка\n[F1]")
 

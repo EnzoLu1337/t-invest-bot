@@ -16,6 +16,7 @@ object DecisionValidator {
 
     private val changeMetrics = setOf(FactMetric.VALUE_CHANGE, FactMetric.FLOW_ADJUSTED_CHANGE, FactMetric.NET_EXTERNAL_FLOW,
         FactMetric.PRICE_CONTRIBUTION, FactMetric.CLOSE_CHANGE, FactMetric.TWR)
+    private val changePeriodMetrics = setOf(FactMetric.COMPARISON_FROM, FactMetric.CLOSE_FROM, FactMetric.CLOSE_TO, FactMetric.TWR_FROM)
 
     // Guard recurring unsupported claims, not a general semantic proof of free text.
     private val stability = Regex("""изменений (?:нет|не (?:видно|выявлено|обнаружено))|не изменил[аио]?сь|без изменений""")
@@ -52,7 +53,10 @@ object DecisionValidator {
         val changes = candidate.changes.map { statement ->
             val valid = validateStatement(statement, factsById, request.instrumentCodes) ?: return null
             val cited = factReference.findAll(valid.text).map { factsById.getValue(it.value.drop(1).dropLast(1)) }.toList()
-            if (cited.none { it.metric in changeMetrics }) return null
+            val evidenceFacts = valid.evidence.map(factsById::getValue)
+            val hasChangeEvidence = evidenceFacts.any { it.metric in changeMetrics }
+            val citesChangePeriodOnly = cited.isNotEmpty() && cited.all { it.metric in changePeriodMetrics }
+            if (!hasChangeEvidence || (cited.none { it.metric in changeMetrics } && !citesChangePeriodOnly)) return null
             valid
         }
         val watch = candidate.watch.map { entry ->
