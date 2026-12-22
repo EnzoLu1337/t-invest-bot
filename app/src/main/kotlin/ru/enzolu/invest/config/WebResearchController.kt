@@ -1,6 +1,8 @@
 package ru.enzolu.invest.config
 
 import java.time.Clock
+import java.time.Instant
+import java.time.Duration
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.http.HttpStatus
 import org.springframework.http.ResponseEntity
@@ -19,17 +21,23 @@ import ru.enzolu.invest.telegram.web.TelegramWebAppAuth
 class WebResearchController(
     private val auth: TelegramWebAppAuth,
     private val source: WebResearchSource,
+    private val clock: Clock = Clock.systemUTC(),
 ) {
     @GetMapping("/research")
     fun research(
         @RequestHeader("X-Telegram-Init-Data", required = false) initData: String?,
-        @RequestParam(required = false) limit: String?,
+        @RequestParam(required = false) limit: String? = null,
+        @RequestParam(defaultValue = "news") section: String = "news",
+        @RequestParam(required = false) instrument: String? = null,
+        @RequestParam(defaultValue = "all") freshness: String = "all",
+        @RequestParam(defaultValue = "all") publisher: String = "all",
     ): ResponseEntity<Any> {
         if (initData == null || auth.authenticate(initData) == null) {
             return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build()
         }
         val bounded = limit?.toIntOrNull()?.takeIf { it in 1..MAX_LIMIT } ?: if (limit == null) DEFAULT_LIMIT else null
-        return bounded?.let { safely { source.read(it) } } ?: ResponseEntity.badRequest().build()
+        if (section !in SUPPORTED_SECTIONS || freshness !in FRESHNESS || publisher !in PUBLISHERS) return ResponseEntity.badRequest().build()
+        return bounded?.let { safely { source.read(it).filter(section, instrument, freshness, publisher, clock.instant()) } } ?: ResponseEntity.badRequest().build()
     }
 
     private fun safely(block: () -> WebResearchResponse): ResponseEntity<Any> = try {
@@ -41,6 +49,9 @@ class WebResearchController(
     private companion object {
         const val DEFAULT_LIMIT = 20
         const val MAX_LIMIT = 50
+        val SUPPORTED_SECTIONS = setOf("news", "fundamentals", "events", "macro", "rates", "financials", "changes", "web")
+        val FRESHNESS = setOf("all", "day", "week")
+        val PUBLISHERS = setOf("all", "MOEX")
     }
 }
 
@@ -53,6 +64,8 @@ data class WebResearchResponse(
     val items: List<WebResearchItem>,
     val state: String = if (partial) "INCOMPLETE" else "FRESH",
     val sources: List<String> = listOf("MOEX"),
+    val section: String = "news",
+    val message: String? = null,
 )
 
 data class WebResearchItem(
@@ -65,6 +78,18 @@ data class WebResearchItem(
     val verified: Boolean = true,
     val detailAvailable: Boolean = false,
 )
+
+private fun WebResearchResponse.filter(section: String, instrument: String?, freshness: String, publisher: String, now: Instant): WebResearchResponse {
+    if (section != "news") return copy(state = "UNAVAILABLE", items = emptyList(), section = section,
+        message = "Раздел пока не имеет сохранённого структурированного источника")
+    val maxAge = when (freshness) { "day" -> Duration.ofDays(1); "week" -> Duration.ofDays(7); else -> null }
+    val filtered = items.filter { item ->
+        (instrument.isNullOrBlank() || item.title.contains(instrument, ignoreCase = true)) &&
+            (publisher == "all" || item.publisher.equals(publisher, ignoreCase = true)) &&
+            (maxAge == null || runCatching { Duration.between(Instant.parse(item.publishedAt), now) <= maxAge }.getOrDefault(false))
+    }
+    return copy(items = filtered, section = section, state = if (partial) "INCOMPLETE" else "FRESH")
+}
 
 fun createWebResearchSource(news: NewsSource, clock: Clock): WebResearchSource = WebResearchSource { limit ->
     val now = clock.instant()

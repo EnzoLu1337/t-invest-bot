@@ -1108,7 +1108,14 @@
     var container = panels.research;
     container.replaceChildren();
     var items = Array.isArray(data.items) ? data.items : [];
-    sectionHeading(container, "ОФИЦИАЛЬНАЯ ЛЕНТА", "Новости MOEX", "Короткая лента событий без публикации внешних текстов.", items.length + " заголовков");
+    sectionHeading(container, "ИССЛЕДОВАНИЕ", data.section === "news" ? "Новости MOEX" : (data.section || "Раздел"), "Только структурированные сохранённые источники. Неподтверждённые тексты не передаются модели.", data.state || "UNAVAILABLE");
+    var controls = document.createElement("div"); controls.className = "filter-bar"; text(controls, "div", "Фильтры исследования", "filter-title");
+    function selectResearch(label, value, options, key) { var field = document.createElement("label"); field.className = "filter-field"; text(field, "span", label, "filter-label"); var select = document.createElement("select"); select.className = "filter-select"; options.forEach(function (item) { var option = document.createElement("option"); option.value = item.value; option.textContent = item.label; option.selected = value === item.value; select.appendChild(option); }); select.dataset.key = key; field.appendChild(select); controls.appendChild(field); return select; }
+    var sectionSelect = selectResearch("Раздел", data.section || "news", [{ value: "news", label: "Новости" }, { value: "fundamentals", label: "Фундаментальные факты" }, { value: "events", label: "Корпоративные события" }, { value: "macro", label: "Макро" }, { value: "rates", label: "Ставки и курсы" }, { value: "financials", label: "Отчётность" }, { value: "changes", label: "Изменения эмитентов" }, { value: "web", label: "Веб-поиск" }], "section");
+    var freshnessSelect = selectResearch("Свежесть", "all", [{ value: "all", label: "Все" }, { value: "day", label: "24 часа" }, { value: "week", label: "7 дней" }], "freshness");
+    var instrumentInput = document.createElement("input"); instrumentInput.className = "filter-select"; instrumentInput.placeholder = "Инструмент или тема"; controls.appendChild(instrumentInput);
+    var apply = document.createElement("button"); apply.type = "button"; apply.className = "action-button compact-button"; apply.textContent = "Применить"; apply.addEventListener("click", function () { var query = new URLSearchParams({ section: sectionSelect.value, freshness: freshnessSelect.value, limit: "50" }); if (instrumentInput.value.trim()) query.set("instrument", instrumentInput.value.trim()); setBusy(true); load("/api/web/research?" + query.toString()).then(renderResearch).catch(function () { errorState(container, "Не удалось загрузить исследование"); }).finally(function () { setBusy(false); }); }); controls.appendChild(apply); container.appendChild(controls);
+    if (data.message) { var message = document.createElement("div"); message.className = "notice is-warning"; text(message, "strong", data.state || "UNAVAILABLE"); text(message, "span", " " + data.message); container.appendChild(message); }
     if (data.partial) {
       var partial = document.createElement("div");
       partial.className = "notice is-warning";

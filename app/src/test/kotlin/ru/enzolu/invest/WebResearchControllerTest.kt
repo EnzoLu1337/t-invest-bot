@@ -61,6 +61,15 @@ class WebResearchControllerTest {
         response.items.single().url shouldBe "https://www.moex.com/n7"
     }
 
+    @Test
+    fun `unsupported structured research section is explicit`() {
+        val response = controller.research(signedInitData(), section = "fundamentals")
+
+        response.statusCode.value() shouldBe 200
+        (response.body as WebResearchResponse).state shouldBe "UNAVAILABLE"
+        (response.body as WebResearchResponse).items shouldBe emptyList()
+    }
+
     private fun signedInitData(): String {
         val values = linkedMapOf("auth_date" to now.epochSecond.toString(), "query_id" to "test", "user" to "{\"id\":42}")
         val check = values.toSortedMap().entries.joinToString("\n") { (key, value) -> "$key=$value" }
