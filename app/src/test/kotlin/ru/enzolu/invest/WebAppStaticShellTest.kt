@@ -53,6 +53,8 @@ class WebAppStaticShellTest {
         script shouldContain "manualRefreshControl"
         script shouldContain "Обновить "
         script shouldContain "RUNNING"
+        script shouldContain "Доходность по дням"
+        script shouldContain "periods"
         script shouldContain "Состояние системы"
         script shouldContain "/api/web/shadow/import"
         script shouldContain "/api/web/shadow/reconcile"

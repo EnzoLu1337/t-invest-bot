@@ -3,6 +3,7 @@ package ru.enzolu.invest.config
 import java.time.Clock
 import java.time.Duration
 import java.time.LocalDate
+import java.time.YearMonth
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
@@ -134,9 +135,15 @@ fun interface WebPortfolioSource {
     fun latestStored(): List<AccountSync>
 }
 
-private fun IncomeView.toWeb() = WebIncomeResponse(
-    from = from.toString(), through = through.toString(), accounts = accounts.map { it.toWeb(from, through) },
-)
+private fun IncomeView.toWeb(): WebIncomeResponse {
+    val webAccounts = accounts.map { it.toWeb(from, through) }
+    return WebIncomeResponse(
+        from = from.toString(),
+        through = through.toString(),
+        accounts = webAccounts,
+        periods = accounts.flatMap { it.toWebPeriods(from, through) },
+    )
+}
 
 private fun IncomeAccount.toWeb(from: LocalDate, through: LocalDate): WebIncomeAccount {
     val end = takenAt?.moscowDate()?.let { minOf(it, through) }
@@ -173,9 +180,45 @@ private fun IncomeAccount.toWeb(from: LocalDate, through: LocalDate): WebIncomeA
                 unrealized = row.unrealizedChange?.amount?.toPlainString(),
                 total = row.net?.amount?.toPlainString(),
                 gap = row.gap?.explainForWeb(),
+                dividends = row.cash.dividends.amount.toPlainString(),
+                coupons = row.cash.coupons.amount.toPlainString(),
+                taxes = (row.cash.withheld + row.cash.refunded).amount.toPlainString(),
+                fees = row.cash.fees.amount.toPlainString(),
             )
         },
     )
+}
+
+private fun IncomeAccount.toWebPeriods(from: LocalDate, through: LocalDate): List<WebIncomePeriod> {
+    val source = history ?: return emptyList()
+    val end = takenAt?.moscowDate()?.let { minOf(it, through) } ?: return emptyList()
+    val first = maxOf(from, source.firstDay)
+    if (first > end) return emptyList()
+
+    fun mapPeriod(start: LocalDate, finish: LocalDate, granularity: String): WebIncomePeriod {
+        val period = source.period(start, finish)
+        return WebIncomePeriod(
+            account = name,
+            from = start.toString(),
+            through = finish.toString(),
+            granularity = granularity,
+            complete = period.gap == null,
+            warning = period.gap?.explainForWeb(),
+            currencies = period.currencies.sortedBy { it.code }.mapNotNull(period::currency),
+        )
+    }
+
+    val daily = generateSequence(first) { day -> day.plusDays(1).takeIf { it <= end } }
+        .map { day -> mapPeriod(day, day, "day") }
+        .toList()
+    val monthly = generateSequence(YearMonth.from(first)) { month -> month.plusMonths(1).takeIf { it.atDay(1) <= end } }
+        .map { month ->
+            val start = maxOf(first, month.atDay(1))
+            val finish = minOf(end, month.atEndOfMonth())
+            mapPeriod(start, finish, "month")
+        }
+        .toList()
+    return daily + monthly
 }
 
 private fun ResultGap.explainForWeb() = when (this) {

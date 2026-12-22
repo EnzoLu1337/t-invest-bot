@@ -76,15 +76,25 @@ class WebReportController(
 
     private fun WebIncomeResponse.withView(view: String, page: Int): WebIncomeResponse {
         val allRows = accounts.flatMap { it.securities }
+        fun nonZero(value: String?) = value?.toBigDecimalOrNull()?.signum() != 0
         val rows = when (view) {
             "winners" -> allRows.filter { it.total?.toBigDecimalOrNull()?.signum() ?: 0 > 0 }
             "losers" -> allRows.filter { it.total?.toBigDecimalOrNull()?.signum() ?: 0 < 0 }
-            "dividends", "coupons", "expenses", "taxes", "fees" -> emptyList()
+            "dividends" -> allRows.filter { nonZero(it.dividends) }
+            "coupons" -> allRows.filter { nonZero(it.coupons) }
+            "taxes" -> allRows.filter { nonZero(it.taxes) }
+            "fees" -> allRows.filter { nonZero(it.fees) }
+            "expenses" -> allRows.filter { nonZero(it.taxes) || nonZero(it.fees) }
             else -> allRows
         }
         val pages = ((rows.size + PAGE_SIZE - 1) / PAGE_SIZE).coerceAtLeast(1)
         val bounded = page.coerceAtMost(pages)
-        return copy(view = view, page = bounded, pages = pages, rows = rows.drop((bounded - 1) * PAGE_SIZE).take(PAGE_SIZE))
+        val selectedPeriods = when (view) {
+            "days" -> periods.filter { it.granularity == "day" }
+            "months" -> periods.filter { it.granularity == "month" }
+            else -> emptyList()
+        }
+        return copy(view = view, page = bounded, pages = pages, rows = rows.drop((bounded - 1) * PAGE_SIZE).take(PAGE_SIZE), periods = selectedPeriods)
     }
 
     private companion object {
@@ -126,7 +136,16 @@ data class WebOperationalComponent(
     val warnings: List<String>,
 )
 
-data class WebIncomeResponse(val from: String, val through: String, val accounts: List<WebIncomeAccount>, val view: String = "summary", val page: Int = 1, val pages: Int = 1, val rows: List<WebIncomeSecurity> = emptyList())
+data class WebIncomeResponse(
+    val from: String,
+    val through: String,
+    val accounts: List<WebIncomeAccount>,
+    val view: String = "summary",
+    val page: Int = 1,
+    val pages: Int = 1,
+    val rows: List<WebIncomeSecurity> = emptyList(),
+    val periods: List<WebIncomePeriod> = emptyList(),
+)
 
 internal fun WebIncomeResponse.filtered(account: String?, instrument: String?, assetClass: String?, status: String?): WebIncomeResponse {
     fun matches(value: String?, expected: String?) = expected.isNullOrBlank() || expected == "all" ||
@@ -177,6 +196,20 @@ data class WebIncomeSecurity(
     val unrealized: String?,
     val total: String?,
     val gap: String?,
+    val dividends: String? = null,
+    val coupons: String? = null,
+    val taxes: String? = null,
+    val fees: String? = null,
+)
+
+data class WebIncomePeriod(
+    val account: String,
+    val from: String,
+    val through: String,
+    val granularity: String,
+    val complete: Boolean,
+    val warning: String?,
+    val currencies: List<WebIncomeCurrency>,
 )
 
 data class WebEvaluationResponse(

@@ -14,6 +14,9 @@ import ru.enzolu.invest.config.WebEvaluationResponse
 import ru.enzolu.invest.config.WebEvaluationSource
 import ru.enzolu.invest.config.WebIncomeResponse
 import ru.enzolu.invest.config.WebIncomeSource
+import ru.enzolu.invest.config.WebIncomeAccount
+import ru.enzolu.invest.config.WebIncomeSecurity
+import ru.enzolu.invest.config.WebIncomePeriod
 import ru.enzolu.invest.config.WebReportController
 import ru.enzolu.invest.config.WebShadowExecution
 import ru.enzolu.invest.telegram.web.TelegramWebAppAuth
@@ -46,6 +49,51 @@ class WebReportControllerTest {
     fun `web evaluation rejects invalid days without invoking the source`() {
         controller.evaluation(signedInitData(), "0").statusCode.value() shouldBe 400
         controller.evaluation(signedInitData(), "not-a-number").statusCode.value() shouldBe 400
+    }
+
+    @Test
+    fun `income payout views expose matching security cash rows`() {
+        val source = WebIncomeSource { _, _ ->
+            WebIncomeResponse(
+                "2026-01-01", "2026-12-20", listOf(
+                    WebIncomeAccount(
+                        name = "A1", takenAt = "2026-12-20T08:00:00Z", availableThrough = "2026-12-20",
+                        complete = true, currencies = emptyList(), securities = listOf(
+                            WebIncomeSecurity(
+                                ticker = "SBER", name = "Sber", assetClass = "SHARE", currency = "RUB",
+                                quantity = "1", opening = "1", closing = "2", realized = "0", unrealized = "1", total = "1", gap = null,
+                                dividends = "10", coupons = "0", taxes = "-1", fees = "0",
+                            ),
+                        ),
+                    ),
+                ),
+            )
+        }
+        val reports = WebReportController(auth, source, WebEvaluationSource { WebEvaluationResponse("2026-01-01", "2026-12-20", 0, 0, 0, 0, 0, null, null, 0, 0, WebShadowExecution(0, 0, 0, 0, 0, 0, null, null)) }, Clock.fixed(now, ZoneOffset.UTC))
+
+        val response = reports.income(signedInitData(), null, null, view = "dividends")
+
+        response.statusCode.value() shouldBe 200
+        (response.body as WebIncomeResponse).rows.size shouldBe 1
+    }
+
+    @Test
+    fun `income day view exposes daily period rows`() {
+        val source = WebIncomeSource { _, _ ->
+            WebIncomeResponse(
+                "2026-12-19", "2026-12-20", emptyList(),
+                periods = listOf(
+                    WebIncomePeriod("A1", "2026-12-19", "2026-12-19", "day", true, null, emptyList()),
+                    WebIncomePeriod("A1", "2026-12-01", "2026-12-19", "month", true, null, emptyList()),
+                ),
+            )
+        }
+        val reports = WebReportController(auth, source, WebEvaluationSource { WebEvaluationResponse("2026-01-01", "2026-12-20", 0, 0, 0, 0, 0, null, null, 0, 0, WebShadowExecution(0, 0, 0, 0, 0, 0, null, null)) }, Clock.fixed(now, ZoneOffset.UTC))
+
+        val response = reports.income(signedInitData(), null, null, view = "days")
+
+        response.statusCode.value() shouldBe 200
+        (response.body as WebIncomeResponse).periods.map { it.granularity } shouldBe listOf("day")
     }
 
     private fun signedInitData(): String {

@@ -793,8 +793,26 @@
     }
     if (data.view && data.view !== "summary" && Array.isArray(data.rows) && data.rows.length) {
       var rowsCard = document.createElement("article"); rowsCard.className = "card"; text(rowsCard, "h3", "Строки: " + data.view, "card-title");
-      data.rows.forEach(function (security) { text(rowsCard, "div", (security.ticker || security.name || "Инструмент") + " · итог " + (security.total == null ? "—" : formatAmount(security.total)) + (security.gap ? " · неполно: " + security.gap : ""), "income-security-values"); });
+      data.rows.forEach(function (security) {
+        var details = [];
+        if (security.dividends && Number(security.dividends) !== 0) details.push("дивиденды " + formatAmount(security.dividends));
+        if (security.coupons && Number(security.coupons) !== 0) details.push("купоны " + formatAmount(security.coupons));
+        if (security.taxes && Number(security.taxes) !== 0) details.push("налоги " + formatAmount(security.taxes));
+        if (security.fees && Number(security.fees) !== 0) details.push("комиссии " + formatAmount(security.fees));
+        text(rowsCard, "div", (security.ticker || security.name || "Инструмент") + " · итог " + (security.total == null ? "—" : formatAmount(security.total)) + (details.length ? " · " + details.join(" · ") : "") + (security.gap ? " · неполно: " + security.gap : ""), "income-security-values");
+      });
       container.appendChild(rowsCard);
+    }
+    if ((data.view === "days" || data.view === "months") && Array.isArray(data.periods) && data.periods.length) {
+      var periodsCard = document.createElement("article"); periodsCard.className = "card";
+      text(periodsCard, "h3", data.view === "days" ? "Доходность по дням" : "Доходность по месяцам", "card-title");
+      data.periods.forEach(function (period) {
+        var values = (period.currencies || []).map(function (currency) {
+          return currency.currency + " " + (currency.total == null ? "нет оценки" : formatAmount(currency.total));
+        });
+        text(periodsCard, "div", (period.account || "Счёт") + " · " + period.from + (period.through !== period.from ? " — " + period.through : "") + " · " + (values.length ? values.join(" · ") : "нет данных") + (period.warning ? " · неполно: " + period.warning : ""), "income-security-values");
+      });
+      container.appendChild(periodsCard);
     }
     accounts.forEach(function (account) {
       var card = document.createElement("article");
