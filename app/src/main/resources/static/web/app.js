@@ -273,6 +273,7 @@
     container.replaceChildren();
     var accounts = Array.isArray(data.accounts) ? data.accounts : [];
     sectionHeading(container, "СОХРАНЁННЫЕ ДАННЫЕ", "Портфель", "Стоимость и состав по последнему доступному снимку.");
+    manualRefreshControl(container, "portfolio", "портфель");
     var lookup = document.createElement("article");
     lookup.className = "card";
     text(lookup, "h3", "Позиция инструмента", "card-title");
@@ -443,6 +444,7 @@
     var panel = panels.market;
     panel.replaceChildren();
     sectionHeading(panel, "СОХРАНЁННЫЙ СНИМОК", "Рынок", "Индексы, курсы ЦБ и ключевая ставка без запуска синхронизации.", dateLabel(data.takenAt));
+    manualRefreshControl(panel, "market", "рынок");
     if (data.warnings && data.warnings.length) {
       var warning = document.createElement("div"); warning.className = "notice is-warning";
       text(warning, "strong", data.state || "Данные неполные");
@@ -478,6 +480,33 @@
     var notice = document.createElement("div"); notice.className = "notice is-warning";
     text(notice, "strong", data && data.message ? data.message : "Раздел временно недоступен");
     panel.appendChild(notice);
+  }
+
+  function manualRefreshControl(container, kind, label) {
+    var bar = document.createElement("div"); bar.className = "filter-bar";
+    var button = document.createElement("button"); button.type = "button"; button.className = "action-button secondary compact-button"; button.textContent = "Обновить " + label;
+    var state = document.createElement("span"); state.className = "muted";
+    button.addEventListener("click", function () {
+      if (!window.confirm("Запустить обновление: " + label + "?")) return;
+      button.disabled = true; state.replaceChildren(); text(state, "span", "Запуск…");
+      fetch("/api/web/refresh/" + kind, { method: "POST", headers: { "X-Telegram-Init-Data": telegram.initData }, credentials: "same-origin" })
+        .then(function (response) { if (!response.ok) throw new Error("refresh failed"); return response.json(); })
+        .then(function (job) {
+          var attempts = 0;
+          function poll() {
+            return fetch("/api/web/refresh", { headers: { "X-Telegram-Init-Data": telegram.initData }, credentials: "same-origin" }).then(function (response) { return response.json(); }).then(function (latest) {
+              state.replaceChildren(); text(state, "span", (latest.kind || job.kind) + " · " + (latest.state || job.state) + (latest.detail ? " · " + latest.detail : ""));
+              if (["QUEUED", "RUNNING"].indexOf(latest.state) >= 0 && attempts++ < 30) return new Promise(function (resolve) { window.setTimeout(function () { resolve(poll()); }, 1000); });
+              return latest;
+            });
+          }
+          return poll();
+        })
+        .then(function (job) { setStatus(label + ": " + job.state, job.state === "FAILED" || job.state === "UNAVAILABLE" ? "error" : "success"); loadAll(); })
+        .catch(function () { state.replaceChildren(); text(state, "span", "Обновление не запущено"); setStatus("Обновление не запущено", "error"); })
+        .finally(function () { button.disabled = false; });
+    });
+    bar.appendChild(button); bar.appendChild(state); container.appendChild(bar);
   }
 
   function renderAssistantCost(data) {
@@ -611,6 +640,7 @@
     var accounts = Array.isArray(data.accounts) ? data.accounts : [];
     sectionHeading(panel, "СОХРАНЁННЫЕ ДАННЫЕ", "Календарь и дивиденды",
       "События, выплаты и зачисления из последнего сохранённого состояния.", dateLabel(data.asOf));
+    manualRefreshControl(panel, "calendar", "календарь");
     var controls = document.createElement("div"); controls.className = "filter-bar";
     text(controls, "div", "Параметры календаря", "filter-title");
     function dateControl(label, value, key) {
