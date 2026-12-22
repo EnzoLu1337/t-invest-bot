@@ -86,6 +86,31 @@ readiness returned `UP`, the public release smoke against
 Income, Sandbox and Status, and unauthenticated `/api/web/calendar` returned
 HTTP 401. No production broker write or sandbox submission was executed.
 
+## Mini App Ideas, Watchlist and Position vertical slice
+
+Commit `a833712` connects Ideas, Watchlist and Position to saved data. Ideas
+now expose stored candidate state, score, category, reason, screening and
+research timestamps. Watchlist entries are visible in the Mini App, and
+explicit owner-authenticated add/remove actions remain idempotent. Position
+lookup resolves exact ticker and board matches from saved snapshots and
+returns instrument metadata, account holdings, prices, cost basis, expected
+yield, consistency and `FRESH`/`STALE`/`AMBIGUOUS`/`UNAVAILABLE` states.
+
+Focused source and UI tests passed, `node --check` passed and `:app:build -x
+test` passed. CI run `50979578052` passed JVM tests, boot-jar migration and
+readiness smoke, release contract validation and image publication.
+
+The deployed image is `ghcr.io/enzolu1337/t-invest-bot:sha-a833712` with
+published amd64 manifest digest
+`sha256:9932b1bb73e6c0e60b04facdb8c11f1d894dd88ef4adc30dc7d63ecddac9226b`.
+Before rollout, PostgreSQL backup
+`/root/invest-backups/invest-20261222T052144Z.dump` was created and verified
+inside the PostgreSQL container with `pg_restore --list`. Health and readiness
+are `UP`, public release smoke passed, the new Mini App JavaScript markers are
+present, and unauthenticated `/ideas`, `/watch` and `/position` requests
+return HTTP 401. No production broker write or sandbox submission was
+executed.
+
 The current production rollout has the safe functional contours enabled. The
 production broker remains read-only, while sandbox automation, daily digest,
 research, ideas, assistant explanations and ratings are enabled through the
