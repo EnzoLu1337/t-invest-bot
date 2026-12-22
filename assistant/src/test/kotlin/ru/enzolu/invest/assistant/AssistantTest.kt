@@ -116,4 +116,11 @@ class AssistantTest {
 
         calls.single().topic shouldBe Topic.PORTFOLIO
     }
+
+    @Test fun `purchase questions use portfolio and candidate data instead of quote lookup`() {
+        val result = assistant().ask("Что происходит с портфелем, что стоит приобрести?", true)
+
+        result.contains("Уточните тикер") shouldBe false
+        calls.map { it.topic } shouldBe listOf(Topic.PORTFOLIO, Topic.CANDIDATES)
+    }
 }

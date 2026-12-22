@@ -23,6 +23,8 @@ import ru.enzolu.invest.digest.corporate.DateRole
 import ru.enzolu.invest.digest.corporate.DividendDetail
 import ru.enzolu.invest.digest.corporate.TimelineRow
 import ru.enzolu.invest.domain.instrument.InstrumentUid
+import ru.enzolu.invest.domain.instrument.Instrument
+import ru.enzolu.invest.domain.instrument.InstrumentType
 import ru.enzolu.invest.domain.market.DividendRow
 import ru.enzolu.invest.domain.money.CurrencyCode
 import ru.enzolu.invest.domain.money.Money
@@ -57,8 +59,12 @@ class WebCorporateCalendarTest {
 
     @org.junit.jupiter.api.Test
     fun `calendar mapper exposes coverage and revisions for advanced views`() {
+        val instrument = Instrument(
+            uid, "figi", "SBER", "TQBR", null, InstrumentType.SHARE, "Сбербанк", null, 1,
+            CurrencyCode.RUB, null, emptySet(), null, now,
+        )
         val account = AccountCalendar(
-            CalendarAccount("A1", null, emptyList(), emptyList(), emptyMap(), "Broker"),
+            CalendarAccount("A1", null, emptyList(), emptyList(), mapOf(uid to instrument), "Broker"),
             timeline = emptyList(), dividends = emptyList(), booked = emptyList(), warnings = emptyList(), histories = emptyMap(),
             coverage = mapOf(CorporateKey(uid, CorporateKind.DIVIDEND) to CorporateCoverage.PARTIAL),
             revisions = listOf(ru.enzolu.invest.digest.corporate.DividendRevision(
@@ -68,6 +74,7 @@ class WebCorporateCalendarTest {
 
         val response = CalendarView(now, listOf(account)).toWebCalendar()
 
+        response.accounts.single().coverage.single().key shouldBe "SBER · DIVIDEND"
         response.accounts.single().coverage.single().state shouldBe "PARTIAL"
         response.accounts.single().revisions.single().kind shouldBe "CHANGED"
     }

@@ -120,5 +120,8 @@ class WebAppStaticShellTest {
         html shouldContain ".digest-content"
         html shouldContain "overflow-wrap: anywhere"
         html shouldContain ".assistant-deep-help"
+        html shouldContain ".tab-bar { display: none; }"
+        html shouldContain ".bottom-nav .tab-list { justify-content: flex-start; min-width: max-content; }"
+        html shouldContain ".card, .account-card { overflow-wrap: anywhere; }"
     }
 }

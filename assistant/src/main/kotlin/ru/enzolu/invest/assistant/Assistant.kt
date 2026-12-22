@@ -111,7 +111,7 @@ class Assistant(
         val intents = mapOf(
             Topic.PORTFOLIO to Regex("портфел|распределен|лимит|политик|нарушен|концентрац"),
             Topic.POSITION to Regex("позици|сколько у меня"),
-            Topic.QUOTE to Regex("цен[ауые]|котиров|стоит"),
+            Topic.QUOTE to Regex("сколько\\s+стоит|цен[ауые]|котиров"),
             Topic.BOND to Regex("облигац|доходност|купон|дюрац|офз|ytm"),
             Topic.MARKET to Regex("рынок|рынк|рыноч|индекс|imoex|rgbi|ставк|курс"),
             Topic.EVENTS to Regex("событи|календар|дивиденд|выплат"),
@@ -120,7 +120,7 @@ class Assistant(
             Topic.THESIS to Regex("тезис"),
             Topic.WATCHLIST to Regex("наблюд|вотчлист"),
             Topic.RESEARCH to Regex("новост|публикаци|исследу|сверь"),
-            Topic.CANDIDATES to Regex("отбор|кандидат|иде[яи]"),
+            Topic.CANDIDATES to Regex("отбор|кандидат|иде[яи]|приобрест|купить|инвестир"),
         )
     }
 }

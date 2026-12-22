@@ -140,7 +140,10 @@ private fun AccountCalendar.toWebCalendar(from: LocalDate?, through: LocalDate?)
         timeline = timeline.filter { inRange(it.date) }.map { it.toWeb(account) },
         dividends = dividends.filter { inRange(it.row.day) }.map { it.toWeb(account) },
         booked = booked.filter { inRange(it.ts.moscowDate()) }.map { it.toWeb(account) },
-        coverage = coverage.entries.map { (key, state) -> WebCalendarCoverage(key.toString(), state.name) },
+        coverage = coverage.entries.map { (key, state) ->
+            val label = account.known[key.uid]?.ticker?.takeIf { it.isNotBlank() } ?: key.uid.value
+            WebCalendarCoverage("$label · ${key.kind.name}", state.name)
+        },
         revisions = revisions.filter { inRange(it.revision.day) }.map { revision ->
             WebCalendarRevision(
                 date = revision.revision.day.toString(), kind = revision.revision.kind.name,
