@@ -46,10 +46,16 @@ rollout. Each kept the production broker read-only boundary.
   30-second cooldown. The legacy portfolio refresh route delegates when the
   service is wired. Focused compile and static shell tests passed.
 
-The source branch currently contains these commits through `8f2f691`. CI for
-`7b2ce72` passed. CI for `8f2f691` was queued at the last check. VM deployment
-of these new slices is pending because `192.168.88.79:22` timed out and ICMP
-was unreachable. No claim of post-deploy verification is made for them.
+The source branch contains these runtime commits through `8f2f691` and the
+status-document commits `cc78b93` and `269c8a7`. CI run `50988955088` for
+`269c8a7` passed all JVM, readiness, release-contract and image-publication
+jobs. The deployable runtime image for `8f2f691` is
+`ghcr.io/enzolu1337/t-invest-bot:sha-8f2f691` with amd64 digest
+`sha256:8cfe3089433bba9139c98af5ebde514cfbbe8733bbc182eb89a5a15f67588779`.
+VM deployment of these new slices is pending because `192.168.88.79:22`
+timed out and ICMP was unreachable. No claim of post-deploy verification is
+made for them. The updated parity specification and remaining-transfer plan
+are committed and no longer describe completed UI slices as planned work.
 
 Commits `40e32bb`, `2852e84`, `497fa90`, `c87e9a8`, `d93136a`, `627f97d` and
 `b94e2ef` implement the parity slices. The release contract and handoff updates
