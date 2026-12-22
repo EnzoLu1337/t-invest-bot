@@ -15,7 +15,8 @@ deliver a digest, call an AI model or submit a Sandbox order.
 | `/ideas` | implemented | Candidate state, policy and research timestamps |
 | `/watch`, `/unwatch` | implemented | Owner-authenticated, idempotent explicit actions |
 | `/position` | implemented | Exact ticker and board lookup with ambiguity and staleness states |
-| `/why`, `/deep` | Telegram-only | Bounded assistant question flow remains in Telegram |
+| `/why` | Telegram-only | Bounded assistant explanation flow remains in Telegram |
+| `/deep` | implemented | Assistant form exposes the deep analysis mode with the same bounded question limit |
 | `/cost` | implemented | Redacted local ledger, token totals, daily limit and remaining budget |
 | `/evaluation` | implemented | Recommendation quality, history and Sandbox execution result |
 | `/status` | implemented | Operational freshness, synchronization and warnings |

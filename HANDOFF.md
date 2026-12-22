@@ -10,8 +10,9 @@ Stages 1 through 7 baseline scope is complete, including sandbox observability, 
 AI-context expansion, full recommendation reports, recommendation-quality
 evaluation, the daily operational status contour, the expanded Mini App and
 the tracked release reliability contract. The Mini App command-parity
-follow-up is implemented, deployed and recorded below. Stage 8 real trading
-preparation remains separate. Production remains read-only.
+follow-up is implemented in source and recorded below. Deployment of the latest
+slices remains a separate operation. Stage 8 real trading preparation remains
+separate. Production remains read-only.
 
 ## Mini App command-parity audit and follow-up
 
@@ -45,11 +46,19 @@ rollout. Each kept the production broker read-only boundary.
   `PARTIAL`, `FAILED` or `UNAVAILABLE`, use a single admission lock and a
   30-second cooldown. The legacy portfolio refresh route delegates when the
   service is wired. Focused compile and static shell tests passed.
+- `08bb40a` exposes Assistant deep mode in the Mini App and aligns the question
+  limit with the Assistant service.
+- `7c4b55f` adds visible portfolio, market and calendar refresh controls with
+  progress polling for `QUEUED` and `RUNNING` jobs.
+- `8d0073f` completes income payout categories and real daily/monthly period
+  rows in the API and UI. Focused report/static tests and JavaScript syntax
+  checks passed.
 
-The source branch contains these runtime commits through `8f2f691` and the
-status-document commits `cc78b93` and `269c8a7`. CI run `50988955088` for
-`269c8a7` passed all JVM, readiness, release-contract and image-publication
-jobs. The deployable runtime image for `8f2f691` is
+The source branch contains these runtime commits through `8d0073f` and the
+status-document commits `cc78b93` and `269c8a7`. CI run `50991809370` for
+`8d0073f` was running at the time of this handoff update. The deployable image
+tag and digest will be recorded after that run completes.
+The previously published runtime image for `8f2f691` is
 `ghcr.io/enzolu1337/t-invest-bot:sha-8f2f691` with amd64 digest
 `sha256:8cfe3089433bba9139c98af5ebde514cfbbe8733bbc182eb89a5a15f67588779`.
 VM deployment of these new slices is pending because `192.168.88.79:22`
