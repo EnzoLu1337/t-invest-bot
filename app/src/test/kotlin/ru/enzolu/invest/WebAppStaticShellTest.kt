@@ -77,6 +77,10 @@ class WebAppStaticShellTest {
         script shouldContain "item.url"
         script shouldContain "income-securities"
         script shouldContain "account.warning"
+        script shouldContain "calendar-warning-details"
+        script shouldContain "calendar-warning-list"
+        script shouldContain "Данные частичные"
+        script shouldContain "Пояснение ИИ"
         script shouldContain "income-range-bar"
         script shouldContain "Загрузка доходов за выбранный период"
         script shouldContain "X-Telegram-Init-Data"
@@ -113,5 +117,8 @@ class WebAppStaticShellTest {
         html shouldContain ">Обновить<"
         script.contains("innerHTML") shouldBe false
         script.contains("TINVEST_TOKEN") shouldBe false
+        html shouldContain ".digest-content"
+        html shouldContain "overflow-wrap: anywhere"
+        html shouldContain ".assistant-deep-help"
     }
 }

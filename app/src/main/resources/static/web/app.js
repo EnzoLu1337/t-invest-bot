@@ -557,7 +557,7 @@
     text(card, "p", "Assistant использует bounded-контекст сохранённых данных. Ответ может быть недоступен при выключенном маршруте.", "card-subtitle");
     var form = document.createElement("form"); form.className = "filter-bar";
     var input = document.createElement("textarea"); input.className = "filter-select"; input.rows = 3; input.maxLength = 1000; input.placeholder = "Например: что происходит с портфелем?"; input.setAttribute("aria-label", "Вопрос Assistant");
-    var deepLabel = document.createElement("label"); deepLabel.className = "filter-field"; var deep = document.createElement("input"); deep.type = "checkbox"; deep.setAttribute("aria-label", "Глубокий разбор"); text(deepLabel, "span", "Глубокий разбор", "filter-label"); deepLabel.appendChild(deep);
+    var deepLabel = document.createElement("label"); deepLabel.className = "filter-field"; var deep = document.createElement("input"); deep.type = "checkbox"; deep.setAttribute("aria-label", "Пояснение ИИ"); deep.title = "Добавить отдельное пояснение ответа моделью"; text(deepLabel, "span", "Пояснение ИИ", "filter-label"); text(deepLabel, "small", "Дополнительное объяснение ответа моделью", "assistant-deep-help"); deepLabel.appendChild(deep);
     var button = document.createElement("button"); button.type = "submit"; button.className = "action-button compact-button"; button.textContent = "Спросить";
     var answer = document.createElement("div"); answer.className = "assistant-answer";
     form.appendChild(input); form.appendChild(deepLabel); form.appendChild(button); card.appendChild(form); card.appendChild(answer); panel.appendChild(card);
@@ -701,10 +701,11 @@
       { label: "Дивидендов", value: accounts.reduce(function (total, account) { return total + (account.dividends || []).length; }, 0) },
     ]);
     if (data.warnings && data.warnings.length) {
-      var notice = document.createElement("div"); notice.className = "notice is-warning";
-      text(notice, "strong", data.state || "Данные неполные");
-      data.warnings.forEach(function (item) { text(notice, "div", item); });
-      panel.appendChild(notice);
+      var notice = document.createElement("details"); notice.className = "notice is-warning calendar-warning-details";
+      var summary = document.createElement("summary"); summary.textContent = (data.state || "Данные неполные") + " · предупреждений: " + data.warnings.length; notice.appendChild(summary);
+      var warningList = document.createElement("div"); warningList.className = "calendar-warning-list";
+      data.warnings.forEach(function (item) { text(warningList, "div", item); });
+      notice.appendChild(warningList); panel.appendChild(notice);
     }
     if (accounts.length === 0) {
       emptyState(panel, "▣", "Календарь недоступен", "События появятся после сохранения корпоративных расписаний.");
@@ -716,9 +717,6 @@
       text(header, "h3", account.name || account.ref || "Счёт", "card-title");
       text(header, "span", account.snapshotAt ? "Снимок: " + dateLabel(account.snapshotAt) : "Снимок отсутствует", account.snapshotAt ? "badge" : "badge is-warning");
       card.appendChild(header);
-      (account.warnings || []).forEach(function (warningText) {
-        var warning = document.createElement("div"); warning.className = "notice is-warning"; text(warning, "span", warningText); card.appendChild(warning);
-      });
       var timeline = account.timeline || [];
       if (timeline.length) {
         text(card, "h4", "Ближайшие события", "positions-title");
@@ -857,7 +855,7 @@
       if (!account.complete) {
         var warning = document.createElement("div");
         warning.className = "notice is-warning";
-        text(warning, "strong", "Период неполный");
+        text(warning, "strong", "Данные частичные");
         text(warning, "span", " " + (account.warning || "Часть доходных данных отсутствует.") + ".");
         card.appendChild(warning);
       }
@@ -891,6 +889,10 @@
         card.appendChild(grid);
       }
       var securities = Array.isArray(account.securities) ? account.securities : [];
+      var incompleteSecurities = securities.filter(function (security) { return Boolean(security.gap); }).length;
+      if (incompleteSecurities > 0) {
+        text(card, "p", "Без полного расчёта по инструментам: " + incompleteSecurities + ". Операционные выплаты и доступные части результата показаны отдельно.", "card-subtitle");
+      }
       if (securities.length > 0) {
         var details = document.createElement("details");
         details.className = "income-securities";
