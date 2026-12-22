@@ -1796,3 +1796,29 @@ long warning/calendar values wrap inside cards. Calendar support remains limited
 ordinary and preferred TQBR shares in RUB. The unsupported-instrument warning now
 states that scope explicitly. The deployed AyuGram shell should be reopened after
 cache invalidation before judging the new CSS visually.
+
+## 2026-12-22 runtime configuration and VM cleanup
+
+Commit `527d106` moves runtime values out of tracked Compose files. The ignored
+operator `.env` now owns database URL and timezone, immutable image reference,
+VM port and public URL, collection schedules, ratings and model switches, and
+`JAVA_TOOL_OPTIONS`. `docker-compose.deploy.yml` is tracked and contains only
+variable references plus the fixed VM network attachment. The release stack is
+`docker-compose.release.yml` with the optional `docker-compose.ratings.yml` and
+VM overlay. The local base Compose remains for development.
+
+CI run `51018041331` passed all jobs and published
+`ghcr.io/enzolu1337/t-invest-bot:sha-527d106` with digest
+`sha256:b0c10de32f77e6b4177b4fc58b27471b30a14359cc45908f320ca459064ad2da`.
+The VM was switched to the release stack and this digest. PostgreSQL kept the
+`invest_pgdata` volume, app readiness returned `UP`, the Mini App shell returned
+HTTP 200 and unauthenticated web API access returned HTTP 401. The app config
+mount remains readable at mode `0644`.
+
+The source checkout was removed from `/opt/invest` after owner confirmation.
+Only `.env`, the three Compose files plus the local base file, `config/` and
+`ratings-browser/` remain. The removed project tree was archived before cleanup
+at `/root/invest-backups/invest-project-precleanup-20261222T091010Z.tar.gz` with
+SHA-256 `e61982b1b54635a41fa36fa51e5951c97d01ce25117433f6c90abfea3386e7f4`.
+The ratings-browser directory was restored from that archive after it was
+mistakenly included in the initial deletion list.
