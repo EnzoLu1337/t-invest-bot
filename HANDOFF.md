@@ -53,11 +53,15 @@ rollout. Each kept the production broker read-only boundary.
 - `8d0073f` completes income payout categories and real daily/monthly period
   rows in the API and UI. Focused report/static tests and JavaScript syntax
   checks passed.
+- `54c9ced` applies account filters to generated daily/monthly income periods.
+  The focused report tests passed.
 
-The source branch contains these runtime commits through `8d0073f` and the
-status-document commits `cc78b93` and `269c8a7`. CI run `50991809370` for
-`8d0073f` was running at the time of this handoff update. The deployable image
-tag and digest will be recorded after that run completes.
+The source branch contains these runtime commits through `54c9ced` and the
+status-document commits `cc78b93`, `269c8a7` and `48210c0`. CI run `50991809370` for
+`8d0073f` was superseded by the successful CI run `50992304664` for
+`54c9ced`. The deployable runtime image is
+`ghcr.io/enzolu1337/t-invest-bot:sha-54c9ced` with amd64 manifest-list digest
+`sha256:5276f764a43219f9bb42ab6dec0f7dc9ad232153f4f1d4953ac6ec40745ff090`.
 The previously published runtime image for `8f2f691` is
 `ghcr.io/enzolu1337/t-invest-bot:sha-8f2f691` with amd64 digest
 `sha256:8cfe3089433bba9139c98af5ebde514cfbbe8733bbc182eb89a5a15f67588779`.
