@@ -132,7 +132,7 @@ class DailyDigestConfig {
         shadowOrders: ShadowOrderRepository,
         sandboxPortfolio: ObjectProvider<SandboxPortfolioReader>,
         tinvest: TinvestProperties,
-        diagnostics: DigestModelDiagnostics,
+        diagnostics: DigestModelDiagnostics? = null,
     ): DigestRunner {
         val facts = StoredFactSheet(sync, analysis, overview, policy, overrides, corporateCalendar, fundamentals)
         return DigestRunner(
