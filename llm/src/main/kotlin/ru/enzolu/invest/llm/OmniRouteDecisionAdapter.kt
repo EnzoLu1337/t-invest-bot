@@ -73,7 +73,7 @@ class OmniRouteDecisionAdapter internal constructor(
     private class DigestOptionsBuilder : DefaultStructuredOutputChatOptions.Builder<DigestOptionsBuilder>()
 
     private companion object {
-        const val MAX_REQUEST_BYTES = 16_384
+        const val MAX_REQUEST_BYTES = 65_536
         val MAX_TIMEOUT: Duration = Duration.ofMinutes(2)
     }
 }

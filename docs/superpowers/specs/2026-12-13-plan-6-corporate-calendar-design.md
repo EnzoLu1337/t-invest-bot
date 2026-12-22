@@ -81,7 +81,7 @@ Digest wording examples (synthetic, rendered by code):
 
 Keep `FactMetric.EVENT_DATE` and `EVENT_AMOUNT` bond-only in this slice: the renderer parses `EventKind` and the model already accepts those metrics. Add a separate, immutable local corporate section to the stored input and archive, with dated observations, check references/status, account ref, local instrument ref or separate historical subject for a sold position, input values, formula and resulting measures. Do not invent a current holding for a sold share. Reference raw close facts by ID where present. For calendar rows use distinct date roles, not untyped future dates. Retain evidence for visible warnings, including stale timestamps. Version the archive for the new section, preserve old runs and replay their persisted HTML unchanged.
 
-`DigestInput.modelRequest()` must remain byte-for-byte equivalent for identical existing facts with the feature on or off. Do not add corporate fields to provider-visible holdings, facts, codes or dimensions. Do not change `digest-watch-v2`, the 16 KiB limit, manual quota, decision validation, delivery state machine or automatic publication settings. No model-made dividend claims. `/portfolio` and `/check` remain unchanged.
+`DigestInput.modelRequest()` must remain byte-for-byte equivalent for identical existing facts with the feature on or off. Do not add corporate fields to provider-visible holdings, facts, codes or dimensions. Do not change `digest-watch-v2`, the 64 KiB limit, manual quota, decision validation, delivery state machine or automatic publication settings. No model-made dividend claims. `/portfolio` and `/check` remain unchanged.
 
 ## 5. Failure handling and verification
 

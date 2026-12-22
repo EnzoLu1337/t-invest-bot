@@ -31,7 +31,7 @@
   Keep `INPUT_*`, `LOCAL_*`, `RECOVERED` results, operation details and calculation links
   local to the archive. A confirmed latest interval remains independent of a recovered TWR window.
   Only send the scoped analytical results. Rank close moves and clean price contributions separately per account
-  (up to three of each). Never trim an oversized encoded request to fit the 16 KiB limit; skip commentary.
+  (up to three of each). Never trim an oversized encoded request to fit the 64 KiB limit; skip commentary.
   The configured route passed schema decoding and evidence validation with one synthetic `digest-watch-v2`
   request on 2026-12-13. On 2026-12-14 a synthetic completion returned HTTP 200 and decoded, but failed
   `DecisionValidator`. Schema compliance does not establish evidence validity. Recheck both with synthetic

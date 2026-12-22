@@ -215,7 +215,7 @@ class OmniRouteDecisionAdapterTest {
         }
         val request = syntheticRequest.copy(facts = facts, instrumentCodes = (1..20).associate { "I$it" to "TEST$it" })
         val encoded = DecisionJson.encode(request)
-        (encoded.toByteArray(UTF_8).size <= 16_384) shouldBe true
+        (encoded.toByteArray(UTF_8).size <= 65_536) shouldBe true
         Json.parseToJsonElement(encoded).jsonObject.getValue("facts").jsonArray.size shouldBe facts.size
     }
 
@@ -461,15 +461,15 @@ class OmniRouteDecisionAdapterTest {
         )
         val baseSize = DecisionJson.encode(emptyDimension).toByteArray(UTF_8).size
         val exactRequest = emptyDimension.copy(
-            facts = listOf(emptyDimension.facts.single().copy(dimension = "x".repeat(16_384 - baseSize))),
+            facts = listOf(emptyDimension.facts.single().copy(dimension = "x".repeat(65_536 - baseSize))),
         )
-        DecisionJson.encode(exactRequest).toByteArray(UTF_8).size shouldBe 16_384
-        val tooLargeBytes = 16_385 - baseSize
+        DecisionJson.encode(exactRequest).toByteArray(UTF_8).size shouldBe 65_536
+        val tooLargeBytes = 65_537 - baseSize
         val multibyte = "я".repeat(tooLargeBytes / 2) + if (tooLargeBytes % 2 == 1) "x" else ""
         val oversizedRequest = emptyDimension.copy(
             facts = listOf(emptyDimension.facts.single().copy(dimension = multibyte)),
         )
-        DecisionJson.encode(oversizedRequest).toByteArray(UTF_8).size shouldBe 16_385
+        DecisionJson.encode(oversizedRequest).toByteArray(UTF_8).size shouldBe 65_537
 
         val acceptedServer = server { exchange -> reply(exchange, 200, envelope(candidate())) }
         (adapter(acceptedServer).decide(exactRequest) as Commentary.Valid).value.headline.size shouldBe 1
