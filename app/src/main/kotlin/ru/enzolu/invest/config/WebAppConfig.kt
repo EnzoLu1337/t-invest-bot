@@ -26,10 +26,12 @@ import ru.enzolu.invest.digest.evaluation.RecommendationReport
 import ru.enzolu.invest.digest.corporate.CorporateCalendar
 import ru.enzolu.invest.digest.collect.MarketDataSync
 import ru.enzolu.invest.digest.collect.CorporateEventsSync
+import ru.enzolu.invest.digest.check.CheckService
 import ru.enzolu.invest.domain.port.BrokerPort
 import ru.enzolu.invest.domain.port.Watchlist
 import ru.enzolu.invest.domain.port.DigestRunStore
 import ru.enzolu.invest.domain.port.LlmLedger
+import ru.enzolu.invest.domain.port.ObservationHistory
 
 @Configuration(proxyBeanMethods = false)
 @ConditionalOnProperty(name = ["invest.web.enabled"], havingValue = "true")
@@ -65,6 +67,15 @@ class WebAppConfig {
     @Bean
     fun webDigestSource(store: Optional<DigestRunStore>, clock: Clock): WebDigestSource =
         WebDigestSource(store.orElse(null), clock)
+
+    @Bean
+    fun webWhySource(observations: ObservationHistory): WebWhySource = observationWebWhySource(observations)
+
+    @Bean
+    fun webCheckSuggestionsSource(service: CheckService): WebCheckSuggestionsSource = checkWebSuggestionsSource(service)
+
+    @Bean
+    fun webCheckExecutionSource(service: CheckService): WebCheckExecutionSource = checkWebExecutionSource(service)
 
     @Bean
     fun webIncomeSource(sync: PortfolioSync, snapshots: ru.enzolu.invest.domain.port.PortfolioSnapshotRepository,

@@ -26,7 +26,7 @@
   var incomeView = { from: "", through: "", view: "summary", page: 1, account: "all", instrument: "", assetClass: "all", status: "all" };
   var evaluationView = { instrument: "all", action: "all", status: "all" };
   var shadowView = { instrument: "all", status: "all" };
-  var parityEndpoints = ["/api/web/calendar", "/api/web/dividends", "/api/web/ideas", "/api/web/watch", "/api/web/position", "/api/web/assistant", "/api/web/cost", "/api/web/digest/latest", "/api/web/portfolio/details", "/api/web/portfolio/refresh"];
+  var parityEndpoints = ["/api/web/calendar", "/api/web/dividends", "/api/web/ideas", "/api/web/watch", "/api/web/position", "/api/web/assistant", "/api/web/why", "/api/web/cost", "/api/web/digest/latest", "/api/web/portfolio/details", "/api/web/portfolio/refresh"];
 
   if (telegram) {
     telegram.ready();
@@ -274,6 +274,7 @@
     var accounts = Array.isArray(data.accounts) ? data.accounts : [];
     sectionHeading(container, "СОХРАНЁННЫЕ ДАННЫЕ", "Портфель", "Стоимость и состав по последнему доступному снимку.");
     manualRefreshControl(container, "portfolio", "портфель");
+    renderCheckControl(container);
     var lookup = document.createElement("article");
     lookup.className = "card";
     text(lookup, "h3", "Позиция инструмента", "card-title");
@@ -420,6 +421,37 @@
       return { label: account.name || "Счёт", value: value };
     });
     chartCard(container, "График стоимости", chartItems, formatAmount);
+  }
+
+  function renderCheckControl(container) {
+    var card = document.createElement("article"); card.className = "card";
+    text(card, "h3", "Проверка плана сделки", "card-title");
+    text(card, "p", "Проверка использует политику и может обновить данные только после явного нажатия. Заявка не выставляется.", "card-subtitle");
+    var form = document.createElement("form"); form.className = "filter-bar";
+    var side = document.createElement("select"); side.className = "filter-select"; [["BUY", "Покупка"], ["SELL", "Продажа"]].forEach(function (item) { var option = document.createElement("option"); option.value = item[0]; option.textContent = item[1]; side.appendChild(option); });
+    var ticker = document.createElement("input"); ticker.className = "filter-select"; ticker.placeholder = "Тикер"; ticker.maxLength = 64;
+    var lots = document.createElement("input"); lots.className = "filter-select"; lots.type = "number"; lots.min = "1"; lots.max = "1000000"; lots.value = "1"; lots.placeholder = "Лоты";
+    var price = document.createElement("input"); price.className = "filter-select"; price.inputMode = "decimal"; price.placeholder = "Цена, необязательно";
+    var button = document.createElement("button"); button.type = "submit"; button.className = "action-button compact-button"; button.textContent = "Проверить";
+    form.appendChild(side); form.appendChild(ticker); form.appendChild(lots); form.appendChild(price); form.appendChild(button);
+    var result = document.createElement("div"); result.className = "position-lookup-result";
+    form.addEventListener("submit", function (event) {
+      event.preventDefault();
+      if (!ticker.value.trim()) { result.replaceChildren(); text(result, "p", "Укажите тикер.", "muted"); return; }
+      if (!window.confirm("Запустить проверку плана? Заявка выставлена не будет.")) return;
+      button.disabled = true;
+      fetch("/api/web/check", { method: "POST", headers: { "Content-Type": "application/json", "X-Telegram-Init-Data": telegram.initData }, credentials: "same-origin", body: JSON.stringify({ side: side.value, ticker: ticker.value.trim(), lots: lots.value, price: price.value.trim() || null }) })
+        .then(function (response) { if (!response.ok) throw new Error("check failed"); return response.json(); })
+        .then(function (data) {
+          result.replaceChildren();
+          text(result, "strong", (data.state || "—") + " · " + (data.message || ""));
+          text(result, "p", (data.ticker || ticker.value) + " · " + (data.side || side.value) + " · лоты " + (data.allowedLots == null ? "—" : data.allowedLots) + "/" + (data.requestedLots == null ? lots.value : data.requestedLots) + (data.amountRub ? " · " + formatAmount(data.amountRub) + " RUB" : ""), "card-subtitle");
+          if (data.policyStatus) text(result, "p", "Политика: " + data.policyStatus + (data.account ? " · счёт " + data.account : ""), "card-subtitle");
+          if (data.constraints && data.constraints.length) text(result, "p", "Ограничения: " + data.constraints.join(" · "), "card-subtitle");
+          text(result, "p", data.submitted ? "Заявка отправлена" : "Заявка не выставлялась.", "muted");
+        }).catch(function () { result.replaceChildren(); text(result, "p", "Проверку не удалось выполнить.", "muted"); }).finally(function () { button.disabled = false; });
+    });
+    card.appendChild(form); card.appendChild(result); container.appendChild(card);
   }
 
   function renderPositionResult(container, data) {
@@ -895,6 +927,7 @@
     var container = panels.evaluation;
     container.replaceChildren();
     sectionHeading(container, "КОНТРОЛЬ РЕКОМЕНДАЦИЙ", "Качество рекомендаций", "Что уже можно оценить по историческим выпускам.", data.from + " — " + data.through);
+    renderWhyControl(container);
     var allRecommendations = Array.isArray(data.recommendations) ? data.recommendations : [];
     filterBar(container, "Фильтры рекомендаций", [
       { id: "evaluation-instrument-filter", label: "Инструмент", value: evaluationView.instrument, options: filterOptions(allRecommendations.map(function (item) { return item.code || "Неизвестно"; })), change: function (value) { evaluationView.instrument = value; renderEvaluation(data); } },
@@ -1081,6 +1114,33 @@
       list.appendChild(item);
     });
     container.appendChild(list);
+  }
+
+  function renderWhyControl(container) {
+    var controls = document.createElement("div"); controls.className = "filter-bar";
+    text(controls, "div", "Разбор официальной сводки", "filter-title");
+    var number = document.createElement("select"); number.className = "filter-select";
+    for (var index = 1; index <= 6; index += 1) { var option = document.createElement("option"); option.value = String(index); option.textContent = "Разбор №" + index; number.appendChild(option); }
+    controls.appendChild(number);
+    var date = document.createElement("input"); date.type = "date"; date.className = "filter-select"; controls.appendChild(date);
+    var button = document.createElement("button"); button.type = "button"; button.className = "action-button compact-button"; button.textContent = "Показать разбор"; controls.appendChild(button);
+    var result = document.createElement("article"); result.className = "card"; result.hidden = true;
+    button.addEventListener("click", function () {
+      button.disabled = true;
+      var query = new URLSearchParams({ number: number.value }); if (date.value) query.set("date", date.value);
+      load("/api/web/why?" + query.toString()).then(function (data) {
+        result.replaceChildren(); result.hidden = false;
+        text(result, "h3", (data.code || "Разбор") + " · " + (data.action || "—"), "card-title");
+        text(result, "p", (data.date || "—") + (data.validUntil ? " · действует до " + data.validUntil : ""), "card-subtitle");
+        [["Тезис", data.thesis], ["Оценка", data.valuation], ["Причина", data.reason], ["Контраргумент", data.counterArgument], ["Неопределённость", data.uncertainty], ["Ограничения политики", (data.policyBlocks || []).join(" · ")]].forEach(function (field) {
+          if (!field[1]) return;
+          var row = document.createElement("div"); row.className = "recommendation-field"; text(row, "div", field[0], "recommendation-field-label"); text(row, "div", field[1], "recommendation-field-value"); result.appendChild(row);
+        });
+        (data.supportingFacts || []).forEach(function (fact) { text(result, "p", (fact.id || "Факт") + " · " + (fact.metric || "—") + " · " + (fact.value || "—") + " · " + (fact.date || "—"), "card-subtitle"); });
+        if (data.state === "UNAVAILABLE") text(result, "p", "Разбор не найден в сохранённой официальной сводке.", "muted");
+      }).catch(function () { result.replaceChildren(); result.hidden = false; text(result, "p", "Не удалось загрузить разбор.", "notice is-error"); }).finally(function () { button.disabled = false; });
+    });
+    container.appendChild(controls); container.appendChild(result);
   }
 
   function renderStatus(data) {
