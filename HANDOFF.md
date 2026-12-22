@@ -80,10 +80,22 @@ The latest ResearchCommand image is
 The previously published runtime image for `8f2f691` is
 `ghcr.io/enzolu1337/t-invest-bot:sha-8f2f691` with amd64 digest
 `sha256:8cfe3089433bba9139c98af5ebde514cfbbe8733bbc182eb89a5a15f67588779`.
-VM deployment of these new slices is pending because `192.168.88.79:22`
-timed out and ICMP was unreachable. No claim of post-deploy verification is
-made for them. The updated parity specification and remaining-transfer plan
-are committed and no longer describe completed UI slices as planned work.
+The `sha-83e96a3` image was deployed to the VM on 2026-12-22 through the
+keychain-backed SSH key. `invest-app-1` is running `healthy` from the published
+image, `/actuator/health` and `/actuator/health/readiness` return HTTP 200, `/`
+redirects to `/web/index.html`, and the Mini App shell returns HTTP 200. The
+new authenticated routes return HTTP 401 without Telegram init data, which
+confirms that the authentication boundary is active. No `.env` or database
+changes were made during rollout.
+
+The external hostname `invest.enzolu.ru` was not a valid post-deploy smoke
+route in this run. DNS resolves to `192.168.88.41`, while the application VM is
+`192.168.88.79`. The VM's port 80 serves the Autobase console and does not
+proxy to Invest, so the public HTTPS request currently returns 504. Fixing the
+reverse-proxy/DNS route is an infrastructure follow-up. Internal application
+health and shell checks remain successful. The updated parity specification
+and remaining-transfer plan are committed and no longer describe completed UI
+slices as planned work.
 
 Commits `40e32bb`, `2852e84`, `497fa90`, `c87e9a8`, `d93136a`, `627f97d` and
 `b94e2ef` implement the parity slices. The release contract and handoff updates
