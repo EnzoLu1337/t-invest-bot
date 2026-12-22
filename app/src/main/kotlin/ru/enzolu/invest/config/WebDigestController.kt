@@ -12,7 +12,7 @@ import ru.enzolu.invest.telegram.web.TelegramWebAppAuth
 @RestController
 @RequestMapping("/api/web")
 @ConditionalOnProperty(name = ["invest.web.enabled"], havingValue = "true")
-class WebDigestController(private val auth: TelegramWebAppAuth) {
+class WebDigestController(private val auth: TelegramWebAppAuth, private val source: WebDigestSource) {
     @GetMapping("/digest/latest")
-    fun latest(@RequestHeader("X-Telegram-Init-Data", required = false) initData: String?): ResponseEntity<Any> = authResponse(initData, auth) { WebUnavailableResponse(message = "Сохранённая сводка ещё не доставлена") }
+    fun latest(@RequestHeader("X-Telegram-Init-Data", required = false) initData: String?): ResponseEntity<Any> = authResponse(initData, auth) { source.read() }
 }

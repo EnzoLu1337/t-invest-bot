@@ -12,6 +12,7 @@
     calendar: document.getElementById("calendar"),
     ideas: document.getElementById("ideas"),
     assistant: document.getElementById("assistant"),
+    digest: document.getElementById("digest"),
     income: document.getElementById("income"),
     evaluation: document.getElementById("evaluation"),
     research: document.getElementById("research"),
@@ -475,6 +476,58 @@
     var notice = document.createElement("div"); notice.className = "notice is-warning";
     text(notice, "strong", data && data.message ? data.message : "Раздел временно недоступен");
     panel.appendChild(notice);
+  }
+
+  function renderAssistantCost(data) {
+    var panel = panels.assistant;
+    panel.replaceChildren();
+    sectionHeading(panel, "AI-КОНТУР", "Assistant и расходы", "Вопросы отправляются только после явного действия пользователя.", data.state || "UNAVAILABLE");
+    metricGrid(panel, [
+      { label: "Состояние", value: data.state || "UNAVAILABLE" },
+      { label: "Запросов", value: data.requests == null ? "—" : data.requests, note: "за сегодня" },
+      { label: "Осталось", value: data.remaining == null ? "—" : data.remaining, note: "дневной лимит" },
+      { label: "Стоимость", value: data.costUsd == null ? "—" : data.costUsd + " USD" },
+    ]);
+    if (data.message) { var notice = document.createElement("div"); notice.className = "notice is-warning"; text(notice, "span", data.message); panel.appendChild(notice); }
+    var card = document.createElement("article"); card.className = "card";
+    text(card, "h3", "Задать вопрос", "card-title");
+    text(card, "p", "Assistant использует bounded-контекст сохранённых данных. Ответ может быть недоступен при выключенном маршруте.", "card-subtitle");
+    var form = document.createElement("form"); form.className = "filter-bar";
+    var input = document.createElement("textarea"); input.className = "filter-select"; input.rows = 3; input.maxLength = 2000; input.placeholder = "Например: что происходит с портфелем?"; input.setAttribute("aria-label", "Вопрос Assistant");
+    var button = document.createElement("button"); button.type = "submit"; button.className = "action-button compact-button"; button.textContent = "Спросить";
+    var answer = document.createElement("div"); answer.className = "assistant-answer";
+    form.appendChild(input); form.appendChild(button); card.appendChild(form); card.appendChild(answer); panel.appendChild(card);
+    form.addEventListener("submit", function (event) {
+      event.preventDefault(); var question = input.value.trim(); if (!question) return;
+      button.disabled = true; text(answer, "p", "Запрос выполняется…", "muted");
+      fetch("/api/web/assistant", { method: "POST", headers: { "Content-Type": "application/json", "X-Telegram-Init-Data": telegram.initData }, credentials: "same-origin", body: JSON.stringify({ question: question }) })
+        .then(function (response) { if (!response.ok) throw new Error("request failed"); return response.json(); })
+        .then(function (result) { answer.replaceChildren(); var box = document.createElement("div"); box.className = result.state === "FRESH" ? "notice is-success" : "notice is-warning"; text(box, "strong", result.state || "UNAVAILABLE"); text(box, "div", result.answer || result.message || "Ответ отсутствует"); answer.appendChild(box); })
+        .catch(function () { answer.replaceChildren(); text(answer, "p", "Assistant недоступен.", "muted"); })
+        .finally(function () { button.disabled = false; });
+    });
+  }
+
+  function renderDigest(data) {
+    var panel = panels.digest;
+    panel.replaceChildren();
+    sectionHeading(panel, "СОХРАНЁННАЯ СВОДКА", "Последний digest", "История доставки из локального хранилища. Открытие страницы не отправляет digest.", data.date || "нет даты");
+    metricGrid(panel, [
+      { label: "Состояние", value: data.state || "UNAVAILABLE" },
+      { label: "Статус доставки", value: data.status || "—" },
+      { label: "Частей", value: Array.isArray(data.parts) ? data.parts.length : 0 },
+      { label: "Создан", value: data.generatedAt ? dateLabel(data.generatedAt) : "—" },
+    ]);
+    if (data.message) { var notice = document.createElement("div"); notice.className = "notice is-warning"; text(notice, "span", data.message); panel.appendChild(notice); }
+    var parts = Array.isArray(data.parts) ? data.parts : [];
+    if (!parts.length) { emptyState(panel, "≋", "Сводка недоступна", "Сохранённые части digest пока отсутствуют."); return; }
+    parts.forEach(function (part) {
+      var card = document.createElement("article"); card.className = "card";
+      var head = document.createElement("div"); head.className = "card-header-row";
+      text(head, "h3", "Часть " + part.ordinal, "card-title");
+      text(head, "span", part.status || "—", part.status === "SENT" ? "badge" : "badge is-warning");
+      card.appendChild(head); text(card, "pre", part.content || "", "digest-content"); panel.appendChild(card);
+    });
   }
 
   function renderIdeas(data) {
@@ -1236,9 +1289,9 @@
   function loadAll() {
     setBusy(true);
     setStatus("Обновление сохранённого снимка…");
-    var requests = [load("/api/web/portfolio"), load("/api/web/market"), load("/api/web/calendar"), load("/api/web/ideas"), load("/api/web/cost"), load("/api/web/income"), load("/api/web/evaluation"), load("/api/web/research"), load("/api/web/shadow"), load("/api/web/status")];
+    var requests = [load("/api/web/portfolio"), load("/api/web/market"), load("/api/web/calendar"), load("/api/web/ideas"), load("/api/web/cost"), load("/api/web/digest/latest"), load("/api/web/income"), load("/api/web/evaluation"), load("/api/web/research"), load("/api/web/shadow"), load("/api/web/status")];
     Promise.allSettled(requests).then(function (results) {
-      var renderers = [renderPortfolio, renderMarket, renderCalendar, renderIdeas, function (d) { renderParity(d, panels.assistant, "Assistant и расходы AI"); }, renderIncome, renderEvaluation, renderResearch, renderShadow, renderStatus];
+      var renderers = [renderPortfolio, renderMarket, renderCalendar, renderIdeas, renderAssistantCost, renderDigest, renderIncome, renderEvaluation, renderResearch, renderShadow, renderStatus];
       var failures = 0;
       results.forEach(function (result, index) {
         if (result.status === "fulfilled") renderers[index](result.value);

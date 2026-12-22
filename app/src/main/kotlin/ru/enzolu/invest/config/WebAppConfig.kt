@@ -25,6 +25,8 @@ import ru.enzolu.invest.digest.evaluation.RecommendationReport
 import ru.enzolu.invest.digest.corporate.CorporateCalendar
 import ru.enzolu.invest.domain.port.BrokerPort
 import ru.enzolu.invest.domain.port.Watchlist
+import ru.enzolu.invest.domain.port.DigestRunStore
+import ru.enzolu.invest.domain.port.LlmLedger
 
 @Configuration(proxyBeanMethods = false)
 @ConditionalOnProperty(name = ["invest.web.enabled"], havingValue = "true")
@@ -48,6 +50,14 @@ class WebAppConfig {
     @Bean
     fun webPositionService(sync: PortfolioSync, clock: Clock): WebPositionService =
         WebPositionService(sync::storedAccounts, clock)
+
+    @Bean
+    fun webCostService(ledger: Optional<LlmLedger>, clock: Clock, properties: OmniRouteProperties): WebCostService =
+        WebCostService(ledger.orElse(null), clock, properties.maxCallsPerDay)
+
+    @Bean
+    fun webDigestSource(store: Optional<DigestRunStore>, clock: Clock): WebDigestSource =
+        WebDigestSource(store.orElse(null), clock)
 
     @Bean
     fun webIncomeSource(sync: PortfolioSync, snapshots: ru.enzolu.invest.domain.port.PortfolioSnapshotRepository,
