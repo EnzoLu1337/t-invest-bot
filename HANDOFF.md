@@ -59,8 +59,12 @@ rollout. Each kept the production broker read-only boundary.
   controls. `/why` reads saved official observations. `/check` performs an
   explicit policy check and returns `submitted=false`; it never places an order.
   Focused controller/static tests, JavaScript syntax checks and CI passed.
+- `83e96a3` transfers the remaining ResearchCommand actions to explicit Mini App
+  controls. Fundamentals, changes, events, macro, rates, key rate, web and
+  issuer financials use bounded providers and preserve `UNAVAILABLE` on absent
+  optional services. CI run `50996334569` passed all jobs.
 
-The source branch contains these runtime commits through `7765eaf` and the
+The source branch contains these runtime commits through `83e96a3` and the
 status-document commits `cc78b93`, `269c8a7` and `48210c0`. CI run `50991809370` for
 `8d0073f` was superseded by the successful CI run `50992304664` for
 `54c9ced`. The deployable runtime image is
@@ -70,6 +74,9 @@ The latest runtime image for `7765eaf` was published by successful CI run
 `50994936668` as
 `ghcr.io/enzolu1337/t-invest-bot:sha-7765eaf` with digest
 `sha256:b46287d92cbc5c92a1d0136d65a5641fa27544439f0194f4386660ee54a6eb44`.
+The latest ResearchCommand image is
+`ghcr.io/enzolu1337/t-invest-bot:sha-83e96a3` with digest
+`sha256:d1588656fbaa8d5b04819b047f402f640ac1faf166fdc114d80e91ebeb6f508c`.
 The previously published runtime image for `8f2f691` is
 `ghcr.io/enzolu1337/t-invest-bot:sha-8f2f691` with amd64 digest
 `sha256:8cfe3089433bba9139c98af5ebde514cfbbe8733bbc182eb89a5a15f67588779`.

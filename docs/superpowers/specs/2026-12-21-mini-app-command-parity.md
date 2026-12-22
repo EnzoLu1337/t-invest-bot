@@ -11,7 +11,7 @@ deliver a digest, call an AI model or submit a Sandbox order.
 | `/portfolio` and `full` | implemented | Stored portfolio, filters, position details and explicit refresh controls |
 | `/market` | implemented | Stored indices, FX, key rate and freshness |
 | `/news` | implemented | MOEX headlines, canonical links and source/freshness filters |
-| `/news fundamentals`, `changes`, `events`, `macro`, `rates`, `web`, `financials` | explicit unavailable | Section selectors exist. A section is unavailable when no saved structured provider is wired |
+| `/news fundamentals`, `changes`, `events`, `macro`, `rates`, `web`, `financials` | implemented | Explicit action buttons invoke the same bounded ResearchCommand providers. Optional provider absence remains `UNAVAILABLE` |
 | `/ideas` | implemented | Candidate state, policy and research timestamps |
 | `/watch`, `/unwatch` | implemented | Owner-authenticated, idempotent explicit actions |
 | `/position` | implemented | Exact ticker and board lookup with ambiguity and staleness states |
