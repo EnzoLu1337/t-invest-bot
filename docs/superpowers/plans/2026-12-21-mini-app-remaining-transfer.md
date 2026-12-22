@@ -59,7 +59,7 @@ features.
   pending.
 - Mark Ideas, Watchlist, Position and Digest according to their current
   backend behavior.
-- Keep Telegram-only commands and `/shadow submit` explicitly deferred.
+- Keep Telegram navigation controls and `/shadow submit` explicitly deferred.
 - Add this plan to the current roadmap and handoff.
 
 Acceptance means no plan or matrix claims a UI surface exists when it only has a
