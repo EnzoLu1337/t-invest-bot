@@ -495,14 +495,15 @@
     text(card, "h3", "Задать вопрос", "card-title");
     text(card, "p", "Assistant использует bounded-контекст сохранённых данных. Ответ может быть недоступен при выключенном маршруте.", "card-subtitle");
     var form = document.createElement("form"); form.className = "filter-bar";
-    var input = document.createElement("textarea"); input.className = "filter-select"; input.rows = 3; input.maxLength = 2000; input.placeholder = "Например: что происходит с портфелем?"; input.setAttribute("aria-label", "Вопрос Assistant");
+    var input = document.createElement("textarea"); input.className = "filter-select"; input.rows = 3; input.maxLength = 1000; input.placeholder = "Например: что происходит с портфелем?"; input.setAttribute("aria-label", "Вопрос Assistant");
+    var deepLabel = document.createElement("label"); deepLabel.className = "filter-field"; var deep = document.createElement("input"); deep.type = "checkbox"; deep.setAttribute("aria-label", "Глубокий разбор"); text(deepLabel, "span", "Глубокий разбор", "filter-label"); deepLabel.appendChild(deep);
     var button = document.createElement("button"); button.type = "submit"; button.className = "action-button compact-button"; button.textContent = "Спросить";
     var answer = document.createElement("div"); answer.className = "assistant-answer";
-    form.appendChild(input); form.appendChild(button); card.appendChild(form); card.appendChild(answer); panel.appendChild(card);
+    form.appendChild(input); form.appendChild(deepLabel); form.appendChild(button); card.appendChild(form); card.appendChild(answer); panel.appendChild(card);
     form.addEventListener("submit", function (event) {
       event.preventDefault(); var question = input.value.trim(); if (!question) return;
       button.disabled = true; text(answer, "p", "Запрос выполняется…", "muted");
-      fetch("/api/web/assistant", { method: "POST", headers: { "Content-Type": "application/json", "X-Telegram-Init-Data": telegram.initData }, credentials: "same-origin", body: JSON.stringify({ question: question }) })
+      fetch("/api/web/assistant", { method: "POST", headers: { "Content-Type": "application/json", "X-Telegram-Init-Data": telegram.initData }, credentials: "same-origin", body: JSON.stringify({ question: question, deep: deep.checked }) })
         .then(function (response) { if (!response.ok) throw new Error("request failed"); return response.json(); })
         .then(function (result) { answer.replaceChildren(); var box = document.createElement("div"); box.className = result.state === "FRESH" ? "notice is-success" : "notice is-warning"; text(box, "strong", result.state || "UNAVAILABLE"); text(box, "div", result.answer || result.message || "Ответ отсутствует"); answer.appendChild(box); })
         .catch(function () { answer.replaceChildren(); text(answer, "p", "Assistant недоступен.", "muted"); })
