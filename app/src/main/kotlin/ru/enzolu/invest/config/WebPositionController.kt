@@ -13,7 +13,10 @@ import ru.enzolu.invest.telegram.web.TelegramWebAppAuth
 @RestController
 @RequestMapping("/api/web")
 @ConditionalOnProperty(name = ["invest.web.enabled"], havingValue = "true")
-class WebPositionController(private val auth: TelegramWebAppAuth) {
+class WebPositionController(private val auth: TelegramWebAppAuth, private val positions: WebPositionService) {
     @GetMapping("/position")
-    fun position(@RequestHeader("X-Telegram-Init-Data", required = false) initData: String?, @RequestParam code: String, @RequestParam(required = false) board: String?): ResponseEntity<Any> = authResponse(initData, auth) { if (code.length > 32 || board?.length ?: 0 > 16) WebUnavailableResponse("INCOMPLETE", "Некорректный идентификатор инструмента") else WebUnavailableResponse(message = "Позиция не найдена в сохранённом снимке") }
+    fun position(@RequestHeader("X-Telegram-Init-Data", required = false) initData: String?, @RequestParam code: String, @RequestParam(required = false) board: String?): ResponseEntity<Any> = authResponse(initData, auth) {
+        if (code.length > 32 || board?.length ?: 0 > 16) WebUnavailableResponse("INCOMPLETE", "Некорректный идентификатор инструмента")
+        else positions.read(code, board)
+    }
 }

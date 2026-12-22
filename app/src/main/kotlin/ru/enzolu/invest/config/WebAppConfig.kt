@@ -23,6 +23,8 @@ import ru.enzolu.invest.domain.port.SandboxPortfolioReader
 import ru.enzolu.invest.domain.port.InstrumentRepository
 import ru.enzolu.invest.digest.evaluation.RecommendationReport
 import ru.enzolu.invest.digest.corporate.CorporateCalendar
+import ru.enzolu.invest.domain.port.BrokerPort
+import ru.enzolu.invest.domain.port.Watchlist
 
 @Configuration(proxyBeanMethods = false)
 @ConditionalOnProperty(name = ["invest.web.enabled"], havingValue = "true")
@@ -38,6 +40,14 @@ class WebAppConfig {
     @Bean
     fun webCorporateCalendarSource(sync: PortfolioSync, calendar: Optional<CorporateCalendar>, clock: Clock): WebCorporateCalendarSource =
         WebCorporateCalendarSource(sync, calendar.orElse(null), clock)
+
+    @Bean
+    fun webIdeasService(watchlist: Watchlist, sync: PortfolioSync, broker: BrokerPort, clock: Clock): WebIdeasService =
+        WebIdeasService(watchlist, sync::storedAccounts, broker, clock)
+
+    @Bean
+    fun webPositionService(sync: PortfolioSync, clock: Clock): WebPositionService =
+        WebPositionService(sync::storedAccounts, clock)
 
     @Bean
     fun webIncomeSource(sync: PortfolioSync, snapshots: ru.enzolu.invest.domain.port.PortfolioSnapshotRepository,

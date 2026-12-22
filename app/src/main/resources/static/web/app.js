@@ -20,6 +20,7 @@
   };
   var tabs = Object.keys(panels);
   var portfolioView = { data: null, account: "all", instrument: "all", assetClass: "all", status: "all" };
+  var ideasView = { category: "all", status: "all" };
   var evaluationView = { instrument: "all", action: "all", status: "all" };
   var shadowView = { instrument: "all", status: "all" };
   var parityEndpoints = ["/api/web/calendar", "/api/web/dividends", "/api/web/ideas", "/api/web/watch", "/api/web/position", "/api/web/assistant", "/api/web/cost", "/api/web/digest/latest", "/api/web/portfolio/details", "/api/web/portfolio/refresh"];
@@ -269,6 +270,40 @@
     container.replaceChildren();
     var accounts = Array.isArray(data.accounts) ? data.accounts : [];
     sectionHeading(container, "СОХРАНЁННЫЕ ДАННЫЕ", "Портфель", "Стоимость и состав по последнему доступному снимку.");
+    var lookup = document.createElement("article");
+    lookup.className = "card";
+    text(lookup, "h3", "Позиция инструмента", "card-title");
+    text(lookup, "p", "Поиск выполняется по сохранённым снимкам. Новая синхронизация не запускается.", "card-subtitle");
+    var lookupForm = document.createElement("form");
+    lookupForm.className = "filter-bar";
+    var codeInput = document.createElement("input");
+    codeInput.className = "filter-select";
+    codeInput.placeholder = "Тикер, например SBER";
+    codeInput.maxLength = 32;
+    codeInput.setAttribute("aria-label", "Тикер инструмента");
+    var boardInput = document.createElement("input");
+    boardInput.className = "filter-select";
+    boardInput.placeholder = "Board, например TQBR";
+    boardInput.maxLength = 16;
+    boardInput.setAttribute("aria-label", "Board инструмента");
+    var lookupButton = document.createElement("button");
+    lookupButton.type = "submit";
+    lookupButton.className = "action-button compact-button";
+    lookupButton.textContent = "Найти";
+    lookupForm.appendChild(codeInput); lookupForm.appendChild(boardInput); lookupForm.appendChild(lookupButton);
+    var lookupResult = document.createElement("div");
+    lookupResult.className = "position-lookup-result";
+    lookupForm.addEventListener("submit", function (event) {
+      event.preventDefault();
+      var code = codeInput.value.trim();
+      if (!code) { lookupResult.replaceChildren(); text(lookupResult, "p", "Укажите тикер.", "muted"); return; }
+      lookupButton.disabled = true;
+      load("/api/web/position?code=" + encodeURIComponent(code) + (boardInput.value.trim() ? "&board=" + encodeURIComponent(boardInput.value.trim()) : ""))
+        .then(function (position) { renderPositionResult(lookupResult, position); })
+        .catch(function () { lookupResult.replaceChildren(); text(lookupResult, "p", "Позицию не удалось загрузить.", "muted"); })
+        .finally(function () { lookupButton.disabled = false; });
+    });
+    lookup.appendChild(lookupForm); lookup.appendChild(lookupResult); container.appendChild(lookup);
     if (accounts.length === 0) {
       emptyState(container, "▦", "Снимков пока нет", "Когда бот сохранит портфель, счета и позиции появятся здесь отдельными карточками.");
       return;
@@ -383,6 +418,24 @@
     chartCard(container, "График стоимости", chartItems, formatAmount);
   }
 
+  function renderPositionResult(container, data) {
+    container.replaceChildren();
+    var state = data && data.state ? data.state : "UNAVAILABLE";
+    var card = document.createElement("div");
+    card.className = "notice " + (state === "FRESH" ? "is-success" : "is-warning");
+    text(card, "strong", (data.code || "Инструмент") + (data.board ? " · " + data.board : "") + " · " + state);
+    if (data.message) text(card, "div", data.message);
+    if (data.name) text(card, "div", data.name + " · " + (data.assetClass || "—") + (data.currency || ""));
+    (data.holdings || []).forEach(function (holding) {
+      var row = document.createElement("div"); row.className = "detail-row";
+      text(row, "span", holding.account + " · " + dateLabel(holding.snapshotAt), "meta-label");
+      text(row, "strong", "Количество " + (holding.quantity || "—") + " · " + money(holding.marketValue), "meta-value");
+      card.appendChild(row);
+      text(card, "div", "Цена " + money(holding.currentPrice) + " · средняя " + money(holding.averagePrice) + " · проверка " + (holding.consistency || "—"), "card-subtitle");
+    });
+    container.appendChild(card);
+  }
+
   function renderMarket(data) {
     var panel = panels.market;
     panel.replaceChildren();
@@ -422,6 +475,73 @@
     var notice = document.createElement("div"); notice.className = "notice is-warning";
     text(notice, "strong", data && data.message ? data.message : "Раздел временно недоступен");
     panel.appendChild(notice);
+  }
+
+  function renderIdeas(data) {
+    var panel = panels.ideas;
+    panel.replaceChildren();
+    var candidates = Array.isArray(data.candidates) ? data.candidates : [];
+    var watchlist = Array.isArray(data.watchlist) ? data.watchlist : [];
+    sectionHeading(panel, "СОХРАНЁННЫЙ ОТБОР", "Идеи и Watchlist", "Кандидаты и ручной список из локального хранилища.", data.state || "UNAVAILABLE");
+    filterBar(panel, "Фильтры идей", [
+      { id: "idea-category-filter", label: "Класс", value: ideasView.category, options: filterOptions(candidates.map(function (item) { return item.category; })), change: function (value) { ideasView.category = value; renderIdeas(data); } },
+      { id: "idea-status-filter", label: "Статус", value: ideasView.status, options: filterOptions(candidates.map(function (item) { return item.status; })), change: function (value) { ideasView.status = value; renderIdeas(data); } },
+    ]);
+    var visible = candidates.filter(function (item) {
+      return (ideasView.category === "all" || item.category === ideasView.category) &&
+        (ideasView.status === "all" || item.status === ideasView.status);
+    });
+    metricGrid(panel, [
+      { label: "Состояние", value: data.state || "UNAVAILABLE" },
+      { label: "Кандидаты", value: visible.length, note: "после фильтров" },
+      { label: "Watchlist", value: watchlist.length },
+      { label: "Режим", value: "Только чтение данных", note: "изменения по явной кнопке" },
+    ]);
+    if (data.warnings && data.warnings.length) {
+      var warning = document.createElement("div"); warning.className = "notice is-warning";
+      data.warnings.forEach(function (item) { text(warning, "div", item); }); panel.appendChild(warning);
+    }
+    var actions = document.createElement("article"); actions.className = "card";
+    text(actions, "h3", "Добавить в Watchlist", "card-title");
+    var form = document.createElement("form"); form.className = "filter-bar";
+    var code = document.createElement("input"); code.className = "filter-select"; code.placeholder = "Тикер"; code.maxLength = 32; code.setAttribute("aria-label", "Тикер для watchlist");
+    var board = document.createElement("input"); board.className = "filter-select"; board.placeholder = "Board"; board.maxLength = 16; board.setAttribute("aria-label", "Board для watchlist");
+    var add = document.createElement("button"); add.type = "submit"; add.className = "action-button compact-button"; add.textContent = "Добавить";
+    form.appendChild(code); form.appendChild(board); form.appendChild(add); actions.appendChild(form); panel.appendChild(actions);
+    form.addEventListener("submit", function (event) {
+      event.preventDefault(); if (!code.value.trim()) return;
+      add.disabled = true;
+      fetch("/api/web/watch", { method: "POST", headers: { "Content-Type": "application/json", "X-Telegram-Init-Data": telegram.initData }, credentials: "same-origin", body: JSON.stringify({ code: code.value.trim(), board: board.value.trim() || null }) })
+        .then(function (response) { if (!response.ok) throw new Error("request failed"); return response.json(); })
+        .then(function (result) { setStatus(result.message || "Watchlist обновлён", result.state === "FRESH" ? "success" : "error"); return load("/api/web/ideas"); })
+        .then(renderIdeas).catch(function () { setStatus("Watchlist не обновлён", "error"); }).finally(function () { add.disabled = false; });
+    });
+    var grid = document.createElement("div"); grid.className = "account-grid";
+    visible.forEach(function (item) {
+      var card = document.createElement("article"); card.className = "account-card";
+      text(card, "h3", item.ticker + " · " + item.board, "card-title");
+      text(card, "p", (item.category || "—") + " · score " + (item.score == null ? "—" : item.score) + " · " + (item.status || "—"), "metric-value");
+      text(card, "p", item.reason || item.need || "Причина не сохранена", "card-subtitle");
+      if (item.cooldownUntil) text(card, "p", "До проверки: " + item.cooldownUntil, "muted");
+      grid.appendChild(card);
+    });
+    if (grid.children.length) panel.appendChild(grid); else emptyState(panel, "✧", "Идей нет", "Сохранённых кандидатов с текущими фильтрами нет.");
+    var watchCard = document.createElement("article"); watchCard.className = "card"; text(watchCard, "h3", "Watchlist", "card-title");
+    if (!watchlist.length) text(watchCard, "p", "Список наблюдения пуст.", "muted");
+    watchlist.forEach(function (item) {
+      var row = document.createElement("div"); row.className = "shadow-order-row";
+      text(row, "strong", item.ticker + " · " + item.board);
+      var remove = document.createElement("button"); remove.type = "button"; remove.className = "action-button secondary compact-button"; remove.textContent = "Убрать";
+      remove.addEventListener("click", function () {
+        remove.disabled = true;
+        fetch("/api/web/watch?code=" + encodeURIComponent(item.ticker) + "&board=" + encodeURIComponent(item.board), { method: "DELETE", headers: { "X-Telegram-Init-Data": telegram.initData }, credentials: "same-origin" })
+          .then(function (response) { if (!response.ok) throw new Error("request failed"); return response.json(); })
+          .then(function (result) { setStatus(result.message || "Watchlist обновлён", "success"); return load("/api/web/ideas"); })
+          .then(renderIdeas).catch(function () { setStatus("Watchlist не обновлён", "error"); }).finally(function () { remove.disabled = false; });
+      });
+      row.appendChild(remove); watchCard.appendChild(row);
+    });
+    panel.appendChild(watchCard);
   }
 
   function calendarMoney(value) {
@@ -1118,7 +1238,7 @@
     setStatus("Обновление сохранённого снимка…");
     var requests = [load("/api/web/portfolio"), load("/api/web/market"), load("/api/web/calendar"), load("/api/web/ideas"), load("/api/web/cost"), load("/api/web/income"), load("/api/web/evaluation"), load("/api/web/research"), load("/api/web/shadow"), load("/api/web/status")];
     Promise.allSettled(requests).then(function (results) {
-      var renderers = [renderPortfolio, renderMarket, renderCalendar, function (d) { renderParity(d, panels.ideas, "Идеи и Watchlist"); }, function (d) { renderParity(d, panels.assistant, "Assistant и расходы AI"); }, renderIncome, renderEvaluation, renderResearch, renderShadow, renderStatus];
+      var renderers = [renderPortfolio, renderMarket, renderCalendar, renderIdeas, function (d) { renderParity(d, panels.assistant, "Assistant и расходы AI"); }, renderIncome, renderEvaluation, renderResearch, renderShadow, renderStatus];
       var failures = 0;
       results.forEach(function (result, index) {
         if (result.status === "fulfilled") renderers[index](result.value);
