@@ -23,6 +23,8 @@ import ru.enzolu.invest.domain.port.SandboxPortfolioReader
 import ru.enzolu.invest.domain.port.InstrumentRepository
 import ru.enzolu.invest.digest.evaluation.RecommendationReport
 import ru.enzolu.invest.digest.corporate.CorporateCalendar
+import ru.enzolu.invest.digest.collect.MarketDataSync
+import ru.enzolu.invest.digest.collect.CorporateEventsSync
 import ru.enzolu.invest.domain.port.BrokerPort
 import ru.enzolu.invest.domain.port.Watchlist
 import ru.enzolu.invest.domain.port.DigestRunStore
@@ -50,6 +52,10 @@ class WebAppConfig {
     @Bean
     fun webPositionService(sync: PortfolioSync, clock: Clock): WebPositionService =
         WebPositionService(sync::storedAccounts, clock)
+
+    @Bean
+    fun webRefreshService(portfolio: PortfolioSync, market: MarketDataSync, corporate: Optional<CorporateEventsSync>, clock: Clock): WebRefreshService =
+        WebRefreshService(portfolio, market, corporate.orElse(null), clock)
 
     @Bean
     fun webCostService(ledger: Optional<LlmLedger>, clock: Clock, properties: OmniRouteProperties): WebCostService =
