@@ -27,6 +27,7 @@ import ru.enzolu.invest.digest.corporate.CorporateCalendar
 import ru.enzolu.invest.digest.collect.MarketDataSync
 import ru.enzolu.invest.digest.collect.CorporateEventsSync
 import ru.enzolu.invest.digest.check.CheckService
+import ru.enzolu.invest.digest.render.ResearchCommand
 import ru.enzolu.invest.domain.port.BrokerPort
 import ru.enzolu.invest.domain.port.Watchlist
 import ru.enzolu.invest.domain.port.DigestRunStore
@@ -76,6 +77,9 @@ class WebAppConfig {
 
     @Bean
     fun webCheckExecutionSource(service: CheckService): WebCheckExecutionSource = checkWebExecutionSource(service)
+
+    @Bean
+    fun webResearchActionSource(command: Optional<ResearchCommand>): WebResearchActionSource = researchWebActionSource(command.orElse(null))
 
     @Bean
     fun webIncomeSource(sync: PortfolioSync, snapshots: ru.enzolu.invest.domain.port.PortfolioSnapshotRepository,

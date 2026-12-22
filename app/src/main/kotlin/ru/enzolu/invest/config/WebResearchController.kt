@@ -6,6 +6,8 @@ import java.time.Duration
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.http.HttpStatus
 import org.springframework.http.ResponseEntity
+import org.springframework.web.bind.annotation.PostMapping
+import org.springframework.web.bind.annotation.RequestBody
 import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.RequestHeader
 import org.springframework.web.bind.annotation.RequestMapping
@@ -14,6 +16,8 @@ import org.springframework.web.bind.annotation.RestController
 import ru.enzolu.invest.domain.port.Headline
 import ru.enzolu.invest.domain.port.NewsSource
 import ru.enzolu.invest.telegram.web.TelegramWebAppAuth
+import ru.enzolu.invest.digest.render.ResearchCommand
+import ru.enzolu.invest.digest.render.WebMode
 
 @RestController
 @RequestMapping("/api/web")
@@ -55,6 +59,27 @@ class WebResearchController(
     }
 }
 
+@RestController
+@RequestMapping("/api/web")
+@ConditionalOnProperty(name = ["invest.web.enabled"], havingValue = "true")
+class WebResearchActionController(private val auth: TelegramWebAppAuth, private val source: WebResearchActionSource) {
+    @PostMapping("/research/action")
+    fun action(
+        @RequestHeader("X-Telegram-Init-Data", required = false) initData: String?,
+        @RequestBody request: WebResearchActionRequest,
+    ): ResponseEntity<Any> {
+        if (initData == null || auth.authenticate(initData) == null) return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build()
+        if (request.action !in ACTIONS || request.instrument?.let { it.length !in 1..16 || !it.all { char -> char.isLetterOrDigit() || char == '_' } } == true) {
+            return ResponseEntity.badRequest().build()
+        }
+        return ResponseEntity.ok(source.run(request))
+    }
+
+    private companion object {
+        val ACTIONS = setOf("fundamentals", "changes", "events", "web", "web_index", "web_fx", "web_search", "keyrate", "macro_history", "macro", "rates", "financials")
+    }
+}
+
 fun interface WebResearchSource {
     fun read(limit: Int): WebResearchResponse
 }
@@ -78,6 +103,44 @@ data class WebResearchItem(
     val verified: Boolean = true,
     val detailAvailable: Boolean = false,
 )
+
+data class WebResearchActionRequest(val action: String, val instrument: String?)
+
+data class WebResearchActionResponse(val state: String, val message: String, val format: String = "telegram_html")
+
+fun interface WebResearchActionSource { fun run(request: WebResearchActionRequest): WebResearchActionResponse }
+
+fun researchWebActionSource(command: ResearchCommand?): WebResearchActionSource = WebResearchActionSource { request ->
+    if (command == null) return@WebResearchActionSource WebResearchActionResponse("UNAVAILABLE", "Research-контур отключён")
+    try {
+        val message = when (request.action) {
+            "fundamentals" -> command.fundamentals()
+            "changes" -> command.financialChanges()
+            "events" -> command.events()
+            "web" -> command.web(false)
+            "web_index" -> command.web(false, WebMode.INDEX)
+            "web_fx" -> command.web(false, WebMode.FX)
+            "web_search" -> command.web(true)
+            "keyrate" -> command.keyRate()
+            "macro_history" -> command.macroHistory()
+            "macro" -> command.macro()
+            "rates" -> command.rates()
+            "financials" -> when (request.instrument?.uppercase()) {
+                "MGNT" -> command.magnitFinancials()
+                "PHOR" -> command.financials()
+                "PLZL" -> command.polyusFinancials()
+                "GMKN" -> command.nornickelFinancials()
+                "HYDR" -> command.rusHydroFinancials()
+                "YDEX" -> command.yandexFinancials(null).html
+                else -> "Укажите инструмент отчётности: MGNT, PHOR, PLZL, GMKN, HYDR или YDEX"
+            }
+            else -> "Раздел недоступен"
+        }
+        WebResearchActionResponse("FRESH", message)
+    } catch (_: RuntimeException) {
+        WebResearchActionResponse("UNAVAILABLE", "Раздел временно недоступен")
+    }
+}
 
 private fun WebResearchResponse.filter(section: String, instrument: String?, freshness: String, publisher: String, now: Instant): WebResearchResponse {
     if (section != "news") return copy(state = "UNAVAILABLE", items = emptyList(), section = section,

@@ -1226,7 +1226,21 @@
     var sectionSelect = selectResearch("Раздел", data.section || "news", [{ value: "news", label: "Новости" }, { value: "fundamentals", label: "Фундаментальные факты" }, { value: "events", label: "Корпоративные события" }, { value: "macro", label: "Макро" }, { value: "rates", label: "Ставки и курсы" }, { value: "financials", label: "Отчётность" }, { value: "changes", label: "Изменения эмитентов" }, { value: "web", label: "Веб-поиск" }], "section");
     var freshnessSelect = selectResearch("Свежесть", "all", [{ value: "all", label: "Все" }, { value: "day", label: "24 часа" }, { value: "week", label: "7 дней" }], "freshness");
     var instrumentInput = document.createElement("input"); instrumentInput.className = "filter-select"; instrumentInput.placeholder = "Инструмент или тема"; controls.appendChild(instrumentInput);
-    var apply = document.createElement("button"); apply.type = "button"; apply.className = "action-button compact-button"; apply.textContent = "Применить"; apply.addEventListener("click", function () { var query = new URLSearchParams({ section: sectionSelect.value, freshness: freshnessSelect.value, limit: "50" }); if (instrumentInput.value.trim()) query.set("instrument", instrumentInput.value.trim()); setBusy(true); load("/api/web/research?" + query.toString()).then(renderResearch).catch(function () { errorState(container, "Не удалось загрузить исследование"); }).finally(function () { setBusy(false); }); }); controls.appendChild(apply); container.appendChild(controls);
+    var apply = document.createElement("button"); apply.type = "button"; apply.className = "action-button compact-button"; apply.textContent = "Применить"; apply.addEventListener("click", function () { var query = new URLSearchParams({ section: sectionSelect.value, freshness: freshnessSelect.value, limit: "50" }); if (instrumentInput.value.trim()) query.set("instrument", instrumentInput.value.trim()); setBusy(true); load("/api/web/research?" + query.toString()).then(renderResearch).catch(function () { errorState(container, "Не удалось загрузить исследование"); }).finally(function () { setBusy(false); }); }); controls.appendChild(apply);
+    var run = document.createElement("button"); run.type = "button"; run.className = "action-button secondary compact-button"; run.textContent = "Запустить раздел";
+    var actionResult = document.createElement("article"); actionResult.className = "card"; actionResult.hidden = true;
+    run.addEventListener("click", function () {
+      var action = sectionSelect.value;
+      if (action === "news") action = "web";
+      if (action === "financials" && !instrumentInput.value.trim()) { actionResult.hidden = false; actionResult.replaceChildren(); text(actionResult, "p", "Укажите тикер отчётности: MGNT, PHOR, PLZL, GMKN, HYDR или YDEX.", "muted"); return; }
+      run.disabled = true;
+      fetch("/api/web/research/action", { method: "POST", headers: { "Content-Type": "application/json", "X-Telegram-Init-Data": telegram.initData }, credentials: "same-origin", body: JSON.stringify({ action: action, instrument: instrumentInput.value.trim() || null }) })
+        .then(function (response) { if (!response.ok) throw new Error("research action failed"); return response.json(); })
+        .then(function (result) { actionResult.replaceChildren(); actionResult.hidden = false; text(actionResult, "h3", result.state || "Результат", "card-title"); appendSafeTelegramMarkup(actionResult, result.message || "Нет результата"); })
+        .catch(function () { actionResult.replaceChildren(); actionResult.hidden = false; text(actionResult, "p", "Раздел не удалось запустить.", "muted"); })
+        .finally(function () { run.disabled = false; });
+    });
+    controls.appendChild(run); container.appendChild(controls); container.appendChild(actionResult);
     if (data.message) { var message = document.createElement("div"); message.className = "notice is-warning"; text(message, "strong", data.state || "UNAVAILABLE"); text(message, "span", " " + data.message); container.appendChild(message); }
     if (data.partial) {
       var partial = document.createElement("div");
@@ -1263,6 +1277,26 @@
       list.appendChild(card);
     });
     container.appendChild(list);
+  }
+
+  function appendSafeTelegramMarkup(parent, markup) {
+    var parsed = new DOMParser().parseFromString("<div>" + String(markup) + "</div>", "text/html");
+    var root = parsed.body.firstElementChild;
+    function copy(node, target) {
+      if (node.nodeType === 3) { target.appendChild(document.createTextNode(node.nodeValue || "")); return; }
+      if (node.nodeType !== 1) return;
+      var tag = node.tagName.toLowerCase();
+      var allowed = ["b", "strong", "i", "em", "u", "s", "code", "pre", "br", "p", "div", "a"].indexOf(tag) >= 0;
+      var child = document.createElement(allowed ? tag : "span");
+      if (tag === "a") {
+        var href = node.getAttribute("href") || "";
+        if (/^https:\/\//i.test(href)) { child.href = href; child.target = "_blank"; child.rel = "noopener noreferrer"; }
+        else child = document.createElement("span");
+      }
+      Array.prototype.forEach.call(node.childNodes, function (nested) { copy(nested, child); });
+      target.appendChild(child);
+    }
+    if (root) Array.prototype.forEach.call(root.childNodes, function (node) { copy(node, parent); });
   }
 
   function renderShadow(data) {
