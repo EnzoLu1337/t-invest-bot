@@ -121,6 +121,23 @@ class DecisionValidatorTest {
     }
 
     @Test
+    fun `change may describe unchanged account when comparison metrics are cited`() {
+        val comparison = request().copy(
+            facts = listOf(
+                fact("F1", FactMetric.TOTAL, instrumentRef = null),
+                fact("F2", FactMetric.VALUE_CHANGE, instrumentRef = null),
+                fact("F3", FactMetric.FLOW_ADJUSTED_CHANGE, instrumentRef = null),
+            ),
+            instrumentCodes = emptyMap(),
+        )
+        val unchanged = candidate(
+            changes = listOf(EvidenceStatement("Счёт A1: показатели не изменились [F2] и [F3]", listOf("F2", "F3"))),
+        )
+
+        DecisionValidator.validate(comparison, unchanged) shouldBe unchanged
+    }
+
+    @Test
     fun `watch reason must cite evidence scoped to watched instrument`() {
         val validHeadline = EvidenceStatement("Общий факт [F2]", listOf("F2"))
         val watch = WatchEntry(

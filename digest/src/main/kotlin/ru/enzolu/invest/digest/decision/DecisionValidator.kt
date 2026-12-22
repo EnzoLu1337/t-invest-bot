@@ -38,8 +38,9 @@ object DecisionValidator {
         }
         val statements = candidate.headline + candidate.changes
         val texts = statements.map { it.text.trim().lowercase().replace(Regex("""\s+"""), " ") }
+        val headlineTexts = candidate.headline.map { it.text.trim().lowercase().replace(Regex("""\s+"""), " ") }
         if (texts.distinct().size != texts.size) return null
-        if (!candidate.noMaterialChange && texts.any(stability::containsMatchIn)) return null
+        if (!candidate.noMaterialChange && headlineTexts.any(stability::containsMatchIn)) return null
         if (comparable && texts.any(missingBaseline::containsMatchIn)) return null
         if (candidate.watch.any { it.instrumentRef !in allowedInstrumentRefs } ||
             candidate.watch.map { it.instrumentRef }.distinct().size != candidate.watch.size
