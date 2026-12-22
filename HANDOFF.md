@@ -4,6 +4,8 @@
 
 The authoritative roadmap is
 [`docs/superpowers/plans/2026-12-21-current-roadmap.md`](docs/superpowers/plans/2026-12-21-current-roadmap.md).
+The remaining Mini App transfer sequence is
+[`docs/superpowers/plans/2026-12-21-mini-app-remaining-transfer.md`](docs/superpowers/plans/2026-12-21-mini-app-remaining-transfer.md).
 Stages 1 through 7 baseline scope is complete, including sandbox observability, structured
 AI-context expansion, full recommendation reports, recommendation-quality
 evaluation, the daily operational status contour, the expanded Mini App and

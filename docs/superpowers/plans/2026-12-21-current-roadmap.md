@@ -94,6 +94,8 @@ monthly/daily grouping. Some routes deliberately return `UNAVAILABLE` or
 deferred by design. The immutable deployment and public shell smoke are
 recorded in `HANDOFF.md`. The execution plan is
 [`2026-12-21-mini-app-command-parity.md`](2026-12-21-mini-app-command-parity.md).
+The remaining transfer plan is
+[`2026-12-21-mini-app-remaining-transfer.md`](2026-12-21-mini-app-remaining-transfer.md).
 
 ## Stage 7 — release reliability
 
