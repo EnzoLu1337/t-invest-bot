@@ -160,6 +160,11 @@ internal fun WebIncomeResponse.filtered(account: String?, instrument: String?, a
     return copy(accounts = filteredAccounts, rows = rows.filter { row ->
         matches(row.ticker ?: row.name, instrument) && matches(row.assetClass, assetClass) &&
             (status.isNullOrBlank() || status == "all" || matches(row.gap, status))
+    }, periods = periods.filter { period ->
+        matches(period.account, account) &&
+            (status.isNullOrBlank() || status == "all" ||
+                (status.equals("complete", true) && period.complete) ||
+                (status.equals("incomplete", true) && !period.complete) || matches(period.warning, status))
     })
 }
 

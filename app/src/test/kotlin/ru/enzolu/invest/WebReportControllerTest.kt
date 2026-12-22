@@ -94,6 +94,9 @@ class WebReportControllerTest {
 
         response.statusCode.value() shouldBe 200
         (response.body as WebIncomeResponse).periods.map { it.granularity } shouldBe listOf("day")
+
+        val filtered = reports.income(signedInitData(), null, null, view = "days", account = "A2")
+        (filtered.body as WebIncomeResponse).periods shouldBe emptyList()
     }
 
     private fun signedInitData(): String {
