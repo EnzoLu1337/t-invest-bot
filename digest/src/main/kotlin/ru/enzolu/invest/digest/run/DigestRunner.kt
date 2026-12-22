@@ -198,9 +198,9 @@ class DigestRunner(
                 }
             }
             val response = (model as? DecisionResponseCapture)?.consumeLastResponse()
-            if (response != null && commentary is Commentary.Absent && commentary.reason in
-                setOf(NoCommentary.INVALID_RESPONSE, NoCommentary.VALIDATION_FAILED)
-            ) diagnostics?.record(commentary.reason, response, clock.instant())
+            if (response != null && commentary is Commentary.Absent) {
+                diagnostics?.record(commentary.reason, response, clock.instant())
+            }
             if (request != null && commentary is Commentary.Absent) {
                 val elapsedMs = (System.nanoTime() - started) / 1_000_000
                 logger.warn("Digest commentary unavailable: reason={} elapsedMs={}", commentary.reason.name, elapsedMs)
