@@ -9,20 +9,20 @@ test and release result in a separate commit.
 
 ## Current boundary
 
-Already available in the Mini App are the stored portfolio, market snapshot,
-basic calendar and dividend rows, income summary, recommendation evaluation,
-MOEX headlines, Sandbox observation and operational status.
+The transfer slices in this plan are complete through the parity closure
+commit. The Mini App now exposes the stored portfolio, market snapshot,
+calendar and dividends, income categories and pagination, recommendation
+evaluation, MOEX research with source filters, Ideas, Watchlist, Position,
+Assistant, AI cost, persisted digest, Sandbox observation and operational
+status. Portfolio, market and calendar have explicit owner-triggered refresh
+jobs with progress states and cooldowns.
 
-The following items remain incomplete or are still represented by explicit
-`UNAVAILABLE`/`DISABLED` contracts:
+The remaining explicit boundaries are the following.
 
-- Ideas, evidence and watchlist data.
-- Exact instrument position and instrument detail views.
-- Assistant question flow and AI cost details.
-- Latest persisted digest.
-- Advanced income, calendar and dividend navigation.
-- Research sections beyond the current MOEX headline feed.
-- Owner-triggered manual refresh with progress and limits.
+- Research sections without a saved structured provider return `UNAVAILABLE`.
+- `/why`, `/deep`, `/check` and navigation dialogs remain Telegram-only.
+- `/shadow submit`, production trading and all broker writes remain deferred
+  to Stage 8.
 
 Production broker access stays read-only. Sandbox submission, production
 trading and Telegram-only dialog controls are outside this plan.
