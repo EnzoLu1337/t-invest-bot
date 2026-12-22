@@ -154,6 +154,13 @@ class DecisionValidatorTest {
     }
 
     @Test
+    fun `cited local account reference is allowed in prose`() {
+        val account = candidate(headline = listOf(EvidenceStatement("Счёт A1: наблюдение [F1]", listOf("F1"))))
+
+        DecisionValidator.validate(request(), account) shouldBe account
+    }
+
+    @Test
     fun `invalid placeholders numerals controls and empty evidence reject full candidate`() {
         val invalidTexts = listOf("[F3]", "[F01]", "１２", "[-F1]", "строка\n[F1]")
 

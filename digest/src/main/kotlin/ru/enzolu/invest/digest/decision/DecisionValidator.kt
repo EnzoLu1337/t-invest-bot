@@ -105,9 +105,10 @@ object DecisionValidator {
         val codeTexts = facts.mapNotNull { fact ->
             fact.instrumentRef?.let(codesByInstrument::get)?.takeIf(instrumentCode::matches)
         }.distinct()
+        val accountRefs = facts.mapNotNull { it.accountRef }.distinct()
         var residual = factReference.replace(statement.text, "")
         if ('[' in residual || ']' in residual) return null
-        for (code in codeTexts) {
+        for (code in codeTexts + accountRefs) {
             val pattern = Regex("(?<![\\p{L}\\p{N}_./-])${Regex.escape(code)}(?![\\p{L}\\p{N}_./-])")
             residual = pattern.replace(residual, " ")
         }
