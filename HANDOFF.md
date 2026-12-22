@@ -64,7 +64,7 @@ rollout. Each kept the production broker read-only boundary.
   issuer financials use bounded providers and preserve `UNAVAILABLE` on absent
   optional services. CI run `50996334569` passed all jobs.
 
-The source branch contains these runtime commits through `83e96a3` and the
+The source branch contains these runtime commits through `34340f0` and the
 status-document commits `cc78b93`, `269c8a7` and `48210c0`. CI run `50991809370` for
 `8d0073f` was superseded by the successful CI run `50992304664` for
 `54c9ced`. The deployable runtime image is
@@ -77,6 +77,13 @@ The latest runtime image for `7765eaf` was published by successful CI run
 The latest ResearchCommand image is
 `ghcr.io/enzolu1337/t-invest-bot:sha-83e96a3` with digest
 `sha256:d1588656fbaa8d5b04819b047f402f640ac1faf166fdc114d80e91ebeb6f508c`.
+Commit `34340f0` improves Mini App warning presentation. Calendar warnings are
+shown once in a collapsed diagnostic block, digest text wraps inside its card,
+Assistant labels the optional model explanation clearly, and partial income
+results show the number of instruments without a complete calculation. CI run
+`51007063076` passed all jobs and published
+`ghcr.io/enzolu1337/t-invest-bot:sha-34340f0` with digest
+`sha256:b53ae4ffaede3fabe91ffe8808619f38ea77f750ef41bc20a556a1e5723c3419`.
 The previously published runtime image for `8f2f691` is
 `ghcr.io/enzolu1337/t-invest-bot:sha-8f2f691` with amd64 digest
 `sha256:8cfe3089433bba9139c98af5ebde514cfbbe8733bbc182eb89a5a15f67588779`.
