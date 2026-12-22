@@ -68,10 +68,10 @@ invest:
       deep-reasoning-effort: ${OMNIROUTE_DEEP_REASONING_EFFORT:high}
       ideas-enabled: ${IDEAS_OMNIROUTE_ENABLED:false}
       ideas-model: ${OMNIROUTE_IDEAS_MODEL:}
-      ideas-reasoning-effort: ${OMNIROUTE_IDEAS_REASONING_EFFORT:}
+      ideas-reasoning-effort: ${OMNIROUTE_IDEAS_REASONING_EFFORT:high}
       base-url: ${OMNIROUTE_URL:}
       api-key: ${OMNIROUTE_KEY:}
-      model: ${OMNIROUTE_DIGEST_MODEL:}
+      model: ${OMNIROUTE_DIGEST_MODEL:cx/gpt-6.3-astra}
 
 logging:
   level:

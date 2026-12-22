@@ -51,7 +51,7 @@ internal class OmniRouteChatModel(
     private val timeoutMillis: Long,
     builder: OkHttpClient.Builder,
     private val schemaName: String = DIGEST_PROMPT_VERSION.replace('-', '_'),
-    private val reasoningEffort: String? = null,
+    private val reasoningEffort: String? = "high",
     private val meter: CallMeter? = null,
     private val task: LlmTask = LlmTask.DIGEST,
 ) : ChatModel {

@@ -24,6 +24,11 @@ class InvestPropertiesTest {
     }
 
     @Test
+    fun `OmniRoute defaults use the configured Astra model`() {
+        OmniRouteProperties().model shouldBe "cx/gpt-6.3-astra"
+    }
+
+    @Test
     fun `market defaults point at the public MOEX and CBR hosts`() {
         MarketProperties() shouldBe MarketProperties("https://iss.moex.com", "https://www.cbr.ru", syncOnStartup = true)
     }

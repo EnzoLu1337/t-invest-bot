@@ -234,7 +234,7 @@ class OmniRouteDecisionAdapterTest {
         request.noCache shouldBe "true"
         request.body.jsonObject.getValue("model").jsonPrimitive.content shouldBe "synthetic-model"
         request.body.jsonObject.getValue("stream").jsonPrimitive.content shouldBe "false"
-        request.body.jsonObject.containsKey("reasoning_effort") shouldBe false
+        request.body.jsonObject.getValue("reasoning_effort").jsonPrimitive.content shouldBe "high"
         val format = request.body.jsonObject.getValue("response_format").jsonObject
         format.getValue("type").jsonPrimitive.content shouldBe "json_schema"
         val schema = format.getValue("json_schema").jsonObject
@@ -733,7 +733,8 @@ class OmniRouteDecisionAdapterTest {
             model.explain(request.copy(deep = deep)) shouldBe ExplanationResult.Text("Сверьте дату снимка.")
         }
         endpoint.captured.map { it.body.jsonObject["model"] } shouldBe listOf(JsonPrimitive("medium"), JsonPrimitive("strong"))
-        endpoint.captured.map { it.body.jsonObject["reasoning_effort"] } shouldBe listOf(null, JsonPrimitive("high"))
+        endpoint.captured.map { it.body.jsonObject["reasoning_effort"] } shouldBe
+            listOf(JsonPrimitive("high"), JsonPrimitive("high"))
         for (post in endpoint.captured) {
             val user = post.body.jsonObject.getValue("messages").jsonArray.last().jsonObject.getValue("content").jsonPrimitive.content
             user shouldBe "INTERPRET|QUOTE|DATED"
@@ -771,11 +772,11 @@ class OmniRouteDecisionAdapterTest {
         }
     }
 
-    @Test fun `idea effort is opt-in and invalid options never reach transport`() {
+    @Test fun `idea effort defaults to high and invalid options never reach transport`() {
         val endpoint = server { reply(it, 503, "failed") }
         val item = IdeaCase(IdeaKind.FUND, setOf(IdeaSupport.LIQUIDITY), setOf(IdeaRisk.TRACKING))
         OmniRouteIdeas(endpoint.baseUri, "key", "model").review(listOf(item)) shouldBe null
-        endpoint.captured.single().body.jsonObject.containsKey("reasoning_effort") shouldBe false
+        endpoint.captured.single().body.jsonObject["reasoning_effort"] shouldBe JsonPrimitive("high")
         shouldThrow<IllegalArgumentException> { OmniRouteIdeas(endpoint.baseUri, "key", "model", "unknown") }
         endpoint.captured.size shouldBe 1
     }

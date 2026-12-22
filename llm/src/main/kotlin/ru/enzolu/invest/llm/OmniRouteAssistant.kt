@@ -28,7 +28,7 @@ class OmniRouteAssistant(
         require(medium.isNotBlank() && strong.isNotBlank())
         require(effort in setOf("", "low", "medium", "high"))
     }
-    private val regular = route(baseUrl, apiKey, null, meter, LlmTask.ASSISTANT) to
+    private val regular = route(baseUrl, apiKey, effort.ifBlank { null }, meter, LlmTask.ASSISTANT) to
         Options().model(medium).outputSchema(SCHEMA).build()
     private val deep = route(baseUrl, apiKey, effort.ifBlank { null }, meter, LlmTask.DEEP) to
         Options().model(strong).outputSchema(SCHEMA).build()

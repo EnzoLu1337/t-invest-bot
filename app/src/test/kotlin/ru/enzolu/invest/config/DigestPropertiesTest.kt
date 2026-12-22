@@ -19,7 +19,7 @@ class DigestPropertiesTest {
     fun `ideas can select a separate model without changing digest or exposing identifiers`() {
         val defaults = OmniRouteProperties(model = "digest")
         defaults.effectiveIdeasModel shouldBe "digest"
-        defaults.ideasReasoningEffort shouldBe ""
+        defaults.ideasReasoningEffort shouldBe "high"
         val route = defaults.copy(ideasModel = "other-route", ideasReasoningEffort = "high")
         route.effectiveIdeasModel shouldBe "other-route"
         route.model shouldBe "digest"

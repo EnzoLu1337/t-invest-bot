@@ -24,7 +24,7 @@ import ru.enzolu.invest.domain.port.IdeaThesis
 
 /** One bounded request. No identifiers, personal data, untrusted text or free-form output. */
 class OmniRouteIdeas(
-    baseUrl: URI, apiKey: String, model: String, reasoningEffort: String = "", meter: CallMeter? = null,
+    baseUrl: URI, apiKey: String, model: String, reasoningEffort: String = "high", meter: CallMeter? = null,
 ) : IdeaAdvisor {
     private class Options : DefaultStructuredOutputChatOptions.Builder<Options>()
     private val chat = OmniRouteChatModel(validateBaseUrl(baseUrl), apiKey.also { require(it.isNotBlank()) },
