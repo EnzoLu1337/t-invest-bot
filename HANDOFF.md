@@ -1771,3 +1771,28 @@ Public adapter checks on 2026-12-17 matched 126 values across separate runs. PHO
 On 2026-12-17 the running app used only docker-compose.yml before and after the update. Telegram enabled. Corporate events, ratings, automatic digest and OmniRoute used their disabled defaults. The separate ratings-browser container stayed running. Corporate features were tested with disposable fixtures. After a Telegram connectivity outage, an unauthenticated HTTPS request to api.telegram.org returned 302 inside the app. Telegram Web and polling had intermittent connection failures. Live checks subsequently passed for `/news events`, «Какие новости?» with both feeds, and «По событиям». Both event paths reported no qualifying events, incomplete coverage and a disabled share calendar. After the financial statement update both Telegram paths passed again with the same limitations. After the annual metrics update, live Telegram checks of `/news financials PHOR` and the PHOR button on a new `/news` reply returned all 15 values and the issuer link. Live YDEX checks matched 21 values and all three source links via the default command, Q2 and Q1 buttons, then Q3 from a fresh /news keyboard. Positive comparisons and conflicts used synthetic events. Positive macro and rating matches, article budgets and historical rating reads were verified with synthetic data.
 
 Earlier checks used different feature settings. Preserve actual runtime overrides and the read-only config mount. Do not dump Compose config, container environment or raw logs. The local research update adds migration 027. Live Telegram checks passed for /news with three CBR links, MOEX article links and source-checked dates for a restriction and an index launch, /ideas and a position question. The latest /news reply showed price scan coverage and status, both feeds and article buttons. Same-day promotion was verified with synthetic data. Verified the reference-price limit in Telegram for MOEX 107105 and the two dates locally against ISS 107098. Live Telegram checks confirmed three matching exchange rates and the ISS/public MOEX excerpt match. Conflicts were tested with synthetic data. Live /news keyrate verified the model extraction and the direct CBR table fallback. Synthetic Telegram checks now show explicit rate conflicts, while out-of-range extracted rates stay unconfirmed. Search discovery in the running bot missed the table. Watch changes were tested only on synthetic data. No remote deployment is part of this handoff.
+
+## 2026-12-22 post-deploy verification
+
+Commits `e1b66fb` and `ecc1253` were pushed separately to `main`. CI run
+`51012964294` passed JVM verification, release-contract verification and container
+publication. The published image was `ghcr.io/enzolu1337/t-invest-bot:sha-ecc1253`
+with digest `sha256:9f4ad302715891625bf22d3362250ac7c9568993db1e2e879a177f6a9bd7ee93`.
+The VM was updated from the immutable image. Readiness returned `UP` and the public
+Mini App shell returned HTTP 200.
+
+The deploy exposed an operational permission issue in the ignored read-only config
+mount. `/opt/invest/config/instrument-actions.yaml` was `0600 root:root` while the
+application runs as uid 10001. The deploy fixed the mode to `0644`, after which the
+startup market sync stored 31 bars with zero warnings. A live owner-chat
+`/portfolio full` then reported four applied transformations and no missing
+transformation data. The remaining historical reconciliation warning concerns
+`TRUR@` and one unnamed instrument and requires separate source-history work.
+
+The Mini App fixes are covered by focused tests. Assistant purchase questions no
+longer match the generic price intent, calendar coverage labels no longer expose
+raw `CorporateKey` values, mobile navigation keeps one horizontal bottom bar, and
+long warning/calendar values wrap inside cards. Calendar support remains limited to
+ordinary and preferred TQBR shares in RUB. The unsupported-instrument warning now
+states that scope explicitly. The deployed AyuGram shell should be reopened after
+cache invalidation before judging the new CSS visually.
