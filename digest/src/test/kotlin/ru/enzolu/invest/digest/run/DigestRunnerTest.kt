@@ -24,10 +24,27 @@ import ru.enzolu.invest.domain.digest.NoCommentary
 import ru.enzolu.invest.domain.digest.PartStatus
 import ru.enzolu.invest.domain.digest.SendOutcome
 import ru.enzolu.invest.domain.port.DecisionPort
+import ru.enzolu.invest.domain.port.DecisionResponseCapture
 import ru.enzolu.invest.domain.port.TradingCalendar
 import ru.enzolu.invest.domain.port.DigestSender
 
 class DigestRunnerTest {
+    @Test
+    fun `validation failure keeps the rejected response for explicit inspection`() {
+        val fixture = DigestRunFixture()
+        fixture.input = fixture.modelEligibleInput
+        fixture.diagnostics = DigestModelDiagnostics()
+        fixture.decide = object : DecisionPort, DecisionResponseCapture {
+            override fun decide(request: ru.enzolu.invest.domain.digest.DecisionRequest): Commentary =
+                Commentary.Valid(fixture.invalidDecision)
+
+            override fun consumeLastResponse(): String = "{\"headline\":[\"unverified\"]}"
+        }
+
+        fixture.runner().manual("diagnostic") shouldBe RunReply.Delivered
+        fixture.diagnostics?.consume(fixture.now)?.response shouldBe "{\"headline\":[\"unverified\"]}"
+    }
+
     @Test
     fun `preview research follows exact stored facts and fresh respects admission`() {
         val fixture = DigestRunFixture()

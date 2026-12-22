@@ -113,6 +113,15 @@ class CommandRouterTest {
     }
 
     @Test
+    fun `digest debug is owner only`() {
+        val command = DigestCommand("destination", debug = { "<b>unverified</b>" }) { RunReply.Delivered }
+        val bot = CommandRouter(portfolio, MarketCommand({ emptyMarket }, MarketRenderer()), check, command)
+
+        bot.message(1, "/digest debug", false)!!.html shouldContain "Неизвестная команда"
+        bot.handle(1, "/digest debug") shouldBe "<b>unverified</b>"
+    }
+
+    @Test
     fun `why is private and only reads valid observation numbers and strict dates`() {
         val seen = mutableListOf<Pair<Int, LocalDate?>>()
         val bot = CommandRouter(portfolio, MarketCommand({ emptyMarket }, MarketRenderer()), check,

@@ -29,6 +29,7 @@ import ru.enzolu.invest.domain.digest.PartStatus
 import ru.enzolu.invest.domain.digest.ResearchReplay
 import ru.enzolu.invest.domain.digest.SendOutcome
 import ru.enzolu.invest.domain.port.DecisionPort
+import ru.enzolu.invest.domain.port.DecisionResponseCapture
 import ru.enzolu.invest.domain.port.DigestRunStore
 import ru.enzolu.invest.domain.port.DigestSender
 import ru.enzolu.invest.domain.port.LockedDigestDate
@@ -62,6 +63,7 @@ class DigestRunner(
     private val history: ru.enzolu.invest.domain.port.RecommendationHistory? = null,
     private val bars: ru.enzolu.invest.domain.port.MarketBarRepository? = null,
     private val events: ru.enzolu.invest.domain.port.CorporateEventsRepository? = null,
+    private val diagnostics: DigestModelDiagnostics? = null,
 ) {
     init { require(manualCap >= 0) { "Manual digest cap must be non-negative" } }
 
@@ -195,6 +197,10 @@ class DigestRunner(
                     Commentary.Absent(NoCommentary.PROVIDER_FAILED)
                 }
             }
+            val response = (model as? DecisionResponseCapture)?.consumeLastResponse()
+            if (response != null && commentary is Commentary.Absent && commentary.reason in
+                setOf(NoCommentary.INVALID_RESPONSE, NoCommentary.VALIDATION_FAILED)
+            ) diagnostics?.record(commentary.reason, response, clock.instant())
             if (request != null && commentary is Commentary.Absent) {
                 val elapsedMs = (System.nanoTime() - started) / 1_000_000
                 logger.warn("Digest commentary unavailable: reason={} elapsedMs={}", commentary.reason.name, elapsedMs)

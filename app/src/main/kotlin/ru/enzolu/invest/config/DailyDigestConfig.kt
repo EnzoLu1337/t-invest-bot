@@ -23,6 +23,7 @@ import ru.enzolu.invest.digest.render.DailyDigestRenderer
 import ru.enzolu.invest.digest.render.ResearchCommand
 import ru.enzolu.invest.digest.render.ShareIdeas
 import ru.enzolu.invest.digest.run.DigestRunner
+import ru.enzolu.invest.digest.run.DigestModelDiagnostics
 import ru.enzolu.invest.domain.digest.DigestRole
 import ru.enzolu.invest.domain.port.DecisionPort
 import ru.enzolu.invest.domain.port.DigestRunStore
@@ -103,6 +104,9 @@ class DailyDigestConfig {
     }
 
     @Bean
+    fun digestModelDiagnostics() = DigestModelDiagnostics()
+
+    @Bean
     fun digestRunner(
         clock: Clock,
         store: DigestRunStore,
@@ -128,6 +132,7 @@ class DailyDigestConfig {
         shadowOrders: ShadowOrderRepository,
         sandboxPortfolio: ObjectProvider<SandboxPortfolioReader>,
         tinvest: TinvestProperties,
+        diagnostics: DigestModelDiagnostics,
     ): DigestRunner {
         val facts = StoredFactSheet(sync, analysis, overview, policy, overrides, corporateCalendar, fundamentals)
         return DigestRunner(
@@ -187,6 +192,7 @@ class DailyDigestConfig {
             },
             manualCap = properties.manualCap,
             sender = sender,
+            diagnostics = diagnostics,
         )
     }
 
@@ -194,11 +200,13 @@ class DailyDigestConfig {
     fun dailyDigestRenderer() = DailyDigestRenderer()
 
     @Bean
-    fun digestCommand(sender: DigestSender, runner: DigestRunner, properties: DailyDigestProperties) = DigestCommand(
+    fun digestCommand(sender: DigestSender, runner: DigestRunner, properties: DailyDigestProperties,
+        diagnostics: DigestModelDiagnostics, clock: Clock) = DigestCommand(
         destination = sender.destination,
         testPreview = if (properties.testEnabled) runner::testPreview else null,
         fresh = if (properties.researchEnabled) runner::fresh else null,
         run = runner::manual,
+        debug = { diagnostics.renderTelegram(clock.instant()) },
     )
 
     @Bean(destroyMethod = "close")

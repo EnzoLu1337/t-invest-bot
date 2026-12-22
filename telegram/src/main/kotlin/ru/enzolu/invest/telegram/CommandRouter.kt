@@ -275,6 +275,7 @@ class CommandRouter(
             Action.SHADOW -> return Reply(checkNotNull(shadow).invoke(args))
             Action.DIGEST -> {
                 val command = checkNotNull(digest)
+                if (args == "debug") return if (interactive) Reply(command.debug()) else Reply(UNKNOWN)
                 val status = when {
                     queryId != null -> command.callback(queryId)
                     messageId != null -> command.run(messageId, args, interactive)

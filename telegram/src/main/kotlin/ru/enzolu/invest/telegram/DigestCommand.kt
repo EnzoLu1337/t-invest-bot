@@ -12,8 +12,11 @@ class DigestCommand(
     private val destination: String,
     private val testPreview: ((String) -> RunReply)? = null,
     private val fresh: ((String) -> RunReply)? = null,
+    private val debug: (() -> String)? = null,
     private val run: (String) -> RunReply,
 ) {
+    fun debug(): String = debug?.invoke() ?: "Диагностика ответа модели недоступна."
+
     fun run(messageId: Long, args: String, interactive: Boolean): String? {
         val execute = when {
             args.isBlank() -> run

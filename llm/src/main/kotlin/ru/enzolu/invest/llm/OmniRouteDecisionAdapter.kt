@@ -14,6 +14,7 @@ import ru.enzolu.invest.domain.digest.DIGEST_PROMPT_VERSION
 import ru.enzolu.invest.domain.digest.DecisionRequest
 import ru.enzolu.invest.domain.digest.NoCommentary
 import ru.enzolu.invest.domain.port.DecisionPort
+import ru.enzolu.invest.domain.port.DecisionResponseCapture
 
 /** One bounded, evidence-only structured commentary request to an explicitly configured OmniRoute route. */
 class OmniRouteDecisionAdapter internal constructor(
@@ -23,7 +24,7 @@ class OmniRouteDecisionAdapter internal constructor(
     timeout: Duration = MAX_TIMEOUT,
     builder: OkHttpClient.Builder,
     meter: CallMeter? = null,
-) : DecisionPort {
+) : DecisionPort, DecisionResponseCapture {
     constructor(baseUrl: URI, apiKey: String, model: String, timeout: Duration = MAX_TIMEOUT, meter: CallMeter? = null) :
         this(baseUrl, apiKey, model, timeout, OkHttpClient.Builder(), meter)
 
@@ -36,8 +37,12 @@ class OmniRouteDecisionAdapter internal constructor(
     private val promptText = resourceText("/digest/$DIGEST_PROMPT_VERSION.txt")
     private val schemaText = resourceText("/digest/$DIGEST_PROMPT_VERSION.schema.json")
     private val chatModel: ChatModel = OmniRouteChatModel(endpointBase, configuredKey, durationMillis, builder, meter = meter)
+    @Volatile private var lastResponse: String? = null
+
+    override fun consumeLastResponse(): String? = lastResponse.also { lastResponse = null }
 
     override fun decide(request: DecisionRequest): Commentary {
+        lastResponse = null
         val encoded = try {
             DecisionJson.encode(request)
         } catch (_: Exception) {
@@ -51,6 +56,7 @@ class OmniRouteDecisionAdapter internal constructor(
             val options = DigestOptionsBuilder().model(configuredModel).outputSchema(schemaText).build()
             val response = chatModel.call(Prompt(listOf(SystemMessage(promptText), UserMessage(encoded)), options))
             val content = response.result?.output?.text ?: return Commentary.Absent(NoCommentary.INVALID_ENVELOPE)
+            lastResponse = content
             val candidate = try {
                 DecisionJson.decode(content)
             } catch (_: Exception) {

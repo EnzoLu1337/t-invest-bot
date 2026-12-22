@@ -31,6 +31,7 @@ internal class DigestRunFixture(parts: List<String> = listOf("digest")) {
     var build: (Instant) -> DigestInput = { buildCalls++; input }
     var buildCalls = 0
     var decide: DecisionPort? = null
+    var diagnostics: DigestModelDiagnostics? = null
     var calendar: TradingCalendar = TradingCalendar { MarketSession.Trading(Instant.parse("2026-12-08T16:00:00Z")) }
     var renderWith: ((DigestInput, DigestRole, Commentary) -> List<String>)? = { _, _, _ -> store.nextParts }
     var sender: (String) -> SendOutcome = { SendOutcome.Accepted(1) }
@@ -67,6 +68,7 @@ internal class DigestRunFixture(parts: List<String> = listOf("digest")) {
                 return sender(html)
             }
         },
+            diagnostics = diagnostics,
     )
 
     private fun emptyInput() = DigestInput(
