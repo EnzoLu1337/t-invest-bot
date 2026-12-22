@@ -18,11 +18,11 @@ separate. Production remains read-only.
 
 The parity implementation adds Market, Calendar, Dividends, Ideas, Watchlist,
 Position, Assistant, Cost and Digest navigation plus authenticated structured
-routes. It adds bounded Income views, canonical News metadata, portfolio detail
-and explicit owner-triggered refresh jobs with cooldown and admission locking.
-Missing structured sources are returned as `UNAVAILABLE` and policy-blocked
-mutations as `DISABLED`. Telegram-only controls remain `/help`, `/menu`,
-`/hide`, `/check` and `/cancel`.
+routes. It adds bounded Income views, canonical News metadata, portfolio detail,
+explicit owner-triggered refresh jobs, saved-digest explanations, policy checks
+and ResearchCommand actions. Optional provider absence remains explicit as
+`UNAVAILABLE`, while policy-blocked mutations remain `DISABLED`. Telegram-only
+navigation controls remain `/help`, `/menu`, `/hide` and `/cancel`.
 
 ## Mini App remaining-transfer slices
 
