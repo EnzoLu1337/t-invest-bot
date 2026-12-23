@@ -170,10 +170,20 @@ UP, `/web/index.html` returns HTTP 200, the root redirects to the Mini App, and 
 unauthenticated web API returns HTTP 401. The owner-chat `/status` command responded
 after the restart. It reports `WARNING` because stored market data is stale and the
 post-start synchronization has not run yet. AI is `OK` at `0/80`, sandbox submissions
-are zero, review remains disabled by configuration, and production trading stays
+are zero, review had not yet been run in that status snapshot, and production trading stays
 read-only. The first update attempt contained a locally typed incomplete digest and
 stopped before pulling or recreating `app`; the full digest was corrected before the
 successful rollout.
+
+An owner-controlled Telegram `/review news candidates` smoke was then run after
+deployment. The command reached the deployed flow and returned a persisted `BLOCKED`
+report with `UNAVAILABLE` coverage. The first attempt identified `STALE_PORTFOLIO`.
+After read-only `/portfolio`, `/market` and `/news` refreshes, the latest attempt still
+reported that verified market and news facts were unavailable. No model recommendation
+or broker write was produced. This is the expected safe boundary for incomplete data,
+but the successful AI recommendation path remains an open external acceptance gate.
+The runtime remains on the implementation image `sha-8c4bcfc`. Follow-up commit
+`aa2b4ec` only records documentation and plan status and was intentionally not deployed.
 
 ## Current roadmap status
 

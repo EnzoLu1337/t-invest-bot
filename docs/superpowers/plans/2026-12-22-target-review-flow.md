@@ -259,6 +259,7 @@ Evening automation → /digest → deterministic digest plus optional commentary
 4. Enable `/review` for the owner in Telegram and verify read-only `/check` handoffs.
 5. Enable the Mini App review tab and verify authenticated routes.
 6. Run one owner-controlled review with AI enabled, inspect `/cost`, inspect diagnostics if needed, and compare every recommendation with local evidence.
+   - On 2026-12-23 the deployed smoke reached `/review`, but returned `BLOCKED` with `UNAVAILABLE` coverage because verified portfolio/market/news inputs were unavailable. The safe blocking path is verified. A successful AI recommendation run remains pending fresh verified inputs.
 7. Keep automatic evening digest behavior unchanged until the review flow has passed at least one full evaluation cycle.
 8. Deploy only after CI, database backup, health, readiness, and Mini App smoke checks pass.
 
