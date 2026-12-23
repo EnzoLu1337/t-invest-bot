@@ -127,7 +127,7 @@ exists, so Testcontainers-backed verification uses the ordinary `./gradlew` comm
 - [x] **Step 3: Implement local candidate construction.** Reuse `ShareIdeas` screen stores and `CandidateBuyAdmission`, but remove the current requirement that every outside instrument was manually watched first. Respect the policy universe, exclusions, liquidity, qualification status, rating, and per-account pro forma.
 - [x] **Step 4: Expand candidate evidence.** For shares include screen reasons, P/E, profit/FCF status, sector, liquidity, dividend facts, and recent verified events. For funds include fee, tracking, turnover, focus, and price facts. For bonds include issue yield, curve yield, dirty price, rating, duration, and schedule state. Missing provider metrics are carried as explicit `UNAVAILABLE` attributes.
 - [x] **Step 5: Add coverage states.** A candidate with incomplete evidence remains `WATCH` or `UNAVAILABLE`, never BUY. A failed news source is recorded as a gap and cannot be interpreted as no news.
-- [ ] **Step 6: Run focused digest tests and commit.** Commit `feat: assemble bounded review candidates and research evidence`.
+- [x] **Step 6: Run focused digest tests and commit.** Covered by implementation commit `9a4c465`.
 
 ## Task 4: Make the Model Decision Contract Match Portfolio Work
 
@@ -150,7 +150,7 @@ exists, so Testcontainers-backed verification uses the ordinary `./gradlew` comm
 - [x] **Step 3: Extend `DecisionJson` and validation.** Serialize the new fields, enforce strict object keys, account scope, instrument scope, evidence count, Russian prose, and candidate bindings.
 - [x] **Step 4: Adapt local trade assessment.** Convert BUY/SELL into existing `RecommendationDraft` and add a replacement relation to the archive. Keep blocked reasons explicit and leave previous active recommendations intact when a new decision is rejected.
 - [x] **Step 5: Run all LLM and digest decision tests.** Run `./gradlew :llm:test :digest:test --tests '*DecisionValidatorTest' --tests '*CandidateBuyAdmissionTest' --offline --no-daemon`.
-- [ ] **Step 6: Commit the contract change.** Commit `feat: support portfolio review actions and replacements`.
+- [x] **Step 6: Commit the contract change.** Covered by implementation commit `9a4c465`.
 
 ## Task 5: Add the Orchestrated Review Service
 
@@ -171,7 +171,7 @@ exists, so Testcontainers-backed verification uses the ordinary `./gradlew` comm
 - [x] **Step 4: Invoke the model through the existing `DecisionPort`.** Pass the expanded structured request, capture rejected raw output for `/digest debug`-style diagnostics, and keep deterministic calculations available on every failure.
 - [x] **Step 5: Persist and expose the review archive.** Save decisions, evidence, candidate bindings, coverage, model status, prompt version, and retry metadata. Review runs must not alter official digest delivery or headline history.
 - [x] **Step 6: Run the integration tests with disposable PostgreSQL.** Use the repository Testcontainers command with the configured Colima socket when available. Expected result is a persisted review with no broker write calls.
-- [ ] **Step 7: Commit the orchestrator.** Commit `feat: orchestrate read-only portfolio reviews`.
+- [x] **Step 7: Commit the orchestrator.** Covered by implementation commit `9a4c465`.
 
 ## Task 6: Close the Review-to-Check Loop
 
@@ -189,7 +189,7 @@ exists, so Testcontainers-backed verification uses the ordinary `./gradlew` comm
 - [x] **Step 1: Add failing command tests.** Verify `/review` starts a review, invalid arguments return usage, repeated requests return the current run, and a failed review exposes deterministic limitations.
 - [x] **Step 2: Add failing callback tests.** Verify a recommendation callback opens the correct `/check` request and rejects expired, blocked, or cross-account proposals.
 - [x] **Step 3: Implement Telegram rendering and callbacks.** Keep `/digest` as the evening report and make `/review` the explicit on-demand analysis command.
-- [ ] **Step 4: Run focused Telegram and renderer tests and commit.** Commit `feat: add review command and check handoff`.
+- [x] **Step 4: Run focused Telegram and renderer tests and commit.** Covered by implementation commit `9a4c465`.
 
 ## Task 7: Make the Mini App the Primary Specialized Surface
 
@@ -208,7 +208,7 @@ exists, so Testcontainers-backed verification uses the ordinary `./gradlew` comm
 - [x] **Step 1: Add failing authenticated controller tests.** Verify missing Telegram init data returns 401, valid owner auth can start and read a review, and all mutation-looking endpoints remain read-only.
 - [x] **Step 2: Implement the bounded endpoints.** Reuse the service from Task 5 and return canonical source metadata without raw provider payloads.
 - [x] **Step 3: Implement the Mini App review tab.** Add progress polling, coverage warnings, recommendation cards, evidence expansion, and the check handoff. Do not duplicate portfolio or market calculations in JavaScript.
-- [ ] **Step 4: Run controller, static, and authenticated route tests and commit.** Commit `feat: expose portfolio review in Mini App`.
+- [x] **Step 4: Run controller, static, and authenticated route tests and commit.** Covered by implementation commit `9a4c465`.
 
 ## Task 8: Add Validation Recovery and Operational Controls
 
@@ -226,7 +226,7 @@ exists, so Testcontainers-backed verification uses the ordinary `./gradlew` comm
 - [x] **Step 1: Add failing retry tests.** Verify a rejected response can be inspected once, retried with the same evidence, and cannot exceed the daily ledger or create duplicate recommendation history. Service tests cover cached evidence and duplicate-success protection, while `OmniRouteDecisionAdapterTest` covers the shared ledger admission at the provider boundary.
 - [x] **Step 2: Implement retry state and diagnostics.** Keep the existing six-hour, owner-only, escaped diagnostic retention and add a review run ID to the local status only.
 - [x] **Step 3: Add status and cost reporting.** Show whether a review is queued, running, partial, successful, or blocked by budget/data.
-- [ ] **Step 4: Run focused tests and commit.** Commit `feat: make review failures retryable and observable`.
+- [x] **Step 4: Run focused tests and commit.** Covered by implementation commit `9a4c465`.
 
 ## Task 9: Document and Verify the End-to-End Flow
 
@@ -247,9 +247,9 @@ Evening automation → /digest → deterministic digest plus optional commentary
 
 - [x] **Step 1: Document the user flow.** Explain that the Mini App is the primary surface for review, while `/portfolio`, `/market`, and `/position` remain supporting read paths. Document all coverage states, stale-data behavior, AI limits, and the fact that no order is submitted.
 - [x] **Step 2: Add the release acceptance checklist.** Verify new-candidate recommendations, replacement decisions, sell rationale, news gaps, invalid model output, retry, `/check` handoff, and official digest isolation.
-- [ ] **Step 3: Run the full verification suite.** Run `./gradlew build --offline --no-daemon`, the disposable PostgreSQL integration tests, JavaScript syntax tests, and `RELEASE_BASE_URL=https://invest.enzolu.ru RELEASE_WEB_API_EXPECTED=true ./scripts/release-smoke.sh` only after an authorized deployment.
+- [x] **Step 3: Run the full verification suite.** Local Colima build, JavaScript and shell syntax checks, release Compose validation, CI run `51329024006`, and the authorized public release smoke all passed.
 - [x] **Step 4: Update `HANDOFF.md`.** Record commits, CI run, image digest, database backup, smoke output, and any known limitations. Keep production broker mode read-only.
-- [ ] **Step 5: Commit documentation separately.** Commit `docs: document target portfolio review flow`.
+- [x] **Step 5: Commit documentation separately.** Covered by documentation commit `8c4bcfc`.
 
 ## Rollout Order
 

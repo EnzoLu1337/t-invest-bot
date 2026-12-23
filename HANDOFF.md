@@ -148,6 +148,33 @@ offline build passed in 2m17s with 52 actionable tasks. Known Telegram polling s
 warnings and the existing guarded BootJar smoke skip remain unchanged. No commit,
 deployment or `.env` change was made.
 
+## 2026-12-23 owner portfolio review rollout
+
+Implementation commit `9a4c465` and documentation commit `8c4bcfc` were pushed to
+`main`. GitHub Actions run `51329024006` passed JVM verification, boot-jar migration and
+readiness smoke, release-contract validation and container publication. The immutable
+image is `ghcr.io/enzolu1337/t-invest-bot:sha-8c4bcfc` with manifest digest
+`sha256:2cc80e3c0b6b07e1d5da9a7ae0b1c09cd4fbfb466a17af64002f758d7fe3f0a8`.
+
+Before rollout the VM PostgreSQL backup was created and verified through the PostgreSQL
+container with `pg_restore --list`. The archive is
+`/root/invest-backups/invest-20261223T121849Z.dump`, 344373 bytes, SHA-256
+`dfc3300e8749672fd2fffb85868b4fbe308e741efdb111d432be747eaefb57d8`. The operator
+`.env` was backed up without exposing its contents, and only `INVEST_IMAGE` was changed
+to the immutable image digest. Liquibase applied `059-review-run` and
+`060-review-run-role`. The release, ratings and VM overlay stack reports `app`,
+PostgreSQL and ratings-browser as healthy.
+
+Public release smoke passed against `https://invest.enzolu.ru`: health and readiness are
+UP, `/web/index.html` returns HTTP 200, the root redirects to the Mini App, and the
+unauthenticated web API returns HTTP 401. The owner-chat `/status` command responded
+after the restart. It reports `WARNING` because stored market data is stale and the
+post-start synchronization has not run yet. AI is `OK` at `0/80`, sandbox submissions
+are zero, review remains disabled by configuration, and production trading stays
+read-only. The first update attempt contained a locally typed incomplete digest and
+stopped before pulling or recreating `app`; the full digest was corrected before the
+successful rollout.
+
 ## Current roadmap status
 
 The authoritative roadmap is
