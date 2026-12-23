@@ -256,7 +256,7 @@ class OmniRouteDecisionAdapterTest {
         val rootSchema = schema.getValue("schema").jsonObject
         rootSchema.getValue("type").jsonPrimitive.content shouldBe "object"
         rootSchema.getValue("required").jsonArray.map { it.jsonPrimitive.content } shouldContainExactly
-            listOf("noMaterialChange", "headline", "changes", "watch", "trades")
+            listOf("noMaterialChange", "headline", "changes", "watch", "trades", "review")
         rootSchema.getValue("additionalProperties").jsonPrimitive.content shouldBe "false"
         val schemaProperties = rootSchema.getValue("properties").jsonObject
         schemaProperties.keys shouldContainExactly setOf("noMaterialChange", "headline", "changes", "watch", "trades", "review")
