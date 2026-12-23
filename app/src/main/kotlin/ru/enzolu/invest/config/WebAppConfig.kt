@@ -79,6 +79,11 @@ class WebAppConfig {
     fun webCheckExecutionSource(service: CheckService): WebCheckExecutionSource = checkWebExecutionSource(service)
 
     @Bean
+    fun webReviewAccountResolver(sync: PortfolioSync): WebReviewAccountResolver = WebReviewAccountResolver { ref ->
+        resolveReviewAccount(sync, ref)
+    }
+
+    @Bean
     fun webResearchActionSource(command: Optional<ResearchCommand>): WebResearchActionSource = researchWebActionSource(command.orElse(null))
 
     @Bean
@@ -330,6 +335,7 @@ private fun OperationalStatus.toWeb() = WebOperationalStatus(
     sandboxExecutor = sandboxExecutor.toWeb(),
     ai = ai.toWeb(),
     warnings = warnings,
+    review = review.toWeb(),
 )
 
 private fun OperationalComponent.toWeb() = WebOperationalComponent(

@@ -126,6 +126,7 @@ data class WebOperationalStatus(
     val sandboxExecutor: WebOperationalComponent,
     val ai: WebOperationalComponent,
     val warnings: List<String>,
+    val review: WebOperationalComponent = WebOperationalComponent("DISABLED", null, null, "Ревью ещё не запускалось", emptyList()),
 )
 
 data class WebOperationalComponent(

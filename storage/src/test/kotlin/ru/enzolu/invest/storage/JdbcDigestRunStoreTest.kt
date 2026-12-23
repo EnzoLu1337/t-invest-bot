@@ -32,6 +32,9 @@ import ru.enzolu.invest.domain.policy.Band
 import ru.enzolu.invest.domain.policy.PolicyStatus
 import ru.enzolu.invest.domain.port.LockedDigestDate
 import ru.enzolu.invest.domain.portfolio.BrokerAccountType
+import ru.enzolu.invest.domain.review.ReviewArchiveState
+import ru.enzolu.invest.domain.review.ReviewCoverage
+import ru.enzolu.invest.domain.review.ReviewRunStatus
 import ru.enzolu.invest.storage.digest.JdbcDigestRunStore
 import ru.enzolu.invest.storage.json.DigestArchiveJson
 
@@ -107,6 +110,21 @@ class JdbcDigestRunStoreTest @Autowired constructor(
         history.issued(date, date).map { it.second.code } shouldContainExactly listOf("SYNTH1", "SYNTH2")
         JdbcClient.create(dataSource).sql("select count(*) from digest_observation where run_id in (:ids)")
             .param("ids", reviewIds.take(2)).query(Long::class.java).single() shouldBe 0
+    }
+
+    @Test
+    fun `review report survives reopening the digest run store`() {
+        val state = ReviewArchiveState(0L, now, ReviewRunStatus.BLOCKED, ReviewCoverage.PARTIAL,
+            gaps = listOf("synthetic gap"))
+        val runId = requireNotNull(store().tryWithDate(date) { locked ->
+            val run = locked.start(DigestRunKind.REVIEW, DigestRole.REVIEW, now, destination)
+            val persisted = state.copy(runId = run.id)
+            locked.publishReview(run.id, archive().copy(reviewReport = persisted))
+            run.id
+        })
+
+        store().reviewReport(runId) shouldBe state.copy(runId = runId).report()
+        store().latestReviewReport() shouldBe state.copy(runId = runId).report()
     }
 
     @Test fun `assistant only reads first part of latest fully delivered official issue`() {

@@ -23,6 +23,7 @@ data class CandidateBuyContext(
     val benchmark: Fact? = null,
     val tradeEvidence: Map<String, TradeEvidence>,
     val facts: List<Fact> = emptyList(),
+    val attributes: Map<String, String> = emptyMap(),
 )
 
 /**

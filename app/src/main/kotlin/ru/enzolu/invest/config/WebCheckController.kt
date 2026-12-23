@@ -39,11 +39,13 @@ class WebCheckController(
         val ticker = request.ticker.trim().takeIf { it.length in 1..64 && it.all { char -> char.isLetterOrDigit() || char in ".-_@" } }
             ?: return ResponseEntity.badRequest().build()
         val lots = request.lots.toIntOrNull()?.takeIf { it in 1..1_000_000 } ?: return ResponseEntity.badRequest().build()
+        val account = request.account?.trim()?.takeIf { it.matches(Regex("[A-Za-z0-9._-]{1,32}")) }
+        if (request.account != null && account == null) return ResponseEntity.badRequest().build()
         val price = request.price?.trim()?.takeIf(String::isNotBlank)?.let {
             it.toBigDecimalOrNull()?.takeIf { value -> value.signum() > 0 && value.scale() <= 9 }
         }
         if (request.price != null && price == null) return ResponseEntity.badRequest().build()
-        return ResponseEntity.ok(checkSource.check(WebCheckRequest(side.name, ticker, lots.toString(), price?.toPlainString())))
+        return ResponseEntity.ok(checkSource.check(WebCheckRequest(side.name, ticker, lots.toString(), price?.toPlainString(), account)))
     }
 
     private fun authenticated(initData: String?) = initData != null && auth.authenticate(initData) != null
@@ -55,7 +57,13 @@ fun interface WebCheckSuggestionsSource {
 
 fun interface WebCheckExecutionSource { fun check(request: WebCheckRequest): WebCheckResponse }
 
-data class WebCheckRequest(val side: String, val ticker: String, val lots: String, val price: String?)
+data class WebCheckRequest(
+    val side: String,
+    val ticker: String,
+    val lots: String,
+    val price: String?,
+    val account: String? = null,
+)
 
 data class WebCheckSuggestion(val ticker: String, val assetClass: String, val lot: Int, val currency: String)
 
@@ -89,6 +97,7 @@ fun checkWebExecutionSource(service: CheckService): WebCheckExecutionSource = We
                 ticker = request.ticker,
                 lots = request.lots.toInt(),
                 price = request.price?.toBigDecimalOrNull(),
+                expectedAccount = request.account,
             ))
             when (result) {
             is CheckResult.Rejected -> WebCheckResponse("REJECTED", result.reason, false)

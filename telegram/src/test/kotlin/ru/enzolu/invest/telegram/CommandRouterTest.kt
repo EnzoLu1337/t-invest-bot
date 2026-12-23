@@ -47,6 +47,9 @@ import ru.enzolu.invest.domain.port.NewsSource
 import ru.enzolu.invest.domain.port.Publication
 import ru.enzolu.invest.digest.render.ResearchCommand
 import ru.enzolu.invest.digest.run.RunReply
+import ru.enzolu.invest.domain.review.PortfolioReviewReport
+import ru.enzolu.invest.domain.review.ReviewCoverage
+import ru.enzolu.invest.domain.review.ReviewRunStatus
 
 import ru.enzolu.invest.analytics.consistency.ConsistencyReport
 import ru.enzolu.invest.digest.analysis.PriceMove
@@ -1429,5 +1432,22 @@ class CommandRouterTest {
         full.handle("/status") shouldBe "STATUS"
         full.handle("/status extra") shouldBe "Использование /status"
         full.message(1, "/status", false)!!.html shouldBe "Неизвестная команда. Список команд: /help"
+    }
+
+    @Test
+    fun `review command routes bounded arguments and rejects unsupported ones`() {
+        val full = CommandRouter(
+            portfolio, MarketCommand({ emptyMarket }, MarketRenderer()), check,
+            review = ReviewCommand({ request ->
+                request.includeMarketNews shouldBe false
+                request.includeCandidates shouldBe false
+                request.accountRefs shouldBe setOf("A1")
+                PortfolioReviewReport(7L, request.capturedAt, ReviewRunStatus.BLOCKED, ReviewCoverage.UNAVAILABLE)
+            }, Clock.fixed(Instant.parse("2026-12-23T12:00:00Z"), ZoneOffset.UTC)),
+        )
+
+        full.handle("/review no-news no-candidates account A1") shouldContain "Ревью портфеля"
+        full.handle("/review unknown") shouldContain "/review [news|no-news]"
+        full.message(1, "/review", false)!!.html shouldBe "Неизвестная команда. Список команд: /help"
     }
 }

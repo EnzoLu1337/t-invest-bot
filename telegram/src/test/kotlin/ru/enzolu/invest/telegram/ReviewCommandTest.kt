@@ -12,14 +12,81 @@ import ru.enzolu.invest.domain.review.ReviewCoverage
 import ru.enzolu.invest.domain.review.ReviewRunStatus
 import ru.enzolu.invest.domain.digest.EvidenceStatement
 import ru.enzolu.invest.domain.digest.ReviewDecision
+import ru.enzolu.invest.telegram.api.Markup
 
 class ReviewCommandTest {
+    @Test
+    fun `review coverage uses candidate evidence when report evidence is empty`() {
+        val now = Instant.parse("2026-12-23T12:00:00Z")
+        val evidence = ru.enzolu.invest.domain.review.ReviewEvidence(
+            "F9", ru.enzolu.invest.domain.review.ReviewEvidenceSource.CANDIDATE_SCREEN,
+            now.atZone(java.time.ZoneOffset.UTC).toLocalDate(), accountRef = "A1", instrumentRef = "I1", metric = "SCREEN_SCORE",
+            coverage = ReviewCoverage.PARTIAL,
+        )
+        val report = PortfolioReviewReport(
+            11L, now, ReviewRunStatus.SUCCEEDED, ReviewCoverage.PARTIAL,
+            candidates = listOf(ru.enzolu.invest.domain.review.ReviewCandidate(
+                "I1", "SBER", "A1", false, listOf(evidence), ReviewCoverage.PARTIAL,
+            )),
+            decisions = listOf(ReviewDecision(
+                ReviewAction.WATCH, "A1", "I1",
+                reason = EvidenceStatement("Наблюдать [F9]", listOf("F9")),
+                counterArgument = EvidenceStatement("Покрытие неполное [F9]", listOf("F9")),
+                uncertainty = EvidenceStatement("Проверить цену [F9]", listOf("F9")),
+            )),
+        )
+
+        val result = ReviewCommand(
+            start = { report },
+            clock = Clock.fixed(now, java.time.ZoneOffset.UTC),
+        ).run("news")
+
+        result shouldContain "Доказательства: PARTIAL"
+    }
+
+    @Test
+    fun `check buttons keep same instrument candidates per account`() {
+        val now = Instant.parse("2026-12-23T12:00:00Z")
+        fun candidate(account: String, evidenceId: String) = ru.enzolu.invest.domain.review.ReviewCandidate(
+            "I1", "SBER", account, true,
+            listOf(ru.enzolu.invest.domain.review.ReviewEvidence(
+                evidenceId, ru.enzolu.invest.domain.review.ReviewEvidenceSource.PORTFOLIO,
+                now.atZone(java.time.ZoneOffset.UTC).toLocalDate(), accountRef = account, instrumentRef = "I1", metric = "MARKET_VALUE",
+            )), ReviewCoverage.VERIFIED,
+        )
+        fun decision(account: String, evidenceId: String) = ReviewDecision(
+            ReviewAction.SELL, account, "I1",
+            reason = EvidenceStatement("Причина [$evidenceId]", listOf(evidenceId)),
+            counterArgument = EvidenceStatement("Риск [$evidenceId]", listOf(evidenceId)),
+            uncertainty = EvidenceStatement("Проверить [$evidenceId]", listOf(evidenceId)),
+        )
+        val report = PortfolioReviewReport(
+            10L, now, ReviewRunStatus.SUCCEEDED, ReviewCoverage.VERIFIED,
+            candidates = listOf(candidate("A1", "F1"), candidate("A2", "F2")),
+            decisions = listOf(decision("A1", "F1"), decision("A2", "F2")),
+        )
+        val command = ReviewCommand(
+            start = { report },
+            clock = Clock.fixed(now, java.time.ZoneOffset.UTC),
+            accountResolver = { ref -> "broker-${ref.removePrefix("A")}" },
+        )
+
+        val buttons = ((command.reply("news").markup as Markup.Inline).rows.flatten())
+        buttons.size shouldBe 2
+        buttons.mapNotNull { command.checkRequest(it.data)?.expectedAccount } shouldBe listOf("broker-1", "broker-2")
+    }
+
     @Test
     fun `review renders coverage and local check handoff without order language`() {
         val command = ReviewCommand({ request ->
             request.includeMarketNews shouldBe true
             PortfolioReviewReport(
                 1L, request.capturedAt, ReviewRunStatus.SUCCEEDED, ReviewCoverage.PARTIAL,
+                evidence = listOf(ru.enzolu.invest.domain.review.ReviewEvidence(
+                    "F1", ru.enzolu.invest.domain.review.ReviewEvidenceSource.CANDIDATE_SCREEN,
+                    request.capturedAt.atZone(java.time.ZoneOffset.UTC).toLocalDate(),
+                    accountRef = "A1", instrumentRef = "CAND_1", metric = "PE_RATIO", coverage = ReviewCoverage.PARTIAL,
+                )),
                 decisions = listOf(ReviewDecision(
                     ReviewAction.BUY, "A1", "CAND_1", reason = EvidenceStatement("Причина [F1]", listOf("F1")),
                     counterArgument = EvidenceStatement("Риск [F1]", listOf("F1")),
@@ -37,7 +104,119 @@ class ReviewCommandTest {
         val result = command.run("news candidates account A1")
 
         result shouldContain "Покрытие данных: PARTIAL"
+        result shouldContain "Причина: Причина [F1]"
+        result shouldContain "Контраргумент: Риск [F1]"
+        result shouldContain "Неопределённость: Проверить [F1]"
+        result shouldContain "Доказательства: PARTIAL"
         result shouldContain "/check buy SBER 1"
         result shouldNotContain "заявка отправлена"
+    }
+
+    @Test
+    fun `running review is reused and failed review keeps deterministic limitation`() {
+        var starts = 0
+        val running = PortfolioReviewReport(
+            7L, Instant.parse("2026-12-23T12:00:00Z"), ReviewRunStatus.RUNNING, ReviewCoverage.PARTIAL,
+            gaps = listOf("Проверка рынка ещё выполняется"), attempt = 1,
+        )
+        val command = ReviewCommand(
+            start = {
+                starts++
+                error("a running review must be reused")
+            },
+            clock = Clock.fixed(Instant.parse("2026-12-23T12:01:00Z"), java.time.ZoneOffset.UTC),
+            latest = { running },
+        )
+
+        val result = command.run("news")
+
+        starts shouldBe 0
+        result shouldContain "Ревью портфеля</b> · RUNNING"
+        result shouldContain "Проверка рынка ещё выполняется"
+
+        val blocked = ReviewCommand({
+            PortfolioReviewReport(
+                8L, Instant.parse("2026-12-23T12:00:00Z"), ReviewRunStatus.BLOCKED, ReviewCoverage.UNAVAILABLE,
+                gaps = listOf("Проверенные исследовательские факты отсутствуют"),
+                blockedReason = "PROVIDER_FAILED",
+            )
+        }, Clock.fixed(Instant.parse("2026-12-23T12:01:00Z"), java.time.ZoneOffset.UTC))
+
+        val blockedText = blocked.run("news")
+
+        blockedText shouldContain "Ревью портфеля</b> · BLOCKED"
+        blockedText shouldContain "Причина: PROVIDER_FAILED"
+        blockedText shouldContain "Проверенные исследовательские факты отсутствуют"
+    }
+
+    @Test
+    fun `review callback creates a bounded local check for the resolved account`() {
+        val now = Instant.parse("2026-12-23T12:00:00Z")
+        val report = PortfolioReviewReport(
+            9L, now, ReviewRunStatus.SUCCEEDED, ReviewCoverage.VERIFIED,
+            evidence = listOf(
+                ru.enzolu.invest.domain.review.ReviewEvidence(
+                    "F1", ru.enzolu.invest.domain.review.ReviewEvidenceSource.CANDIDATE_SCREEN,
+                    now.atZone(java.time.ZoneOffset.UTC).toLocalDate(),
+                    accountRef = "A1", instrumentRef = "CAND_1", metric = "PRICE",
+                ),
+            ),
+            candidates = listOf(
+                ru.enzolu.invest.domain.review.ReviewCandidate(
+                    "CAND_1", "SBER", "A1", false,
+                    listOf(ru.enzolu.invest.domain.review.ReviewEvidence(
+                        "F1", ru.enzolu.invest.domain.review.ReviewEvidenceSource.CANDIDATE_SCREEN,
+                        now.atZone(java.time.ZoneOffset.UTC).toLocalDate(),
+                        accountRef = "A1", instrumentRef = "CAND_1", metric = "PRICE",
+                    )),
+                    ReviewCoverage.VERIFIED,
+                    attributes = mapOf("proposedLots" to "2", "checkPrice" to "101.25"),
+                ),
+            ),
+            decisions = listOf(ReviewDecision(
+                ReviewAction.BUY, "A1", "CAND_1",
+                reason = EvidenceStatement("Причина [F1]", listOf("F1")),
+                counterArgument = EvidenceStatement("Риск [F1]", listOf("F1")),
+                uncertainty = EvidenceStatement("Проверить [F1]", listOf("F1")),
+            )),
+        )
+        val testClock = MutableTestClock(now)
+        val command = ReviewCommand(
+            start = { report },
+            clock = testClock,
+            accountResolver = { ref -> if (ref == "A1") "broker-1" else null },
+        )
+
+        val reply = command.reply("news")
+        val button = ((reply.markup as Markup.Inline).rows.flatten()).single()
+        val request = command.checkRequest(button.data)
+
+        request?.ticker shouldBe "SBER"
+        request?.lots shouldBe 2
+        request?.price?.toPlainString() shouldBe "101.25"
+        request?.expectedAccount shouldBe "broker-1"
+
+        val expiredReply = command.reply("news")
+        val expiredButton = ((expiredReply.markup as Markup.Inline).rows.flatten()).single()
+        testClock.current = now.plusSeconds(601)
+        command.checkRequest(expiredButton.data) shouldBe null
+
+        val crossAccount = report.copy(decisions = listOf(report.decisions.single().copy(accountRef = "A2")))
+        ReviewCommand(
+            start = { crossAccount },
+            clock = Clock.fixed(now, java.time.ZoneOffset.UTC),
+            accountResolver = { "broker-2" },
+        ).reply("news").markup shouldBe null
+        ReviewCommand(
+            start = { report.copy(status = ReviewRunStatus.BLOCKED) },
+            clock = Clock.fixed(now, java.time.ZoneOffset.UTC),
+            accountResolver = { "broker-1" },
+        ).reply("news").markup shouldBe null
+    }
+
+    private class MutableTestClock(var current: Instant) : Clock() {
+        override fun getZone() = java.time.ZoneOffset.UTC
+        override fun withZone(zone: java.time.ZoneId) = this
+        override fun instant() = current
     }
 }

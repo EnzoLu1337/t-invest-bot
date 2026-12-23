@@ -117,6 +117,12 @@ internal class FakeDigestRunStore : DigestRunStore {
         return data.keys.sorted()
     }
 
+    override fun reviewReport(runId: Long) = data.values.asSequence().mapNotNull { it.archives[runId]?.reviewReport?.report() }.firstOrNull()
+
+    override fun latestReviewReport() = data.values.asSequence().flatMap { it.runs.asSequence() }
+        .filter { it.role == DigestRole.REVIEW && it.status == DigestRunStatus.SENT }
+        .maxByOrNull { it.id }?.let { reviewReport(it.id) }
+
     override fun <T : Any> tryWithDate(date: LocalDate, block: (LockedDigestDate) -> T): T? {
         events += "lock:$date"
         val lock = locks.computeIfAbsent(date) { ReentrantLock() }

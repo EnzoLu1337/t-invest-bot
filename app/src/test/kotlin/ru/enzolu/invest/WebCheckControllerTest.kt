@@ -33,6 +33,7 @@ class WebCheckControllerTest {
         controller.check(null, WebCheckRequest("BUY", "SBER", "1", null)).statusCode.value() shouldBe 401
         controller.check(signedInitData(), WebCheckRequest("HOLD", "SBER", "1", null)).statusCode.value() shouldBe 400
         controller.check(signedInitData(), WebCheckRequest("BUY", "SBER", "0", null)).statusCode.value() shouldBe 400
+        controller.check(signedInitData(), WebCheckRequest("BUY", "SBER", "1", null, "bad account!")).statusCode.value() shouldBe 400
     }
 
     @Test

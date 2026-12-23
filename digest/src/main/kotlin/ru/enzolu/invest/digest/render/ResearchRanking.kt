@@ -22,6 +22,8 @@ data class ResearchCandidate(
     val status: String,
     val fingerprint: String = "",
     val change: String = "",
+    /** Bounded structured screen fields for the review card. */
+    val attributes: Map<String, String> = emptyMap(),
 )
 
 internal data class CandidateState(

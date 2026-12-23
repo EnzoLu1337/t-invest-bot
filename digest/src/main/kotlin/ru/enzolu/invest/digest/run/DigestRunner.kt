@@ -80,6 +80,8 @@ class DigestRunner(
     fun review(request: ReviewRequest): PortfolioReviewReport =
         requireNotNull(reviewService) { "Portfolio review is not configured" }.start(request)
 
+    fun latestReview(): PortfolioReviewReport? = reviewService?.latest()
+
     fun portfolioReviewService(): PortfolioReviewService =
         requireNotNull(reviewService) { "Portfolio review is not configured" }
 

@@ -3,6 +3,7 @@ package ru.enzolu.invest.domain.digest
 import java.time.Instant
 import java.time.LocalDate
 import ru.enzolu.invest.domain.instrument.InstrumentUid
+import ru.enzolu.invest.domain.review.ReviewArchiveState
 
 enum class DigestRole { OFFICIAL, PREVIEW, REVIEW }
 
@@ -51,6 +52,7 @@ data class DigestArchive(
     val tradeTriggers: List<TradeTrigger> = emptyList(),
     val tradeReviews: List<TradeReview> = emptyList(),
     val researchReplay: ResearchReplay? = null,
+    val reviewReport: ReviewArchiveState? = null,
 )
 
 sealed interface SendOutcome {

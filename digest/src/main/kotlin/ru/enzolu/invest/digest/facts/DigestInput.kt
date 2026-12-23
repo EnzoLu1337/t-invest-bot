@@ -208,7 +208,12 @@ fun DigestInput.modelRequest(includeScreenedCandidates: Boolean = false): Decisi
         .associate { it.ref to it.code.takeIf(codePattern::matches).orEmpty() }
     val policy = policy ?: return null
     val candidateCodes = candidateBuyContexts.values.associate { it.binding.instrumentRef to it.binding.code }
-    val immutableCodes = Collections.unmodifiableMap(LinkedHashMap(codeMap + candidateCodes))
+    val screenedCodes = if (includeScreenedCandidates) {
+        reviewCandidates.associate { it.instrumentRef to it.code }
+    } else {
+        emptyMap()
+    }
+    val immutableCodes = Collections.unmodifiableMap(LinkedHashMap(codeMap + candidateCodes + screenedCodes))
     val immutableAllocation = Collections.unmodifiableMap(LinkedHashMap(policy.strategic.allocation))
     val refs = instrumentUids.entries.associate { it.value to it.key }
     val closes = tradeCloses.groupBy { it.uid }.mapValues { (_, rows) -> rows.maxBy { it.at } }

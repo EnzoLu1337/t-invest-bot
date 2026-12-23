@@ -37,6 +37,13 @@ import ru.enzolu.invest.domain.digest.WatchEntry
 import ru.enzolu.invest.domain.digest.ReviewDecision
 import ru.enzolu.invest.domain.instrument.InstrumentUid
 import ru.enzolu.invest.domain.money.Money
+import ru.enzolu.invest.domain.review.ReviewAction
+import ru.enzolu.invest.domain.review.ReviewArchiveState
+import ru.enzolu.invest.domain.review.ReviewCandidate
+import ru.enzolu.invest.domain.review.ReviewCoverage
+import ru.enzolu.invest.domain.review.ReviewEvidence
+import ru.enzolu.invest.domain.review.ReviewEvidenceSource
+import ru.enzolu.invest.domain.review.ReviewRunStatus
 
 internal object DigestArchiveJson {
     fun researchReplay(json: String): ResearchReplay? {
@@ -49,6 +56,23 @@ internal object DigestArchiveJson {
             row["verifiedFactIds"]?.jsonArray?.map { it.jsonPrimitive.content }?.toSet().orEmpty(),
             row["withheldFactIds"]?.jsonArray?.map { it.jsonPrimitive.content }?.toSet().orEmpty(),
         )
+    }
+
+    fun reviewReport(json: String): ru.enzolu.invest.domain.review.PortfolioReviewReport? {
+        val root = Json.parseToJsonElement(json).jsonObject
+        val row = root["reviewReport"]?.takeUnless { it is JsonNull }?.jsonObject ?: return null
+        return ReviewArchiveState(
+            runId = row.text("runId").toLong(),
+            capturedAt = Instant.parse(row.text("capturedAt")),
+            status = ReviewRunStatus.valueOf(row.text("status")),
+            coverage = ReviewCoverage.valueOf(row.text("coverage")),
+            evidence = row["evidence"]?.jsonArray?.map { reviewEvidence(it.jsonObject) }.orEmpty(),
+            candidates = row["candidates"]?.jsonArray?.map { reviewCandidate(it.jsonObject) }.orEmpty(),
+            decisions = row["decisions"]?.jsonArray?.map { reviewDecision(it.jsonObject) }.orEmpty(),
+            gaps = row["gaps"]?.jsonArray?.map { it.jsonPrimitive.content }.orEmpty(),
+            blockedReason = row.optional("blockedReason"),
+            attempt = row["attempt"]?.jsonPrimitive?.content?.toInt() ?: 1,
+        ).report()
     }
 
     fun observation(json: String, number: Int, day: LocalDate, previous: LocalDate?): DigestObservation? {
@@ -124,6 +148,7 @@ internal object DigestArchiveJson {
         JsonObject(
             mapOf(
                 "schemaVersion" to JsonPrimitive(when {
+                    archive.reviewReport != null -> 5
                     archive.hasStructuredState() -> 4
                     archive.researchReplay != null -> 3
                     archive.facts.corporate != null -> 2
@@ -133,6 +158,7 @@ internal object DigestArchiveJson {
                 "promptVersion" to archive.promptVersion.jsonOrNull(),
                 "commentary" to commentary(archive.commentary),
                 "researchReplay" to (archive.researchReplay?.let { research(it) as JsonElement } ?: JsonNull),
+                "reviewReport" to (archive.reviewReport?.let(::reviewReport) ?: JsonNull),
                 "runState" to if (archive.hasStructuredState()) runState(archive) else JsonNull,
             ),
         ),
@@ -199,6 +225,83 @@ internal object DigestArchiveJson {
         put("verifiedFactIds", strings(value.verifiedFactIds.sorted()))
         put("withheldFactIds", strings(value.withheldFactIds.sorted()))
     }
+
+    private fun reviewReport(value: ReviewArchiveState): JsonObject = buildJsonObject {
+        put("runId", value.runId)
+        put("capturedAt", value.capturedAt.toString())
+        put("status", value.status.name)
+        put("coverage", value.coverage.name)
+        put("evidence", JsonArray(value.evidence.map(::reviewEvidence)))
+        put("candidates", JsonArray(value.candidates.map(::reviewCandidate)))
+        put("decisions", JsonArray(value.decisions.map(::reviewDecision)))
+        put("gaps", strings(value.gaps))
+        put("blockedReason", value.blockedReason.jsonOrNull())
+        put("attempt", value.attempt)
+    }
+
+    private fun reviewEvidence(value: ReviewEvidence): JsonObject = buildJsonObject {
+        put("id", value.id)
+        put("source", value.source.name)
+        put("date", value.date.toString())
+        put("accountRef", value.accountRef.jsonOrNull())
+        put("instrumentRef", value.instrumentRef.jsonOrNull())
+        put("metric", value.metric)
+        put("value", value.value?.toPlainString().jsonOrNull())
+        put("coverage", value.coverage.name)
+    }
+
+    private fun reviewCandidate(value: ReviewCandidate): JsonObject = buildJsonObject {
+        put("instrumentRef", value.instrumentRef)
+        put("code", value.code)
+        put("accountRef", value.accountRef)
+        put("held", value.held)
+        put("evidence", JsonArray(value.evidence.map(::reviewEvidence)))
+        put("coverage", value.coverage.name)
+        put("attributes", JsonObject(value.attributes.toSortedMap().mapValues { (_, attribute) -> JsonPrimitive(attribute) }))
+    }
+
+    private fun reviewDecision(value: ReviewDecision): JsonObject = buildJsonObject {
+        put("action", value.action.name)
+        put("accountRef", value.accountRef)
+        put("instrumentRef", value.instrumentRef)
+        put("replacementInstrumentRef", value.replacementInstrumentRef.jsonOrNull())
+        put("reason", statement(value.reason))
+        put("counterArgument", statement(value.counterArgument))
+        put("uncertainty", statement(value.uncertainty))
+    }
+
+    private fun reviewEvidence(row: JsonObject) = ReviewEvidence(
+        id = row.text("id"),
+        source = ReviewEvidenceSource.valueOf(row.text("source")),
+        date = LocalDate.parse(row.text("date")),
+        accountRef = row.optional("accountRef"),
+        instrumentRef = row.optional("instrumentRef"),
+        metric = row.text("metric"),
+        value = row.optional("value")?.toBigDecimal(),
+        coverage = ReviewCoverage.valueOf(row.text("coverage")),
+    )
+
+    private fun reviewCandidate(row: JsonObject) = ReviewCandidate(
+        instrumentRef = row.text("instrumentRef"),
+        code = row.text("code"),
+        accountRef = row.text("accountRef"),
+        held = row.getValue("held").jsonPrimitive.content.toBoolean(),
+        evidence = row["evidence"]?.jsonArray?.map { reviewEvidence(it.jsonObject) }.orEmpty(),
+        coverage = ReviewCoverage.valueOf(row.text("coverage")),
+        attributes = row["attributes"]?.jsonObject?.mapValues { it.value.jsonPrimitive.content }.orEmpty(),
+    )
+
+    private fun reviewDecision(row: JsonObject) = ReviewDecision(
+        action = ReviewAction.valueOf(row.text("action")),
+        accountRef = row.text("accountRef"),
+        instrumentRef = row.text("instrumentRef"),
+        replacementInstrumentRef = row.optional("replacementInstrumentRef"),
+        reason = readStatement(row.getValue("reason").jsonObject),
+        counterArgument = readStatement(row.getValue("counterArgument").jsonObject),
+        uncertainty = readStatement(row.getValue("uncertainty").jsonObject),
+    )
+
+    private fun readStatement(row: JsonObject) = EvidenceStatement(row.text("text"), row.ids("evidence"))
 
     private fun factSheet(archive: DigestArchive): JsonObject {
         val sheet = archive.facts

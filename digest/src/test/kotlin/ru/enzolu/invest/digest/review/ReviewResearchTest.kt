@@ -46,4 +46,32 @@ class ReviewResearchTest {
         result.coverage shouldBe ru.enzolu.invest.domain.review.ReviewCoverage.PARTIAL
         result.gaps.single() shouldBe "Результат исследования не содержит подтверждённого структурированного показателя"
     }
+
+    @Test
+    fun `stale verified market data becomes partial coverage`() {
+        val date = LocalDate.parse("2026-12-23")
+        val stale = Fact("F3", FactMetric.INDEX_CLOSE, FactValue.Decimal("100".toBigDecimal(), FactUnit.POINTS),
+            FactSource.MOEX_ISS, date.minusDays(4))
+        val sheet = FactSheet(date, Instant.parse("2026-12-23T16:00:00Z"), emptyList(), emptyList(), listOf(stale),
+            emptySet(), emptyList(), ru.enzolu.invest.domain.policy.PolicyStatus.DRAFT, true)
+        val result = ReviewResearch().collect(DigestInput(
+            sheet, null, emptyMap(), research = DigestResearch(verified = setOf(stale)),
+        ))
+
+        result.evidence.single().coverage shouldBe ru.enzolu.invest.domain.review.ReviewCoverage.PARTIAL
+        result.coverage shouldBe ru.enzolu.invest.domain.review.ReviewCoverage.PARTIAL
+        result.gaps shouldBe listOf("Некоторые исследовательские факты устарели")
+    }
+
+    @Test
+    fun `missing research feed is unavailable and is visible as a gap`() {
+        val date = LocalDate.parse("2026-12-23")
+        val sheet = FactSheet(date, Instant.parse("2026-12-23T16:00:00Z"), emptyList(), emptyList(), emptyList(),
+            emptySet(), emptyList(), ru.enzolu.invest.domain.policy.PolicyStatus.DRAFT, true)
+
+        val result = ReviewResearch().collect(DigestInput(sheet, null, emptyMap()))
+
+        result.coverage shouldBe ru.enzolu.invest.domain.review.ReviewCoverage.UNAVAILABLE
+        result.gaps shouldBe listOf("Проверенные исследовательские факты отсутствуют")
+    }
 }

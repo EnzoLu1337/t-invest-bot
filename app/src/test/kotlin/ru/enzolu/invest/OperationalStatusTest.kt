@@ -1,13 +1,17 @@
 package ru.enzolu.invest
 
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
 import org.junit.jupiter.api.Test
+import ru.enzolu.invest.config.OperationalComponent
+import ru.enzolu.invest.config.OperationalStatus
 import ru.enzolu.invest.config.OperationalStatusRegistry
 import ru.enzolu.invest.config.marketStatusDetail
 import ru.enzolu.invest.config.normalizedOperationalWarnings
+import ru.enzolu.invest.config.renderTelegram
 import ru.enzolu.invest.config.supportedInstrumentSeries
 
 class OperationalStatusTest {
@@ -40,5 +44,33 @@ class OperationalStatusTest {
         state.detail shouldBe "2/3 серий"
         state.warnings.size shouldBe 8
         state.completedAt shouldBe Instant.parse("2026-12-21T10:00:00Z")
+    }
+
+    @Test
+    fun `telegram status exposes review coverage and blocked state`() {
+        val component = OperationalComponent("SUCCESS", detail = "готово")
+        val status = OperationalStatus(
+            generatedAt = Instant.parse("2026-12-21T10:00:00Z"),
+            overall = "WARNING",
+            portfolio = component,
+            marketData = component,
+            digest = component,
+            synchronization = component,
+            research = component,
+            sandboxExecutor = component,
+            ai = component,
+            warnings = listOf("review blocked", "Некоторые исследовательские факты устарели"),
+            review = OperationalComponent(
+                state = "BLOCKED",
+                detail = "PARTIAL, решений 1, попытка 2; VALIDATION_FAILED",
+                warnings = listOf("Некоторые исследовательские факты устарели"),
+            ),
+        )
+
+        val rendered = status.renderTelegram()
+
+        rendered shouldContain "Ревью · BLOCKED"
+        rendered shouldContain "PARTIAL, решений 1, попытка 2"
+        rendered shouldContain "Некоторые исследовательские факты устарели"
     }
 }

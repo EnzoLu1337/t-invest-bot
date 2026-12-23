@@ -11,6 +11,7 @@ import ru.enzolu.invest.domain.digest.DigestRole
 import ru.enzolu.invest.domain.digest.MarketSession
 import ru.enzolu.invest.domain.digest.ResearchReplay
 import ru.enzolu.invest.domain.digest.SendOutcome
+import ru.enzolu.invest.domain.review.PortfolioReviewReport
 
 fun interface TradingCalendar {
     fun session(date: LocalDate): MarketSession
@@ -24,6 +25,8 @@ interface DigestSender {
 interface DigestRunStore {
     fun recoveryDates(): List<LocalDate>
     fun <T : Any> tryWithDate(date: LocalDate, block: (LockedDigestDate) -> T): T?
+    fun reviewReport(runId: Long): PortfolioReviewReport? = null
+    fun latestReviewReport(): PortfolioReviewReport? = null
 }
 
 interface LockedDigestDate {

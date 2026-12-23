@@ -117,3 +117,5 @@ databaseChangeLog:
       file: db/changelog/changes/058-shadow-order-bond.sql
   - include:
       file: db/changelog/changes/059-review-run.sql
+  - include:
+      file: db/changelog/changes/060-review-run-role.sql

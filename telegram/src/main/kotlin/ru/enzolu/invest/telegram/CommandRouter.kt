@@ -109,6 +109,9 @@ class CommandRouter(
                 Reply(review.value, navigation.related(Action.NEWS))
             }
         }
+        review?.checkRequest(data)?.let { request ->
+            return { dialog.review(request) }
+        }
         publications[data]?.let { item ->
             return {
                 dialog.clear()
@@ -179,7 +182,9 @@ class CommandRouter(
                     "$screen\n\nЗапуск отбора · /ideas screen\nТезисы ИИ · /ideas ai\n\n$manual"
                 }
             }
-            Action.REVIEW -> return Reply(checkNotNull(review).run(args), navigation.related(action))
+            Action.REVIEW -> return checkNotNull(review).reply(args).let { reply ->
+                reply.copy(markup = reply.markup ?: navigation.related(action))
+            }
             Action.WATCH -> return Reply(checkNotNull(research?.watch).watch(args))
             Action.UNWATCH -> return Reply(checkNotNull(research?.watch).unwatch(args))
             Action.NEWS -> {

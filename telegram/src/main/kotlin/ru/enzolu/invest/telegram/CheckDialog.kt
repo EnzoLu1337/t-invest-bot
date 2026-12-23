@@ -50,6 +50,11 @@ internal class CheckDialog(
         return evaluate(request).copy(newCheck = true)
     }
 
+    fun review(request: CheckRequest): Reply {
+        clear()
+        return evaluate(request).copy(newCheck = true)
+    }
+
     fun clear() { current = null }
 
     fun cancel(): Reply {

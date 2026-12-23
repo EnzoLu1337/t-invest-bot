@@ -9,6 +9,7 @@ import ru.enzolu.invest.digest.collect.PortfolioSync
 import ru.enzolu.invest.domain.port.LastIssue
 import ru.enzolu.invest.domain.port.LlmLedger
 import ru.enzolu.invest.domain.port.ResearchHistory
+import ru.enzolu.invest.digest.review.PortfolioReviewService
 
 @Configuration(proxyBeanMethods = false)
 class OperationalConfig {
@@ -27,6 +28,7 @@ class OperationalConfig {
         digest: DailyDigestProperties,
         route: OmniRouteProperties,
         tinvest: TinvestProperties,
+        review: ObjectProvider<PortfolioReviewService>,
     ) = OperationalStatusService(portfolio, market, { research.getIfAvailable() }, issue, ledger, registry, clock,
-        digest, route, tinvest)
+        digest, route, tinvest, { review.getIfAvailable() })
 }

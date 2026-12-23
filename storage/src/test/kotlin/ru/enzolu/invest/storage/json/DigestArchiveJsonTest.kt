@@ -18,6 +18,11 @@ import ru.enzolu.invest.domain.digest.ResearchReplay
 import ru.enzolu.invest.domain.digest.TradeTrigger
 import ru.enzolu.invest.domain.instrument.InstrumentUid
 import ru.enzolu.invest.domain.portfolio.BrokerAccountType
+import ru.enzolu.invest.domain.review.ReviewArchiveState
+import ru.enzolu.invest.domain.review.ReviewCoverage
+import ru.enzolu.invest.domain.review.ReviewEvidence
+import ru.enzolu.invest.domain.review.ReviewEvidenceSource
+import ru.enzolu.invest.domain.review.ReviewRunStatus
 
 class DigestArchiveJsonTest {
     private val date = LocalDate.parse("2026-12-08")
@@ -90,5 +95,24 @@ class DigestArchiveJsonTest {
         val trigger = state.getValue("tradeTriggers").jsonArray.single().jsonObject
         trigger.getValue("issuedRunId").jsonPrimitive.content shouldBe "42"
         trigger.getValue("confirmedAt").jsonPrimitive.content shouldBe "2026-12-08T16:15:05Z"
+    }
+
+    @Test
+    fun `archive round trips durable review report`() {
+        val report = ReviewArchiveState(
+            runId = 41L,
+            capturedAt = now,
+            status = ReviewRunStatus.BLOCKED,
+            coverage = ReviewCoverage.PARTIAL,
+            evidence = listOf(ReviewEvidence("F1", ReviewEvidenceSource.MARKET, date, metric = "INDEX_CLOSE")),
+            gaps = listOf("feed unavailable"),
+            blockedReason = "provider failed",
+            attempt = 2,
+        )
+        val encoded = DigestArchiveJson.encode(archive.copy(reviewReport = report))
+        val root = Json.parseToJsonElement(encoded).jsonObject
+        root.getValue("schemaVersion").jsonPrimitive.content shouldBe "5"
+        root.getValue("reviewReport").jsonObject.getValue("runId").jsonPrimitive.content shouldBe "41"
+        DigestArchiveJson.reviewReport(encoded) shouldBe report.report()
     }
 }

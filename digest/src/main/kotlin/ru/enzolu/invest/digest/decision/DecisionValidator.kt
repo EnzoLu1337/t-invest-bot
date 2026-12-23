@@ -9,6 +9,8 @@ import ru.enzolu.invest.domain.digest.WatchEntry
 import ru.enzolu.invest.domain.digest.FactMetric
 import ru.enzolu.invest.domain.digest.ReviewDecision
 import ru.enzolu.invest.domain.review.ReviewAction
+import ru.enzolu.invest.domain.review.ReviewCoverage
+import ru.enzolu.invest.domain.review.ReviewEvidence
 
 /** Independent structural/reference check for optional model commentary. */
 object DecisionValidator {
@@ -27,7 +29,8 @@ object DecisionValidator {
     fun validate(request: DecisionRequest, candidate: DecisionSet): DecisionSet? {
         val factsById = request.facts.associateBy { it.id }
         if (factsById.size != request.facts.size) return null
-        val allowedInstrumentRefs = request.facts.mapNotNull { it.instrumentRef }.toSet()
+        val allowedInstrumentRefs = (request.facts.mapNotNull { it.instrumentRef } +
+            request.screenedCandidates.map { it.instrumentRef }).toSet()
         if (request.instrumentCodes.keys.any { it !in allowedInstrumentRefs } ||
             request.instrumentCodes.values.any { it.isNotEmpty() && !instrumentCode.matches(it) }
         ) return null
@@ -98,24 +101,71 @@ object DecisionValidator {
         } else if (incoming != null) return null
         val isCandidate = decision.instrumentRef in request.candidateInstrumentRefs
         val isHeld = decision.instrumentRef in request.heldInstrumentRefs
+        val screened = request.screenedCandidates.firstOrNull {
+            it.instrumentRef == decision.instrumentRef && it.accountRef == decision.accountRef
+        }
+        val screenedEvidence = request.screenedCandidates
+            .filter { it.instrumentRef == decision.instrumentRef && it.accountRef == decision.accountRef }
+            .flatMap { it.evidence }
+            .associateBy { it.id }
+        val isScreened = screened != null
+        if (screened?.coverage == ReviewCoverage.UNAVAILABLE) return null
+        if (decision.action == ReviewAction.BUY && isCandidate) {
+            if (screened != null && screened.coverage != ReviewCoverage.VERIFIED) return null
+        }
         when (decision.action) {
             ReviewAction.BUY -> if (!isHeld && !isCandidate) return null
-            ReviewAction.WATCH -> if (!isHeld && !isCandidate) return null
+            ReviewAction.WATCH -> if (!isHeld && !isCandidate && !isScreened) return null
             ReviewAction.HOLD, ReviewAction.SELL, ReviewAction.REBALANCE, ReviewAction.REPLACE ->
                 if (!isHeld) return null
         }
         val statements = listOf(decision.reason, decision.counterArgument, decision.uncertainty)
         val validated = statements.mapIndexed { index, statement ->
-            validateStatement(statement, factsById, request.instrumentCodes,
+            validateReviewStatement(statement, factsById, screenedEvidence, request.instrumentCodes,
                 decision.instrumentRef.takeIf { index == 0 }) ?: return null
         }
-        val facts = validated.flatMap { it.evidence }.mapNotNull(factsById::get)
-        if (facts.mapNotNull { it.accountRef }.distinct().any { it != decision.accountRef }) return null
+        val evidence = validated.flatMap { it.evidence }.mapNotNull { id ->
+            factsById[id]?.let { ReviewScope(it.accountRef, it.instrumentRef) }
+                ?: screenedEvidence[id]?.let { ReviewScope(it.accountRef, it.instrumentRef) }
+        }
+        if (evidence.mapNotNull { it.accountRef }.distinct().any { it != decision.accountRef }) return null
         if (decision.action == ReviewAction.REPLACE) {
-            val replacementFacts = facts.filter { it.instrumentRef == incoming }
-            if (replacementFacts.isEmpty() || facts.none { it.instrumentRef == decision.instrumentRef }) return null
+            val replacementFacts = evidence.filter { it.instrumentRef == incoming }
+            if (replacementFacts.isEmpty() || evidence.none { it.instrumentRef == decision.instrumentRef }) return null
         }
         return decision.copy(reason = validated[0], counterArgument = validated[1], uncertainty = validated[2])
+    }
+
+    private data class ReviewScope(val accountRef: String?, val instrumentRef: String?)
+
+    private fun validateReviewStatement(
+        statement: EvidenceStatement,
+        factsById: Map<String, Fact>,
+        screenedEvidence: Map<String, ReviewEvidence>,
+        codesByInstrument: Map<String, String>,
+        requiredInstrumentRef: String? = null,
+    ): EvidenceStatement? {
+        if (statement.evidence.size !in 1..12) return null
+        val evidence = statement.evidence.distinct().map { id ->
+            factsById[id]?.let { ReviewScope(it.accountRef, it.instrumentRef) }
+                ?: screenedEvidence[id]?.let { ReviewScope(it.accountRef, it.instrumentRef) }
+                ?: return null
+        }
+        if (evidence.mapNotNull { it.accountRef }.distinct().size > 1) return null
+        if (requiredInstrumentRef != null && evidence.none { it.instrumentRef == requiredInstrumentRef }) return null
+        if (statement.text.length !in 1..300 || statement.text.isBlank() || !wellFormedPlainText(statement.text)) return null
+        val refs = factReference.findAll(statement.text).map { it.value.substring(1, it.value.length - 1) }.toList()
+        if (refs.any { it !in statement.evidence }) return null
+        var residual = factReference.replace(statement.text, "")
+        if ('[' in residual || ']' in residual) return null
+        val codeTexts = evidence.mapNotNull { it.instrumentRef?.let(codesByInstrument::get) }.distinct()
+        val accountRefs = evidence.mapNotNull { it.accountRef }.distinct()
+        for (code in codeTexts + accountRefs) {
+            val pattern = Regex("(?<![\\p{L}\\p{N}_./-])${Regex.escape(code)}(?![\\p{L}\\p{N}_./-])")
+            residual = pattern.replace(residual, " ")
+        }
+        if (number.containsMatchIn(residual) || !hasRussianProse(residual)) return null
+        return EvidenceStatement(statement.text, immutable(statement.evidence))
     }
 
     internal fun validTradeText(request: DecisionRequest, idea: ru.enzolu.invest.domain.digest.TradeIdea): Boolean {

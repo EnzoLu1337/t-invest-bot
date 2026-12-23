@@ -52,6 +52,7 @@ import ru.enzolu.invest.domain.port.ScreenCandidate
 import ru.enzolu.invest.domain.port.ShareNeed
 import ru.enzolu.invest.domain.port.ShareScreen
 import ru.enzolu.invest.domain.port.ShareScreens
+import ru.enzolu.invest.domain.port.Ttm
 import ru.enzolu.invest.domain.port.Watched
 import ru.enzolu.invest.domain.port.WatchCandidate
 import ru.enzolu.invest.domain.port.WatchStatus
@@ -62,6 +63,7 @@ import ru.enzolu.invest.domain.port.CandidateLifecycleEntry
 import ru.enzolu.invest.domain.port.CandidateTransition
 import ru.enzolu.invest.domain.port.CandidateBuyBinding
 import ru.enzolu.invest.domain.port.CandidatePromotionEvidence
+import ru.enzolu.invest.domain.port.WatchOrigin
 import ru.enzolu.invest.domain.review.ReviewCandidate
 import ru.enzolu.invest.domain.review.ReviewCoverage
 import ru.enzolu.invest.domain.review.ReviewEvidence
@@ -154,16 +156,32 @@ class ShareIdeas(
                 (previous.fingerprint.isEmpty() || previous.fingerprint == fingerprint)) "сохранённый отбор"
             else "изменённый отбор"
         }
+        fun attributes(vararg values: Pair<String, String?>): Map<String, String> = values
+            .filter { (_, value) -> !value.isNullOrBlank() }
+            .associate { (key, value) -> key to requireNotNull(value) }
         return buildList {
             history.find(week)?.let { screen ->
                 screen.candidates.forEach { candidate ->
                     if (allowed(candidate.uid.value, candidate.ticker, candidate.isin)) add(
                         candidateState(candidate.reasons.size, CandidateFingerprint.shareParts(candidate)).let { current ->
                             val previous = previousStates[CandidateKind.SHARE to candidate.uid.value]
+                            val status = status(CandidateKind.SHARE, candidate.uid, candidate.reasons.size, current.fingerprint)
                             ResearchCandidate(candidate.uid, candidate.ticker, CandidateCategory.SHARE,
-                                candidate.reasons.size, screen.asOf,
-                                status(CandidateKind.SHARE, candidate.uid, candidate.reasons.size, current.fingerprint),
-                                current.fingerprint, candidateChanges(previous, current))
+                                candidate.reasons.size, screen.asOf, status,
+                                current.fingerprint, candidateChanges(previous, current),
+                                attributes(
+                                    "assetClass" to "SHARE", "sector" to candidate.sector,
+                                    "issuer" to candidate.issuer, "pe" to candidate.pe.toPlainString(),
+                                    "sectorMedianPe" to candidate.median.toPlainString(),
+                                    "turnover20" to candidate.turnover.toPlainString(),
+                                    "drawdown" to candidate.drawdown?.toPlainString(),
+                                    "dividendYield" to candidate.dividendYield?.toPlainString(),
+                                    "screenReasons" to candidate.reasons.sorted().joinToString(","),
+                                    "qualifiedOnly" to candidate.qualifiedOnly.toString(),
+                                    "screenAsOf" to screen.asOf.toString(), "screenStatus" to status,
+                                    "screenChange" to candidateChanges(previous, current),
+                                ),
+                            )
                         },
                     )
                 }
@@ -173,9 +191,24 @@ class ShareIdeas(
                     if (allowed(candidate.uid.value, candidate.ticker, candidate.isin)) add(
                         candidateState(candidate.score, CandidateFingerprint.bondParts(candidate)).let { current ->
                             val previous = previousStates[CandidateKind.BOND to candidate.uid.value]
+                            val status = status(CandidateKind.BOND, candidate.uid, candidate.score, current.fingerprint)
                             ResearchCandidate(candidate.uid, candidate.ticker, CandidateCategory.BOND,
-                                candidate.score, screen.asOf, status(CandidateKind.BOND, candidate.uid, candidate.score,
-                                    current.fingerprint), current.fingerprint, candidateChanges(previous, current))
+                                candidate.score, screen.asOf, status, current.fingerprint, candidateChanges(previous, current),
+                                attributes(
+                                    "assetClass" to "BOND", "sector" to candidate.sector,
+                                    "issuer" to candidate.issuer, "issueYield" to candidate.yieldPercent.toPlainString(),
+                                    "curveYield" to candidate.benchmark.toPlainString(),
+                                    "durationDays" to candidate.durationDays.toString(),
+                                    "rating" to candidate.rating, "maturity" to candidate.maturity.toString(),
+                                    "turnover20" to candidate.turnover.toPlainString(),
+                                    "fitsHorizon" to candidate.fitsHorizon.toString(),
+                                    "liquid" to candidate.liquid.toString(),
+                                    "qualifiedOnly" to candidate.qualifiedOnly.toString(),
+                                    "scheduleCoverage" to "UNAVAILABLE",
+                                    "screenAsOf" to screen.asOf.toString(), "screenStatus" to status,
+                                    "screenChange" to candidateChanges(previous, current),
+                                ),
+                            )
                         },
                     )
                 }
@@ -186,9 +219,20 @@ class ShareIdeas(
                     if (allowed(listing.uid.value, listing.ticker, listing.isin)) add(
                         candidateState(candidate.score, CandidateFingerprint.fundParts(candidate)).let { current ->
                             val previous = previousStates[CandidateKind.FUND to listing.uid.value]
+                            val status = status(CandidateKind.FUND, listing.uid, candidate.score, current.fingerprint)
                             ResearchCandidate(listing.uid, listing.ticker, CandidateCategory.FUND,
-                                candidate.score, screen.asOf, status(CandidateKind.FUND, listing.uid, candidate.score,
-                                    current.fingerprint), current.fingerprint, candidateChanges(previous, current))
+                                candidate.score, screen.asOf, status, current.fingerprint, candidateChanges(previous, current),
+                                attributes(
+                                    "assetClass" to "FUND", "sector" to listing.sector,
+                                    "focus" to listing.focus, "fee" to listing.fee?.toPlainString(),
+                                    "turnover20" to candidate.turnover.toPlainString(),
+                                    "lowerFee" to candidate.lowerFee.toString(),
+                                    "qualifiedOnly" to listing.qualifiedOnly.toString(),
+                                    "trackingCoverage" to "UNAVAILABLE", "priceCoverage" to "UNAVAILABLE",
+                                    "screenAsOf" to screen.asOf.toString(), "screenStatus" to status,
+                                    "screenChange" to candidateChanges(previous, current),
+                                ),
+                            )
                         },
                     )
                 }
@@ -202,14 +246,27 @@ class ShareIdeas(
             it.sync?.let(PortfolioStates::isEligible) == true && (accountRefs.isEmpty() || it.account.brokerAccountId in accountRefs) }
         if (accounts.isEmpty()) return emptyList()
         return rankingCandidates(now).take(12).flatMapIndexed { index, candidate ->
-            accounts.map { account ->
+            accounts.mapIndexed { accountIndex, account ->
+                val coverageAttributes = when (candidate.category) {
+                    CandidateCategory.SHARE -> mapOf(
+                        "profitStatus" to "UNAVAILABLE",
+                        "fcfStatus" to "UNAVAILABLE",
+                        "newsCoverage" to "UNAVAILABLE",
+                        "recentVerifiedEventIds" to "UNAVAILABLE",
+                    )
+                    CandidateCategory.BOND -> mapOf("scheduleCoverage" to "UNAVAILABLE")
+                    CandidateCategory.FUND -> mapOf(
+                        "trackingCoverage" to "UNAVAILABLE",
+                        "priceCoverage" to "UNAVAILABLE",
+                    )
+                }
                 ReviewCandidate(
                     instrumentRef = candidate.uid.value,
                     code = candidate.ticker,
                     accountRef = account.account.brokerAccountId,
                     held = false,
                     evidence = listOf(ReviewEvidence(
-                        id = "F${800001 + index}",
+                        id = "F${800001 + index * 16 + accountIndex}",
                         source = ReviewEvidenceSource.CANDIDATE_SCREEN,
                         date = now.moscowDate(),
                         accountRef = account.account.brokerAccountId,
@@ -219,6 +276,13 @@ class ShareIdeas(
                         coverage = ReviewCoverage.PARTIAL,
                     )),
                     coverage = ReviewCoverage.PARTIAL,
+                    attributes = candidate.attributes + coverageAttributes + mapOf(
+                        "assetClass" to candidate.category.name,
+                        "screenScore" to candidate.score.toString(),
+                        "screenStatus" to candidate.status,
+                        "screenChange" to candidate.change,
+                        "screenAsOf" to candidate.date.toString(),
+                    ).filterValues(String::isNotBlank),
                 )
             }
         }
@@ -295,19 +359,72 @@ class ShareIdeas(
         val state = view.state ?: return emptyMap()
         val screens = history.find(FinancialObservation.weekOf(now))?.candidates.orEmpty()
         val reviews = research.current(now)
+        val shareInsight = insights.current(now, candidates = true, shares = screens.isNotEmpty())
+        val shareFacts = shareInsight.facts(
+            screens.map { ReviewTarget(it.uid, it.ticker, it.isin, "TQBR") },
+            screens.map { it.uid }.toSet(),
+        ).associateBy { it.uid }
         val watched = store.candidates().filter { it.status == WatchStatus.WATCHED &&
             it.lastResearchedAt?.moscowDate() == now.moscowDate() }
-        val watchedShares = watched.filter { it.bucket == "shares" }
+        val blockedOutsideIds = buildSet {
+            addAll(policy.universe.exclude.map(String::uppercase))
+            sync.snapshot.positions.forEach { position ->
+                add(position.instrumentUid.value)
+                sync.instruments[position.instrumentUid]?.let { instrument ->
+                    add(instrument.ticker.uppercase())
+                    instrument.isin?.let(::add)
+                }
+            }
+            watch().forEach { item ->
+                add(item.uid.value)
+                add(item.ticker.uppercase())
+                item.isin?.let(::add)
+            }
+            store.candidates().filter { it.status != WatchStatus.CANDIDATE }.forEach { item ->
+                add(item.uid.value)
+                add(item.ticker.uppercase())
+                item.isin?.let(::add)
+            }
+        }
+        fun newScreenAllowed(uid: InstrumentUid, ticker: String, isin: String) =
+            uid.value !in blockedOutsideIds && ticker.uppercase() !in blockedOutsideIds && isin !in blockedOutsideIds &&
+                !reviews.excluded(uid, isin)
+        val screenedShares = screens.filter { newScreenAllowed(it.uid, it.ticker, it.isin) }.map { item ->
+            WatchCandidate(item.uid, item.ticker, "TQBR", item.isin, WatchOrigin.SCREEN, "shares",
+                "screen", item.reasons.size, status = WatchStatus.CANDIDATE,
+                lastScreenedAt = now)
+        }
+        val watchedShares = (watched.filter { it.bucket == "shares" }
             .mapNotNull { candidate -> screens.singleOrNull { it.uid == candidate.uid }?.let { candidate to it } }
+            + screenedShares.mapNotNull { candidate -> screens.singleOrNull { it.uid == candidate.uid }?.let { candidate to it } })
+            .distinctBy { it.second.uid }
             .sortedBy { it.second.ticker }
         val savedBondScreen = bonds.find(FinancialObservation.weekOf(now))
-        val watchedBonds = watched.filter { it.bucket.startsWith("bonds.") }
+        val screenedBonds = savedBondScreen?.candidates.orEmpty().filter { newScreenAllowed(it.uid, it.ticker, it.isin) }
+            .map { item ->
+                WatchCandidate(item.uid, item.ticker, item.board, item.isin, WatchOrigin.SCREEN,
+                    "bonds.${savedBondScreen?.need?.name?.lowercase()}", need = "screen", score = item.score,
+                    status = WatchStatus.CANDIDATE,
+                    lastScreenedAt = now)
+            }
+        val watchedBonds = (watched.filter { it.bucket.startsWith("bonds.") }
             .mapNotNull { candidate -> savedBondScreen?.candidates?.singleOrNull { it.uid == candidate.uid }?.let { candidate to it } }
+            + screenedBonds.mapNotNull { candidate -> savedBondScreen?.candidates?.singleOrNull { it.uid == candidate.uid }?.let { candidate to it } })
+            .distinctBy { it.second.uid }
             .sortedBy { it.second.ticker }
         val savedFundScreen = funds.find(FinancialObservation.weekOf(now))
-        val watchedFunds = watched.filter { it.bucket == "funds" }
+        val screenedFunds = savedFundScreen?.candidates.orEmpty().filter {
+            newScreenAllowed(it.listing.uid, it.listing.ticker, it.listing.isin)
+        }.map { item ->
+            WatchCandidate(item.listing.uid, item.listing.ticker, "TQBR", item.listing.isin, WatchOrigin.SCREEN,
+                "funds", need = "screen", score = item.score, status = WatchStatus.CANDIDATE, lastScreenedAt = now)
+        }
+        val watchedFunds = (watched.filter { it.bucket == "funds" }
             .mapNotNull { candidate -> savedFundScreen?.candidates?.singleOrNull { it.listing.uid == candidate.uid }
                 ?.let { candidate to it } }
+            + screenedFunds.mapNotNull { candidate -> savedFundScreen?.candidates?.singleOrNull { it.listing.uid == candidate.uid }
+                ?.let { candidate to it } })
+            .distinctBy { it.second.listing.uid }
             .sortedBy { it.second.listing.ticker }
         return buildMap {
             var ordinal = 0
@@ -363,10 +480,40 @@ class ShareIdeas(
                 val accountId = account.account.id ?: return@forEach
                 val binding = CandidateBuyBinding(item.uid, accountId, account.account.brokerAccountId, item.ticker,
                     setOf(peId, quoteId), reference)
+                val insight = shareFacts[item.uid]
+                fun status(metric: Ttm) = insight?.figures?.amounts?.get(metric)?.amount?.let {
+                    if (it.signum() > 0) "POSITIVE" else "NEGATIVE"
+                } ?: "UNAVAILABLE"
+                val eventIds = insight?.findings?.keys.orEmpty().sorted().joinToString(",")
                 put(reference, CandidateBuyContext(binding,
                     CandidatePromotionEvidence(true, item.pe.signum() > 0, true, profile.issuerKnown,
                         proFormaAccepted, false), instrument, profile, review.quote.price, null,
-                    evidence, listOfNotNull(pe, dividend, quote)))
+                    evidence, listOfNotNull(pe, dividend, quote), attributes = mapOf(
+                        "assetClass" to "SHARE",
+                        "sector" to item.sector,
+                        "issuer" to item.issuer,
+                        "pe" to item.pe.toPlainString(),
+                        "sectorMedianPe" to item.median.toPlainString(),
+                        "screenReasons" to item.reasons.sorted().joinToString(","),
+                        "drawdown" to item.drawdown?.toPlainString(),
+                        "dividendYield" to item.dividendYield?.toPlainString(),
+                        "turnover20" to item.turnover.toPlainString(),
+                        "profitStatus" to status(Ttm.PROFIT),
+                        "fcfStatus" to status(Ttm.FCF),
+                        "recentVerifiedEventIds" to eventIds,
+                        "recentVerifiedEventCount" to insight?.findings?.size?.toString(),
+                        "newsCoverage" to when {
+                            shareInsight.news == null -> "UNAVAILABLE"
+                            shareInsight.news.page.partial -> "PARTIAL"
+                            else -> "VERIFIED"
+                        },
+                        "financialsAsOf" to insight?.checkedAt?.moscowDate()?.toString(),
+                        "issuerReportAsOf" to insight?.report?.checkedAt?.moscowDate()?.toString(),
+                        "screenAsOf" to screens.find { it.uid == item.uid }?.let { history.find(FinancialObservation.weekOf(now))?.asOf?.toString() },
+                        "qualifiedOnly" to item.qualifiedOnly.toString(),
+                        "proposedLots" to "1",
+                        "checkPrice" to review.quote.price.toPlainString(),
+                    ).filterValues { it != null }.mapValues { it.value!! }))
             }
             watchedBonds.forEach { (_, item) ->
                 val index = ordinal++
@@ -436,11 +583,28 @@ class ShareIdeas(
                 val accountId = account.account.id ?: return@forEach
                 val binding = CandidateBuyBinding(item.uid, accountId, account.account.brokerAccountId, item.ticker,
                     setOf(yieldId, curveId, priceId), reference)
+                val schedule = runCatching { schedules(listOf(item.ticker)).singleOrNull { it.secid == item.ticker } }.getOrNull()
                 put(reference, CandidateBuyContext(binding,
                     CandidatePromotionEvidence(true, true, true,
                         profile.issuerKnown && profile.rating != null || profile.governmentBond,
                         proFormaAccepted, false), instrument, profile, dirtyPrice, curve, evidence,
-                    listOf(yield, curve, price)))
+                    listOf(yield, curve, price), attributes = mapOf(
+                        "assetClass" to "BOND",
+                        "sector" to item.sector,
+                        "issuer" to item.issuer,
+                        "yieldPercent" to item.yieldPercent.toPlainString(),
+                        "curveYield" to item.benchmark.toPlainString(),
+                        "dirtyPrice" to dirtyPrice.toPlainString(),
+                        "durationDays" to item.durationDays.toString(),
+                        "rating" to item.rating,
+                        "maturity" to item.maturity.toString(),
+                        "turnover20" to item.turnover.toPlainString(),
+                        "qualifiedOnly" to item.qualifiedOnly.toString(),
+                        "scheduleState" to if (schedule == null) "UNAVAILABLE" else "AVAILABLE",
+                        "scheduleAsOf" to schedule?.fetchedAt?.moscowDate()?.toString(),
+                        "proposedLots" to "1",
+                        "checkPrice" to quote.price.toPlainString(),
+                    ).filterValues { it != null }.mapValues { it.value!! }))
             }
             watchedFunds.forEach { (candidate, item) ->
                 val index = ordinal++
@@ -489,7 +653,19 @@ class ShareIdeas(
                     setOf(closeId), reference)
                 put(reference, CandidateBuyContext(binding,
                     CandidatePromotionEvidence(true, true, true, true, proFormaAccepted, false), instrument, profile,
-                    quote.price, null, evidence, listOf(close)))
+                    quote.price, null, evidence, listOf(close), attributes = mapOf(
+                        "assetClass" to "FUND",
+                        "sector" to listing.sector,
+                        "focus" to listing.focus,
+                        "fee" to listing.fee?.toPlainString(),
+                        "turnover20" to item.turnover.toPlainString(),
+                        "price" to quote.price.toPlainString(),
+                        "priceCoverage" to "VERIFIED",
+                        "trackingCoverage" to "UNAVAILABLE",
+                        "qualifiedOnly" to listing.qualifiedOnly.toString(),
+                        "proposedLots" to "1",
+                        "checkPrice" to quote.price.toPlainString(),
+                    ).filterValues { it != null }.mapValues { it.value!! }))
             }
         }
     }

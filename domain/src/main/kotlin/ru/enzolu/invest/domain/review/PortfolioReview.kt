@@ -26,8 +26,16 @@ data class ReviewRequest(
 ) {
     init {
         require(accountRefs.none(String::isBlank)) { "Account refs must not be blank" }
+        require(accountRefs.size <= 8) { "At most eight account refs are allowed" }
+        require(accountRefs.all { it.length <= 32 && it.matches(ACCOUNT_REF) }) {
+            "Account refs must contain only bounded identifier characters"
+        }
         require(candidateLimit in 0..30) { "Candidate limit must be between 0 and 30" }
         require(maxRecommendations in 1..12) { "Recommendation limit must be between 1 and 12" }
+    }
+
+    private companion object {
+        val ACCOUNT_REF = Regex("[A-Za-z0-9._-]{1,32}")
     }
 }
 
@@ -56,6 +64,7 @@ data class ReviewCandidate(
     val held: Boolean,
     val evidence: List<ReviewEvidence>,
     val coverage: ReviewCoverage,
+    val attributes: Map<String, String> = emptyMap(),
 ) {
     init {
         require(instrumentRef.isNotBlank()) { "Instrument ref must not be blank" }
@@ -68,6 +77,9 @@ data class ReviewCandidate(
         require(evidence.all { it.instrumentRef == null || it.instrumentRef == instrumentRef }) {
             "Candidate evidence must stay within one instrument"
         }
+        require(attributes.size <= 24) { "Candidate attributes must be bounded" }
+        require(attributes.keys.all { it.isNotBlank() && it.length <= 64 }) { "Candidate attribute keys must be bounded" }
+        require(attributes.values.all { it.length <= 256 }) { "Candidate attribute values must be bounded" }
     }
 }
 
@@ -94,4 +106,26 @@ data class PortfolioReviewReport(
     val gaps: List<String> = emptyList(),
     val blockedReason: String? = null,
     val attempt: Int = 1,
+)
+
+/** Durable representation embedded in a review archive. */
+data class ReviewArchiveState(
+    val runId: Long,
+    val capturedAt: Instant,
+    val status: ReviewRunStatus,
+    val coverage: ReviewCoverage,
+    val evidence: List<ReviewEvidence> = emptyList(),
+    val candidates: List<ReviewCandidate> = emptyList(),
+    val decisions: List<ru.enzolu.invest.domain.digest.ReviewDecision> = emptyList(),
+    val gaps: List<String> = emptyList(),
+    val blockedReason: String? = null,
+    val attempt: Int = 1,
+) {
+    fun report() = PortfolioReviewReport(
+        runId, capturedAt, status, coverage, evidence, candidates, decisions, gaps, blockedReason, attempt,
+    )
+}
+
+fun PortfolioReviewReport.archiveState() = ReviewArchiveState(
+    runId, capturedAt, status, coverage, evidence, candidates, decisions, gaps, blockedReason, attempt,
 )

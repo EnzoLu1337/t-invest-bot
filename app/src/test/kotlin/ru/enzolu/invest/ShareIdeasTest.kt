@@ -264,7 +264,14 @@ class ShareIdeasTest {
         mirrorText?.let { FetchedPage("https://www.moex.com/n${item.id}", it, now) }
     }
     private val service = service(screener(false))
-    private fun service(bondScreen: BondScreener, advisor: IdeaAdvisor? = null) = ShareIdeas({ listOf(StoredAccount(account, sync)) }, { watched }, { view }, repo,
+    private fun service(bondScreen: BondScreener, advisor: IdeaAdvisor? = null) =
+        serviceForAccounts(bondScreen, advisor) { listOf(StoredAccount(account, sync)) }
+
+    private fun serviceForAccounts(
+        bondScreen: BondScreener,
+        advisor: IdeaAdvisor? = null,
+        accountRows: () -> List<StoredAccount>,
+    ) = ShareIdeas(accountRows, { watched }, { view }, repo,
         ShareScreener({ requests++; check(!fail) { "private-error" }; setOf("ABC", "DEF", "GHI") }, { codes ->
             codes.mapIndexed { i, code -> ShareMetric(InstrumentUid(code), code, code, "financial", false,
                 (i+1).toBigDecimal(), 5.toBigDecimal(), null, null) }
@@ -957,6 +964,62 @@ class ShareIdeasTest {
             .value shouldBe ru.enzolu.invest.domain.digest.FactValue.Decimal(
                 7.5.toBigDecimal(), ru.enzolu.invest.domain.digest.FactUnit.PERCENT)
         context.tradeEvidence.keys.contains("F900002") shouldBe true
+        context.attributes["screenReasons"] shouldBe "PE"
+        context.attributes["sectorMedianPe"] shouldBe "5"
+        context.attributes["dividendYield"] shouldBe "7.5"
+        context.attributes["profitStatus"] shouldBe "UNAVAILABLE"
+        context.attributes["fcfStatus"] shouldBe "UNAVAILABLE"
+        context.attributes["newsCoverage"] shouldBe "UNAVAILABLE"
+    }
+
+    @Test
+    fun `newly screened review candidate preserves bounded screen evidence`() {
+        val candidate = ScreenCandidate(
+            InstrumentUid("ABC"), "ABC", "ABC", "financial", "issuer", false,
+            1.toBigDecimal(), 5.toBigDecimal(), 50_000_000.toBigDecimal(),
+            0.12.toBigDecimal(), setOf("PE", "LIQUID"), 7.5.toBigDecimal(),
+        )
+        stored = ShareScreen(
+            FinancialObservation.weekOf(now), shareDay, ShareNeed.UNDERWEIGHT,
+            1, 1, 1, listOf(candidate),
+        )
+
+        val review = service.reviewCandidates(now).single()
+
+        review.coverage shouldBe ru.enzolu.invest.domain.review.ReviewCoverage.PARTIAL
+        review.attributes["assetClass"] shouldBe "SHARE"
+        review.attributes["screenReasons"] shouldBe "LIQUID,PE"
+        review.attributes["pe"] shouldBe "1"
+        review.attributes["sectorMedianPe"] shouldBe "5"
+        review.attributes["turnover20"] shouldBe "50000000"
+        review.attributes["dividendYield"] shouldBe "7.5"
+        review.attributes["drawdown"] shouldBe "0.12"
+        review.attributes["profitStatus"] shouldBe "UNAVAILABLE"
+        review.attributes["fcfStatus"] shouldBe "UNAVAILABLE"
+        review.attributes["newsCoverage"] shouldBe "UNAVAILABLE"
+        review.attributes["recentVerifiedEventIds"] shouldBe "UNAVAILABLE"
+    }
+
+    @Test
+    fun `screen evidence ids stay unique across eligible accounts`() {
+        val candidate = ScreenCandidate(
+            InstrumentUid("ABC"), "ABC", "ABC", "financial", "issuer", false,
+            1.toBigDecimal(), 5.toBigDecimal(), 50_000_000.toBigDecimal(),
+            null, setOf("PE"),
+        )
+        stored = ShareScreen(
+            FinancialObservation.weekOf(now), shareDay, ShareNeed.UNDERWEIGHT,
+            1, 1, 1, listOf(candidate),
+        )
+        val second = account.copy(id = 2, brokerAccountId = "second")
+        val secondSync = AccountSync(second, snapshot.copy(accountId = 2), ConsistencyReport(emptyList(), true), emptyMap(), 0)
+
+        val reviews = serviceForAccounts(screener(false), accountRows = {
+            listOf(StoredAccount(account, sync), StoredAccount(second, secondSync))
+        }).reviewCandidates(now)
+
+        reviews.size shouldBe 2
+        reviews.map { it.evidence.single().id }.distinct().size shouldBe 2
     }
 
     @Test fun `a loss in the issuer period warrants review even if rolling broker profit is positive`() {

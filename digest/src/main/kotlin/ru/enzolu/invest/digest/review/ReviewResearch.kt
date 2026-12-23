@@ -4,6 +4,7 @@ import ru.enzolu.invest.digest.facts.DigestInput
 import ru.enzolu.invest.digest.facts.reviewFacts
 import ru.enzolu.invest.domain.digest.Fact
 import ru.enzolu.invest.domain.digest.FactSource
+import java.time.LocalDate
 import ru.enzolu.invest.domain.review.ReviewCoverage
 import ru.enzolu.invest.domain.review.ReviewEvidence
 import ru.enzolu.invest.domain.review.ReviewEvidenceSource
@@ -27,16 +28,22 @@ class ReviewResearch {
             .sortedBy { it.id }
         val withheld = input.research.withheld
         val evidence = verified.map { fact ->
-            toEvidence(fact, if (fact.id in candidateIds) ReviewEvidenceSource.CANDIDATE_SCREEN else fact.source.reviewSource())
+            toEvidence(
+                fact,
+                if (fact.id in candidateIds) ReviewEvidenceSource.CANDIDATE_SCREEN else fact.source.reviewSource(),
+                input.sheet.date,
+            )
         }
         val coverage = when {
             verified.isEmpty() && withheld.isEmpty() && input.research.lines.isEmpty() -> ReviewCoverage.UNAVAILABLE
             verified.isEmpty() && withheld.isNotEmpty() -> ReviewCoverage.UNAVAILABLE
-            withheld.isNotEmpty() || input.research.lines.isNotEmpty() && verified.isEmpty() -> ReviewCoverage.PARTIAL
+            withheld.isNotEmpty() || evidence.any { it.coverage == ReviewCoverage.PARTIAL } ||
+                input.research.lines.isNotEmpty() && verified.isEmpty() -> ReviewCoverage.PARTIAL
             else -> ReviewCoverage.VERIFIED
         }
         val gaps = buildList {
             if (withheld.isNotEmpty()) add("Некоторые исследовательские факты не прошли проверку")
+            if (evidence.any { it.coverage == ReviewCoverage.PARTIAL }) add("Некоторые исследовательские факты устарели")
             if (input.research.lines.isNotEmpty() && verified.isEmpty())
                 add("Результат исследования не содержит подтверждённого структурированного показателя")
             if (verified.isEmpty() && withheld.isEmpty() && input.research.lines.isEmpty())
@@ -45,7 +52,7 @@ class ReviewResearch {
         return ReviewResearchBundle(evidence, coverage, gaps)
     }
 
-    private fun toEvidence(fact: Fact, source: ReviewEvidenceSource): ReviewEvidence = ReviewEvidence(
+    private fun toEvidence(fact: Fact, source: ReviewEvidenceSource, asOf: LocalDate): ReviewEvidence = ReviewEvidence(
         id = fact.id,
         source = source,
         date = fact.date,
@@ -53,6 +60,7 @@ class ReviewResearch {
         instrumentRef = fact.instrumentRef,
         metric = fact.metric.name,
         value = (fact.value as? ru.enzolu.invest.domain.digest.FactValue.Decimal)?.amount,
+        coverage = if (fact.date < asOf.minusDays(2)) ReviewCoverage.PARTIAL else ReviewCoverage.VERIFIED,
     )
 }
 

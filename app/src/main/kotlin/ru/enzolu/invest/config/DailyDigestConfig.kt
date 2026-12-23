@@ -221,10 +221,11 @@ class DailyDigestConfig {
     fun dailyDigestJob(runner: DigestRunner, properties: DailyDigestProperties, clock: Clock,
         status: OperationalStatusRegistry) =
         ru.enzolu.invest.schedule.DailyDigestJob(runner, properties.automaticEnabled, clock, status)
-}
 
     @Bean
-    fun reviewCommand(runner: DigestRunner, clock: Clock) = ReviewCommand(runner::review, clock)
+    fun reviewCommand(runner: DigestRunner, clock: Clock, sync: PortfolioSync) =
+        ReviewCommand(runner::review, clock, runner::latestReview) { resolveReviewAccount(sync, it) }
 
     @Bean
     fun portfolioReviewService(runner: DigestRunner) = runner.portfolioReviewService()
+}

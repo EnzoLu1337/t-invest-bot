@@ -325,11 +325,33 @@ class CorporateEventsRepositoryTest @Autowired constructor(
                     fun shadowOrderBond() = schemaJdbc.sql("select count(*) from information_schema.columns " +
                         "where table_schema = current_schema() and table_name = 'shadow_order' and column_name = 'bond'")
                         .query(Int::class.java).single()
+                    fun reviewKindConstraint() = schemaJdbc.sql("""
+                        select count(*) from pg_constraint c
+                        join pg_class t on t.oid = c.conrelid
+                        join pg_namespace n on n.oid = t.relnamespace
+                        where n.nspname = current_schema() and t.relname = 'digest_run'
+                        and exists (select 1 from pg_attribute a where a.attrelid = t.oid and a.attnum = any(c.conkey) and a.attname = 'kind')
+                        and position('''REVIEW''' in pg_get_constraintdef(c.oid)) > 0
+                    """.trimIndent()).query(Int::class.java).single()
+                    fun reviewRoleConstraint() = schemaJdbc.sql("""
+                        select count(*) from pg_constraint c
+                        join pg_class t on t.oid = c.conrelid
+                        join pg_namespace n on n.oid = t.relnamespace
+                        where n.nspname = current_schema() and t.relname = 'digest_run'
+                        and exists (select 1 from pg_attribute a where a.attrelid = t.oid and a.attnum = any(c.conkey) and a.attname = 'role')
+                        and position('''REVIEW''' in pg_get_constraintdef(c.oid)) > 0
+                    """.trimIndent()).query(Int::class.java).single()
                     dialogues() shouldBe true
                     candidateLifecycle() shouldBe true
                     candidateLifecycleFingerprint() shouldBe 1
                     dividendYield() shouldBe 1
                     consensusColumn() shouldBe 1
+                    reviewKindConstraint() shouldBe 1
+                    reviewRoleConstraint() shouldBe 1
+                    liquibase.rollback(1, Contexts(), LabelExpression())
+                    reviewRoleConstraint() shouldBe 0
+                    liquibase.rollback(1, Contexts(), LabelExpression())
+                    reviewKindConstraint() shouldBe 0
                     liquibase.rollback(1, Contexts(), LabelExpression())
                     shadowOrders() shouldBe true
                     shadowOrderBond() shouldBe 0

@@ -63,6 +63,9 @@ internal object DecisionJson {
                         put("accountRef", candidate.accountRef)
                         put("held", candidate.held)
                         put("coverage", candidate.coverage.name)
+                        if (candidate.attributes.isNotEmpty()) {
+                            putJsonObject("attributes") { candidate.attributes.toSortedMap().forEach { (key, value) -> put(key, value) } }
+                        }
                         putJsonArray("evidence") {
                             candidate.evidence.forEach { evidence ->
                                 add(buildJsonObject {

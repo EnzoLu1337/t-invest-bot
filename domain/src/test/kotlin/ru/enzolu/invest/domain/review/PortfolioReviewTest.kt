@@ -19,6 +19,16 @@ class PortfolioReviewTest {
     }
 
     @Test
+    fun `review request bounds and validates account references`() {
+        shouldThrow<IllegalArgumentException> {
+            ReviewRequest(Instant.EPOCH, accountRefs = (1..9).map { "A$it" }.toSet())
+        }
+        shouldThrow<IllegalArgumentException> {
+            ReviewRequest(Instant.EPOCH, accountRefs = setOf("bad account"))
+        }
+    }
+
+    @Test
     fun `candidate evidence remains scoped to its account and instrument`() {
         val evidence = ReviewEvidence(
             "F1", ReviewEvidenceSource.CANDIDATE_SCREEN, LocalDate.parse("2026-12-23"),

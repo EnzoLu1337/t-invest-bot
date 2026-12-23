@@ -17,6 +17,10 @@ import ru.enzolu.invest.domain.digest.PolicyContext
 import ru.enzolu.invest.domain.digest.WatchEntry
 import ru.enzolu.invest.domain.digest.ReviewDecision
 import ru.enzolu.invest.domain.review.ReviewAction
+import ru.enzolu.invest.domain.review.ReviewCandidate
+import ru.enzolu.invest.domain.review.ReviewCoverage
+import ru.enzolu.invest.domain.review.ReviewEvidence
+import ru.enzolu.invest.domain.review.ReviewEvidenceSource
 import ru.enzolu.invest.domain.digest.DigestAccount
 import ru.enzolu.invest.domain.digest.DigestHolding
 import ru.enzolu.invest.domain.digest.Fact
@@ -93,6 +97,25 @@ class DecisionValidatorTest {
             instrumentRef = null, value = FactValue.Day(today.minusDays(10)))
         val sheet = inputSheet(emptyList()).copy(facts = listOf(event, stale), instruments = listOf(DigestInstrument("I1", "TEST", "private")))
         DigestInput(sheet, policy, emptyMap()).modelRequest()!!.facts shouldBe emptyList()
+    }
+
+    @Test
+    fun `model request exposes codes for screened candidates`() {
+        val screened = ReviewCandidate(
+            instrumentRef = "I2",
+            code = "RU000A2",
+            accountRef = "A1",
+            held = false,
+            evidence = listOf(ReviewEvidence("F3", ReviewEvidenceSource.CANDIDATE_SCREEN, today,
+                accountRef = "A1", instrumentRef = "I2", metric = "SCREEN_SCORE")),
+            coverage = ReviewCoverage.PARTIAL,
+        )
+        val request = DigestInput(inputSheet(emptyList()), policy, emptyMap())
+            .withReviewCandidates(listOf(screened))
+            .modelRequest(includeScreenedCandidates = true)!!
+
+        request.instrumentCodes["I2"] shouldBe "RU000A2"
+        request.screenedCandidates.single().instrumentRef shouldBe "I2"
     }
 
     @Test
@@ -176,6 +199,86 @@ class DecisionValidatorTest {
 
         val crossAccount = replacement.copy(reason = EvidenceStatement("Замена [F4]", listOf("F4")))
         DecisionValidator.validate(scoped, candidate().copy(review = listOf(crossAccount))) shouldBe null
+    }
+
+    @Test
+    fun `review buy is accepted only for an admitted outside candidate`() {
+        val scoped = request().copy(
+            facts = request().facts + fact("F3", instrumentRef = "I2"),
+            instrumentCodes = mapOf("I1" to "RU000A1", "I2" to "RU000A2"),
+            heldInstrumentRefs = setOf("I1"), candidateInstrumentRefs = setOf("I2"),
+        )
+        val buy = ReviewDecision(
+            ReviewAction.BUY, "A1", "I2", null,
+            EvidenceStatement("Новая бумага соответствует цели [F3]", listOf("F3")),
+            EvidenceStatement("Цена может измениться [F3]", listOf("F3")),
+            EvidenceStatement("Нужна локальная проверка [F3]", listOf("F3")),
+        )
+
+        DecisionValidator.validate(scoped, candidate().copy(review = listOf(buy)))?.review shouldBe listOf(buy)
+        DecisionValidator.validate(scoped, candidate().copy(review = listOf(buy.copy(instrumentRef = "I3")))) shouldBe null
+        DecisionValidator.validate(scoped, candidate().copy(review = listOf(buy.copy(accountRef = "A2")))) shouldBe null
+    }
+
+    @Test
+    fun `review buy cannot promote a partial screened candidate`() {
+        val screened = ReviewCandidate(
+            instrumentRef = "I2",
+            code = "RU000A2",
+            accountRef = "A1",
+            held = false,
+            evidence = listOf(ReviewEvidence("F3", ReviewEvidenceSource.CANDIDATE_SCREEN, today,
+                accountRef = "A1", instrumentRef = "I2", metric = FactMetric.MARKET_VALUE.name)),
+            coverage = ReviewCoverage.PARTIAL,
+        )
+        val scoped = request().copy(
+            facts = request().facts + fact("F3", instrumentRef = "I2"),
+            instrumentCodes = mapOf("I1" to "RU000A1", "I2" to "RU000A2"),
+            heldInstrumentRefs = setOf("I1"), candidateInstrumentRefs = setOf("I2"),
+            screenedCandidates = listOf(screened),
+        )
+        val buy = ReviewDecision(
+            ReviewAction.BUY, "A1", "I2", null,
+            EvidenceStatement("Новая бумага соответствует цели [F3]", listOf("F3")),
+            EvidenceStatement("Цена может измениться [F3]", listOf("F3")),
+            EvidenceStatement("Нужна локальная проверка [F3]", listOf("F3")),
+        )
+
+        DecisionValidator.validate(scoped, candidate().copy(review = listOf(buy))) shouldBe null
+        DecisionValidator.validate(scoped.copy(screenedCandidates = listOf(screened.copy(coverage = ReviewCoverage.VERIFIED))),
+            candidate().copy(review = listOf(buy)))?.review shouldBe listOf(buy)
+    }
+
+    @Test
+    fun `screen-only candidate may be watched but cannot become a buy`() {
+        val screened = ReviewCandidate(
+            instrumentRef = "I2",
+            code = "RU000A2",
+            accountRef = "A1",
+            held = false,
+            evidence = listOf(ReviewEvidence("F3", ReviewEvidenceSource.CANDIDATE_SCREEN, today,
+                accountRef = "A1", instrumentRef = "I2", metric = "SCREEN_SCORE")),
+            coverage = ReviewCoverage.PARTIAL,
+        )
+        val scoped = request().copy(
+            instrumentCodes = mapOf("I1" to "RU000A1", "I2" to "RU000A2"),
+            heldInstrumentRefs = setOf("I1"),
+            screenedCandidates = listOf(screened),
+        )
+        val watch = ReviewDecision(
+            ReviewAction.WATCH, "A1", "I2", null,
+            EvidenceStatement("Кандидат требует проверки [F3]", listOf("F3")),
+            EvidenceStatement("Покрытие пока неполное [F3]", listOf("F3")),
+            EvidenceStatement("Проверить цену и профиль [F3]", listOf("F3")),
+        )
+        val buy = watch.copy(action = ReviewAction.BUY)
+
+        DecisionValidator.validate(scoped, candidate().copy(review = listOf(watch)))?.review shouldBe listOf(watch)
+        DecisionValidator.validate(scoped, candidate().copy(review = listOf(buy))) shouldBe null
+        DecisionValidator.validate(
+            scoped.copy(screenedCandidates = listOf(screened.copy(coverage = ReviewCoverage.UNAVAILABLE))),
+            candidate().copy(review = listOf(watch)),
+        ) shouldBe null
     }
 
     @Test

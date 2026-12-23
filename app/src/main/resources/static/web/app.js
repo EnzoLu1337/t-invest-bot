@@ -598,6 +598,29 @@
   function renderReview(data) {
     var panel = panels.review;
     panel.replaceChildren();
+    var reviewCandidates = Array.isArray(data.candidates) ? data.candidates : [];
+    var reviewEvidence = Array.isArray(data.evidence) ? data.evidence.slice() : [];
+    reviewCandidates.forEach(function (candidate) {
+      (candidate.evidence || []).forEach(function (evidence) { reviewEvidence.push(evidence); });
+    });
+    function appendReviewEvidence(card, ids) {
+      var seen = {};
+      var rows = ids.filter(function (id) {
+        if (seen[id]) return false;
+        seen[id] = true;
+        return true;
+      }).map(function (id) {
+        return reviewEvidence.find(function (item) { return item.id === id; });
+      }).filter(Boolean);
+      if (!rows.length) return;
+      var details = document.createElement("details"); details.className = "review-evidence";
+      text(details, "summary", "Раскрыть доказательства");
+      rows.forEach(function (item) {
+        var label = [item.id, item.metric, item.coverage, item.date].filter(Boolean).join(" · ");
+        text(details, "p", label, "card-copy");
+      });
+      card.appendChild(details);
+    }
     sectionHeading(panel, "ПОРТФЕЛЬНОЕ РЕВЬЮ", "Проверки и рекомендации", "Свежий локальный снимок, структурированные рыночные факты и новые кандидаты. Заявки не отправляются.", data.status || data.state || "UNAVAILABLE");
     var actions = document.createElement("div"); actions.className = "filter-bar";
     var news = document.createElement("label"); news.className = "filter-field"; text(news, "span", "Рынок и новости", "filter-label");
@@ -620,10 +643,58 @@
       { label: "Решения", value: Array.isArray(data.decisions) ? data.decisions.length : 0 },
     ]);
     (data.gaps || []).forEach(function (gap) { var notice = document.createElement("div"); notice.className = "notice is-warning"; text(notice, "span", gap); panel.appendChild(notice); });
-    (data.decisions || []).forEach(function (decision) {
+    if (data.status === "BLOCKED" && data.blockedReason === "VALIDATION_FAILED" && data.runId) {
+      var retry = document.createElement("button"); retry.type = "button"; retry.className = "action-button compact-button"; retry.textContent = "Повторить ревью";
+      retry.addEventListener("click", function () {
+        retry.disabled = true; setStatus("Повтор ревью выполняется…");
+        fetch("/api/web/review/" + encodeURIComponent(data.runId) + "/retry", { method: "POST", headers: { "X-Telegram-Init-Data": telegram.initData }, credentials: "same-origin" })
+          .then(function (response) { if (!response.ok) throw new Error("retry failed"); return response.json(); })
+          .then(function (result) { renderReview(result); setStatus("Ревью завершено: " + (result.status || "—"), result.status === "SUCCEEDED" ? "success" : "error"); })
+          .catch(function () { setStatus("Повтор ревью недоступен", "error"); retry.disabled = false; });
+      });
+      panel.appendChild(retry);
+    }
+    (data.decisions || []).forEach(function (decision, decisionIndex) {
       var card = document.createElement("article"); card.className = "card";
       text(card, "h3", decision.action + " · " + (decision.instrumentRef || "Инструмент"), "card-title");
+      if (decision.accountRef) text(card, "p", "Счёт: " + decision.accountRef, "card-subtitle");
+      if (decision.reason && decision.reason.text) text(card, "p", "Причина: " + decision.reason.text, "card-copy");
+      if (decision.counterArgument && decision.counterArgument.text) text(card, "p", "Контраргумент: " + decision.counterArgument.text, "card-copy");
+      if (decision.uncertainty && decision.uncertainty.text) text(card, "p", "Неопределённость: " + decision.uncertainty.text, "card-copy");
+      appendReviewEvidence(card, [].concat(
+        decision.reason && decision.reason.evidence || [],
+        decision.counterArgument && decision.counterArgument.evidence || [],
+        decision.uncertainty && decision.uncertainty.evidence || [],
+      ));
       if (decision.replacementInstrumentRef) text(card, "p", "Замена на " + decision.replacementInstrumentRef, "card-subtitle");
+      if ((decision.action === "BUY" || decision.action === "SELL" || decision.action === "REPLACE") && data.runId) {
+        var legs = decision.action === "REPLACE" ? [{ label: "Проверить продажу", value: "outgoing" }, { label: "Проверить покупку", value: "incoming" }] : [{ label: "Проверить", value: null }];
+        legs.forEach(function (leg) {
+          var check = document.createElement("button"); check.type = "button"; check.className = "action-button compact-button"; check.textContent = leg.label;
+          var result = document.createElement("div"); result.className = "review-check-result";
+          check.addEventListener("click", function () {
+            check.disabled = true;
+            var suffix = leg.value ? "?leg=" + encodeURIComponent(leg.value) : "";
+            fetch("/api/web/review/" + encodeURIComponent(data.runId) + "/check/" + decisionIndex + suffix, { method: "POST", headers: { "X-Telegram-Init-Data": telegram.initData }, credentials: "same-origin" })
+              .then(function (response) { return response.json().then(function (body) { if (!response.ok) throw new Error(body.message || "check failed"); return body; }); })
+              .then(function (body) { result.replaceChildren(); text(result, "p", (body.state || "—") + " · " + (body.message || "Проверка завершена"), "card-copy"); if (body.submitted === false) text(result, "p", "Заявка не отправлялась.", "muted"); })
+              .catch(function (error) { result.replaceChildren(); text(result, "p", error.message || "Проверка недоступна.", "muted"); })
+              .finally(function () { check.disabled = false; });
+          });
+          card.appendChild(check); card.appendChild(result);
+        });
+      }
+      panel.appendChild(card);
+    });
+    (data.candidates || []).forEach(function (candidate) {
+      var card = document.createElement("article"); card.className = "card";
+      text(card, "h3", (candidate.code || candidate.instrumentRef || "Инструмент") + (candidate.held ? " · в портфеле" : " · новый кандидат"), "card-title");
+      text(card, "p", "Счёт: " + (candidate.accountRef || "—") + " · Доказательства: " + (candidate.coverage || "UNAVAILABLE"), "card-subtitle");
+      if (candidate.attributes && typeof candidate.attributes === "object") {
+        var attributes = Object.keys(candidate.attributes).map(function (key) { return key + " = " + candidate.attributes[key]; });
+        if (attributes.length) text(card, "p", attributes.join(" · "), "card-copy");
+      }
+      appendReviewEvidence(card, (candidate.evidence || []).map(function (item) { return item.id; }));
       panel.appendChild(card);
     });
   }
@@ -1190,6 +1261,7 @@
       { label: "Общий статус", value: data.overall || "—", note: "операционный контур" },
       { label: "Портфель", value: data.portfolio && data.portfolio.state || "—", note: data.portfolio && data.portfolio.detail || "" },
       { label: "Рынок", value: data.marketData && data.marketData.state || "—", note: data.marketData && data.marketData.detail || "" },
+      { label: "Ревью", value: data.review && data.review.state || "—", note: data.review && data.review.detail || "" },
       { label: "AI", value: data.ai && data.ai.state || "—", note: data.ai && data.ai.detail || "" },
     ], "evaluation-grid");
     var card = document.createElement("article");
@@ -1198,7 +1270,7 @@
     var components = [
       ["Портфель", data.portfolio], ["Рынок", data.marketData], ["Сводка", data.digest],
       ["Синхронизация", data.synchronization], ["Research", data.research],
-      ["Sandbox executor", data.sandboxExecutor], ["AI", data.ai],
+      ["Sandbox executor", data.sandboxExecutor], ["AI", data.ai], ["Ревью", data.review],
     ];
     components.forEach(function (entry) {
       var component = entry[1] || {};

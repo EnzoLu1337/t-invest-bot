@@ -14,6 +14,7 @@ import ru.enzolu.invest.domain.port.ResearchHistory
 import ru.enzolu.invest.domain.time.MOSCOW
 import ru.enzolu.invest.domain.time.moscowDate
 import ru.enzolu.invest.digest.render.escapeHtml
+import ru.enzolu.invest.digest.review.PortfolioReviewService
 
 data class OperationalComponent(
     val state: String,
@@ -34,6 +35,7 @@ data class OperationalStatus(
     val sandboxExecutor: OperationalComponent,
     val ai: OperationalComponent,
     val warnings: List<String>,
+    val review: OperationalComponent = OperationalComponent("DISABLED", detail = "Ревью ещё не запускалось"),
 )
 
 data class OperationalJobSnapshot(
@@ -98,26 +100,28 @@ class OperationalStatusService(
     private val digestProperties: DailyDigestProperties,
     private val routeProperties: OmniRouteProperties,
     private val tinvestProperties: TinvestProperties,
+    private val review: () -> PortfolioReviewService? = { null },
 ) {
     fun read(): OperationalStatus {
         val now = clock.instant()
         val today = now.moscowDate()
+        val reviewStatus = reviewStatus(now)
         val components = listOf(
             portfolioStatus(now), marketStatus(now), digestStatus(now), syncStatus(now),
-            researchStatus(now, today), sandboxStatus(), aiStatus(now, today),
+            researchStatus(now, today), sandboxStatus(), aiStatus(now, today), reviewStatus,
         )
         val warnings = normalizedOperationalWarnings(components.flatMap { component ->
             component.warnings + component.detail.orEmpty().takeIf {
-                component.state in setOf("FAILED", "STALE", "INCOMPLETE", "UNAVAILABLE", "LIMIT")
+                component.state in setOf("FAILED", "STALE", "INCOMPLETE", "UNAVAILABLE", "LIMIT", "BLOCKED")
             }.orEmpty()
         })
         val overall = when {
             components.any { it.state == "FAILED" } -> "FAILED"
-            components.any { it.state in setOf("STALE", "INCOMPLETE", "UNAVAILABLE", "LIMIT") || it.warnings.isNotEmpty() } -> "WARNING"
+            components.any { it.state in setOf("STALE", "INCOMPLETE", "UNAVAILABLE", "LIMIT", "BLOCKED") || it.warnings.isNotEmpty() } -> "WARNING"
             else -> "OK"
         }
         return OperationalStatus(now, overall, components[0], components[1], components[2], components[3],
-            components[4], components[5], components[6], warnings)
+            components[4], components[5], components[6], warnings, components[7])
     }
 
     private fun portfolioStatus(now: Instant): OperationalComponent {
@@ -213,6 +217,20 @@ class OperationalStatusService(
         return OperationalComponent(state, now, 0, "${calls.size}/$limit запросов сегодня")
     }
 
+    private fun reviewStatus(now: Instant): OperationalComponent {
+        val report = runCatching { review()?.latest() }.getOrNull()
+            ?: return OperationalComponent("DISABLED", detail = "Ревью ещё не запускалось")
+        val state = when (report.status) {
+            ru.enzolu.invest.domain.review.ReviewRunStatus.RUNNING -> "RUNNING"
+            ru.enzolu.invest.domain.review.ReviewRunStatus.SUCCEEDED -> "SUCCESS"
+            ru.enzolu.invest.domain.review.ReviewRunStatus.BLOCKED -> "BLOCKED"
+            ru.enzolu.invest.domain.review.ReviewRunStatus.FAILED -> "FAILED"
+        }
+        val detail = "${report.coverage.name}, решений ${report.decisions.size}, попытка ${report.attempt}" +
+            report.blockedReason?.let { "; $it" }.orEmpty()
+        return OperationalComponent(state, report.capturedAt, age(report.capturedAt, now), detail, report.gaps.take(MAX_WARNINGS))
+    }
+
     private fun dated(observed: Instant, now: Instant, staleAfter: Duration, detail: String): OperationalComponent {
         val age = age(observed, now)
         return OperationalComponent(if (age > staleAfter.seconds) "STALE" else "FRESH", observed, age, detail)
@@ -228,7 +246,7 @@ fun OperationalStatus.renderTelegram(): String = buildString {
     listOf(
         "Портфель" to portfolio, "Рынок" to marketData, "Сводка" to digest,
         "Синхронизация" to synchronization, "Research" to research,
-        "Sandbox executor" to sandboxExecutor, "AI" to ai,
+        "Sandbox executor" to sandboxExecutor, "AI" to ai, "Ревью" to review,
     ).forEach { (label, component) ->
         append("${escapeHtml(label)} · ${escapeHtml(component.state)}")
         component.ageSeconds?.let { append(" · возраст ${formatAge(it)}") }

@@ -1,0 +1,84 @@
+package ru.enzolu.invest.digest.decision
+
+import io.kotest.matchers.collections.shouldContainExactly
+import io.kotest.matchers.shouldBe
+import java.math.BigDecimal
+import java.time.Instant
+import java.time.LocalDate
+import org.junit.jupiter.api.Test
+import ru.enzolu.invest.digest.facts.DigestInput
+import ru.enzolu.invest.domain.digest.DecisionRequest
+import ru.enzolu.invest.domain.digest.DigestAccount
+import ru.enzolu.invest.domain.digest.DigestInstrument
+import ru.enzolu.invest.domain.digest.EvidenceStatement
+import ru.enzolu.invest.domain.digest.Fact
+import ru.enzolu.invest.domain.digest.FactMetric
+import ru.enzolu.invest.domain.digest.FactSheet
+import ru.enzolu.invest.domain.digest.FactSource
+import ru.enzolu.invest.domain.digest.FactUnit
+import ru.enzolu.invest.domain.digest.FactValue
+import ru.enzolu.invest.domain.digest.ReviewDecision
+import ru.enzolu.invest.domain.instrument.InstrumentUid
+import ru.enzolu.invest.domain.money.CurrencyCode
+import ru.enzolu.invest.domain.policy.PolicyStatus
+import ru.enzolu.invest.domain.portfolio.BrokerAccountType
+import ru.enzolu.invest.domain.review.ReviewAction
+
+class ReviewRecommendationAdapterTest {
+    private val date = LocalDate.parse("2026-12-23")
+    private val now = Instant.parse("2026-12-23T16:00:00Z")
+
+    @Test
+    fun `adapts review actions into blocked local drafts without trade terms`() {
+        val input = input()
+        val request = DecisionRequest(
+            facts = input.sheet.facts,
+            instrumentCodes = mapOf("I1" to "SBER", "I2" to "ETF"),
+            policy = ru.enzolu.invest.domain.digest.PolicyContext(
+                PolicyStatus.DRAFT, emptyMap(), ru.enzolu.invest.domain.money.Ratio.ZERO,
+            ),
+            heldInstrumentRefs = setOf("I1"),
+            candidateInstrumentRefs = setOf("I2"),
+        )
+        val drafts = input.adaptReviewDecisions(request, listOf(
+            decision(ReviewAction.SELL, "I1"),
+            decision(ReviewAction.BUY, "I2"),
+            decision(ReviewAction.REPLACE, "I1", "I2"),
+        ))
+
+        drafts.map { it.uid.value to it.action }.shouldContainExactly(
+            ("I1" to ru.enzolu.invest.domain.digest.Advice.SELL),
+            ("I2" to ru.enzolu.invest.domain.digest.Advice.BUY),
+        )
+        drafts.forEach { draft ->
+            draft.trade shouldBe null
+            draft.blocks shouldBe setOf("REVIEW_ACTION")
+            draft.evidence shouldBe listOf("F1")
+        }
+    }
+
+    private fun decision(action: ReviewAction, instrument: String, replacement: String? = null) = ReviewDecision(
+        action, "A1", instrument, replacement,
+        EvidenceStatement("Подтверждена причина [F1]", listOf("F1")),
+        EvidenceStatement("Есть встречный риск [F1]", listOf("F1")),
+        EvidenceStatement("Нужно проверить условие [F1]", listOf("F1")),
+    )
+
+    private fun input() = DigestInput(
+        FactSheet(
+            date, now,
+            listOf(DigestAccount("A1", BrokerAccountType.BROKERAGE, date, now, listOf("F1"), emptyList(), emptySet())),
+            listOf(DigestInstrument("I1", "SBER", "Sber"), DigestInstrument("I2", "ETF", "Fund")),
+            listOf(fact()), emptySet(), emptyList(), PolicyStatus.DRAFT, true,
+        ),
+        null,
+        emptyMap(),
+        instrumentUids = mapOf("I1" to InstrumentUid("I1"), "I2" to InstrumentUid("I2")),
+    )
+
+    private fun fact() = Fact(
+        "F1", FactMetric.MARKET_VALUE,
+        FactValue.Decimal(BigDecimal("100"), FactUnit.MONEY, CurrencyCode.RUB),
+        FactSource.TINVEST, date, accountRef = "A1", instrumentRef = "I1",
+    )
+}

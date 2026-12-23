@@ -39,13 +39,16 @@ class CheckService(
     private val clock: Clock,
     private val ratings: IssueRatingSync? = null,
 ) {
-    private fun List<AccountSync>.largestEligible() = filter(PortfolioStates::isEligible)
-        .maxByOrNull { it.snapshot.totalValue.amount }
+    private fun List<AccountSync>.selectedEligible(expectedAccount: String? = null): AccountSync? {
+        val eligible = filter(PortfolioStates::isEligible)
+        return if (expectedAccount == null) eligible.maxByOrNull { it.snapshot.totalValue.amount }
+        else eligible.singleOrNull { it.account.brokerAccountId == expectedAccount }
+    }
 
     private fun Instrument.suggestion() = CheckSuggestion(uid, ticker.uppercase(), type, lot, currency)
 
     fun suggestions(): List<CheckSuggestion> {
-        val stored = sync.latestStored().largestEligible() ?: return emptyList()
+        val stored = sync.latestStored().selectedEligible() ?: return emptyList()
         return stored.snapshot.positions.mapNotNull { position ->
             val instrument = stored.instruments[position.instrumentUid] ?: return@mapNotNull null
             val ticker = CheckParser.ticker(instrument.ticker) ?: return@mapNotNull null
@@ -78,7 +81,7 @@ class CheckService(
             is OverridesLoad.Loaded -> load
             is OverridesLoad.Invalid -> return CheckResult.Rejected("Ошибка в файле ручных уточнений")
         }
-        val accountSync = sync.syncAll().largestEligible()
+        val accountSync = sync.syncAll().selectedEligible(request.expectedAccount)
             ?: return CheckResult.Rejected("Нет подходящего брокерского счёта или ИИС")
         if (request.expectedAccount != null && request.expectedAccount != accountSync.account.brokerAccountId) {
             return CheckResult.Rejected("Изменился расчётный счёт. Начните заново: /check")
