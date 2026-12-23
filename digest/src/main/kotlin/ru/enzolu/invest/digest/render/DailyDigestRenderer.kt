@@ -120,6 +120,7 @@ class DailyDigestRenderer {
                 lines += escapeHtml(item.counterArgument)
             }
         }
+        renderRecommendationStatus(input, outcome, lines)
         renderCommentary(input, outcome, lines, role)
         lines += "Подробности: /portfolio · /market"
         return packDigestLines(lines)
@@ -312,6 +313,23 @@ class DailyDigestRenderer {
         }
     }
 
+    private fun renderRecommendationStatus(input: DigestInput, outcome: Commentary, lines: MutableList<String>) {
+        val hasRecommendation = input.tradeReviews.isNotEmpty() || input.recommendations.any { it.blocks.isEmpty() }
+        if (hasRecommendation) return
+
+        lines += "<b>Рекомендации</b>"
+        when {
+            input.recommendations.any { it.blocks.isNotEmpty() } ->
+                lines += "Новые рекомендации отложены: проверки данных не завершены."
+            outcome is Commentary.Absent ->
+                lines += "Рекомендации не сформированы: комментарий модели недоступен."
+            else -> {
+                lines += "Новых проверенных рекомендаций нет."
+                lines += "Для отдельной проверки кандидатов используйте /review news candidates."
+            }
+        }
+    }
+
     private fun renderDecision(input: DigestInput, decision: DecisionSet, lines: MutableList<String>, role: DigestRole) {
         val factsById = input.sheet.facts.associateBy { it.id }
         decision.headline.forEach { statement -> lines += expandStatement(statement, factsById) }
@@ -465,8 +483,13 @@ class DailyDigestRenderer {
             }
             append(statement.text, cursor, statement.text.length)
         }
-        return safeMarkup(boundSingleLine(expanded, STATEMENT_LIMIT + 1))
+        return safeMarkup(boundSingleLine(localizeTechnicalMetricNames(expanded), STATEMENT_LIMIT + 1))
     }
+
+    private fun localizeTechnicalMetricNames(text: String): String = text
+        .replace("FLOW_ADJUSTED_CHANGE", "изменение стоимости без переводов")
+        .replace("VALUE_CHANGE", "изменение стоимости")
+        .replace("NET_EXTERNAL_FLOW", "чистый поток переводов")
 
     private fun safeMarkup(value: String): String {
         val escaped = escapeHtml(value)

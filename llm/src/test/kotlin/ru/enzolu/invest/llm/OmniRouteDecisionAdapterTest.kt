@@ -269,6 +269,7 @@ class OmniRouteDecisionAdapterTest {
         val instructions = request.body.jsonObject.getValue("messages").jsonArray[0].jsonObject.getValue("content").jsonPrimitive.content
         instructions shouldContain "Не придумывай причины"
         instructions shouldContain "Что проверить"
+        instructions shouldContain "Не используй в тексте названия технических метрик"
         instructions shouldContain "Локальные значения instrumentRef"
         val input = Json.parseToJsonElement(request.body.jsonObject.getValue("messages").jsonArray[1].jsonObject.getValue("content").jsonPrimitive.content).jsonObject
         request.body.toString() shouldContain "1000.01"

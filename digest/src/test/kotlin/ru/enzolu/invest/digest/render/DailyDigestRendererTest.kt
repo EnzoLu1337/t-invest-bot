@@ -78,6 +78,40 @@ class DailyDigestRendererTest {
         rendered shouldContain "Комментарий модели недоступен: ошибка HTTP. Подробности в /digest debug."
     }
 
+    @Test
+    fun `model metric names are rendered as Russian explanations`() {
+        val statement = EvidenceStatement(
+            "FLOW_ADJUSTED_CHANGE совпал с VALUE_CHANGE при нулевом NET_EXTERNAL_FLOW [F1]",
+            listOf("F1"),
+        )
+
+        val rendered = renderer.render(
+            input(), DigestRole.OFFICIAL,
+            Commentary.Valid(DecisionSet(false, listOf(statement), emptyList(), emptyList())),
+        ).joinToString("\n")
+
+        rendered shouldContain "изменение стоимости без переводов"
+        rendered shouldContain "изменение стоимости"
+        rendered shouldContain "чистый поток переводов"
+        rendered shouldNotContain "FLOW_ADJUSTED_CHANGE"
+        rendered shouldNotContain "VALUE_CHANGE"
+        rendered shouldNotContain "NET_EXTERNAL_FLOW"
+    }
+
+    @Test
+    fun `digest explicitly reports when no checked recommendations exist`() {
+        val fact = EvidenceStatement("Ситуация подтверждена [F1]", listOf("F1"))
+
+        val rendered = renderer.render(
+            input(), DigestRole.OFFICIAL,
+            Commentary.Valid(DecisionSet(false, listOf(fact), emptyList(), emptyList())),
+        ).joinToString("\n")
+
+        rendered shouldContain "<b>Рекомендации</b>"
+        rendered shouldContain "Новых проверенных рекомендаций нет."
+        rendered shouldContain "/review news candidates"
+    }
+
     private fun decimalFact(
         id: String,
         metric: FactMetric,
