@@ -2026,3 +2026,20 @@ OmniRoute non-success responses now retain only a safe HTTP status diagnostic.
 Owner-only `/digest debug` can therefore show `HTTP status 429`, `HTTP status 5xx`
 or the specific non-success status without exposing provider response bodies.
 The ordinary digest fallback points the owner to `/digest debug`.
+
+## 2026-12-23 digest schema hotfix rollout
+
+Commit `3031329` fixes the `digest_decisions_v8` JSON Schema by adding the root
+`review` property to `required`. This is required by the provider strict-schema
+validator because every declared property must be required. The focused LLM test
+failed before the schema change and passed after it. The offline full build then
+passed with 52 actionable tasks.
+
+CI run `51389613362` passed JVM verification, release-contract verification and
+container publication. The VM was updated to
+`ghcr.io/enzolu1337/t-invest-bot@sha256:7a064f7095b086aa5d3516f09281981af1e8053f2d9681f3528bccb3ebaeed97`.
+Before rollout PostgreSQL backup
+`/root/invest-backups/invest-20261223T170923Z.dump` was created and verified,
+with 395025 bytes and 205 pg_restore list entries. The operator `.env` was backed
+up before changing only `INVEST_IMAGE`. The app is healthy and public release
+smoke passed.
