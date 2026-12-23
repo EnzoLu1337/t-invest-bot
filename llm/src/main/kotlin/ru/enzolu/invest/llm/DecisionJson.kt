@@ -16,6 +16,8 @@ import ru.enzolu.invest.domain.digest.Fact
 import ru.enzolu.invest.domain.digest.EvidenceStatement
 import ru.enzolu.invest.domain.digest.FactValue
 import ru.enzolu.invest.domain.digest.WatchEntry
+import ru.enzolu.invest.domain.digest.ReviewDecision
+import ru.enzolu.invest.domain.review.ReviewAction
 import tools.jackson.core.StreamReadFeature
 import tools.jackson.databind.DeserializationFeature
 import tools.jackson.databind.json.JsonMapper
@@ -140,7 +142,9 @@ internal object DecisionJson {
     }.toString()
 
     fun decode(text: String): DecisionSet {
-        val root = parseStrict(text).objectWithKeys(setOf("noMaterialChange", "headline", "changes", "watch", "trades"))
+        val root = parseStrict(text).objectWithKeys(
+            setOf("noMaterialChange", "headline", "changes", "watch", "trades"), setOf("review"),
+        )
         val noMaterialChange = root.getValue("noMaterialChange").booleanValue()
         val headline = root.getValue("headline").arrayValue().map(::statement)
         val changes = root.getValue("changes").arrayValue().map(::statement)
@@ -155,7 +159,23 @@ internal object DecisionJson {
         }
         val trades = root.getValue("trades").arrayValue()
         if (trades.size > 3) invalid()
-        return DecisionSet(noMaterialChange, headline, changes, watch, trades.map(::trade))
+        val review = root["review"]?.arrayValue()?.map { element ->
+            val item = element.objectWithKeys(setOf(
+                "action", "accountRef", "instrumentRef", "replacementInstrumentRef",
+                "reason", "counterArgument", "uncertainty",
+            ))
+            ReviewDecision(
+                action = enumValueOf<ReviewAction>(item.getValue("action").stringValue()),
+                accountRef = item.getValue("accountRef").stringValue(),
+                instrumentRef = item.getValue("instrumentRef").stringValue(),
+                replacementInstrumentRef = item.getValue("replacementInstrumentRef")
+                    .takeUnless { it == kotlinx.serialization.json.JsonNull }?.stringValue(),
+                reason = statement(item.getValue("reason")),
+                counterArgument = statement(item.getValue("counterArgument")),
+                uncertainty = statement(item.getValue("uncertainty")),
+            )
+        }.orEmpty()
+        return DecisionSet(noMaterialChange, headline, changes, watch, trades.map(::trade), review)
     }
 
     private fun trade(value: JsonElement): ru.enzolu.invest.domain.digest.TradeIdea {
@@ -228,9 +248,9 @@ internal object DecisionJson {
         )
     }
 
-    private fun JsonElement.objectWithKeys(required: Set<String>): JsonObject {
+    private fun JsonElement.objectWithKeys(required: Set<String>, optional: Set<String> = emptySet()): JsonObject {
         val objectValue = this as? JsonObject ?: invalid()
-        if (objectValue.keys != required) invalid()
+        if (!objectValue.keys.containsAll(required) || objectValue.keys.any { it !in required && it !in optional }) invalid()
         return objectValue
     }
 

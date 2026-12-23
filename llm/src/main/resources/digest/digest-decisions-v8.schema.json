@@ -196,6 +196,34 @@
           }
         }
       }
+    },
+    "review": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "action",
+          "accountRef",
+          "instrumentRef",
+          "replacementInstrumentRef",
+          "reason",
+          "counterArgument",
+          "uncertainty"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": ["HOLD", "BUY", "SELL", "REBALANCE", "REPLACE", "WATCH"]
+          },
+          "accountRef": { "type": "string" },
+          "instrumentRef": { "type": "string" },
+          "replacementInstrumentRef": { "type": ["string", "null"] },
+          "reason": { "$ref": "#/$defs/statement" },
+          "counterArgument": { "$ref": "#/$defs/statement" },
+          "uncertainty": { "$ref": "#/$defs/statement" }
+        }
+      }
     }
   },
   "$defs": {

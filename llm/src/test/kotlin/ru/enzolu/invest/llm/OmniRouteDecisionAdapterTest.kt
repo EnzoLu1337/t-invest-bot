@@ -120,6 +120,19 @@ class OmniRouteDecisionAdapterTest {
     }
 
     @Test
+    fun `review decisions round trip and reject unknown fields`() {
+        val statement = """{"text":"Проверить [F1]","evidence":["F1"]}"""
+        val json = """{"noMaterialChange":false,"headline":[],"changes":[],"watch":[],"trades":[],
+            "review":[{"action":"REPLACE","accountRef":"A1","instrumentRef":"I1",
+            "replacementInstrumentRef":"CAND_1","reason":$statement,"counterArgument":$statement,"uncertainty":$statement}]}"""
+        val decision = DecisionJson.decode(json)
+        decision.review.single().action.name shouldBe "REPLACE"
+        decision.review.single().replacementInstrumentRef shouldBe "CAND_1"
+        runCatching { DecisionJson.decode(json.replace("\"review\":", "\"unknown\":{},\"review\":")) }
+            .isFailure shouldBe true
+    }
+
+    @Test
     fun `one commentary request carries only a flag on the rechecked observation`() {
         val key = Fact("F2", FactMetric.KEY_RATE, FactValue.Decimal(16.toBigDecimal(), FactUnit.PERCENT),
             FactSource.CBR, LocalDate.parse("2026-12-07"))
@@ -246,7 +259,7 @@ class OmniRouteDecisionAdapterTest {
             listOf("noMaterialChange", "headline", "changes", "watch", "trades")
         rootSchema.getValue("additionalProperties").jsonPrimitive.content shouldBe "false"
         val schemaProperties = rootSchema.getValue("properties").jsonObject
-        schemaProperties.keys shouldContainExactly setOf("noMaterialChange", "headline", "changes", "watch", "trades")
+        schemaProperties.keys shouldContainExactly setOf("noMaterialChange", "headline", "changes", "watch", "trades", "review")
         val watchSchema = schemaProperties.getValue("watch").jsonObject.getValue("items").jsonObject
         watchSchema.getValue("additionalProperties").jsonPrimitive.content shouldBe "false"
         watchSchema.getValue("required").jsonArray.map { it.jsonPrimitive.content } shouldContainExactly

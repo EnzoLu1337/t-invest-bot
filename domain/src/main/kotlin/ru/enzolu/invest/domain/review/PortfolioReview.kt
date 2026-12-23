@@ -1,0 +1,81 @@
+package ru.enzolu.invest.domain.review
+
+import java.math.BigDecimal
+import java.time.Instant
+import java.time.LocalDate
+
+/** Explicit read-only action categories returned by a portfolio review. */
+enum class ReviewAction { HOLD, BUY, SELL, REBALANCE, REPLACE, WATCH }
+
+/** The local status of a review input or output. */
+enum class ReviewCoverage { VERIFIED, PARTIAL, UNAVAILABLE }
+
+/** Structured source classes that are safe to project into a provider request. */
+enum class ReviewEvidenceSource { PORTFOLIO, MARKET, NEWS, CANDIDATE_SCREEN, ISSUER, POLICY }
+
+data class ReviewRequest(
+    val capturedAt: Instant,
+    val accountRefs: Set<String> = emptySet(),
+    val includeMarketNews: Boolean = true,
+    val includeCandidates: Boolean = true,
+    val candidateLimit: Int = 8,
+    val maxRecommendations: Int = 6,
+) {
+    init {
+        require(accountRefs.none(String::isBlank)) { "Account refs must not be blank" }
+        require(candidateLimit in 0..30) { "Candidate limit must be between 0 and 30" }
+        require(maxRecommendations in 1..12) { "Recommendation limit must be between 1 and 12" }
+    }
+}
+
+data class ReviewEvidence(
+    val id: String,
+    val source: ReviewEvidenceSource,
+    val date: LocalDate,
+    val accountRef: String? = null,
+    val instrumentRef: String? = null,
+    val metric: String,
+    val value: BigDecimal? = null,
+    val coverage: ReviewCoverage = ReviewCoverage.VERIFIED,
+) {
+    init {
+        require(id.matches(Regex("F[0-9]{1,15}"))) { "Review evidence ID must be a fact ID" }
+        require(metric.isNotBlank()) { "Review evidence metric must not be blank" }
+        require(accountRef == null || accountRef.isNotBlank()) { "Account ref must not be blank" }
+        require(instrumentRef == null || instrumentRef.isNotBlank()) { "Instrument ref must not be blank" }
+    }
+}
+
+data class ReviewCandidate(
+    val instrumentRef: String,
+    val code: String,
+    val accountRef: String,
+    val held: Boolean,
+    val evidence: List<ReviewEvidence>,
+    val coverage: ReviewCoverage,
+) {
+    init {
+        require(instrumentRef.isNotBlank()) { "Instrument ref must not be blank" }
+        require(code.isNotBlank()) { "Instrument code must not be blank" }
+        require(accountRef.isNotBlank()) { "Account ref must not be blank" }
+        require(evidence.isNotEmpty()) { "Candidate evidence must not be empty" }
+        require(evidence.all { it.accountRef == null || it.accountRef == accountRef }) {
+            "Candidate evidence must stay within one account"
+        }
+        require(evidence.all { it.instrumentRef == null || it.instrumentRef == instrumentRef }) {
+            "Candidate evidence must stay within one instrument"
+        }
+    }
+}
+
+data class ReplacementLink(
+    val outgoingInstrumentRef: String,
+    val incomingInstrumentRef: String,
+    val accountRef: String,
+) {
+    init {
+        require(outgoingInstrumentRef.isNotBlank() && incomingInstrumentRef.isNotBlank())
+        require(outgoingInstrumentRef != incomingInstrumentRef)
+        require(accountRef.isNotBlank())
+    }
+}

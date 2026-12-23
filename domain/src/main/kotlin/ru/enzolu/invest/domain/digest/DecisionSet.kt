@@ -8,6 +8,7 @@ import ru.enzolu.invest.domain.money.Ratio
 import ru.enzolu.invest.domain.policy.AssetClass
 import ru.enzolu.invest.domain.policy.Band
 import ru.enzolu.invest.domain.policy.PolicyStatus
+import ru.enzolu.invest.domain.review.ReviewAction
 
 /** One short model statement tied to a bounded set of current facts. */
 data class EvidenceStatement(val text: String, val evidence: List<String>)
@@ -50,12 +51,24 @@ data class TradeIdea(
     val statements get() = listOfNotNull(business, valuation, reason, counterArgument, uncertainty)
 }
 
+/** A non-order portfolio action that still requires evidence and local review. */
+data class ReviewDecision(
+    val action: ReviewAction,
+    val accountRef: String,
+    val instrumentRef: String,
+    val replacementInstrumentRef: String? = null,
+    val reason: EvidenceStatement,
+    val counterArgument: EvidenceStatement,
+    val uncertainty: EvidenceStatement,
+)
+
 data class DecisionSet(
     val noMaterialChange: Boolean,
     val headline: List<EvidenceStatement>,
     val changes: List<EvidenceStatement>,
     val watch: List<WatchEntry>,
     val trades: List<TradeIdea> = emptyList(),
+    val review: List<ReviewDecision> = emptyList(),
 )
 
 data class PolicyContext(
