@@ -2007,3 +2007,22 @@ at `/root/invest-backups/invest-project-precleanup-20261222T091010Z.tar.gz` with
 SHA-256 `e61982b1b54635a41fa36fa51e5951c97d01ce25117433f6c90abfea3386e7f4`.
 The ratings-browser directory was restored from that archive after it was
 mistakenly included in the initial deletion list.
+
+## 2026-12-23 HTTP diagnostics rollout
+
+Commit `5b744d3` was pushed to `main`. CI run `51383846462` passed JVM verification,
+release-contract verification and container publication. The published image was
+`ghcr.io/enzolu1337/t-invest-bot:sha-5b744d3` with digest
+`sha256:d9f48144922dc6785738fa3bc08e9ae2ae79ffb8ec67ce18ab01fae152fba369`.
+
+The VM was updated to this immutable digest using the release stack. Before the
+rollout, PostgreSQL backup `/root/invest-backups/invest-20261223T164256Z.dump`
+was created successfully, with 382977 bytes and 205 pg_restore list entries.
+The operator `.env` was backed up separately before changing only `INVEST_IMAGE`.
+The app container is running and healthy on the new digest. Public health,
+readiness and Mini App shell smoke passed.
+
+OmniRoute non-success responses now retain only a safe HTTP status diagnostic.
+Owner-only `/digest debug` can therefore show `HTTP status 429`, `HTTP status 5xx`
+or the specific non-success status without exposing provider response bodies.
+The ordinary digest fallback points the owner to `/digest debug`.
