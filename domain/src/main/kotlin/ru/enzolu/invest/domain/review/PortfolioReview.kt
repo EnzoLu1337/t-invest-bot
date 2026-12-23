@@ -3,12 +3,15 @@ package ru.enzolu.invest.domain.review
 import java.math.BigDecimal
 import java.time.Instant
 import java.time.LocalDate
+import ru.enzolu.invest.domain.digest.ReviewDecision
 
 /** Explicit read-only action categories returned by a portfolio review. */
 enum class ReviewAction { HOLD, BUY, SELL, REBALANCE, REPLACE, WATCH }
 
 /** The local status of a review input or output. */
 enum class ReviewCoverage { VERIFIED, PARTIAL, UNAVAILABLE }
+
+enum class ReviewRunStatus { RUNNING, SUCCEEDED, BLOCKED, FAILED }
 
 /** Structured source classes that are safe to project into a provider request. */
 enum class ReviewEvidenceSource { PORTFOLIO, MARKET, NEWS, CANDIDATE_SCREEN, ISSUER, POLICY }
@@ -79,3 +82,16 @@ data class ReplacementLink(
         require(accountRef.isNotBlank())
     }
 }
+
+data class PortfolioReviewReport(
+    val runId: Long,
+    val capturedAt: Instant,
+    val status: ReviewRunStatus,
+    val coverage: ReviewCoverage,
+    val evidence: List<ReviewEvidence> = emptyList(),
+    val candidates: List<ReviewCandidate> = emptyList(),
+    val decisions: List<ReviewDecision> = emptyList(),
+    val gaps: List<String> = emptyList(),
+    val blockedReason: String? = null,
+    val attempt: Int = 1,
+)

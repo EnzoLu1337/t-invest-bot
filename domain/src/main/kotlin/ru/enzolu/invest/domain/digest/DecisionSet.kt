@@ -9,6 +9,7 @@ import ru.enzolu.invest.domain.policy.AssetClass
 import ru.enzolu.invest.domain.policy.Band
 import ru.enzolu.invest.domain.policy.PolicyStatus
 import ru.enzolu.invest.domain.review.ReviewAction
+import ru.enzolu.invest.domain.review.ReviewCandidate
 
 /** One short model statement tied to a bounded set of current facts. */
 data class EvidenceStatement(val text: String, val evidence: List<String>)
@@ -83,8 +84,14 @@ data class DecisionRequest(
     val policy: PolicyContext,
     val rechecked: Set<String> = emptySet(),
     val context: RecommendationContext = RecommendationContext(),
+    val heldInstrumentRefs: Set<String> = emptySet(),
+    val candidateInstrumentRefs: Set<String> = emptySet(),
+    val screenedCandidates: List<ReviewCandidate> = emptyList(),
 ) {
     init {
+        require(heldInstrumentRefs.intersect(candidateInstrumentRefs).isEmpty())
+        require(heldInstrumentRefs.all { it in instrumentCodes.keys })
+        require(candidateInstrumentRefs.all { it in instrumentCodes.keys })
         require(rechecked.all { id ->
             val fact = facts.singleOrNull { it.id == id } ?: return@all false
             fact.accountRef == null && fact.instrumentRef == null && when (fact.source) {

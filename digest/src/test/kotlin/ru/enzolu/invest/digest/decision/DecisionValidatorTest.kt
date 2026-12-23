@@ -15,6 +15,8 @@ import ru.enzolu.invest.domain.digest.DecisionSet
 import ru.enzolu.invest.domain.digest.EvidenceStatement
 import ru.enzolu.invest.domain.digest.PolicyContext
 import ru.enzolu.invest.domain.digest.WatchEntry
+import ru.enzolu.invest.domain.digest.ReviewDecision
+import ru.enzolu.invest.domain.review.ReviewAction
 import ru.enzolu.invest.domain.digest.DigestAccount
 import ru.enzolu.invest.domain.digest.DigestHolding
 import ru.enzolu.invest.domain.digest.Fact
@@ -148,6 +150,32 @@ class DecisionValidatorTest {
         )
 
         DecisionValidator.validate(request(), candidate(headline = listOf(validHeadline), watch = listOf(watch))) shouldBe null
+    }
+
+    @Test
+    fun `review accepts supported sell and replacement while rejecting uncited cross account input`() {
+        val sell = ReviewDecision(
+            ReviewAction.SELL, "A1", "I1", null,
+            EvidenceStatement("Тезис по бумаге ухудшился [F1]", listOf("F1")),
+            EvidenceStatement("Сигнал может восстановиться [F1]", listOf("F1")),
+            EvidenceStatement("Нужна новая проверка [F1]", listOf("F1")),
+        )
+        val replacement = ReviewDecision(
+            ReviewAction.REPLACE, "A1", "I1", "I2",
+            EvidenceStatement("Замена снижает риск [F1] [F3]", listOf("F1", "F3")),
+            EvidenceStatement("У новой бумаги есть собственные риски [F3]", listOf("F3")),
+            EvidenceStatement("Сопоставить цены перед действием [F3]", listOf("F3")),
+        )
+        val scoped = request().copy(
+            facts = request().facts + fact("F3", instrumentRef = "I2") + fact("F4", accountRef = "A2", instrumentRef = "I2"),
+            instrumentCodes = mapOf("I1" to "RU000A1", "I2" to "RU000A2"),
+            heldInstrumentRefs = setOf("I1"), candidateInstrumentRefs = setOf("I2"),
+        )
+        val result = DecisionValidator.validate(scoped, candidate().copy(review = listOf(sell, replacement)))
+        result?.review shouldBe listOf(sell, replacement)
+
+        val crossAccount = replacement.copy(reason = EvidenceStatement("Замена [F4]", listOf("F4")))
+        DecisionValidator.validate(scoped, candidate().copy(review = listOf(crossAccount))) shouldBe null
     }
 
     @Test

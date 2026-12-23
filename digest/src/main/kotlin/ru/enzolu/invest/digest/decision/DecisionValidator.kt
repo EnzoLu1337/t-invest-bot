@@ -7,6 +7,8 @@ import ru.enzolu.invest.domain.digest.EvidenceStatement
 import ru.enzolu.invest.domain.digest.Fact
 import ru.enzolu.invest.domain.digest.WatchEntry
 import ru.enzolu.invest.domain.digest.FactMetric
+import ru.enzolu.invest.domain.digest.ReviewDecision
+import ru.enzolu.invest.domain.review.ReviewAction
 
 /** Independent structural/reference check for optional model commentary. */
 object DecisionValidator {
@@ -29,7 +31,8 @@ object DecisionValidator {
         if (request.instrumentCodes.keys.any { it !in allowedInstrumentRefs } ||
             request.instrumentCodes.values.any { it.isNotEmpty() && !instrumentCode.matches(it) }
         ) return null
-        if (candidate.headline.size !in 1..2 || candidate.changes.size > 5 || candidate.watch.size > 3 || candidate.trades.size > 3) return null
+        if (candidate.headline.size !in 1..2 || candidate.changes.size > 5 || candidate.watch.size > 3 ||
+            candidate.trades.size > 3 || candidate.review.size > 6) return null
         val accounts = request.facts.filter { it.metric == FactMetric.TOTAL }.mapNotNull { it.accountRef }.toSet()
         val compared = request.facts.filter { it.metric == FactMetric.FLOW_ADJUSTED_CHANGE }.mapNotNull { it.accountRef }.toSet()
         val comparable = accounts.isNotEmpty() && compared.containsAll(accounts)
@@ -69,13 +72,50 @@ object DecisionValidator {
                 validateStatement(entry.uncertainty, factsById, request.instrumentCodes) ?: return null,
             )
         }
+        val review = candidate.review.map { decision ->
+            validateReview(decision, request, factsById) ?: return null
+        }
         return DecisionSet(
             candidate.noMaterialChange,
             immutable(headline),
             immutable(changes),
             immutable(watch),
             immutable(candidate.trades),
+            immutable(review),
         )
+    }
+
+    private fun validateReview(
+        decision: ReviewDecision,
+        request: DecisionRequest,
+        factsById: Map<String, Fact>,
+    ): ReviewDecision? {
+        val allowed = request.instrumentCodes.keys
+        if (decision.instrumentRef !in allowed) return null
+        val incoming = decision.replacementInstrumentRef
+        if (decision.action == ReviewAction.REPLACE) {
+            if (incoming == null || incoming == decision.instrumentRef || incoming !in request.candidateInstrumentRefs) return null
+        } else if (incoming != null) return null
+        val isCandidate = decision.instrumentRef in request.candidateInstrumentRefs
+        val isHeld = decision.instrumentRef in request.heldInstrumentRefs
+        when (decision.action) {
+            ReviewAction.BUY -> if (!isHeld && !isCandidate) return null
+            ReviewAction.WATCH -> if (!isHeld && !isCandidate) return null
+            ReviewAction.HOLD, ReviewAction.SELL, ReviewAction.REBALANCE, ReviewAction.REPLACE ->
+                if (!isHeld) return null
+        }
+        val statements = listOf(decision.reason, decision.counterArgument, decision.uncertainty)
+        val validated = statements.mapIndexed { index, statement ->
+            validateStatement(statement, factsById, request.instrumentCodes,
+                decision.instrumentRef.takeIf { index == 0 }) ?: return null
+        }
+        val facts = validated.flatMap { it.evidence }.mapNotNull(factsById::get)
+        if (facts.mapNotNull { it.accountRef }.distinct().any { it != decision.accountRef }) return null
+        if (decision.action == ReviewAction.REPLACE) {
+            val replacementFacts = facts.filter { it.instrumentRef == incoming }
+            if (replacementFacts.isEmpty() || facts.none { it.instrumentRef == decision.instrumentRef }) return null
+        }
+        return decision.copy(reason = validated[0], counterArgument = validated[1], uncertainty = validated[2])
     }
 
     internal fun validTradeText(request: DecisionRequest, idea: ru.enzolu.invest.domain.digest.TradeIdea): Boolean {

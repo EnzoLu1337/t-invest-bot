@@ -10,6 +10,7 @@ internal enum class Action(val label: String, val description: String) {
     MARKET("📊 Рынок", "Индексы, ставка и курсы по последнему сбору"),
     NEWS("🗞 Новости", "Публикации Мосбиржи и Банка России"),
     IDEAS("🔎 Идеи", "Акции, облигации, фонды и список наблюдения"),
+    REVIEW("🧭 Ревью", "Проверки портфеля, рынок и новые кандидаты"),
     WATCH("Добавить", "Добавить в наблюдение · /watch SBER TQBR"),
     UNWATCH("Убрать", "Убрать из наблюдения · /unwatch SBER TQBR"),
     POSITION("Позиция", "Позиция по снимкам · /position SBER"),
@@ -31,7 +32,7 @@ internal enum class Action(val label: String, val description: String) {
     HIDE("Скрыть", "Убрать клавиатуру"),
     CANCEL("Отмена", "Отменить пошаговую проверку");
 
-    val privateOnly get() = this in setOf(DEEP, WHY, COST, EVALUATION, STATUS, SHADOW, NEWS, POSITION, IDEAS, WATCH, UNWATCH, MENU, HIDE, CANCEL)
+    val privateOnly get() = this in setOf(DEEP, WHY, COST, EVALUATION, STATUS, SHADOW, NEWS, POSITION, IDEAS, REVIEW, WATCH, UNWATCH, MENU, HIDE, CANCEL)
     val token = name.lowercase()
     val callback = "n1:$token"
 }
@@ -40,13 +41,14 @@ class Navigation(digest: Boolean, corporate: Boolean, research: Boolean = false,
                  private val eventResearch: Boolean = false, private val financialMonitor: Boolean = false,
                  private val fundamentals: Boolean = false, private val macro: Boolean = false,
                  cost: Boolean = false, private val webSearch: Boolean = false, why: Boolean = false, assistant: Boolean = false,
-                 evaluation: Boolean = false, status: Boolean = false, shadow: Boolean = false) {
+                 evaluation: Boolean = false, status: Boolean = false, shadow: Boolean = false, review: Boolean = false) {
     private val destinations = mapOf(
         Action.PORTFOLIO_DETAILS to listOf(Action.PORTFOLIO, Action.INCOME, Action.DIVIDENDS),
         Action.PORTFOLIO to listOf(Action.PORTFOLIO_DETAILS, Action.INCOME, Action.DIVIDENDS, Action.CALENDAR, Action.DIGEST),
         Action.MARKET to listOf(Action.PORTFOLIO, Action.DIGEST, Action.NEWS),
         Action.NEWS to listOf(Action.IDEAS, Action.MARKET, Action.PORTFOLIO_DETAILS),
         Action.IDEAS to listOf(Action.NEWS, Action.PORTFOLIO_DETAILS),
+        Action.REVIEW to listOf(Action.CHECK, Action.PORTFOLIO, Action.NEWS),
         Action.STATUS to listOf(Action.PORTFOLIO, Action.MARKET, Action.DIGEST),
         Action.DIGEST to listOf(Action.PORTFOLIO, Action.MARKET, Action.CALENDAR, Action.INCOME),
         Action.CALENDAR to listOf(Action.DIVIDENDS, Action.INCOME, Action.PORTFOLIO),
@@ -66,6 +68,7 @@ class Navigation(digest: Boolean, corporate: Boolean, research: Boolean = false,
             Action.EVALUATION -> evaluation
             Action.STATUS -> status
             Action.SHADOW -> shadow
+            Action.REVIEW -> review
             Action.DIGEST -> digest
             Action.CALENDAR, Action.DIVIDENDS, Action.DIVIDEND_DETAILS, Action.DIVIDEND_HISTORY, Action.INCOME -> corporate
             else -> true
@@ -101,6 +104,7 @@ class Navigation(digest: Boolean, corporate: Boolean, research: Boolean = false,
         if (interactive && macro) append("\n/news macro · ставка ЦБ и сверка курсов без ИИ\n/news macro history · история ИПЦ и аукционов ОФЗ\n/news web · Интерфакс без ИИ\n/news web index · сверка IMOEX с биржей\n/news web fx · сверка курсов с ЦБ")
         if (interactive && webSearch) append("\n/news web search · поиск через OmniRoute")
         if (interactive && eventResearch) append("\n/news events · новости по событиям в портфеле")
+        if (interactive && Action.REVIEW in enabled) append("\n/review · единая проверка портфеля, рынка и новых кандидатов")
         if (interactive && Action.POSITION in enabled) append("\nМожно спросить «Сколько у меня SBER?» или «Какая моя позиция по SBER TQBR?»")
         if (Action.INCOME in enabled) append("\nКалендарь и доходы используют сохранённые данные. /dividends при необходимости обновляет портфель.")
     }

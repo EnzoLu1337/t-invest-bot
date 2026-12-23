@@ -1,0 +1,49 @@
+package ru.enzolu.invest.digest.review
+
+import io.kotest.matchers.shouldBe
+import java.time.Instant
+import java.time.LocalDate
+import org.junit.jupiter.api.Test
+import ru.enzolu.invest.digest.facts.DigestInput
+import ru.enzolu.invest.digest.facts.DigestResearch
+import ru.enzolu.invest.domain.digest.Fact
+import ru.enzolu.invest.domain.digest.FactMetric
+import ru.enzolu.invest.domain.digest.FactSheet
+import ru.enzolu.invest.domain.digest.FactSource
+import ru.enzolu.invest.domain.digest.FactValue
+import ru.enzolu.invest.domain.digest.FactUnit
+import ru.enzolu.invest.domain.money.CurrencyCode
+import ru.enzolu.invest.domain.review.ReviewRequest
+
+class ReviewResearchTest {
+    @Test
+    fun `only verified facts enter research bundle and withheld facts create a gap`() {
+        val date = LocalDate.parse("2026-12-23")
+        val verified = Fact("F1", FactMetric.INDEX_CLOSE, FactValue.Decimal("100".toBigDecimal(), FactUnit.POINTS),
+            FactSource.MOEX_ISS, date)
+        val withheld = Fact("F2", FactMetric.KEY_RATE, FactValue.Decimal("16".toBigDecimal(), FactUnit.PERCENT),
+            FactSource.CBR, date)
+        val input = DigestInput(
+            FactSheet(date, Instant.parse("2026-12-23T16:00:00Z"), emptyList(), emptyList(), listOf(verified, withheld),
+                emptySet(), emptyList(), ru.enzolu.invest.domain.policy.PolicyStatus.DRAFT, true),
+            null, emptyMap(),
+            research = DigestResearch(emptyList(), setOf(verified), setOf(withheld)),
+        )
+        val result = ReviewResearch().collect(input)
+        result.evidence.map { it.id } shouldBe listOf("F1")
+        result.coverage shouldBe ru.enzolu.invest.domain.review.ReviewCoverage.PARTIAL
+        result.gaps.size shouldBe 1
+    }
+
+    @Test
+    fun `text-only research is partial and does not become a metric`() {
+        val date = LocalDate.parse("2026-12-23")
+        val sheet = FactSheet(date, Instant.parse("2026-12-23T16:00:00Z"), emptyList(), emptyList(), emptyList(),
+            emptySet(), emptyList(), ru.enzolu.invest.domain.policy.PolicyStatus.DRAFT, true)
+        val input = DigestInput(sheet, null, emptyMap(), research = DigestResearch(listOf("Публикация без числа")))
+            .withCandidateBuyContexts(emptyMap())
+        val result = ReviewResearch().collect(ReviewRequest(input.sheet.capturedAt), input)
+        result.coverage shouldBe ru.enzolu.invest.domain.review.ReviewCoverage.PARTIAL
+        result.gaps.single() shouldBe "Результат исследования не содержит подтверждённого структурированного показателя"
+    }
+}

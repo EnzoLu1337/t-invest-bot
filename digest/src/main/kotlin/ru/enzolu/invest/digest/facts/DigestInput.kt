@@ -37,6 +37,7 @@ import ru.enzolu.invest.domain.instrument.InstrumentUid
 import ru.enzolu.invest.domain.money.Money
 import ru.enzolu.invest.domain.port.ShadowOrder
 import ru.enzolu.invest.domain.portfolio.PortfolioSnapshot
+import ru.enzolu.invest.domain.review.ReviewCandidate
 import ru.enzolu.invest.domain.policy.InvestmentPolicy
 import ru.enzolu.invest.domain.port.MacroEvent
 
@@ -64,10 +65,14 @@ data class DigestInput(
     internal val sandboxContext: SandboxRecommendationContext = SandboxRecommendationContext(),
     /** Candidate contexts are admitted only after exact identity and evidence checks. */
     internal val candidateBuyContexts: Map<String, CandidateBuyContext> = emptyMap(),
+    internal val reviewCandidates: List<ReviewCandidate> = emptyList(),
 ) {
     /** Add local candidate contexts after the portfolio sheet is built. */
     fun withCandidateBuyContexts(contexts: Map<String, CandidateBuyContext>): DigestInput =
         copy(candidateBuyContexts = contexts)
+
+    fun withReviewCandidates(candidates: List<ReviewCandidate>): DigestInput =
+        copy(reviewCandidates = candidates)
 }
 
 /** Adds a sanitized sandbox projection after the local instrument refs are known. */
@@ -128,6 +133,15 @@ class DigestResearch internal constructor(
     internal val withheld: Set<Fact> = emptySet(),
 )
 
+/** Bounded structured facts available to the review layer. Raw research lines never leave this module. */
+fun DigestInput.reviewFacts(includeCandidates: Boolean): List<Fact> {
+    val verified = research.verified.filter { !it.metric.localOnly && it.date <= sheet.date }
+    if (!includeCandidates) return verified.distinctBy(Fact::id)
+    val candidates = candidateBuyContexts.values.flatMap { it.facts }
+        .filter { !it.metric.localOnly && it.date <= sheet.date && it !in research.withheld }
+    return (verified + candidates).distinctBy(Fact::id)
+}
+
 /** A dated curve can lag until the next publication, but not beyond the previous main session. */
 internal fun Fact.isStaleMoexObservation(today: LocalDate, expectedClose: LocalDate): Boolean =
     source == FactSource.MOEX_ISS && when (metric) {
@@ -139,7 +153,7 @@ internal fun Fact.isStaleMoexObservation(today: LocalDate, expectedClose: LocalD
 internal const val RECOVERED = "RECOVERED"
 
 /** Model projection contains only current eligible portfolio facts and dated market observations. */
-fun DigestInput.modelRequest(): DecisionRequest? {
+fun DigestInput.modelRequest(includeScreenedCandidates: Boolean = false): DecisionRequest? {
     val sheet = sheet
     if (!sheet.commentaryAllowed) return null
     val allowedAccounts = sheet.accounts.filter { it.type != ru.enzolu.invest.domain.portfolio.BrokerAccountType.DFA }
@@ -271,6 +285,11 @@ fun DigestInput.modelRequest(): DecisionRequest? {
     return DecisionRequest(
         facts = Collections.unmodifiableList(ArrayList(currentFacts)),
         instrumentCodes = immutableCodes,
+        heldInstrumentRefs = Collections.unmodifiableSet(instrumentUids.keys.intersect(
+            sheet.accounts.flatMap { it.holdings.mapNotNull { holding -> holding.instrumentRef } }.toSet(),
+        ).intersect(immutableCodes.keys)),
+        candidateInstrumentRefs = Collections.unmodifiableSet(candidateBuyContexts.keys),
+        screenedCandidates = if (includeScreenedCandidates) reviewCandidates else emptyList(),
         rechecked = Collections.unmodifiableSet(observations.filter { it in research.verified }.map { it.id }.toSet()),
         policy = PolicyContext(policy.status, immutableAllocation, policy.strategic.maxDrawdownAlert),
         context = RecommendationContext(

@@ -11,6 +11,7 @@
     market: document.getElementById("market"),
     calendar: document.getElementById("calendar"),
     ideas: document.getElementById("ideas"),
+    review: document.getElementById("review"),
     assistant: document.getElementById("assistant"),
     digest: document.getElementById("digest"),
     income: document.getElementById("income"),
@@ -26,7 +27,7 @@
   var incomeView = { from: "", through: "", view: "summary", page: 1, account: "all", instrument: "", assetClass: "all", status: "all" };
   var evaluationView = { instrument: "all", action: "all", status: "all" };
   var shadowView = { instrument: "all", status: "all" };
-  var parityEndpoints = ["/api/web/calendar", "/api/web/dividends", "/api/web/ideas", "/api/web/watch", "/api/web/position", "/api/web/assistant", "/api/web/why", "/api/web/cost", "/api/web/digest/latest", "/api/web/portfolio/details", "/api/web/portfolio/refresh"];
+  var parityEndpoints = ["/api/web/calendar", "/api/web/dividends", "/api/web/ideas", "/api/web/watch", "/api/web/position", "/api/web/assistant", "/api/web/why", "/api/web/cost", "/api/web/digest/latest", "/api/web/portfolio/details", "/api/web/portfolio/refresh", "/api/web/review/latest"];
 
   if (telegram) {
     telegram.ready();
@@ -591,6 +592,39 @@
       text(head, "h3", "Часть " + part.ordinal, "card-title");
       text(head, "span", part.status || "—", part.status === "SENT" ? "badge" : "badge is-warning");
       card.appendChild(head); text(card, "pre", part.content || "", "digest-content"); panel.appendChild(card);
+    });
+  }
+
+  function renderReview(data) {
+    var panel = panels.review;
+    panel.replaceChildren();
+    sectionHeading(panel, "ПОРТФЕЛЬНОЕ РЕВЬЮ", "Проверки и рекомендации", "Свежий локальный снимок, структурированные рыночные факты и новые кандидаты. Заявки не отправляются.", data.status || data.state || "UNAVAILABLE");
+    var actions = document.createElement("div"); actions.className = "filter-bar";
+    var news = document.createElement("label"); news.className = "filter-field"; text(news, "span", "Рынок и новости", "filter-label");
+    var newsInput = document.createElement("input"); newsInput.type = "checkbox"; newsInput.checked = true; news.appendChild(newsInput); actions.appendChild(news);
+    var candidates = document.createElement("label"); candidates.className = "filter-field"; text(candidates, "span", "Новые кандидаты", "filter-label");
+    var candidateInput = document.createElement("input"); candidateInput.type = "checkbox"; candidateInput.checked = true; candidates.appendChild(candidateInput); actions.appendChild(candidates);
+    var run = document.createElement("button"); run.type = "button"; run.className = "action-button compact-button"; run.textContent = "Запустить ревью"; actions.appendChild(run); panel.appendChild(actions);
+    run.addEventListener("click", function () {
+      run.disabled = true; setStatus("Ревью выполняется…");
+      fetch("/api/web/review", { method: "POST", headers: { "Content-Type": "application/json", "X-Telegram-Init-Data": telegram.initData }, credentials: "same-origin", body: JSON.stringify({ news: newsInput.checked, candidates: candidateInput.checked, accounts: [] }) })
+        .then(function (response) { if (!response.ok) throw new Error("review failed"); return response.json(); })
+        .then(function (result) { renderReview(result); setStatus("Ревью завершено: " + (result.status || "—"), result.status === "SUCCEEDED" ? "success" : "error"); })
+        .catch(function () { text(panel, "p", "Ревью не удалось запустить.", "muted"); setStatus("Ревью недоступно", "error"); })
+        .finally(function () { run.disabled = false; });
+    });
+    metricGrid(panel, [
+      { label: "Состояние", value: data.status || data.state || "UNAVAILABLE" },
+      { label: "Покрытие", value: data.coverage || "—" },
+      { label: "Кандидаты", value: Array.isArray(data.candidates) ? data.candidates.length : 0 },
+      { label: "Решения", value: Array.isArray(data.decisions) ? data.decisions.length : 0 },
+    ]);
+    (data.gaps || []).forEach(function (gap) { var notice = document.createElement("div"); notice.className = "notice is-warning"; text(notice, "span", gap); panel.appendChild(notice); });
+    (data.decisions || []).forEach(function (decision) {
+      var card = document.createElement("article"); card.className = "card";
+      text(card, "h3", decision.action + " · " + (decision.instrumentRef || "Инструмент"), "card-title");
+      if (decision.replacementInstrumentRef) text(card, "p", "Замена на " + decision.replacementInstrumentRef, "card-subtitle");
+      panel.appendChild(card);
     });
   }
 
@@ -1507,9 +1541,9 @@
   function loadAll() {
     setBusy(true);
     setStatus("Обновление сохранённого снимка…");
-    var requests = [load("/api/web/portfolio"), load("/api/web/market"), load("/api/web/calendar"), load("/api/web/ideas"), load("/api/web/cost"), load("/api/web/digest/latest"), load("/api/web/income"), load("/api/web/evaluation"), load("/api/web/research"), load("/api/web/shadow"), load("/api/web/status")];
+    var requests = [load("/api/web/portfolio"), load("/api/web/market"), load("/api/web/calendar"), load("/api/web/ideas"), load("/api/web/review/latest"), load("/api/web/cost"), load("/api/web/digest/latest"), load("/api/web/income"), load("/api/web/evaluation"), load("/api/web/research"), load("/api/web/shadow"), load("/api/web/status")];
     Promise.allSettled(requests).then(function (results) {
-      var renderers = [renderPortfolio, renderMarket, renderCalendar, renderIdeas, renderAssistantCost, renderDigest, renderIncome, renderEvaluation, renderResearch, renderShadow, renderStatus];
+      var renderers = [renderPortfolio, renderMarket, renderCalendar, renderIdeas, renderReview, renderAssistantCost, renderDigest, renderIncome, renderEvaluation, renderResearch, renderShadow, renderStatus];
       var failures = 0;
       results.forEach(function (result, index) {
         if (result.status === "fulfilled") renderers[index](result.value);

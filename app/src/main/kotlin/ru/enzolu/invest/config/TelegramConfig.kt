@@ -89,6 +89,7 @@ import ru.enzolu.invest.digest.render.MarketRenderer
 import ru.enzolu.invest.digest.render.PortfolioRenderer
 import ru.enzolu.invest.digest.render.PortfolioReport
 import ru.enzolu.invest.telegram.CommandRouter
+import ru.enzolu.invest.telegram.ReviewCommand
 import ru.enzolu.invest.telegram.CorporateCommand
 import ru.enzolu.invest.telegram.MarketCommand
 import ru.enzolu.invest.telegram.PortfolioCommand
@@ -224,6 +225,7 @@ class TelegramConfig {
         operational: OperationalStatusService,
         digest: ObjectProvider<DigestCommand>, corporate: ObjectProvider<CorporateCommand>,
         shadow: ObjectProvider<ShadowOrderService>,
+        review: ObjectProvider<ReviewCommand>,
     ) = CommandRouter(
         PortfolioCommand(
             live = sync::syncAll,
@@ -251,6 +253,7 @@ class TelegramConfig {
         evaluation = evaluation::render,
         status = { operational.read().renderTelegram() },
         shadow = shadow.getIfAvailable()?.let { it::run },
+        review = review.getIfAvailable(),
     )
 
     @Bean(initMethod = "start", destroyMethod = "close")

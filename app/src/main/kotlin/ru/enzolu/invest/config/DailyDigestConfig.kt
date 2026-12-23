@@ -24,6 +24,7 @@ import ru.enzolu.invest.digest.render.ResearchCommand
 import ru.enzolu.invest.digest.render.ShareIdeas
 import ru.enzolu.invest.digest.run.DigestRunner
 import ru.enzolu.invest.digest.run.DigestModelDiagnostics
+import ru.enzolu.invest.digest.review.PortfolioReviewService
 import ru.enzolu.invest.domain.digest.DigestRole
 import ru.enzolu.invest.domain.port.DecisionPort
 import ru.enzolu.invest.domain.port.DigestRunStore
@@ -43,6 +44,7 @@ import ru.enzolu.invest.storage.digest.JdbcDigestRunStore
 import ru.enzolu.invest.telegram.CorporateCommand
 import ru.enzolu.invest.telegram.DigestCommand
 import ru.enzolu.invest.telegram.Navigation
+import ru.enzolu.invest.telegram.ReviewCommand
 import ru.enzolu.invest.telegram.api.StrictTelegramDelivery
 
 @Configuration(proxyBeanMethods = false)
@@ -135,44 +137,49 @@ class DailyDigestConfig {
         diagnostics: DigestModelDiagnostics? = null,
     ): DigestRunner {
         val facts = StoredFactSheet(sync, analysis, overview, policy, overrides, corporateCalendar, fundamentals)
+        val buildInput: (java.time.Instant) -> ru.enzolu.invest.digest.facts.DigestInput = { at ->
+            val base = facts.build(at)
+                .withCandidateBuyContexts(ideas?.candidateBuyContexts(at).orEmpty())
+                .withReviewCandidates(ideas?.reviewCandidates(at).orEmpty())
+            val today = at.atZone(java.time.ZoneId.of("Europe/Moscow")).toLocalDate()
+            val orderResult = runCatching { shadowOrders.find(today.minusDays(30), today) }
+            val accountResult = runCatching {
+                accounts.findAllActive().filter { it.kind == ru.enzolu.invest.domain.portfolio.AccountKind.SANDBOX_SHADOW }
+            }
+            val active = accountResult.getOrDefault(emptyList())
+            val rows = orderResult.getOrDefault(emptyList()).let { all ->
+                if (active.size == 1) active.single().id?.let { accountId -> all.filter { it.accountId == accountId } }.orEmpty()
+                else all
+            }
+            val reader = sandboxPortfolio.getIfAvailable()
+            when {
+                !tinvest.sandboxEnabled -> base.withSandboxContext(ContextAvailability.DISABLED, null, rows, at)
+                accountResult.isFailure || orderResult.isFailure ->
+                    base.withSandboxContext(ContextAvailability.INCOMPLETE, null, rows, at)
+                active.isEmpty() -> base.withSandboxContext(ContextAvailability.NO_ACCOUNT, null, rows, at)
+                active.size > 1 -> base.withSandboxContext(ContextAvailability.INCOMPLETE, null, rows, at)
+                reader == null -> base.withSandboxContext(ContextAvailability.UNAVAILABLE, null, rows, at)
+                else -> {
+                    val portfolio = runCatching { reader.portfolio(active.single()) }.getOrNull()
+                    val state = when {
+                        portfolio == null -> ContextAvailability.UNAVAILABLE
+                        portfolio.takenAt.isAfter(at) -> ContextAvailability.UNAVAILABLE
+                        java.time.Duration.between(portfolio.takenAt, at).toHours() > 24 -> ContextAvailability.STALE
+                        !portfolio.totalValueObserved || !portfolio.cashObserved -> ContextAvailability.INCOMPLETE
+                        else -> ContextAvailability.FRESH
+                    }
+                    base.withSandboxContext(state, portfolio, rows, at)
+                }
+            }
+        }
+        val reviewService = PortfolioReviewService(clock, store, buildInput, decisions.getIfAvailable(), sender.destination,
+            research = if (properties.researchEnabled && telegram.chatId > 0) research::digest else null,
+            history = history, diagnostics = diagnostics)
         return DigestRunner(
             clock = clock,
             store = store,
             calendar = calendar,
-            build = { at ->
-                val base = facts.build(at).withCandidateBuyContexts(ideas?.candidateBuyContexts(at).orEmpty())
-                val today = at.atZone(java.time.ZoneId.of("Europe/Moscow")).toLocalDate()
-                val orderResult = runCatching { shadowOrders.find(today.minusDays(30), today) }
-                val accountResult = runCatching {
-                    accounts.findAllActive().filter { it.kind == ru.enzolu.invest.domain.portfolio.AccountKind.SANDBOX_SHADOW }
-                }
-                val active = accountResult.getOrDefault(emptyList())
-                val rows = orderResult.getOrDefault(emptyList()).let { all ->
-                    if (active.size == 1) {
-                        active.single().id?.let { accountId -> all.filter { it.accountId == accountId } }.orEmpty()
-                    } else all
-                }
-                val reader = sandboxPortfolio.getIfAvailable()
-                when {
-                    !tinvest.sandboxEnabled -> base.withSandboxContext(ContextAvailability.DISABLED, null, rows, at)
-                    accountResult.isFailure || orderResult.isFailure ->
-                        base.withSandboxContext(ContextAvailability.INCOMPLETE, null, rows, at)
-                    active.isEmpty() -> base.withSandboxContext(ContextAvailability.NO_ACCOUNT, null, rows, at)
-                    active.size > 1 -> base.withSandboxContext(ContextAvailability.INCOMPLETE, null, rows, at)
-                    reader == null -> base.withSandboxContext(ContextAvailability.UNAVAILABLE, null, rows, at)
-                    else -> {
-                        val portfolio = runCatching { reader.portfolio(active.single()) }.getOrNull()
-                        val state = when {
-                            portfolio == null -> ContextAvailability.UNAVAILABLE
-                            portfolio.takenAt.isAfter(at) -> ContextAvailability.UNAVAILABLE
-                            java.time.Duration.between(portfolio.takenAt, at).toHours() > 24 -> ContextAvailability.STALE
-                            !portfolio.totalValueObserved || !portfolio.cashObserved -> ContextAvailability.INCOMPLETE
-                            else -> ContextAvailability.FRESH
-                        }
-                        base.withSandboxContext(state, portfolio, rows, at)
-                    }
-                }
-            },
+            build = buildInput,
             history = history,
             bars = bars,
             events = events.takeIf { corporateCalendar != null },
@@ -193,6 +200,7 @@ class DailyDigestConfig {
             manualCap = properties.manualCap,
             sender = sender,
             diagnostics = diagnostics,
+            reviewService = reviewService,
         )
     }
 
@@ -214,3 +222,9 @@ class DailyDigestConfig {
         status: OperationalStatusRegistry) =
         ru.enzolu.invest.schedule.DailyDigestJob(runner, properties.automaticEnabled, clock, status)
 }
+
+    @Bean
+    fun reviewCommand(runner: DigestRunner, clock: Clock) = ReviewCommand(runner::review, clock)
+
+    @Bean
+    fun portfolioReviewService(runner: DigestRunner) = runner.portfolioReviewService()

@@ -62,6 +62,10 @@ import ru.enzolu.invest.domain.port.CandidateLifecycleEntry
 import ru.enzolu.invest.domain.port.CandidateTransition
 import ru.enzolu.invest.domain.port.CandidateBuyBinding
 import ru.enzolu.invest.domain.port.CandidatePromotionEvidence
+import ru.enzolu.invest.domain.review.ReviewCandidate
+import ru.enzolu.invest.domain.review.ReviewCoverage
+import ru.enzolu.invest.domain.review.ReviewEvidence
+import ru.enzolu.invest.domain.review.ReviewEvidenceSource
 import ru.enzolu.invest.domain.portfolio.BrokerAccountType
 import ru.enzolu.invest.domain.time.moscowDate
 
@@ -190,6 +194,34 @@ class ShareIdeas(
                 }
             }
         }.distinctBy { it.category to it.uid }
+    }
+
+    /** Exposes newly screened identities with an explicit partial screen-only coverage state. */
+    fun reviewCandidates(now: Instant, accountRefs: Set<String> = emptySet()): List<ReviewCandidate> {
+        val accounts = accounts().filter { it.account.brokerType != BrokerAccountType.DFA &&
+            it.sync?.let(PortfolioStates::isEligible) == true && (accountRefs.isEmpty() || it.account.brokerAccountId in accountRefs) }
+        if (accounts.isEmpty()) return emptyList()
+        return rankingCandidates(now).take(12).flatMapIndexed { index, candidate ->
+            accounts.map { account ->
+                ReviewCandidate(
+                    instrumentRef = candidate.uid.value,
+                    code = candidate.ticker,
+                    accountRef = account.account.brokerAccountId,
+                    held = false,
+                    evidence = listOf(ReviewEvidence(
+                        id = "F${800001 + index}",
+                        source = ReviewEvidenceSource.CANDIDATE_SCREEN,
+                        date = now.moscowDate(),
+                        accountRef = account.account.brokerAccountId,
+                        instrumentRef = candidate.uid.value,
+                        metric = "SCREEN_SCORE",
+                        value = candidate.score.toBigDecimal(),
+                        coverage = ReviewCoverage.PARTIAL,
+                    )),
+                    coverage = ReviewCoverage.PARTIAL,
+                )
+            }
+        }
     }
 
     /** Persist candidate transitions only after an official digest rendered successfully. */

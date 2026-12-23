@@ -48,6 +48,39 @@ internal object DecisionJson {
         putJsonObject("instrumentCodes") {
             request.instrumentCodes.toSortedMap().forEach { (ref, code) -> put(ref, code) }
         }
+        if (request.heldInstrumentRefs.isNotEmpty()) {
+            putJsonArray("heldInstrumentRefs") { request.heldInstrumentRefs.sorted().forEach { add(JsonPrimitive(it)) } }
+        }
+        if (request.candidateInstrumentRefs.isNotEmpty()) {
+            putJsonArray("candidateInstrumentRefs") { request.candidateInstrumentRefs.sorted().forEach { add(JsonPrimitive(it)) } }
+        }
+        if (request.screenedCandidates.isNotEmpty()) {
+            putJsonArray("screenedCandidates") {
+                request.screenedCandidates.forEach { candidate ->
+                    add(buildJsonObject {
+                        put("instrumentRef", candidate.instrumentRef)
+                        put("code", candidate.code)
+                        put("accountRef", candidate.accountRef)
+                        put("held", candidate.held)
+                        put("coverage", candidate.coverage.name)
+                        putJsonArray("evidence") {
+                            candidate.evidence.forEach { evidence ->
+                                add(buildJsonObject {
+                                    put("id", evidence.id)
+                                    put("source", evidence.source.name)
+                                    put("date", evidence.date.toString())
+                                    evidence.accountRef?.let { put("accountRef", it) }
+                                    evidence.instrumentRef?.let { put("instrumentRef", it) }
+                                    put("metric", evidence.metric)
+                                    evidence.value?.let { put("value", decimal(it)) }
+                                    put("coverage", evidence.coverage.name)
+                                })
+                            }
+                        }
+                    })
+                }
+            }
+        }
         putJsonObject("context") {
             val context = request.context
             putJsonObject("sandbox") {

@@ -36,6 +36,9 @@ import ru.enzolu.invest.domain.port.LockedDigestDate
 import ru.enzolu.invest.domain.port.TradingCalendar
 import ru.enzolu.invest.domain.time.MOSCOW
 import ru.enzolu.invest.domain.time.moscowDate
+import ru.enzolu.invest.domain.review.PortfolioReviewReport
+import ru.enzolu.invest.domain.review.ReviewRequest
+import ru.enzolu.invest.digest.review.PortfolioReviewService
 
 sealed interface RunReply {
     data object Delivered : RunReply
@@ -64,6 +67,7 @@ class DigestRunner(
     private val bars: ru.enzolu.invest.domain.port.MarketBarRepository? = null,
     private val events: ru.enzolu.invest.domain.port.CorporateEventsRepository? = null,
     private val diagnostics: DigestModelDiagnostics? = null,
+    private val reviewService: PortfolioReviewService? = null,
 ) {
     init { require(manualCap >= 0) { "Manual digest cap must be non-negative" } }
 
@@ -72,6 +76,12 @@ class DigestRunner(
     fun fresh(requestKey: String): RunReply = manual(requestKey, test = false, fresh = true)
 
     fun testPreview(requestKey: String): RunReply = manual(requestKey, test = true)
+
+    fun review(request: ReviewRequest): PortfolioReviewReport =
+        requireNotNull(reviewService) { "Portfolio review is not configured" }.start(request)
+
+    fun portfolioReviewService(): PortfolioReviewService =
+        requireNotNull(reviewService) { "Portfolio review is not configured" }
 
     private fun manual(requestKey: String, test: Boolean, fresh: Boolean = false): RunReply {
         val admissionAt = clock.instant()

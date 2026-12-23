@@ -29,12 +29,13 @@ class CommandRouter(
     private val evaluation: (() -> String)? = null,
     private val status: (() -> String)? = null,
     private val shadow: ((String) -> String)? = null,
+    private val review: ReviewCommand? = null,
 ) : TelegramHandler {
     private val navigation = Navigation(digest != null, corporate != null, research != null,
         research?.watch != null, research?.canResearchEvents == true, research?.canMonitor == true,
         research?.canReadFundamentals == true, macro = research?.canCompareRates == true,
         webSearch = research?.canSearchMacro == true, cost = cost != null, why = why != null, assistant = assistant != null,
-        evaluation = evaluation != null, status = status != null, shadow = shadow != null)
+        evaluation = evaluation != null, status = status != null, shadow = shadow != null, review = review != null)
     private val dialog = CheckDialog(check, clock, suggestions)
     private var publications = emptyMap<String, Headline>()
     private var reviews = emptyMap<String, Lazy<String>>()
@@ -178,6 +179,7 @@ class CommandRouter(
                     "$screen\n\nЗапуск отбора · /ideas screen\nТезисы ИИ · /ideas ai\n\n$manual"
                 }
             }
+            Action.REVIEW -> return Reply(checkNotNull(review).run(args), navigation.related(action))
             Action.WATCH -> return Reply(checkNotNull(research?.watch).watch(args))
             Action.UNWATCH -> return Reply(checkNotNull(research?.watch).unwatch(args))
             Action.NEWS -> {

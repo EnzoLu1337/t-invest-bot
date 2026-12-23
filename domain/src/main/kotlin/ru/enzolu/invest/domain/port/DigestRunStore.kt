@@ -34,6 +34,8 @@ interface LockedDigestDate {
     fun claimManualRequest(key: String): Boolean
     fun start(kind: DigestRunKind, role: DigestRole, now: Instant, destination: String): DigestRun
     fun rendered(runId: Long, archive: DigestArchive, parts: List<String>)
+    /** Finalize an owner-triggered review without Telegram delivery parts. */
+    fun publishReview(runId: Long, archive: DigestArchive)
     fun failBeforeRender(runId: Long, now: Instant)
     fun beginPart(runId: Long, ordinal: Int, now: Instant)
     fun confirmPart(runId: Long, ordinal: Int, messageId: Long, now: Instant)

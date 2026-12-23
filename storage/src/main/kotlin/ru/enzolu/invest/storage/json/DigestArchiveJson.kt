@@ -34,6 +34,7 @@ import ru.enzolu.invest.domain.digest.TradeClose
 import ru.enzolu.invest.domain.digest.TradeReview
 import ru.enzolu.invest.domain.digest.TradeTrigger
 import ru.enzolu.invest.domain.digest.WatchEntry
+import ru.enzolu.invest.domain.digest.ReviewDecision
 import ru.enzolu.invest.domain.instrument.InstrumentUid
 import ru.enzolu.invest.domain.money.Money
 
@@ -285,6 +286,7 @@ internal object DigestArchiveJson {
                 put("headline", JsonArray(value.value.headline.map(::statement)))
                 put("changes", JsonArray(value.value.changes.map(::statement)))
                 put("watch", JsonArray(value.value.watch.map(::watchEntry)))
+                put("review", JsonArray(value.value.review.map(::reviewEntry)))
             })
         }
     }
@@ -296,6 +298,16 @@ internal object DigestArchiveJson {
 
     private fun watchEntry(value: WatchEntry): JsonObject = buildJsonObject {
         put("instrumentRef", value.instrumentRef)
+        put("reason", statement(value.reason))
+        put("counterArgument", statement(value.counterArgument))
+        put("uncertainty", statement(value.uncertainty))
+    }
+
+    private fun reviewEntry(value: ReviewDecision): JsonObject = buildJsonObject {
+        put("action", value.action.name)
+        put("accountRef", value.accountRef)
+        put("instrumentRef", value.instrumentRef)
+        put("replacementInstrumentRef", value.replacementInstrumentRef.jsonOrNull())
         put("reason", statement(value.reason))
         put("counterArgument", statement(value.counterArgument))
         put("uncertainty", statement(value.uncertainty))
