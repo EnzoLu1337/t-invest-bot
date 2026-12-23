@@ -30,8 +30,8 @@ class JdbcRecommendationHistory(private val jdbc: JdbcClient) : RecommendationHi
             join digest_recommendation d on d.run_id = c.issued_run_id and d.instrument_uid = c.instrument_uid
             join digest_run i on i.id = d.run_id
             where d.instrument_uid in (:uids) and d.action = 'BUY' and c.reason = 'EXECUTED'
-              and f.run_date <= :through and f.role = 'OFFICIAL' and f.status = 'SENT'
-              and i.role = 'OFFICIAL' and i.status = 'SENT'
+              and f.run_date <= :through and f.role in ('OFFICIAL', 'REVIEW') and f.status = 'SENT'
+              and i.role in ('OFFICIAL', 'REVIEW') and i.status = 'SENT'
             order by d.instrument_uid, d.trade_terms ->> 'accountId', c.closed_at desc, d.run_id desc
         """.trimIndent()).param("uids", uids.map { it.value }).param("through", through).query { row, _ ->
             ru.enzolu.invest.domain.digest.ExecutedBuy(row.getLong("account_id"), InstrumentUid(row.getString("instrument_uid")),
@@ -42,20 +42,20 @@ class JdbcRecommendationHistory(private val jdbc: JdbcClient) : RecommendationHi
     override fun unsettled(through: LocalDate): List<Recommendation> {
         val uids = jdbc.sql("""
             select distinct d.instrument_uid from digest_recommendation d join digest_run r on r.id = d.run_id
-            where d.trade_terms is not null and r.run_date <= :through and r.role = 'OFFICIAL' and r.status = 'SENT'
+            where d.trade_terms is not null and r.run_date <= :through and r.role in ('OFFICIAL', 'REVIEW') and r.status = 'SENT'
               and not exists (select 1 from digest_trade_review v join digest_run f on f.id = v.run_id
                   where v.issued_run_id = d.run_id and v.instrument_uid = d.instrument_uid and v.kind <> 'UNCHANGED'
-                  and f.run_date <= :through and f.role = 'OFFICIAL' and f.status = 'SENT')
+                  and f.run_date <= :through and f.role in ('OFFICIAL', 'REVIEW') and f.status = 'SENT')
               and not exists (select 1 from digest_trade_close c join digest_run f on f.id = c.run_id
                   where c.issued_run_id = d.run_id and c.instrument_uid = d.instrument_uid
-                  and f.run_date <= :through and f.role = 'OFFICIAL' and f.status = 'SENT')
+                  and f.run_date <= :through and f.role in ('OFFICIAL', 'REVIEW') and f.status = 'SENT')
         """.trimIndent()).param("through", through).query { row, _ -> InstrumentUid(row.getString(1)) }.list().toSet()
         return read(uids, through).filter { it.draft.trade != null }
     }
 
     override fun issued(from: LocalDate, through: LocalDate) = jdbc.sql("""
         select r.run_date, d.* from digest_recommendation d join digest_run r on d.run_id = r.id
-        where r.role = 'OFFICIAL' and r.status = 'SENT' and d.blocks = '[]'::jsonb
+        where r.role in ('OFFICIAL', 'REVIEW') and r.status = 'SENT' and d.blocks = '[]'::jsonb
             and r.run_date between :start and :end
         order by r.run_date desc, d.code
     """.trimIndent()).param("start", from).param("end", through).query { rs, _ ->
@@ -67,16 +67,16 @@ class JdbcRecommendationHistory(private val jdbc: JdbcClient) : RecommendationHi
         select r.run_date, r.id as run_id, d.*,
             exists (select 1 from digest_trade_trigger t join digest_run f on f.id = t.run_id
                 where t.issued_run_id = d.run_id and t.instrument_uid = d.instrument_uid
-                  and f.run_date <= :through and f.role = 'OFFICIAL' and f.status = 'SENT') as triggered,
+                  and f.run_date <= :through and f.role in ('OFFICIAL', 'REVIEW') and f.status = 'SENT') as triggered,
             exists (select 1 from digest_trade_close c join digest_run f on f.id = c.run_id
                 where c.issued_run_id = d.run_id and c.instrument_uid = d.instrument_uid
-                  and f.run_date <= :through and f.role = 'OFFICIAL' and f.status = 'SENT') as closed,
+                  and f.run_date <= :through and f.role in ('OFFICIAL', 'REVIEW') and f.status = 'SENT') as closed,
             exists (select 1 from digest_trade_review v join digest_run f on f.id = v.run_id
                 where v.issued_run_id = d.run_id and v.instrument_uid = d.instrument_uid
                   and v.kind = 'CANCELLED' and f.run_date <= :through
-                  and f.role = 'OFFICIAL' and f.status = 'SENT') as cancelled
+                  and f.role in ('OFFICIAL', 'REVIEW') and f.status = 'SENT') as cancelled
         from digest_recommendation d join digest_run r on d.run_id = r.id
-        where r.role = 'OFFICIAL' and r.status = 'SENT'
+        where r.role in ('OFFICIAL', 'REVIEW') and r.status = 'SENT'
             and r.run_date between :start and :end
         order by r.run_date desc, d.code
     """.trimIndent()).param("start", from).param("end", through).param("through", through).query { rs, _ ->
@@ -114,19 +114,19 @@ class JdbcRecommendationHistory(private val jdbc: JdbcClient) : RecommendationHi
                 review.id as reviewed_id, review.run_date as reviewed_date,
                 (select min(t.confirmed_at) from digest_trade_trigger t join digest_run f on f.id = t.run_id
                     where t.issued_run_id = d.run_id and t.instrument_uid = d.instrument_uid
-                    and f.run_date <= :through and f.role = 'OFFICIAL' and f.status = 'SENT') as triggered_at,
+                    and f.run_date <= :through and f.role in ('OFFICIAL', 'REVIEW') and f.status = 'SENT') as triggered_at,
                 exists (select 1 from digest_trade_close c join digest_run f on f.id = c.run_id
                     where c.issued_run_id = d.run_id and c.instrument_uid = d.instrument_uid
-                    and f.run_date <= :through and f.role = 'OFFICIAL' and f.status = 'SENT') as closed
+                    and f.run_date <= :through and f.role in ('OFFICIAL', 'REVIEW') and f.status = 'SENT') as closed
             from digest_recommendation d join digest_run r on r.id = d.run_id
             left join lateral (
                 select v.kind, f.id, f.run_date from digest_trade_review v join digest_run f on f.id = v.run_id
                 where v.issued_run_id = d.run_id and v.instrument_uid = d.instrument_uid
-                  and f.run_date <= :through and f.role = 'OFFICIAL' and f.status = 'SENT'
+                  and f.run_date <= :through and f.role in ('OFFICIAL', 'REVIEW') and f.status = 'SENT'
                 order by f.run_date desc limit 1
             ) review on true
             where d.instrument_uid in (:uids) and r.run_date <= :through
-              and r.role = 'OFFICIAL' and r.status = 'SENT' and d.blocks = '[]'::jsonb
+              and r.role in ('OFFICIAL', 'REVIEW') and r.status = 'SENT' and d.blocks = '[]'::jsonb
             order by r.run_date, d.instrument_uid
         """.trimIndent()).param("uids", uids.map { it.value }).param("through", through).query { rs, _ ->
             val uid = InstrumentUid(rs.getString("instrument_uid"))
@@ -168,8 +168,8 @@ internal fun stageRecommendations(jdbc: JdbcClient, runId: Long, archive: Digest
             select r.id, d.run_id, d.instrument_uid, :kind, :reason, cast(:evidence as jsonb)
             from digest_run r join digest_recommendation d on d.run_id = :issued and d.instrument_uid = :uid
             join digest_run i on i.id = d.run_id
-            where r.id = :id and r.role = 'OFFICIAL' and d.trade_terms is not null
-              and i.role = 'OFFICIAL' and i.status = 'SENT' and i.run_date < r.run_date
+            where r.id = :id and r.role in ('OFFICIAL', 'REVIEW') and d.trade_terms is not null
+              and i.role in ('OFFICIAL', 'REVIEW') and i.status = 'SENT' and i.run_date < r.run_date
         """.trimIndent()).param("id", runId).param("issued", review.issuedRunId).param("uid", review.uid.value)
             .param("kind", review.kind.name).param("reason", review.reason)
             .param("evidence", Json.encodeToString(review.evidence)).update()
@@ -180,9 +180,9 @@ internal fun stageRecommendations(jdbc: JdbcClient, runId: Long, archive: Digest
             select r.id, d.run_id, d.instrument_uid, :at
             from digest_run r join digest_recommendation d on d.run_id = :issued and d.instrument_uid = :uid
             join digest_run i on i.id = d.run_id
-            where r.id = :id and r.role = 'OFFICIAL' and (d.trade_terms -> 'levels' ->> 'min' is not null
+            where r.id = :id and r.role in ('OFFICIAL', 'REVIEW') and (d.trade_terms -> 'levels' ->> 'min' is not null
                 or d.trade_terms ->> 'onEvent' is not null)
-              and i.role = 'OFFICIAL' and i.status = 'SENT' and i.run_date < r.run_date
+              and i.role in ('OFFICIAL', 'REVIEW') and i.status = 'SENT' and i.run_date < r.run_date
               and i.finished_at < :at
         """.trimIndent()).param("id", runId).param("issued", trigger.issuedRunId).param("uid", trigger.uid.value)
             .param("at", java.sql.Timestamp.from(trigger.at)).update()
@@ -193,8 +193,8 @@ internal fun stageRecommendations(jdbc: JdbcClient, runId: Long, archive: Digest
             select r.id, d.run_id, d.instrument_uid, :at, :quantity, :average, :reason
             from digest_run r join digest_recommendation d on d.run_id = :issued and d.instrument_uid = :uid
             join digest_run i on i.id = d.run_id
-            where r.id = :id and r.role = 'OFFICIAL' and d.trade_terms is not null
-              and i.role = 'OFFICIAL' and i.status = 'SENT' and i.run_date < r.run_date
+            where r.id = :id and r.role in ('OFFICIAL', 'REVIEW') and d.trade_terms is not null
+              and i.role in ('OFFICIAL', 'REVIEW') and i.status = 'SENT' and i.run_date < r.run_date
         """.trimIndent()).param("id", runId).param("issued", event.issuedRunId).param("uid", event.uid.value)
             .param("at", java.sql.Timestamp.from(event.at)).param("quantity", event.quantity, Types.NUMERIC)
             .param("average", event.averageRub, Types.NUMERIC).param("reason", event.reason.name).update()
@@ -207,7 +207,7 @@ internal fun stageRecommendations(jdbc: JdbcClient, runId: Long, archive: Digest
                 valuation_view, horizon_days, valid_until, evidence, reason, counter_argument, uncertainty, blocks, trade_terms)
             select id, :uid, :code, :action, :stance, :business, :valuation, :horizon, :until,
                 cast(:evidence as jsonb), :reason, :counter, :uncertainty, cast(:blocks as jsonb), cast(:terms as jsonb)
-            from digest_run where id = :id and role = 'OFFICIAL'
+            from digest_run where id = :id and role in ('OFFICIAL', 'REVIEW')
         """.trimIndent()).param("id", runId).param("uid", row.uid.value).param("code", row.code)
             .param("action", row.action.name).param("stance", row.thesis.stance.name)
             .param("business", row.thesis.businessView).param("valuation", row.thesis.valuationView, Types.VARCHAR)

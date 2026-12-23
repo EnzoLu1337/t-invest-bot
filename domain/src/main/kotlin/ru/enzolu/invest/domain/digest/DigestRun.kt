@@ -4,9 +4,9 @@ import java.time.Instant
 import java.time.LocalDate
 import ru.enzolu.invest.domain.instrument.InstrumentUid
 
-enum class DigestRole { OFFICIAL, PREVIEW }
+enum class DigestRole { OFFICIAL, PREVIEW, REVIEW }
 
-enum class DigestRunKind { MANUAL, SCHEDULED, STARTUP }
+enum class DigestRunKind { MANUAL, SCHEDULED, STARTUP, REVIEW }
 enum class DigestRunStatus { RUNNING, RENDERED, SENT, FAILED, DELIVERY_UNKNOWN, DELIVERY_FAILED }
 enum class PartStatus { PENDING, IN_FLIGHT, SENT, UNKNOWN, FAILED }
 enum class DeliveryFailure { REJECTED, EXPIRED, DESTINATION_CHANGED }

@@ -74,6 +74,41 @@ class JdbcDigestRunStoreTest @Autowired constructor(
             Triple("ACTIVE", 1, runId)
     }
 
+    @Test
+    fun `review runs coexist with official run and publish recommendations without observations`() {
+        val history = JdbcRecommendationHistory(JdbcClient.create(dataSource))
+        val watch = WatchEntry(
+            "I1",
+            EvidenceStatement("Событие [F1]", listOf("F1")),
+            EvidenceStatement("Данных недостаточно [F1]", listOf("F1")),
+            EvidenceStatement("Проверить [F1]", listOf("F1")),
+        )
+        val commentary = Commentary.Valid(decision().copy(watch = listOf(watch)))
+        val firstDraft = RecommendationDraft(
+            InstrumentUid("review-first-$date"), "SYNTH1",
+            Advice.WATCH, InvestmentThesis(Stance.NEUTRAL, "Проверяем", null, 30),
+            date.plusDays(30), listOf("F1"), "Проверяем", "Риск", "Нужны данные",
+        )
+        val secondDraft = firstDraft.copy(uid = InstrumentUid("review-second-$date"), code = "SYNTH2")
+        val reviewIds = requireNotNull(store().tryWithDate(date) { locked ->
+            val first = locked.start(DigestRunKind.REVIEW, DigestRole.REVIEW, now, destination)
+            locked.rendered(first.id, archive(commentary).copy(recommendations = listOf(firstDraft)), listOf("review-1"))
+            locked.beginPart(first.id, 1, now)
+            locked.confirmPart(first.id, 1, 200, now)
+            val second = locked.start(DigestRunKind.REVIEW, DigestRole.REVIEW, now.plusSeconds(1), destination)
+            locked.rendered(second.id, archive(commentary).copy(recommendations = listOf(secondDraft)), listOf("review-2"))
+            locked.beginPart(second.id, 1, now.plusSeconds(1))
+            locked.confirmPart(second.id, 1, 201, now.plusSeconds(1))
+            val official = locked.start(DigestRunKind.MANUAL, DigestRole.OFFICIAL, now.plusSeconds(2), destination)
+            listOf(first.id, second.id, official.id)
+        })
+
+        reviewIds shouldContainExactly reviewIds.sorted()
+        history.issued(date, date).map { it.second.code } shouldContainExactly listOf("SYNTH1", "SYNTH2")
+        JdbcClient.create(dataSource).sql("select count(*) from digest_observation where run_id in (:ids)")
+            .param("ids", reviewIds.take(2)).query(Long::class.java).single() shouldBe 0
+    }
+
     @Test fun `assistant only reads first part of latest fully delivered official issue`() {
         val latest = JdbcLastIssue(org.springframework.jdbc.core.simple.JdbcClient.create(dataSource))
         val day = LocalDate.of(2199, 1, 2)
