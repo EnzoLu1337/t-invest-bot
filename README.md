@@ -99,6 +99,14 @@ T-Invest и указывает время. Для неоднозначного �
 сохраняется для owner-only диагностики, а повтор запускает новую попытку с тем же
 входом и общим дневным лимитом ИИ.
 
+В Mini App эти действия доступны через owner-authenticated API. `POST /api/web/review`
+запускает ревью, `GET /api/web/review/latest` и `GET /api/web/review/{runId}` читают
+результат, а `POST /api/web/review/{runId}/retry` повторяет только модельный шаг по
+сохранённым фактам. `POST /api/web/review/{runId}/check/{decisionId}` выполняет
+локальную проверку сделки и всегда возвращает `submitted=false`. Для `REPLACE` в
+проверку передаются исходная и новая бумага, поэтому модель не может подменить счёт
+или брокерский идентификатор.
+
 ## Меню и кнопки Telegram
 
 В личном чате с ботом отправьте `/menu` или `/start`. Появится клавиатура с доступными действиями.
@@ -791,11 +799,12 @@ docker compose -f docker-compose.yml -f docker-compose.ratings.yml up -d --build
 ## Сборка и тесты
 
 ```bash
-# Только macOS с Colima
-export DOCKER_HOST="unix://$HOME/.colima/default/docker.sock"
-export TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE=/var/run/docker.sock
-./gradlew build -Ddocker.host="unix://$HOME/.colima/default/docker.sock"
+# На macOS Gradle сам подключает Testcontainers к Colima
+./gradlew build
 ```
+
+Для этого Colima должен быть запущен хотя бы один раз командой `colima start`.
+Если нужен другой Docker, можно явно передать `DOCKER_HOST`, `-Pdocker.host` или `-Ddocker.host`.
 
 ## Контур релиза
 

@@ -28,12 +28,12 @@ Implementation plans: `docs/superpowers/plans/`.
 - The app needs `TINVEST_TOKEN` (read-only), `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID` in `.env`;
   `TELEGRAM_ENABLED=false` starts it without the bot. Never create or overwrite `.env`.
 
-Docker runs through Colima. Integration tests (Testcontainers 2.x) need:
-`colima start`, `DOCKER_HOST=unix://$HOME/.colima/default/docker.sock`,
-`TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE=/var/run/docker.sock`, and
-`-Ddocker.host=unix://$HOME/.colima/default/docker.sock` on the Gradle command.
-The system property is required when the local Docker socket is outside
-`/var/run/docker.sock`.
+Docker runs through Colima. The shared Kotlin/Gradle convention automatically
+configures Testcontainers 2.x to use `$HOME/.colima/default/docker.sock` when
+that socket exists, so normal `./gradlew test` and `./gradlew build` commands
+need no Docker environment prefix. An explicitly supplied `DOCKER_HOST`,
+`-Pdocker.host` or `-Ddocker.host` keeps precedence for CI and other Docker installations. Start
+Colima once with `colima start` when its socket is not available.
 
 - Commit with explicit paths (`git add <paths>`), not `git add -A`: IntelliJ writes `.idea/*` files that must not be committed.
 - Tests use JUnit Jupiter (version from the Boot BOM, 6.x).

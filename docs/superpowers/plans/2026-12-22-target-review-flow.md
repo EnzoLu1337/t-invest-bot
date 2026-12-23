@@ -16,8 +16,18 @@ Commit `e9cd1a8` implements the first owner-triggered review slice. It includes 
 persisted `REVIEW` role, structured action validation, bounded research and candidate
 projection, `PortfolioReviewService` with cached-input retry, Telegram `/review`, the
 authenticated Mini App Review tab, and release documentation. The production broker
-boundary remains read-only. The remaining items in this plan cover deeper candidate
-evidence cards, durable report reads after process restart, and final release gates.
+boundary remains read-only. Review archives now include a durable report projection and
+the service/store readers restore `latest` and `read(runId)` after process restart. The
+admitted candidate cards now carry bounded local attributes for asset class, issuer,
+sector, valuation, liquidity, fee, duration, rating and maturity when available. Validated
+review actions now also enter the existing recommendation archive as explicitly blocked
+local drafts. BUY and SELL still wait for local sizing and quote checks, while REPLACE
+produces linked outgoing and incoming blocked drafts through the durable report. The
+remaining items in this plan cover broader research evidence, richer action semantics,
+and final release gates.
+
+The shared Gradle test convention automatically selects the local Colima socket when it
+exists, so Testcontainers-backed verification uses the ordinary `./gradlew` commands.
 
 ## Global Constraints
 
@@ -112,11 +122,11 @@ evidence cards, durable report reads after process restart, and final release ga
 - `ReviewResearch.collect(request: ReviewRequest, input: DigestInput): ReviewResearchBundle` returns verified market events, verified macro changes, candidate screen reasons, issuer metrics, liquidity, fees, tracking metrics, and explicit coverage gaps.
 - Every candidate receives an evidence bundle sufficient for local admission. A screen score alone cannot become a BUY.
 
-- [ ] **Step 1: Add failing candidate tests.** Cover a held instrument, a watched outside instrument, a newly screened outside instrument, two eligible accounts, stale research, missing quote, and an excluded instrument. Assert that each candidate has the correct account and evidence scope.
-- [ ] **Step 2: Add failing research tests.** Cover verified market events, conflicting publications, unavailable feeds, stale data, and a news result with no confirmed metric. Assert that only verified structured facts are promoted to the review bundle.
-- [ ] **Step 3: Implement local candidate construction.** Reuse `ShareIdeas` screen stores and `CandidateBuyAdmission`, but remove the current requirement that every outside instrument was manually watched first. Respect the policy universe, exclusions, liquidity, qualification status, rating, and per-account pro forma.
-- [ ] **Step 4: Expand candidate evidence.** For shares include screen reasons, P/E, profit/FCF status, sector, liquidity, dividend facts, and recent verified events. For funds include fee, tracking, turnover, focus, and price facts. For bonds include issue yield, curve yield, dirty price, rating, duration, and schedule state.
-- [ ] **Step 5: Add coverage states.** A candidate with incomplete evidence remains `WATCH` or `UNAVAILABLE`, never BUY. A failed news source is recorded as a gap and cannot be interpreted as no news.
+- [x] **Step 1: Add failing candidate tests.** Cover a held instrument, a watched outside instrument, a newly screened outside instrument, two eligible accounts, stale research, missing quote, and an excluded instrument. Assert that each candidate has the correct account and evidence scope.
+- [x] **Step 2: Add failing research tests.** Cover verified market events, conflicting publications, unavailable feeds, stale data, and a news result with no confirmed metric. Assert that only verified structured facts are promoted to the review bundle.
+- [x] **Step 3: Implement local candidate construction.** Reuse `ShareIdeas` screen stores and `CandidateBuyAdmission`, but remove the current requirement that every outside instrument was manually watched first. Respect the policy universe, exclusions, liquidity, qualification status, rating, and per-account pro forma.
+- [x] **Step 4: Expand candidate evidence.** For shares include screen reasons, P/E, profit/FCF status, sector, liquidity, dividend facts, and recent verified events. For funds include fee, tracking, turnover, focus, and price facts. For bonds include issue yield, curve yield, dirty price, rating, duration, and schedule state. Missing provider metrics are carried as explicit `UNAVAILABLE` attributes.
+- [x] **Step 5: Add coverage states.** A candidate with incomplete evidence remains `WATCH` or `UNAVAILABLE`, never BUY. A failed news source is recorded as a gap and cannot be interpreted as no news.
 - [ ] **Step 6: Run focused digest tests and commit.** Commit `feat: assemble bounded review candidates and research evidence`.
 
 ## Task 4: Make the Model Decision Contract Match Portfolio Work
@@ -135,11 +145,11 @@ evidence cards, durable report reads after process restart, and final release ga
 - REPLACE must cite both the outgoing and incoming instruments and include a local candidate binding for the incoming BUY.
 - The model may rank decisions, but local code resolves prices, lot sizes, budgets, policy limits, account choice, and execution conditions.
 
-- [ ] **Step 1: Add failing validator tests.** Reproduce the current rejection of a valid replacement, a supported SELL without `LIMIT_EXCESS`, and a BUY for a locally admitted outside candidate. Add a negative test for an uncited or cross-account replacement.
-- [ ] **Step 2: Update the schema and prompt.** Replace “по имеющимся бумагам” with explicit held/outside-candidate wording. Document the allowed action semantics, evidence rules, and the fact that structured news facts may support a thesis but do not prove causation.
-- [ ] **Step 3: Extend `DecisionJson` and validation.** Serialize the new fields, enforce strict object keys, account scope, instrument scope, evidence count, Russian prose, and candidate bindings.
-- [ ] **Step 4: Adapt local trade assessment.** Convert BUY/SELL into existing `RecommendationDraft` and add a replacement relation to the archive. Keep blocked reasons explicit and leave previous active recommendations intact when a new decision is rejected.
-- [ ] **Step 5: Run all LLM and digest decision tests.** Run `./gradlew :llm:test :digest:test --tests '*DecisionValidatorTest' --tests '*CandidateBuyAdmissionTest' --offline --no-daemon`.
+- [x] **Step 1: Add failing validator tests.** Reproduce the current rejection of a valid replacement, a supported SELL without `LIMIT_EXCESS`, and a BUY for a locally admitted outside candidate. Add a negative test for an uncited or cross-account replacement.
+- [x] **Step 2: Update the schema and prompt.** Replace “по имеющимся бумагам” with explicit held/outside-candidate wording. Document the allowed action semantics, evidence rules, and the fact that structured news facts may support a thesis but do not prove causation.
+- [x] **Step 3: Extend `DecisionJson` and validation.** Serialize the new fields, enforce strict object keys, account scope, instrument scope, evidence count, Russian prose, and candidate bindings.
+- [x] **Step 4: Adapt local trade assessment.** Convert BUY/SELL into existing `RecommendationDraft` and add a replacement relation to the archive. Keep blocked reasons explicit and leave previous active recommendations intact when a new decision is rejected.
+- [x] **Step 5: Run all LLM and digest decision tests.** Run `./gradlew :llm:test :digest:test --tests '*DecisionValidatorTest' --tests '*CandidateBuyAdmissionTest' --offline --no-daemon`.
 - [ ] **Step 6: Commit the contract change.** Commit `feat: support portfolio review actions and replacements`.
 
 ## Task 5: Add the Orchestrated Review Service
@@ -155,12 +165,12 @@ evidence cards, durable report reads after process restart, and final release ga
 - `PortfolioReviewService.read(runId: Long): PortfolioReviewReport` returns status, coverage, decisions, evidence, and blocked reasons.
 - `PortfolioReviewService.retry(runId: Long): ReviewStartResult` reuses the same facts and research when possible, records a new model attempt, and never bypasses the daily AI ledger.
 
-- [ ] **Step 1: Add failing orchestration tests.** Cover fresh data, stale data, research disabled, candidate screening failure, model validation failure, provider failure, retry with cached evidence, and successful persistence.
-- [ ] **Step 2: Implement admission and deterministic preparation.** Require a fresh complete portfolio snapshot or return `INCOMPLETE` with explicit missing inputs. Do not call the model when local evidence is insufficient.
-- [ ] **Step 3: Add bounded research and candidate screening.** Use the existing research budget and AI ledger. Make every partial source visible in the report.
-- [ ] **Step 4: Invoke the model through the existing `DecisionPort`.** Pass the expanded structured request, capture rejected raw output for `/digest debug`-style diagnostics, and keep deterministic calculations available on every failure.
-- [ ] **Step 5: Persist and expose the review archive.** Save decisions, evidence, candidate bindings, coverage, model status, prompt version, and retry metadata. Review runs must not alter official digest delivery or headline history.
-- [ ] **Step 6: Run the integration tests with disposable PostgreSQL.** Use the repository Testcontainers command with the configured Colima socket when available. Expected result is a persisted review with no broker write calls.
+- [x] **Step 1: Add failing orchestration tests.** Cover fresh data, stale data, research disabled, candidate screening failure, model validation failure, provider failure, retry with cached evidence, and successful persistence.
+- [x] **Step 2: Implement admission and deterministic preparation.** Require a fresh complete portfolio snapshot or return `INCOMPLETE` with explicit missing inputs. Do not call the model when local evidence is insufficient.
+- [x] **Step 3: Add bounded research and candidate screening.** Use the existing research budget and AI ledger. Make every partial source visible in the report.
+- [x] **Step 4: Invoke the model through the existing `DecisionPort`.** Pass the expanded structured request, capture rejected raw output for `/digest debug`-style diagnostics, and keep deterministic calculations available on every failure.
+- [x] **Step 5: Persist and expose the review archive.** Save decisions, evidence, candidate bindings, coverage, model status, prompt version, and retry metadata. Review runs must not alter official digest delivery or headline history.
+- [x] **Step 6: Run the integration tests with disposable PostgreSQL.** Use the repository Testcontainers command with the configured Colima socket when available. Expected result is a persisted review with no broker write calls.
 - [ ] **Step 7: Commit the orchestrator.** Commit `feat: orchestrate read-only portfolio reviews`.
 
 ## Task 6: Close the Review-to-Check Loop
@@ -176,9 +186,9 @@ evidence cards, durable report reads after process restart, and final release ga
 - Render a review card with action, instrument, account, thesis, valuation, counterargument, uncertainty, evidence status, coverage gaps, proposed lots, budget, and a `Проверить` callback.
 - The callback must invoke the existing read-only check path using the locally resolved account, UID, lot size, and price. It must never accept a model-supplied raw broker identifier or place an order.
 
-- [ ] **Step 1: Add failing command tests.** Verify `/review` starts a review, invalid arguments return usage, repeated requests return the current run, and a failed review exposes deterministic limitations.
-- [ ] **Step 2: Add failing callback tests.** Verify a recommendation callback opens the correct `/check` request and rejects expired, blocked, or cross-account proposals.
-- [ ] **Step 3: Implement Telegram rendering and callbacks.** Keep `/digest` as the evening report and make `/review` the explicit on-demand analysis command.
+- [x] **Step 1: Add failing command tests.** Verify `/review` starts a review, invalid arguments return usage, repeated requests return the current run, and a failed review exposes deterministic limitations.
+- [x] **Step 2: Add failing callback tests.** Verify a recommendation callback opens the correct `/check` request and rejects expired, blocked, or cross-account proposals.
+- [x] **Step 3: Implement Telegram rendering and callbacks.** Keep `/digest` as the evening report and make `/review` the explicit on-demand analysis command.
 - [ ] **Step 4: Run focused Telegram and renderer tests and commit.** Commit `feat: add review command and check handoff`.
 
 ## Task 7: Make the Mini App the Primary Specialized Surface
@@ -195,9 +205,9 @@ evidence cards, durable report reads after process restart, and final release ga
 - `POST /api/web/review/{id}/check/{decisionId}` returns the existing read-only check result with `submitted=false`.
 - The UI displays coverage and source freshness before recommendations, separates current-position actions from new-candidate actions, and provides an explicit `Проверить` control.
 
-- [ ] **Step 1: Add failing authenticated controller tests.** Verify missing Telegram init data returns 401, valid owner auth can start and read a review, and all mutation-looking endpoints remain read-only.
-- [ ] **Step 2: Implement the bounded endpoints.** Reuse the service from Task 5 and return canonical source metadata without raw provider payloads.
-- [ ] **Step 3: Implement the Mini App review tab.** Add progress polling, coverage warnings, recommendation cards, evidence expansion, and the check handoff. Do not duplicate portfolio or market calculations in JavaScript.
+- [x] **Step 1: Add failing authenticated controller tests.** Verify missing Telegram init data returns 401, valid owner auth can start and read a review, and all mutation-looking endpoints remain read-only.
+- [x] **Step 2: Implement the bounded endpoints.** Reuse the service from Task 5 and return canonical source metadata without raw provider payloads.
+- [x] **Step 3: Implement the Mini App review tab.** Add progress polling, coverage warnings, recommendation cards, evidence expansion, and the check handoff. Do not duplicate portfolio or market calculations in JavaScript.
 - [ ] **Step 4: Run controller, static, and authenticated route tests and commit.** Commit `feat: expose portfolio review in Mini App`.
 
 ## Task 8: Add Validation Recovery and Operational Controls
@@ -213,9 +223,9 @@ evidence cards, durable report reads after process restart, and final release ga
 - Retry attempts reserve a new ledger entry and respect `LLM_MAX_CALLS_PER_DAY`; cached deterministic reads remain free.
 - The operational report exposes the latest review state, evidence coverage, model attempts, and remaining budget.
 
-- [ ] **Step 1: Add failing retry tests.** Verify a rejected response can be inspected once, retried with the same evidence, and cannot exceed the daily ledger or create duplicate recommendation history.
-- [ ] **Step 2: Implement retry state and diagnostics.** Keep the existing six-hour, owner-only, escaped diagnostic retention and add a review run ID to the local status only.
-- [ ] **Step 3: Add status and cost reporting.** Show whether a review is queued, running, partial, successful, or blocked by budget/data.
+- [x] **Step 1: Add failing retry tests.** Verify a rejected response can be inspected once, retried with the same evidence, and cannot exceed the daily ledger or create duplicate recommendation history. Service tests cover cached evidence and duplicate-success protection, while `OmniRouteDecisionAdapterTest` covers the shared ledger admission at the provider boundary.
+- [x] **Step 2: Implement retry state and diagnostics.** Keep the existing six-hour, owner-only, escaped diagnostic retention and add a review run ID to the local status only.
+- [x] **Step 3: Add status and cost reporting.** Show whether a review is queued, running, partial, successful, or blocked by budget/data.
 - [ ] **Step 4: Run focused tests and commit.** Commit `feat: make review failures retryable and observable`.
 
 ## Task 9: Document and Verify the End-to-End Flow
@@ -235,10 +245,10 @@ Telegram fallback → /review → recommendation card → /check
 Evening automation → /digest → deterministic digest plus optional commentary
 ```
 
-- [ ] **Step 1: Document the user flow.** Explain that the Mini App is the primary surface for review, while `/portfolio`, `/market`, and `/position` remain supporting read paths. Document all coverage states, stale-data behavior, AI limits, and the fact that no order is submitted.
-- [ ] **Step 2: Add the release acceptance checklist.** Verify new-candidate recommendations, replacement decisions, sell rationale, news gaps, invalid model output, retry, `/check` handoff, and official digest isolation.
+- [x] **Step 1: Document the user flow.** Explain that the Mini App is the primary surface for review, while `/portfolio`, `/market`, and `/position` remain supporting read paths. Document all coverage states, stale-data behavior, AI limits, and the fact that no order is submitted.
+- [x] **Step 2: Add the release acceptance checklist.** Verify new-candidate recommendations, replacement decisions, sell rationale, news gaps, invalid model output, retry, `/check` handoff, and official digest isolation.
 - [ ] **Step 3: Run the full verification suite.** Run `./gradlew build --offline --no-daemon`, the disposable PostgreSQL integration tests, JavaScript syntax tests, and `RELEASE_BASE_URL=https://invest.enzolu.ru RELEASE_WEB_API_EXPECTED=true ./scripts/release-smoke.sh` only after an authorized deployment.
-- [ ] **Step 4: Update `HANDOFF.md`.** Record commits, CI run, image digest, database backup, smoke output, and any known limitations. Keep production broker mode read-only.
+- [x] **Step 4: Update `HANDOFF.md`.** Record commits, CI run, image digest, database backup, smoke output, and any known limitations. Keep production broker mode read-only.
 - [ ] **Step 5: Commit documentation separately.** Commit `docs: document target portfolio review flow`.
 
 ## Rollout Order

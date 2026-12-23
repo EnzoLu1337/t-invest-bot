@@ -1,4 +1,4 @@
-# Invest Bot handoff: 2026-12-21
+# Invest Bot handoff: 2026-12-23
 
 ## Target portfolio review flow: local implementation status
 
@@ -14,13 +14,139 @@ provider-failed states, and can retry a cached input through the normal AI ledge
 Telegram exposes `/review` and a read-only `/check` handoff. The authenticated Mini App
 has a Review tab with `POST /api/web/review`, `GET /api/web/review/latest` and retry
 support. This slice has focused unit coverage, the Colima-backed digest-run storage
-tests, JavaScript syntax verification and app compilation. Full Docker-backed app
-integration tests still require the configured Colima/Testcontainers environment.
+tests, JavaScript syntax verification and app compilation. The Liquibase rollback
+coverage keeps the original `059-review-run` changeset immutable and adds `060-review-run-role`
+as a separate role constraint changeset. With the configured Colima/Testcontainers
+environment, the full offline Gradle build passed after this migration fix. No deployment
+was performed.
 
-Known limitation for the next slice: review actions are persisted as structured model
-decisions and existing trade drafts are locally assessed, while a dedicated report
-reader and full per-candidate issuer, fee, tracking and duration evidence cards remain
-to be completed before enabling the owner workflow in production.
+Validated review actions are now adapted into the existing recommendation archive as
+explicitly blocked local drafts. BUY and SELL drafts still wait for local sizing and quote
+checks, and REPLACE keeps its outgoing and incoming relation in the structured review
+report. Screened candidates can enter the review candidate set without a manual watch,
+while fully admitted candidates expose bounded local attributes for the fields available
+in their screen context. Full per-candidate issuer, fee, tracking and duration evidence
+cards and richer action-local sizing remain before enabling the owner workflow in
+production. Retry input remains process-local and is not reconstructed after a restart.
+
+Verification checkpoint for the current local slice: `./gradlew build --offline --no-daemon`
+passed with the configured Colima/Testcontainers socket. Focused additions cover blocked
+review-to-recommendation drafts, durable report reads through the authenticated web
+controller, and screen candidates entering review without a manual watch. The full build
+still reports the known Telegram polling warnings during application-context shutdown,
+and `BootJarSmokeTest > boot jar starts on loopback and runs migrations only on disposable
+postgres(Path)` remains skipped by its existing environment guard. No deployment or
+commit was performed in this slice.
+
+Gradle now detects `$HOME/.colima/default/docker.sock` in the shared `buildSrc` test
+convention and supplies `docker.host`, `DOCKER_HOST`, and the Testcontainers socket
+override to every forked test JVM. The same full build was rerun with both Docker
+environment variables removed from the shell and passed. Explicit `DOCKER_HOST` or
+`-Pdocker.host` remains available for CI and non-Colima Docker installations.
+
+The latest verification also passed `:app:test` coverage for the operational review
+state, authenticated review routes and the read-only check handoff. The full command
+`env -u DOCKER_HOST -u TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE ./gradlew build --offline --no-daemon`
+passed with 61 actionable tasks and disposable PostgreSQL integration tests using the
+automatic Colima configuration. The existing BootJar PostgreSQL smoke remains skipped
+by its environment guard. Telegram polling warnings during application shutdown remain
+expected test-environment noise. README, policy and release-checklist text now describe
+the Mini App review endpoints, retry semantics, replacement scope and `submitted=false`.
+
+After the callback safety pass, `ReviewCommandTest` also covers successful bounded
+check creation, expiry, blocked reports and cross-account proposals. Callback creation
+now rejects a candidate whose account differs from the decision account before resolving
+the local broker account. The latest full verification command was run without any
+Docker environment variables as `./gradlew build --offline --no-daemon` and passed in
+2m26s with 52 actionable tasks. The build used the automatic Colima socket and its
+disposable PostgreSQL integration contexts. The same run retained the known Telegram
+polling shutdown warnings and the existing skipped BootJar smoke. No commit or
+deployment was performed.
+
+The candidate evidence pass now carries bounded screen attributes for newly screened
+shares, bonds and funds, plus richer admitted-candidate fields. Shares expose screen
+reasons, valuation, liquidity, dividend, profit and FCF status, news coverage and
+verified event IDs when stored evidence exists. Bonds expose issue and curve yield,
+dirty price, rating, duration and a local schedule availability state. Funds expose
+fee, turnover, focus and price while explicitly marking tracking coverage unavailable
+when no verified tracking metric exists. Missing fields remain explicit coverage gaps.
+Focused `ShareIdeasTest`, `ResearchRankingTest`, `ReviewCandidateBuilderTest` and
+`PortfolioReviewServiceTest` pass. A local candidate-screening exception is now
+persisted as a FAILED review archive with the prepared evidence instead of disappearing
+after the run lock is released.
+
+The Colima convention also forwards an explicit `-Ddocker.host` to test JVMs when no
+`DOCKER_HOST` environment value is present. The post-fix full command
+`env -u DOCKER_HOST -u TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE ./gradlew build --offline --no-daemon`
+passed in 1m55s with 61 actionable tasks. This run used the automatic Colima socket and
+disposable PostgreSQL integration contexts. The known Telegram polling shutdown warnings
+and skipped BootJar smoke remain unchanged. No commit or deployment was performed.
+
+The Spring wiring boundary was corrected so `reviewCommand` and `portfolioReviewService`
+are registered inside `DailyDigestConfig`. A new synthetic `PortfolioReviewIntegrationTest`
+now persists a successful review through disposable PostgreSQL and asserts zero broker
+calls. Retry tests cover cached input, the same candidate builder, disabled research and
+protection against duplicating a successful review archive. Screen-only candidates now
+carry explicit `UNAVAILABLE` attributes for missing profit, FCF, news, event, tracking,
+price or schedule facts. The latest full command without Docker environment variables
+passed in 2m27s with 52 actionable tasks. The existing BootJar smoke skip and Telegram
+polling shutdown warnings remain. No commit or deployment was performed.
+
+The follow-up review audit closed four local handoff gaps. Mini App `/check` now selects
+the candidate for the decision account and forwards its bounded `proposedLots` and
+`checkPrice` attributes. Screen-only evidence IDs are unique across accounts, and the
+validator accepts evidence-backed `WATCH` decisions for screen-only candidates while
+continuing to reject their incomplete BUY actions. Held candidates expose a conservative
+one-lot check with a verified `CLOSE_TO` price when available. `ReviewRequest` now bounds
+account references centrally, and the Mini App exposes a `Повторить ревью` action after
+`VALIDATION_FAILED`.
+
+Verification after this audit: `git diff --check` passed and
+`env -u DOCKER_HOST -u TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE ./gradlew build --offline
+--no-daemon --console=plain` passed in 3m28s with 52 actionable tasks. The synthetic
+PostgreSQL `PortfolioReviewIntegrationTest`, full review, app, Telegram and storage
+suites passed. The existing BootJar PostgreSQL smoke remains skipped by its environment
+guard, and Telegram polling shutdown warnings remain test-environment noise. No commit,
+deployment or `.env` change was made.
+
+The final local audit also adds screen-only candidate codes to the structured model
+request whenever screening is enabled, so the validator and the provider see the same
+instrument identity. A screen candidate with `UNAVAILABLE` coverage cannot be used to
+produce a review action. Regression tests cover both the code projection and the
+unavailable-coverage rejection. The focused digest tests passed after these changes.
+The final full command `env -u DOCKER_HOST -u TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE
+./gradlew build --offline --no-daemon --console=plain` passed in 2m30s with 52
+actionable tasks, including disposable PostgreSQL integration tests. No commit,
+deployment or `.env` change was made.
+The plain `./gradlew test --offline --no-daemon --console=plain` command also passed
+with both Docker variables empty and required no shell setup.
+
+The account-scope audit found and fixed a model-input leak. When `/review account A1`
+is used, preparation now filters account facts, instruments, candidates, recommendation
+history, corporate evidence and sandbox positions before building the provider request.
+A regression test with two fresh accounts proves that only the selected account's fact
+IDs reach the model. The full Colima-backed command was rerun after this fix and passed
+in 2m24s with 52 actionable tasks. No commit, deployment or `.env` change was made.
+
+The Telegram fallback audit found the same multi-account instrument could overwrite a
+candidate in the `/check` button map. Buttons are now keyed by `(accountRef, instrumentRef)`
+so both account-specific checks remain available. A regression test covers two accounts
+holding the same instrument. The full build was rerun after this fix and passed in 2m24s.
+
+The HTTP boundary now rejects malformed review account references with `400` before
+service lookup, matching the domain's bounded identifier contract. A regression test
+covers an embedded space in an account reference. The final full command without Docker
+environment variables passed in 2m20s with 52 actionable tasks. No commit, deployment or
+`.env` change was made.
+
+The Mini App review cards now expand cited evidence in place, showing the evidence ID,
+metric, coverage state and date for both decisions and candidates. Telegram coverage also
+includes evidence attached to the matching candidate, so a screen-only WATCH does not
+appear unavailable when its cited evidence is present outside the report-level list.
+Static, JavaScript syntax and Telegram regression tests passed. The final Colima-backed
+offline build passed in 2m17s with 52 actionable tasks. Known Telegram polling shutdown
+warnings and the existing guarded BootJar smoke skip remain unchanged. No commit,
+deployment or `.env` change was made.
 
 ## Current roadmap status
 
