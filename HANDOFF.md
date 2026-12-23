@@ -1,5 +1,27 @@
 # Invest Bot handoff: 2026-12-21
 
+## Target portfolio review flow: local implementation status
+
+The owner-triggered review slice is now implemented in source and remains disabled from
+production trading. `DigestRole.REVIEW` and `DigestRunKind.REVIEW` persist a review
+without occupying the official digest slot. The structured contract carries held,
+admitted-candidate and screen-only candidate scopes. The local validator accepts
+evidence-bound HOLD, BUY, SELL, REBALANCE, REPLACE and WATCH actions, while rejecting
+cross-account replacements and unadmitted outside BUY decisions.
+
+`PortfolioReviewService` creates and publishes a review archive, records blocked or
+provider-failed states, and can retry a cached input through the normal AI ledger.
+Telegram exposes `/review` and a read-only `/check` handoff. The authenticated Mini App
+has a Review tab with `POST /api/web/review`, `GET /api/web/review/latest` and retry
+support. This slice has focused unit coverage, the Colima-backed digest-run storage
+tests, JavaScript syntax verification and app compilation. Full Docker-backed app
+integration tests still require the configured Colima/Testcontainers environment.
+
+Known limitation for the next slice: review actions are persisted as structured model
+decisions and existing trade drafts are locally assessed, while a dedicated report
+reader and full per-candidate issuer, fee, tracking and duration evidence cards remain
+to be completed before enabling the owner workflow in production.
+
 ## Current roadmap status
 
 The authoritative roadmap is

@@ -7,6 +7,13 @@ target host.
 
 ## Before release
 
+- For the target review flow, run the focused digest, LLM, Telegram and storage tests.
+  Verify `REVIEW` runs coexist with the official run, do not create official
+  observations, and are included in recommendation history only after publication.
+- Keep `/review` and the Mini App Review tab owner-authenticated. Confirm `PARTIAL` and
+  `UNAVAILABLE` coverage remain visible, invalid model output is inspectable through
+  the owner diagnostic path, and retry uses a new AI-ledger attempt over cached input.
+
 - Confirm the intended commit is on `main` and the CI JVM verification and
   container publication jobs are green.
 - Run `./gradlew build` with the repository's Colima/Testcontainers settings.
@@ -41,6 +48,9 @@ target host.
   `/calendar`, `/dividends`, `/ideas`, `/watch`, `/position`, `/cost` and
   `/digest/latest`. Record `UNAVAILABLE` or `DISABLED` states as explicit
   results when stored data or policy does not permit the view.
+- If review is enabled for an owner check, run `/review` once with news and candidates,
+  inspect each evidence bundle, and follow only the read-only `/check` handoff. Do not
+  treat a `BUY`, `SELL` or `REPLACE` decision as an order submission.
 - Do not call `/api/web/portfolio/refresh`, `/api/web/watch` mutations,
   `/api/web/assistant` or any sandbox submission during a read-only smoke.
 
