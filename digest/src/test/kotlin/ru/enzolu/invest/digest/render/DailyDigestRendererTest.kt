@@ -69,6 +69,15 @@ class DailyDigestRendererTest {
     private val rub = CurrencyCode.RUB
     private val cny = CurrencyCode.CNY
 
+    @Test
+    fun `http commentary fallback points owner to the safe status diagnostic`() {
+        val rendered = DailyDigestRenderer().render(
+            input(), DigestRole.OFFICIAL, Commentary.Absent(NoCommentary.HTTP_ERROR),
+        ).joinToString("\n")
+
+        rendered shouldContain "Комментарий модели недоступен: ошибка HTTP. Подробности в /digest debug."
+    }
+
     private fun decimalFact(
         id: String,
         metric: FactMetric,

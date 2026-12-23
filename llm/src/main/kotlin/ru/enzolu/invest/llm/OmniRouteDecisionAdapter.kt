@@ -64,6 +64,7 @@ class OmniRouteDecisionAdapter internal constructor(
             }
             Commentary.Valid(candidate)
         } catch (failure: OmniRouteCallException) {
+            lastResponse = failure.diagnostic
             Commentary.Absent(failure.reason)
         } catch (_: Exception) {
             Commentary.Absent(NoCommentary.PROVIDER_FAILED)

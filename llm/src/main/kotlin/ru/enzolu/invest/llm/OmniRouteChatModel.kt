@@ -182,9 +182,9 @@ internal class OmniRouteChatModel(
         measurement.headers(response)
         when (response.code) {
             in 200..299 -> Unit
-            429 -> throw OmniRouteCallException(NoCommentary.RATE_LIMITED)
-            in 500..599 -> throw OmniRouteCallException(NoCommentary.SERVER_ERROR)
-            else -> throw OmniRouteCallException(NoCommentary.HTTP_ERROR)
+            429 -> throw OmniRouteCallException(NoCommentary.RATE_LIMITED, "HTTP status 429")
+            in 500..599 -> throw OmniRouteCallException(NoCommentary.SERVER_ERROR, "HTTP status ${response.code}")
+            else -> throw OmniRouteCallException(NoCommentary.HTTP_ERROR, "HTTP status ${response.code}")
         }
         val body = response.body.byteStream().readNBytes(MAX_RESPONSE_BYTES + 1)
         if (body.size > MAX_RESPONSE_BYTES) throw OmniRouteCallException(NoCommentary.RESPONSE_TOO_LARGE)
@@ -243,5 +243,8 @@ internal class OmniRouteChatModel(
     }
 }
 
-internal class OmniRouteCallException(val reason: NoCommentary = NoCommentary.PROVIDER_FAILED) :
+internal class OmniRouteCallException(
+    val reason: NoCommentary = NoCommentary.PROVIDER_FAILED,
+    val diagnostic: String? = null,
+) :
     RuntimeException("OmniRoute request failed")

@@ -333,6 +333,16 @@ class OmniRouteDecisionAdapterTest {
     }
 
     @Test
+    fun `http failure keeps a safe status diagnostic for owner inspection`() {
+        val server = server { exchange -> reply(exchange, 401, "provider details must stay hidden") }
+        val port = adapter(server)
+
+        port.decide(syntheticRequest) shouldBe Commentary.Absent(NoCommentary.HTTP_ERROR)
+        (port as ru.enzolu.invest.domain.port.DecisionResponseCapture).consumeLastResponse() shouldBe
+            "HTTP status 401"
+    }
+
+    @Test
     fun `socket timeout and transport error are classified by type not exception text`() {
         val server = server { error("No request expected") }
         for ((error, expected) in listOf(java.net.SocketTimeoutException("secret") to NoCommentary.TIMEOUT,

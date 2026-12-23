@@ -563,7 +563,7 @@ class DailyDigestRenderer {
         NoCommentary.LEDGER_UNAVAILABLE -> "Комментарий пропущен. Сейчас учёт запросов недоступен."
         NoCommentary.RATE_LIMITED -> "Комментарий модели недоступен: сервис ограничил частоту запросов."
         NoCommentary.SERVER_ERROR -> "Комментарий модели недоступен: ошибка на стороне сервиса."
-        NoCommentary.HTTP_ERROR -> "Комментарий модели недоступен: ошибка HTTP."
+        NoCommentary.HTTP_ERROR -> "Комментарий модели недоступен: ошибка HTTP. Подробности в /digest debug."
         NoCommentary.RESPONSE_TOO_LARGE -> "Комментарий модели отклонён: слишком большой ответ."
         NoCommentary.INVALID_ENVELOPE -> "Комментарий модели отклонён: неожиданный формат ответа сервиса."
         NoCommentary.INVALID_RESPONSE -> "Комментарий модели отклонён: ответ не прошёл проверку формата."
