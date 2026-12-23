@@ -2043,3 +2043,21 @@ Before rollout PostgreSQL backup
 with 395025 bytes and 205 pg_restore list entries. The operator `.env` was backed
 up before changing only `INVEST_IMAGE`. The app is healthy and public release
 smoke passed.
+
+## 2026-12-23 digest UX and recommendation status rollout
+
+Commit `81a0537` clarifies model metric names in Telegram text. The renderer maps
+`VALUE_CHANGE`, `NET_EXTERNAL_FLOW` and `FLOW_ADJUSTED_CHANGE` to Russian
+explanations, while the prompt forbids exposing those internal names. When no
+validated recommendation or review exists, the digest now renders an explicit
+`Рекомендации` section and points to `/review news candidates` instead of silently
+omitting the section.
+
+CI run `51403306808` passed JVM verification, release-contract verification and
+container publication. The VM was updated to
+`ghcr.io/enzolu1337/t-invest-bot@sha256:1f8eedd64a61171a8914beac576f0d3aa1b0ace3acea52fffa26949bdece5df8`.
+Before rollout PostgreSQL backup
+`/root/invest-backups/invest-20261223T181543Z.dump` was created and verified,
+with 420702 bytes and 205 pg_restore list entries. The operator `.env` was backed
+up before changing only `INVEST_IMAGE`. The app is healthy and public release
+smoke passed.
