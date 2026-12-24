@@ -15,14 +15,30 @@ the local admission reason once in `/digest debug` instead of a prior response.
 The release checklist covers the effective collection cron. Local verification
 passed all 593 digest tests and 15 selected app tests (DailyDigestIntegrationTest,
 DailyDigestRecoveryIntegrationTest, OperationalStatusTest, InvestApplicationTest)
-using Colima for disposable PostgreSQL. No live Telegram acceptance of these changes yet.
+using Colima for disposable PostgreSQL. The full local Gradle build passed
+with 1,534 tests passed and three opt-in tests skipped. CI run `51626268269`
+passed JVM verification including the boot jar smoke, the release contract
+and image publication for `91df612`.
 
-Owner authorized release and verification. Back up the VM settings and database,
-restore the collection schedule, and run a catch-up collection. Check
-same-day snapshot coverage, market dates, and the next weekday 19:05 MSK
-collection separately from health and Telegram delivery. The official slot
-is already used. A successful `/portfolio` followed by `/digest` can produce
-a manual preview without changing that slot.
+Backed up runtime settings, Compose files and PostgreSQL under
+`/var/backups/invest/release-91df612-20261224-1637/` and verified the dump.
+A one-off collection using the previous release with Telegram, sandbox and
+AI disabled saved same-day snapshots and 93 market bars without warnings.
+Restored weekday collection at 19:05 MSK, market sync on startup, the
+ratings, events and financial schedules. Recreated only the app with
+`ghcr.io/enzolu1337/t-invest-bot@sha256:15c1d833bf5fb551bfdc622eb0e9793c2fb9494d381e4acea60f377741b90fec`.
+The running image revision and settings matched Compose. Liquibase reported
+60 applied changesets and no pending work. Health, readiness, the browser
+shell and the unauthenticated API rejection passed.
+
+Live Telegram `/status` confirmed FRESH portfolio and market (23/23),
+successful startup sync (31 bars, zero warnings), automatic delivery enabled
+and AI OK. The overall WARNING includes a blocked review from 2026-12-23
+that lacked verified market and news evidence. At verification time the
+MOEX history for IMOEX and RGBI still ended on 2026-12-23. The official
+slot was preserved. No new portfolio data was sent to a model for diagnostics.
+Next check the 19:05 weekday collection followed by the 19:15 official issue,
+the model attempt and the actual commentary outcome.
 
 ## Target portfolio review flow: local implementation status
 

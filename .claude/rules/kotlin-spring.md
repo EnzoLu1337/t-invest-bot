@@ -10,6 +10,8 @@ paths:
   of `DIGEST_AUTOMATIC_ENABLED`. A dash disables both weekday portfolio and market collection.
   Startup sync only refreshes market data. Digest admission reads stored snapshots for the
   current Moscow date. Container health alone does not verify scheduled collection.
+  The review component of `/status` reports the latest archived review. Check its
+  age and blocked reason separately from the current portfolio and market states.
 
 - Package `ru.enzolu.invest.<module>.<area>`; one responsibility per file, small related types may share a file.
 - `domain` and (later) `analytics` must not import Spring, Jakarta Persistence or kotlinx.serialization.
