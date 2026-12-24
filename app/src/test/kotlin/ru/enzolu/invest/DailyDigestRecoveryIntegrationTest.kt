@@ -1,5 +1,6 @@
 package ru.enzolu.invest
 
+import io.kotest.matchers.collections.shouldContain
 import io.kotest.matchers.shouldBe
 import java.time.Clock
 import java.time.Instant
@@ -16,6 +17,8 @@ import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Import
 import org.springframework.context.annotation.Primary
 import org.springframework.jdbc.core.simple.JdbcClient
+import ru.enzolu.invest.config.OperationalStatusRegistry
+import ru.enzolu.invest.config.OperationalStatusService
 import ru.enzolu.invest.digest.run.DigestRunner
 import ru.enzolu.invest.domain.digest.Commentary
 import ru.enzolu.invest.domain.digest.DigestArchive
@@ -48,6 +51,8 @@ class DailyDigestRecoveryIntegrationTest @Autowired constructor(
     private val store: DigestRunStore,
     private val jdbc: JdbcClient,
     private val sender: RecoverySender,
+    private val status: OperationalStatusService,
+    private val registry: OperationalStatusRegistry,
     @Value("\${invest.digest.automatic-enabled}") private val automaticEnabled: Boolean,
 ) {
     @TestConfiguration(proxyBeanMethods = false)
@@ -55,6 +60,14 @@ class DailyDigestRecoveryIntegrationTest @Autowired constructor(
         @Bean @Primary fun fakeClock(): Clock = Clock.fixed(Instant.parse("2026-12-08T16:15:00Z"), MOSCOW)
         @Bean @Primary fun fakeSender(): RecoverySender = RecoverySender()
         @Bean @Primary fun calendar(): TradingCalendar = TradingCalendar { MarketSession.Unknown }
+    }
+
+    @Test
+    fun `automatic delivery without collection warns even after a successful market sync`() {
+        registry.success("market-sync")
+        val sync = status.read().synchronization
+        sync.state shouldBe "SUCCESS"
+        sync.warnings shouldContain "Автосводка включена, но сбор портфеля и рынка по расписанию отключён"
     }
 
     @Test

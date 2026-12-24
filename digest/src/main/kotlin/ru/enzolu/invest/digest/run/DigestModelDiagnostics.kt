@@ -2,6 +2,7 @@ package ru.enzolu.invest.digest.run
 
 import java.time.Duration
 import java.time.Instant
+import java.util.concurrent.atomic.AtomicReference
 import ru.enzolu.invest.domain.digest.NoCommentary
 import ru.enzolu.invest.digest.render.escapeHtml
 
@@ -11,25 +12,27 @@ data class ModelResponseDiagnostic(
     val capturedAt: Instant,
 )
 
-/** Keeps one rejected model response in memory for an explicit owner-only inspection. */
+/** Keeps one rejected response or local skip explanation for explicit owner-only inspection. */
 class DigestModelDiagnostics(private val retention: Duration = Duration.ofHours(6)) {
     init { require(retention.isPositive) { "Diagnostic retention must be positive" } }
 
-    @Volatile private var last: ModelResponseDiagnostic? = null
+    private val last = AtomicReference<ModelResponseDiagnostic?>()
 
     fun record(reason: NoCommentary, response: String, capturedAt: Instant) {
-        if (response.isNotBlank()) last = ModelResponseDiagnostic(reason, response, capturedAt)
+        if (response.isNotBlank()) last.set(ModelResponseDiagnostic(reason, response, capturedAt))
     }
 
+    internal fun clear() = last.set(null)
+
     fun consume(now: Instant): ModelResponseDiagnostic? {
-        val current = last
-        last = null
+        val current = last.getAndSet(null)
         if (current == null || Duration.between(current.capturedAt, now) > retention) return null
         return current
     }
 
     fun renderTelegram(now: Instant): String {
         val diagnostic = consume(now) ?: return "Непроверенный ответ модели не сохранён."
+        if (diagnostic.reason == NoCommentary.DATA_OR_POLICY) return escapeHtml(diagnostic.response)
         val response = diagnostic.response
             .filter { it == '\n' || it == '\r' || it == '\t' || !it.isISOControl() }
             .let { bounded(it, MAX_TELEGRAM_CHARS) }

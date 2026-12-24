@@ -6,6 +6,11 @@ paths:
 
 # Kotlin and Spring conventions
 
+- On the release VM, check the effective `INVEST_SCHEDULE_COLLECTION_CRON` independently
+  of `DIGEST_AUTOMATIC_ENABLED`. A dash disables both weekday portfolio and market collection.
+  Startup sync only refreshes market data. Digest admission reads stored snapshots for the
+  current Moscow date. Container health alone does not verify scheduled collection.
+
 - Package `ru.enzolu.invest.<module>.<area>`; one responsibility per file, small related types may share a file.
 - `domain` and (later) `analytics` must not import Spring, Jakarta Persistence or kotlinx.serialization.
 - Spring beans use constructor injection; no field injection, no `lateinit` for dependencies.

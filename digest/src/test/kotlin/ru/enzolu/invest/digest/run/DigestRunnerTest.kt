@@ -2,6 +2,8 @@ package ru.enzolu.invest.digest.run
 
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
 import java.time.Instant
 import java.time.LocalDate
 import java.time.temporal.ChronoUnit
@@ -19,6 +21,7 @@ import ru.enzolu.invest.domain.digest.DigestRole
 import ru.enzolu.invest.domain.digest.DeliveryFailure
 import ru.enzolu.invest.domain.digest.DecisionSet
 import ru.enzolu.invest.domain.digest.EvidenceStatement
+import ru.enzolu.invest.domain.digest.InputIssue
 import ru.enzolu.invest.domain.digest.MarketSession
 import ru.enzolu.invest.domain.digest.NoCommentary
 import ru.enzolu.invest.domain.digest.PartStatus
@@ -29,6 +32,39 @@ import ru.enzolu.invest.domain.port.TradingCalendar
 import ru.enzolu.invest.domain.port.DigestSender
 
 class DigestRunnerTest {
+    @Test
+    fun `scheduled and manual digests explain stale input without a provider call or a previous response`() {
+        val fixture = DigestRunFixture()
+        val diagnostics = DigestModelDiagnostics()
+        fixture.diagnostics = diagnostics
+        diagnostics.record(NoCommentary.HTTP_ERROR, "HTTP status 400", fixture.now.minusSeconds(30))
+        val base = fixture.modelEligibleInput
+        val issues = setOf(InputIssue.STALE_PORTFOLIO)
+        val account = base.sheet.accounts.single().copy(snapshotDate = fixture.date.minusDays(1), issues = issues)
+        fixture.input = base.copy(sheet = base.sheet.copy(accounts = listOf(account), issues = issues, commentaryAllowed = false))
+        var calls = 0
+        fixture.decide = DecisionPort { calls++; error("unexpected provider call") }
+        fixture.renderWith = null
+        fixture.sender = { html -> fixture.sent += html; SendOutcome.Accepted(1) }
+        val runner = fixture.runner()
+        runner.automatic(DigestRunKind.SCHEDULED) shouldBe RunReply.Delivered
+        fun checkSkip() {
+            val debug = diagnostics.renderTelegram(fixture.now)
+            debug shouldContain "Запрос к модели не отправлялся"
+            debug shouldContain "Нет актуального снимка портфеля"
+            debug shouldContain "/portfolio"
+            debug shouldNotContain "HTTP status 400"
+            debug shouldNotContain "Непроверенный ответ"
+            fixture.sent.last() shouldContain "Запрос к модели не отправлялся"
+            fixture.sent.clear()
+            calls shouldBe 0
+        }
+        checkSkip()
+        runner.manual("after-auto") shouldBe RunReply.Delivered
+        checkSkip()
+        diagnostics.consume(fixture.now) shouldBe null
+    }
+
     @Test
     fun `validation failure keeps the rejected response for explicit inspection`() {
         val fixture = DigestRunFixture()
@@ -358,6 +394,9 @@ class DigestRunnerTest {
     @Test
     fun `valid snapshot comment without a baseline is passed to renderer and archived`() {
         val fixture = DigestRunFixture().apply { input = modelEligibleInput }
+        val diagnostics = DigestModelDiagnostics()
+        diagnostics.record(NoCommentary.DATA_OR_POLICY, "Нет снимка", fixture.now.minusSeconds(30))
+        fixture.diagnostics = diagnostics
         fixture.decide = DecisionPort {
             Commentary.Valid(DecisionSet(false, listOf(EvidenceStatement("Текущая стоимость [F1]", listOf("F1"))), emptyList(), emptyList()))
         }
@@ -369,6 +408,7 @@ class DigestRunnerTest {
 
         fixture.runner().manual("1".repeat(64)) shouldBe RunReply.Delivered
 
+        diagnostics.consume(fixture.now) shouldBe null
         fixture.store.archives.single().promptVersion shouldBe ru.enzolu.invest.domain.digest.DIGEST_PROMPT_VERSION
         fixture.store.archives.single().commentary shouldBe Commentary.Valid(
             DecisionSet(false, listOf(EvidenceStatement("Текущая стоимость [F1]", listOf("F1"))), emptyList(), emptyList()),

@@ -555,29 +555,9 @@ class DailyDigestRenderer {
         BrokerAccountType.OTHER -> "Другой счёт"
     }
 
-    private fun issueText(issues: Set<InputIssue>): String = issues.sortedBy { it.name }.joinToString("; ") { issueLabel(it) }
-
-    private fun issueLabel(issue: InputIssue): String = when (issue) {
-        InputIssue.MISSING_PORTFOLIO -> "Снимок портфеля недоступен"
-        InputIssue.STALE_PORTFOLIO -> "Нет актуального снимка портфеля для комментария"
-        InputIssue.FUTURE_PORTFOLIO -> "Снимок портфеля недоступен: дата снимка некорректна"
-        InputIssue.MISSING_TOTAL -> "Нет данных об общей стоимости портфеля"
-        InputIssue.MISSING_CASH -> "Нет данных об остатке денег"
-        InputIssue.UNRESOLVED_HOLDING -> "Есть позиция без найденного инструмента"
-        InputIssue.MISSING_HOLDING_PRICE -> "Не указана цена позиции"
-        InputIssue.CONSISTENCY -> "Есть расхождение в данных портфеля"
-        InputIssue.PARTIAL_POLICY -> "Проверки неполные"
-        InputIssue.NO_CURRENT_HOLDINGS -> "Нет текущих позиций для комментария"
-        InputIssue.NO_MARKET_OBSERVATION -> "наблюдение отсутствует"
-        InputIssue.FUTURE_MARKET_OBSERVATION -> "будущая дата наблюдения исключена"
-        InputIssue.MISSING_POLICY -> "Политика недоступна"
-        InputIssue.INVALID_POLICY -> "Политика некорректна"
-        InputIssue.INVALID_OVERRIDES -> "Переопределения профиля некорректны"
-    }
-
     private fun fallbackText(reason: NoCommentary, issues: Set<InputIssue>): String = when (reason) {
         NoCommentary.DISABLED -> "Комментарий модели отключён."
-        NoCommentary.DATA_OR_POLICY -> issueText(issues - setOf(InputIssue.NO_MARKET_OBSERVATION, InputIssue.FUTURE_MARKET_OBSERVATION)).ifEmpty { "Комментарий модели недоступен для этих данных или политики." }
+        NoCommentary.DATA_OR_POLICY -> skippedCommentaryText(issues)
         NoCommentary.INPUT_TOO_LARGE -> "Комментарий модели пропущен: объём данных превышает допустимый предел."
         NoCommentary.PROVIDER_FAILED -> "Не удалось получить комментарий модели."
         NoCommentary.TIMEOUT -> "Комментарий модели недоступен: истекло время ожидания."
@@ -617,6 +597,34 @@ class DailyDigestRenderer {
             InputIssue.CONSISTENCY, InputIssue.MISSING_POLICY, InputIssue.INVALID_POLICY, InputIssue.INVALID_OVERRIDES,
         )
     }
+}
+
+private fun issueText(issues: Set<InputIssue>): String = issues.sortedBy { it.name }.joinToString("; ") { issueLabel(it) }
+
+private fun issueLabel(issue: InputIssue): String = when (issue) {
+    InputIssue.MISSING_PORTFOLIO -> "Снимок портфеля недоступен"
+    InputIssue.STALE_PORTFOLIO -> "Нет актуального снимка портфеля для комментария"
+    InputIssue.FUTURE_PORTFOLIO -> "Снимок портфеля недоступен: дата снимка некорректна"
+    InputIssue.MISSING_TOTAL -> "Нет данных об общей стоимости портфеля"
+    InputIssue.MISSING_CASH -> "Нет данных об остатке денег"
+    InputIssue.UNRESOLVED_HOLDING -> "Есть позиция без найденного инструмента"
+    InputIssue.MISSING_HOLDING_PRICE -> "Не указана цена позиции"
+    InputIssue.CONSISTENCY -> "Есть расхождение в данных портфеля"
+    InputIssue.PARTIAL_POLICY -> "Проверки неполные"
+    InputIssue.NO_CURRENT_HOLDINGS -> "Нет текущих позиций для комментария"
+    InputIssue.NO_MARKET_OBSERVATION -> "наблюдение отсутствует"
+    InputIssue.FUTURE_MARKET_OBSERVATION -> "будущая дата наблюдения исключена"
+    InputIssue.MISSING_POLICY -> "Политика недоступна"
+    InputIssue.INVALID_POLICY -> "Политика некорректна"
+    InputIssue.INVALID_OVERRIDES -> "Переопределения профиля некорректны"
+}
+
+internal fun skippedCommentaryText(issues: Set<InputIssue>): String {
+    val blocking = issues - setOf(InputIssue.NO_MARKET_OBSERVATION, InputIssue.FUTURE_MARKET_OBSERVATION)
+    val cause = issueText(blocking).ifEmpty { "Комментарий модели недоступен для этих данных или политики" }
+    val hint = if (InputIssue.STALE_PORTFOLIO in blocking || InputIssue.MISSING_PORTFOLIO in blocking)
+        " Обновите снимок через /portfolio, затем запросите /digest." else ""
+    return "$cause. Запрос к модели не отправлялся.$hint"
 }
 
 internal fun packDigestLines(lines: List<String>): List<String> = buildList {

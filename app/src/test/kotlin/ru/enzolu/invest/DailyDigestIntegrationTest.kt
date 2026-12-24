@@ -29,6 +29,7 @@ import org.springframework.context.annotation.Primary
 import javax.sql.DataSource
 import org.springframework.test.context.DynamicPropertyRegistry
 import org.springframework.test.context.DynamicPropertySource
+import org.springframework.transaction.annotation.Transactional
 import ru.enzolu.invest.domain.digest.Commentary
 import ru.enzolu.invest.domain.digest.DecisionSet
 import ru.enzolu.invest.domain.digest.FactMetric
@@ -212,6 +213,21 @@ class DailyDigestIntegrationTest @Autowired constructor(
                 },
             ))
         }
+    }
+
+    @Test
+    @Transactional
+    fun `status uses the digest trading date and reports disabled collection independently of startup sync`() {
+        val account = accounts.upsert(Account(null, "synthetic-status", AccountKind.REAL, "Тест", true, BrokerAccountType.IIS))
+        fun save(day: LocalDate, at: Instant) {
+            snapshots.save(PortfolioSnapshot(account.id!!, day, at, rub("100"), rub("100"), emptyList()))
+        }
+        save(TEST_DATE.minusDays(1), TEST_NOW.minusSeconds(27 * 3600))
+        router.handle("/status") shouldContain "Портфель · STALE"
+        save(TEST_DATE, TEST_NOW)
+        val current = router.handle("/status")
+        current shouldContain "Портфель · FRESH"
+        current shouldContain "Сбор по расписанию отключён"
     }
 
     @Test

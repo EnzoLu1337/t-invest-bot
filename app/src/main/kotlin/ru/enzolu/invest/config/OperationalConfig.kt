@@ -2,8 +2,10 @@ package ru.enzolu.invest.config
 
 import java.time.Clock
 import org.springframework.beans.factory.ObjectProvider
+import org.springframework.beans.factory.annotation.Value
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
+import org.springframework.scheduling.annotation.Scheduled
 import ru.enzolu.invest.digest.collect.MarketStore
 import ru.enzolu.invest.digest.collect.PortfolioSync
 import ru.enzolu.invest.domain.port.LastIssue
@@ -26,9 +28,12 @@ class OperationalConfig {
         registry: OperationalStatusRegistry,
         clock: Clock,
         digest: DailyDigestProperties,
+        telegram: TelegramProperties,
         route: OmniRouteProperties,
         tinvest: TinvestProperties,
         review: ObjectProvider<PortfolioReviewService>,
+        @Value("\${invest.schedule.collection-cron:}") collectionCron: String,
     ) = OperationalStatusService(portfolio, market, { research.getIfAvailable() }, issue, ledger, registry, clock,
-        digest, route, tinvest, { review.getIfAvailable() })
+        telegram.enabled && digest.automaticEnabled, route, tinvest, collectionCron != Scheduled.CRON_DISABLED,
+        { review.getIfAvailable() })
 }

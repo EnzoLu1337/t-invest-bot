@@ -14,6 +14,7 @@ import ru.enzolu.invest.digest.decision.loadDividendSignals
 import ru.enzolu.invest.digest.facts.DigestInput
 import ru.enzolu.invest.digest.facts.DigestResearch
 import ru.enzolu.invest.digest.facts.modelRequest
+import ru.enzolu.invest.digest.render.skippedCommentaryText
 import ru.enzolu.invest.domain.digest.Commentary
 import ru.enzolu.invest.domain.digest.DIGEST_PROMPT_VERSION
 import ru.enzolu.invest.domain.digest.DeliveryFailure
@@ -209,9 +210,14 @@ class DigestRunner(
                     Commentary.Absent(NoCommentary.PROVIDER_FAILED)
                 }
             }
-            val response = (model as? DecisionResponseCapture)?.consumeLastResponse()
-            if (response != null && commentary is Commentary.Absent) {
-                diagnostics?.record(commentary.reason, response, clock.instant())
+            if (model != null) {
+                val response = if (request == null) skippedCommentaryText(prepared.sheet.issues)
+                    else (model as? DecisionResponseCapture)?.consumeLastResponse()
+                if (!response.isNullOrBlank() && commentary is Commentary.Absent) {
+                    diagnostics?.record(commentary.reason, response, clock.instant())
+                } else {
+                    diagnostics?.clear()
+                }
             }
             if (request != null && commentary is Commentary.Absent) {
                 val elapsedMs = (System.nanoTime() - started) / 1_000_000

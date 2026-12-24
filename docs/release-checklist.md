@@ -38,6 +38,10 @@ target host.
 
 - Use `docker-compose.release.yml` with the exact image tag or digest from `.env`.
 - Wait for PostgreSQL and application health checks to become healthy.
+- Verify the running app's collection schedule independently of automatic delivery.
+  For the standard VM setup, `docker compose -f docker-compose.release.yml -f docker-compose.ratings.yml -f docker-compose.deploy.yml exec -T app printenv INVEST_SCHEDULE_COLLECTION_CRON`
+  should return `0 5 19 * * MON-FRI`. A dash disables collection even if the 19:15 MSK
+  digest still runs. Verify current Moscow-date snapshots after the next collection.
 - Run `scripts/release-smoke.sh` with `RELEASE_BASE_URL` pointing at the
   application. Set `RELEASE_WEB_API_EXPECTED=true` only when the web API is
   enabled for that release.

@@ -1,4 +1,28 @@
-# Invest Bot handoff: 2026-12-23
+# Invest Bot handoff: 2026-12-24
+
+## Automatic digest skipped the model on 2026-12-24
+
+Read-only VM checks confirmed that both effective Compose and the running app
+enabled automatic delivery but disabled weekday collection (cron `-`), market
+startup sync, ratings, corporate events and financials schedules. No collection
+ran before the 19:15 MSK scheduled official issue. Both that issue and the
+manual preview were sent with old portfolio snapshots. The digest ledger
+showed zero model attempts during the incident. Keep same-day admission intact.
+
+Local changes align portfolio freshness in `/status` with the Moscow trading
+date, warn when automatic delivery lacks scheduled collection, and expose
+the local admission reason once in `/digest debug` instead of a prior response.
+The release checklist covers the effective collection cron. Local verification
+passed all 593 digest tests and 15 selected app tests (DailyDigestIntegrationTest,
+DailyDigestRecoveryIntegrationTest, OperationalStatusTest, InvestApplicationTest)
+using Colima for disposable PostgreSQL. No live Telegram acceptance of these changes yet.
+
+Owner authorized release and verification. Back up the VM settings and database,
+restore the collection schedule, and run a catch-up collection. Check
+same-day snapshot coverage, market dates, and the next weekday 19:05 MSK
+collection separately from health and Telegram delivery. The official slot
+is already used. A successful `/portfolio` followed by `/digest` can produce
+a manual preview without changing that slot.
 
 ## Target portfolio review flow: local implementation status
 

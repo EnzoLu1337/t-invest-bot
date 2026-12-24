@@ -11,6 +11,8 @@ import ru.enzolu.invest.domain.market.MoexMarket
 import ru.enzolu.invest.domain.port.LastIssue
 import ru.enzolu.invest.domain.port.LlmLedger
 import ru.enzolu.invest.domain.port.ResearchHistory
+import ru.enzolu.invest.domain.portfolio.AccountKind
+import ru.enzolu.invest.domain.portfolio.BrokerAccountType
 import ru.enzolu.invest.domain.time.MOSCOW
 import ru.enzolu.invest.domain.time.moscowDate
 import ru.enzolu.invest.digest.render.escapeHtml
@@ -97,9 +99,10 @@ class OperationalStatusService(
     private val ledger: LlmLedger,
     private val registry: OperationalStatusRegistry,
     private val clock: Clock,
-    private val digestProperties: DailyDigestProperties,
+    private val automaticDigestEnabled: Boolean,
     private val routeProperties: OmniRouteProperties,
     private val tinvestProperties: TinvestProperties,
+    private val collectionScheduled: Boolean,
     private val review: () -> PortfolioReviewService? = { null },
 ) {
     fun read(): OperationalStatus {
@@ -125,11 +128,24 @@ class OperationalStatusService(
     }
 
     private fun portfolioStatus(now: Instant): OperationalComponent {
-        val snapshots = runCatching { portfolio.storedAccounts().mapNotNull { it.sync?.snapshot?.takenAt } }.getOrNull()
-            ?: return OperationalComponent("UNAVAILABLE", detail = "Портфель недоступен")
-        val observed = snapshots.minOrNull()
+        val accounts = runCatching {
+            portfolio.storedAccounts().filter {
+                it.account.active && it.account.kind == AccountKind.REAL && it.account.brokerType != BrokerAccountType.DFA
+            }
+        }.getOrNull() ?: return OperationalComponent("UNAVAILABLE", detail = "Портфель недоступен")
+        val snapshots = accounts.mapNotNull { it.sync?.snapshot }
+        val observed = snapshots.minOfOrNull { it.takenAt }
             ?: return OperationalComponent("UNAVAILABLE", detail = "Нет сохранённых снимков портфеля")
-        return dated(observed, now, Duration.ofHours(30), "${snapshots.size} счёт.")
+        val today = now.moscowDate()
+        val age = age(observed, now)
+        return when {
+            snapshots.size < accounts.size -> OperationalComponent("INCOMPLETE", observed, age, "Не у всех счетов есть снимки")
+            snapshots.any { it.tradingDate > today || it.takenAt > now } ->
+                OperationalComponent("INCOMPLETE", observed, age, "Есть снимок с датой в будущем")
+            snapshots.any { it.tradingDate < today } ->
+                OperationalComponent("STALE", observed, age, "Для сводки нужен снимок за сегодня по Москве · /portfolio")
+            else -> OperationalComponent("FRESH", observed, age, "${snapshots.size} счёт.")
+        }
     }
 
     private fun marketStatus(now: Instant): OperationalComponent {
@@ -170,23 +186,27 @@ class OperationalStatusService(
         val base = if (published == null) {
             OperationalComponent("UNAVAILABLE", detail = "Официальная сводка ещё не доставлена")
         } else dated(published, now, Duration.ofHours(30), "Последняя официальная сводка")
-        val schedulerDetail = if (digestProperties.automaticEnabled) "автосводка включена" else "автосводка отключена"
+        val schedulerDetail = if (automaticDigestEnabled) "автосводка включена" else "автосводка отключена"
         return base.copy(detail = listOfNotNull(base.detail, schedulerDetail,
             scheduler.detail?.let { "планировщик: $it" }).joinToString("; "), warnings = scheduler.warnings)
     }
 
     private fun syncStatus(now: Instant): OperationalComponent {
         val states = listOf("portfolio-sync", "market-sync").map(registry::snapshot)
-        val warnings = states.flatMap { it.warnings }.take(MAX_WARNINGS)
+        val scheduleWarning = if (!collectionScheduled && automaticDigestEnabled)
+            "Автосводка включена, но сбор портфеля и рынка по расписанию отключён" else null
+        val warnings = (listOfNotNull(scheduleWarning) + states.flatMap { it.warnings }).take(MAX_WARNINGS)
         val state = when {
             states.any { it.state == "FAILED" } -> "FAILED"
             states.any { it.state == "RUNNING" } -> "RUNNING"
             states.any { it.state == "SUCCESS" } -> "SUCCESS"
+            !collectionScheduled -> "DISABLED"
             else -> "IDLE"
         }
         val latest = states.mapNotNull { it.completedAt }.maxOrNull()
+        val details = states.mapNotNull { it.detail } + listOfNotNull("Сбор по расписанию отключён".takeUnless { collectionScheduled })
         return OperationalComponent(state, latest, latest?.let { age(it, now) },
-            states.mapNotNull { it.detail }.joinToString("; ").ifBlank { "Сбор данных ещё не запускался" }, warnings)
+            details.joinToString("; ").ifBlank { "Сбор данных ещё не запускался" }, warnings)
     }
 
     private fun researchStatus(now: Instant, today: LocalDate): OperationalComponent {
