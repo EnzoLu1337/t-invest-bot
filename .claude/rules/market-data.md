@@ -4,6 +4,9 @@ Facts verified against the live services on 2026-11-01. Re-verify before relying
 
 ## MOEX ISS (`https://iss.moex.com`, no key)
 
+- Candidate board prices use `PREVDATE` and `PREVPRICE`. Use the actual exchange session
+  for quote freshness and trade evidence. The time a review fetched a row is separate.
+
 - T-API `classCode` equals the MOEX board: TQBR, TQTF (shares/funds), TQOB, TQCB, TQIR (bonds). Indices: board
   `SNDX`, except MCFTR, MOEXIT, MOEXRE on `RTSI`. MOEXTL is discontinued (history ends 2026-03-19).
 - MOEX's 2026-06-22 board consolidation maps RUB fund boards TQTF/TQIF to TQBR, not to SPBRU
@@ -175,6 +178,10 @@ Facts verified against the live services on 2026-11-01. Re-verify before relying
 
 ## Bank of Russia rating repository
 
+- The isolated browser returns HTTP 503 with an allowlisted failure code. Do not propagate arbitrary response
+  text or turn incomplete pagination, a challenge, or failed transport into an empty registry observation.
+  Keep scheduled status aggregated by stage. Agency mismatch preserves unconfirmed registry rows.
+
 - Separate opt-in `docker-compose.ratings.yml`; use no credentials, shared app volumes or published ports for the
   browser. Under Colima the default container profile failed with `No usable sandbox`; sandboxed Chromium launched
   as `pwuser` with Playwright v1.58.2's `utils/docker/seccomp_profile.json` (SHA-256
@@ -219,8 +226,10 @@ Facts verified against the live services on 2026-11-01. Re-verify before relying
   so transport behaviour is tested against a local `HttpServer` (`MarketDataHttpTest`).
 - The daily collection cron is `invest.schedule.collection-cron` (default `0 5 19 * * MON-FRI`, zone
   Europe/Moscow); app tests set it to `-`, which disables the schedule. Avoid replacing `app` during that run.
-  `DailyCollectionJob.syncOnStartup` refreshes only market data, not a missed portfolio snapshot. A positive
-  bar count with zero warnings does not prove that the expected closing date is available.
+  `DailyCollectionJob.syncOnStartup` refreshes only market data, not a missed portfolio snapshot.
+  Compare persisted dates through `MarketSeries.closeObservation` after sync and in status.
+  A positive bar count alone does not establish coverage. Future and non-session bars are stale.
+  Use the shared `MarketDataSync.INDICES` catalogue including RGBITR/SNDX and MCFTR/RTSI.
 
 ## Rules
 

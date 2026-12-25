@@ -6,9 +6,14 @@ import java.time.Instant
 import java.time.LocalDate
 import java.util.concurrent.ConcurrentHashMap
 import ru.enzolu.invest.digest.collect.MarketStore
+import ru.enzolu.invest.digest.collect.MarketDataSync
+import ru.enzolu.invest.digest.collect.CloseObservation
+import ru.enzolu.invest.digest.collect.closeObservation
+import ru.enzolu.invest.digest.analysis.MarketCalendar
 import ru.enzolu.invest.digest.collect.PortfolioSync
 import ru.enzolu.invest.domain.market.MoexMarket
 import ru.enzolu.invest.domain.port.LastIssue
+import ru.enzolu.invest.domain.port.RatingStage
 import ru.enzolu.invest.domain.port.LlmLedger
 import ru.enzolu.invest.domain.port.ResearchHistory
 import ru.enzolu.invest.domain.portfolio.AccountKind
@@ -17,6 +22,8 @@ import ru.enzolu.invest.domain.time.MOSCOW
 import ru.enzolu.invest.domain.time.moscowDate
 import ru.enzolu.invest.digest.render.escapeHtml
 import ru.enzolu.invest.digest.review.PortfolioReviewService
+import ru.enzolu.invest.digest.render.ScreenOutcome
+import ru.enzolu.invest.digest.render.ScreenState
 
 data class OperationalComponent(
     val state: String,
@@ -24,6 +31,8 @@ data class OperationalComponent(
     val ageSeconds: Long? = null,
     val detail: String? = null,
     val warnings: List<String> = emptyList(),
+    val runId: Long? = null,
+    val title: String? = null,
 )
 
 data class OperationalStatus(
@@ -38,6 +47,8 @@ data class OperationalStatus(
     val ai: OperationalComponent,
     val warnings: List<String>,
     val review: OperationalComponent = OperationalComponent("DISABLED", detail = "Ревью ещё не запускалось"),
+    val weeklySelection: ScreenOutcome? = null,
+    val ratings: OperationalComponent? = null,
 )
 
 data class OperationalJobSnapshot(
@@ -55,12 +66,65 @@ internal fun supportedInstrumentSeries(instruments: Iterable<Pair<String, String
 internal fun marketStatusDetail(available: Int, total: Int, state: String): String =
     if (state == "STALE") "$available/$total серий, рыночные данные устарели" else "$available/$total серий"
 
+internal fun exchangeStatus(
+    now: Instant, closes: List<CloseObservation>, keyRate: LocalDate?, fx: LocalDate?, curve: LocalDate?,
+): OperationalComponent {
+    val today = now.moscowDate()
+    val missing = closes.filterNot { it.ready }
+    val observed = (closes.map { it.stored } + listOf(keyRate, fx, curve))
+        .filterNotNull().minOrNull()?.atStartOfDay(MOSCOW)?.toInstant()
+    val warnings = buildList {
+        val recent = today.minusDays(2)..today
+        if (keyRate == null || keyRate !in recent) add("Нет актуальной ключевой ставки ЦБ")
+        if (fx == null || fx !in recent) add("Нет актуальных курсов ЦБ")
+        if (curve == null || curve !in MarketCalendar.previousTradingDay(today)..today) add("Нет актуальной кривой доходности")
+        addAll(missing.map { it.warning() }.distinct())
+    }
+    val state = when {
+        observed == null -> "UNAVAILABLE"
+        missing.any { it.stored == null } || keyRate == null || fx == null || curve == null -> "INCOMPLETE"
+        warnings.isNotEmpty() -> "STALE"
+        else -> "FRESH"
+    }
+    val detail = marketStatusDetail(closes.size - missing.size, closes.size, state) + missing.firstOrNull()?.let {
+        " · ${it.warning()}"
+    }.orEmpty()
+    return OperationalComponent(state, observed, observed?.let { Duration.between(it, now).seconds.coerceAtLeast(0) },
+        detail, warnings.take(8))
+}
+
 internal fun normalizedOperationalWarnings(warnings: Iterable<String>): List<String> =
     warnings.filter { it.isNotBlank() }.distinct().take(8)
 
 /** Small in-process state registry used to expose the last scheduler and collection outcome. */
+private fun RatingStage.label() = when (this) {
+    RatingStage.CONNECTION -> "нет соединения с сервисом"
+    RatingStage.BUSY -> "сервис занят"
+    RatingStage.BROWSER_START -> "браузер не запустился"
+    RatingStage.NAVIGATION -> "страница не открылась"
+    RatingStage.CHALLENGE -> "доступ ограничен"
+    RatingStage.TIMEOUT -> "истекло время ожидания"
+    RatingStage.SEARCH_FAILED -> "ошибка поиска"
+    RatingStage.INVALID_ENVELOPE -> "неполный или неверный ответ"
+    RatingStage.PARSER_REJECTED -> "запись не прошла проверку"
+    RatingStage.AGENCY_UNAVAILABLE -> "агентство недоступно"
+    RatingStage.AGENCY_MISMATCH -> "расхождение с агентством"
+    RatingStage.AGENCY_BUDGET -> "исчерпан лимит запросов к агентству"
+    RatingStage.NO_RATING -> "рейтинг не найден"
+    RatingStage.INFORMATIONAL -> "только для справки"
+    RatingStage.CONFIRMED -> "подтверждено агентством"
+}
+
 class OperationalStatusRegistry(private val clock: Clock) {
     private val states = ConcurrentHashMap<String, OperationalJobSnapshot>()
+
+    fun recordRatings(counts: Map<RatingStage, Int>) {
+        val detail = counts.entries.sortedBy { it.key }.joinToString(", ") { (stage, count) ->
+            "${stage.label()} · $count"
+        }
+        val state = if (counts.keys.any { it.failed || it == RatingStage.AGENCY_BUDGET }) "INCOMPLETE" else "SUCCESS"
+        states["ratings"] = OperationalJobSnapshot(state, completedAt = clock.instant(), detail = detail)
+    }
 
     fun start(name: String, enabled: Boolean = true) {
         states[name] = OperationalJobSnapshot("RUNNING", enabled, clock.instant(), states[name]?.completedAt,
@@ -104,27 +168,38 @@ class OperationalStatusService(
     private val tinvestProperties: TinvestProperties,
     private val collectionScheduled: Boolean,
     private val review: () -> PortfolioReviewService? = { null },
+    private val selection: () -> ScreenOutcome? = { null },
 ) {
     fun read(): OperationalStatus {
         val now = clock.instant()
         val today = now.moscowDate()
         val reviewStatus = reviewStatus(now)
-        val components = listOf(
+        val weekly = selection()
+        val screenWarning = weekly?.takeIf {
+            it.state in setOf(ScreenState.PARTIAL, ScreenState.SOURCE_FAILED, ScreenState.INPUT_INCOMPLETE)
+        }?.let { "Недельный отбор · ${it.detail}" }
+        val report = registry.snapshot("ratings")
+        val ratings = report.completedAt?.let { checked ->
+            val stamp = java.time.format.DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm").withZone(MOSCOW).format(checked)
+            OperationalComponent(report.state, checked, age(checked, now), "Рейтинги на $stamp МСК · ${report.detail}")
+        }
+        val components = listOfNotNull(
             portfolioStatus(now), marketStatus(now), digestStatus(now), syncStatus(now),
-            researchStatus(now, today), sandboxStatus(), aiStatus(now, today), reviewStatus,
+            researchStatus(now, today), sandboxStatus(), aiStatus(now, today), reviewStatus, ratings,
         )
         val warnings = normalizedOperationalWarnings(components.flatMap { component ->
             component.warnings + component.detail.orEmpty().takeIf {
                 component.state in setOf("FAILED", "STALE", "INCOMPLETE", "UNAVAILABLE", "LIMIT", "BLOCKED")
             }.orEmpty()
-        })
+        } + listOfNotNull(screenWarning))
         val overall = when {
             components.any { it.state == "FAILED" } -> "FAILED"
+            screenWarning != null -> "WARNING"
             components.any { it.state in setOf("STALE", "INCOMPLETE", "UNAVAILABLE", "LIMIT", "BLOCKED") || it.warnings.isNotEmpty() } -> "WARNING"
             else -> "OK"
         }
         return OperationalStatus(now, overall, components[0], components[1], components[2], components[3],
-            components[4], components[5], components[6], warnings, components[7])
+            components[4], components[5], components[6], warnings, components[7], weekly, ratings)
     }
 
     private fun portfolioStatus(now: Instant): OperationalComponent {
@@ -152,28 +227,15 @@ class OperationalStatusService(
         val stored = runCatching { portfolio.latestStored() }.getOrElse {
             return OperationalComponent("UNAVAILABLE", detail = "Позиции для оценки рынка недоступны")
         }
-        val required = mutableListOf(
-            "IMOEX" to "SNDX", "MCFTR" to "RTSI", "RGBI" to "SNDX", "MOEXFN" to "SNDX",
-            "CNYRUB_TOM" to "CETS",
-        )
-        supportedInstrumentSeries(
-            stored.flatMap { it.instruments.values }.distinctBy { it.uid }
-                .map { it.ticker to it.classCode },
-        ).forEach(required::add)
-        val dates = required.map { (secid, board) -> market.bars.latestDate(secid, board) }
-        val macroDates = listOf(
-            market.keyRates.latestDate(), market.fxRates.latestDate(), market.gCurve.latestDates(1).firstOrNull(),
-        )
-        val all = (dates + macroDates).filterNotNull()
-        if (all.isEmpty()) return OperationalComponent("UNAVAILABLE", detail = "Нет сохранённых рыночных данных")
-        val missing = dates.count { it == null }
-        val observed = all.minOrNull()!!.atStartOfDay(MOSCOW).toInstant()
-        val freshness = dated(observed, now, Duration.ofHours(54), "")
-        val detail = marketStatusDetail(dates.size - missing, dates.size, freshness.state) +
-            if (missing > 0) ", отсутствуют $missing" else ""
-        val base = freshness.copy(detail = detail)
-        return if (missing > 0 && base.state == "FRESH") base.copy(state = "INCOMPLETE",
-            detail = "${dates.size - missing}/${dates.size} серий, отсутствуют $missing") else base
+        val positions = stored.flatMap { account ->
+            account.snapshot.positions.mapNotNull { account.instruments[it.instrumentUid] }
+        }
+        val required = (MarketDataSync.INDICES + MarketDataSync.CNY_RUB +
+            positions.mapNotNull(MarketDataSync::seriesOf)).distinct()
+        val closes = required.map { it.closeObservation(now, market.bars.latestDate(it.secid, it.board)) }
+        return exchangeStatus(now, closes, market.keyRates.latestDate(), market.fxRates.latestDate(),
+            market.gCurve.latestDates(1).firstOrNull())
+
     }
 
     private fun digestStatus(now: Instant): OperationalComponent {
@@ -246,9 +308,9 @@ class OperationalStatusService(
             ru.enzolu.invest.domain.review.ReviewRunStatus.BLOCKED -> "BLOCKED"
             ru.enzolu.invest.domain.review.ReviewRunStatus.FAILED -> "FAILED"
         }
-        val detail = "${report.coverage.name}, решений ${report.decisions.size}, попытка ${report.attempt}" +
-            report.blockedReason?.let { "; $it" }.orEmpty()
-        return OperationalComponent(state, report.capturedAt, age(report.capturedAt, now), detail, report.gaps.take(MAX_WARNINGS))
+        val display = report.display
+        return OperationalComponent(state, report.capturedAt, age(report.capturedAt, now), display.summary(report.attempt),
+            report.gaps.take(MAX_WARNINGS), runId = report.runId, title = display.title)
     }
 
     private fun dated(observed: Instant, now: Instant, staleAfter: Duration, detail: String): OperationalComponent {
@@ -268,11 +330,13 @@ fun OperationalStatus.renderTelegram(): String = buildString {
         "Синхронизация" to synchronization, "Research" to research,
         "Sandbox executor" to sandboxExecutor, "AI" to ai, "Ревью" to review,
     ).forEach { (label, component) ->
-        append("${escapeHtml(label)} · ${escapeHtml(component.state)}")
+        append(escapeHtml(component.title ?: "$label · ${component.state}"))
         component.ageSeconds?.let { append(" · возраст ${formatAge(it)}") }
         component.detail?.let { append(" · ${escapeHtml(it)}") }
         append("\n")
     }
+    ratings?.detail?.let { append(escapeHtml(it)).append("\n") }
+    weeklySelection?.let { append("Недельный отбор · ${escapeHtml(it.detail)}\n") }
     if (warnings.isNotEmpty()) {
         append("\n<b>Предупреждения</b>\n")
         warnings.forEach { append("• ${escapeHtml(it)}\n") }

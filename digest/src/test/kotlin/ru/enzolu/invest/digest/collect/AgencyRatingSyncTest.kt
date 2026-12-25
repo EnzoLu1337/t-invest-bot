@@ -11,6 +11,7 @@ import ru.enzolu.invest.domain.market.RatingCheck
 import ru.enzolu.invest.domain.port.IssueRatingRepository
 import ru.enzolu.invest.domain.port.IssueRatingSource
 import ru.enzolu.invest.domain.port.MarketDataException
+import ru.enzolu.invest.domain.port.RatingStage
 import ru.enzolu.invest.domain.time.MOSCOW
 
 class AgencyRatingSyncTest : IssueRatingRepository, IssueRatingSource {
@@ -24,6 +25,7 @@ class AgencyRatingSyncTest : IssueRatingRepository, IssueRatingSource {
     private var rows = listOf(row)
     private var remaining = 1
     private var fail = false
+    private var match = true
     private var calls = 0
     private var week: LocalDate? = null
     override fun append(check: RatingCheck) { last = check }
@@ -37,7 +39,7 @@ class AgencyRatingSyncTest : IssueRatingRepository, IssueRatingSource {
     override fun confirm(isin: String, row: IssueRating): Boolean {
         calls++
         if (fail) throw MarketDataException("unavailable")
-        return true
+        return match
     }
 
     private fun refresh(day: Long) {
@@ -101,4 +103,23 @@ class AgencyRatingSyncTest : IssueRatingRepository, IssueRatingSource {
         last!!.rows shouldBe rows
         calls shouldBe 1
     }
+
+    @Test
+    fun `agency mismatch is independent from registry outage and empty results`() {
+        val today = LocalDate.parse("2026-11-02")
+        val sync = IssueRatingSync(this, this, Clock.fixed(now, MOSCOW))
+        match = false
+        sync.refreshOne(isin, today) shouldBe RatingStage.AGENCY_MISMATCH
+        last!!.rows shouldBe rows
+        last!!.confirmedAssignment(now) shouldBe null
+        sync.refreshOne(isin, today) shouldBe null
+        last = null
+        sync.refreshOne(isin, today) shouldBe RatingStage.AGENCY_BUDGET
+        last = null
+        rows = emptyList()
+        sync.refreshOne(isin, today) shouldBe RatingStage.NO_RATING
+        last!!.rows shouldBe emptyList()
+        calls shouldBe 1
+    }
+
 }

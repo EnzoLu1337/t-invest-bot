@@ -12,7 +12,9 @@ import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import org.springframework.context.event.EventListener
 import org.springframework.scheduling.annotation.Scheduled
+import ru.enzolu.invest.config.OperationalStatusRegistry
 import ru.enzolu.invest.config.marketDataRestClientBuilder
+import ru.enzolu.invest.domain.port.RatingStage
 import ru.enzolu.invest.digest.collect.IssueRatingSync
 import ru.enzolu.invest.digest.collect.PortfolioSync
 import ru.enzolu.invest.domain.port.IssueRatingRepository
@@ -31,12 +33,21 @@ class IssueRatingConfig {
         IssueRatingSync(source, repository, clock)
 
     @Bean
-    fun issueRatingJob(portfolio: PortfolioSync, ratings: IssueRatingSync) =
-        IssueRatingJob { ratings.refresh(portfolio.latestStored()) }
+    fun issueRatingJob(portfolio: PortfolioSync, ratings: IssueRatingSync, registry: OperationalStatusRegistry) =
+        IssueRatingJob(registry) { ratings.refresh(portfolio.latestStored()) }
 }
 
 /** Never block the collection scheduler with browser I/O. */
-class IssueRatingJob(internal val refreshStored: () -> Int) : DisposableBean {
+class IssueRatingJob(
+    private val registry: OperationalStatusRegistry,
+    private val load: () -> Map<RatingStage, Int>,
+) : DisposableBean {
+    internal fun refreshStored(): Int {
+        val counts = load()
+        if (counts.isNotEmpty()) registry.recordRatings(counts)
+        return counts.filterKeys { it.failed }.values.sum()
+    }
+
     private val log = LoggerFactory.getLogger(javaClass)
     private val worker = Executors.newSingleThreadExecutor(Thread.ofPlatform().daemon().name("issue-ratings").factory())
     private val running = AtomicBoolean()
@@ -48,8 +59,9 @@ class IssueRatingJob(internal val refreshStored: () -> Int) : DisposableBean {
         worker.execute {
             try {
                 log.info("Issue rating update: {} failed lookups", refreshStored())
-            } catch (e: Exception) {
-                log.warn("Issue rating update failed: {}", e.javaClass.simpleName)
+            } catch (_: Exception) {
+                registry.failure("ratings", "Не удалось обновить рейтинги")
+                log.warn("Issue rating update failed")
             } finally {
                 running.set(false)
             }

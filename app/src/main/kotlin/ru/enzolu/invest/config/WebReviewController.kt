@@ -26,12 +26,15 @@ class WebReviewController(
     private val review: ObjectProvider<PortfolioReviewSource>,
     private val check: WebCheckExecutionSource,
     private val clock: Clock,
-    private val accountResolver: WebReviewAccountResolver = WebReviewAccountResolver { it },
+    private val accountResolver: WebReviewAccountResolver = WebReviewAccountResolver { _, _ -> null },
 ) {
+    private fun PortfolioReviewSource.present(report: ru.enzolu.invest.domain.review.PortfolioReviewReport) =
+        report.copy(retryAvailable = canRetry(report.runId))
+
     @GetMapping("/review/latest")
     fun latest(@RequestHeader("X-Telegram-Init-Data", required = false) initData: String?): ResponseEntity<Any> {
         if (initData == null || auth.authenticate(initData) == null) return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build()
-        return ResponseEntity.ok(review.getIfAvailable()?.latest() ?: WebUnavailableResponse(message = "Ревью ещё не запускалось"))
+        return ResponseEntity.ok(review.getIfAvailable()?.let { source -> source.latest()?.let { source.present(it) } } ?: WebUnavailableResponse(message = "Ревью ещё не запускалось"))
     }
 
     @PostMapping("/review")
@@ -42,7 +45,8 @@ class WebReviewController(
         if (initData == null || auth.authenticate(initData) == null) return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build()
         if (request.accounts.size > 8 || request.accounts.any { !ACCOUNT_REF.matches(it) }) return ResponseEntity.badRequest().build()
         val service = review.getIfAvailable() ?: return ResponseEntity.ok(WebUnavailableResponse(message = "Ревью отключено"))
-        return ResponseEntity.accepted().body(service.start(ReviewRequest(clock.instant(), request.accounts.toSet(), request.news, request.candidates)))
+        val report = service.start(ReviewRequest(clock.instant(), request.accounts.toSet(), request.news, request.candidates))
+        return ResponseEntity.accepted().body(service.present(report))
     }
 
     @GetMapping("/review/{runId}")
@@ -53,7 +57,7 @@ class WebReviewController(
         if (initData == null || auth.authenticate(initData) == null) return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build()
         if (runId <= 0) return ResponseEntity.badRequest().build()
         val service = review.getIfAvailable() ?: return ResponseEntity.ok(WebUnavailableResponse(message = "Ревью отключено"))
-        return service.read(runId)?.let { ResponseEntity.ok(it) }
+        return service.read(runId)?.let { ResponseEntity.ok(service.present(it)) }
             ?: ResponseEntity.status(HttpStatus.NOT_FOUND).build()
     }
 
@@ -65,7 +69,9 @@ class WebReviewController(
         if (initData == null || auth.authenticate(initData) == null) return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build()
         if (runId <= 0) return ResponseEntity.badRequest().build()
         val service = review.getIfAvailable() ?: return ResponseEntity.ok(WebUnavailableResponse(message = "Ревью отключено"))
-        return ResponseEntity.accepted().body(service.retry(runId))
+        if (!service.canRetry(runId)) return ResponseEntity.status(HttpStatus.CONFLICT)
+            .body(WebUnavailableResponse(message = "Повтор недоступен. Запустите новое ревью."))
+        return ResponseEntity.accepted().body(service.present(service.retry(runId)))
     }
 
     @PostMapping("/review/{runId}/check/{decisionId}")
@@ -103,9 +109,9 @@ class WebReviewController(
         }
         val code = candidate?.code
             ?: return ResponseEntity.status(HttpStatus.CONFLICT).body(WebUnavailableResponse(message = "Инструмент решения не подтверждён локально"))
-        val account = accountResolver.resolve(decision.accountRef)
+        val account = accountResolver.resolve(runId, decision.accountRef)
             ?: return ResponseEntity.status(HttpStatus.CONFLICT)
-                .body(WebUnavailableResponse(message = "Расчётный счёт ревью больше недоступен"))
+                .body(WebUnavailableResponse(message = "Привязка счёта устарела. Запустите новое ревью."))
         val lots = candidate.attributes["proposedLots"]?.toIntOrNull()
             ?.takeIf { it in 1..1_000_000 } ?: 1
         val price = candidate.attributes["checkPrice"]?.toBigDecimalOrNull()
@@ -124,5 +130,5 @@ data class WebReviewRequest(
 )
 
 fun interface WebReviewAccountResolver {
-    fun resolve(reviewAccountRef: String): String?
+    fun resolve(runId: Long, reviewAccountRef: String): String?
 }

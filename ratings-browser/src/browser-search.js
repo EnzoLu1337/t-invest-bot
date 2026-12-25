@@ -45,11 +45,24 @@ async function submitAndWaitForSearch(page, selector) {
   return responsePromise;
 }
 
-export const browserSearchInternals = { isSearchResponse, submitAndWaitForSearch, launchOptions, isCbrOrigin, SELECTORS, hasVisibleCaptcha };
+class SearchFailure extends Error {
+  constructor(code) {
+    super(code);
+    this.code = code;
+  }
+}
+
+function checkResponse(response, stage) {
+  if ([403, 429].includes(response?.status())) throw new SearchFailure('CHALLENGE');
+  if (!response?.ok()) throw new SearchFailure(stage);
+}
+
+export const browserSearchInternals = { checkResponse, isSearchResponse, submitAndWaitForSearch, launchOptions, isCbrOrigin, SELECTORS, hasVisibleCaptcha };
 
 export async function searchRatings(isin, { signal } = {}) {
   if (signal?.aborted) throw new Error('search aborted');
   let browser;
+  let stage = 'BROWSER_START';
   try {
     const executablePath = process.env.CHROMIUM_PATH || undefined;
     browser = await chromium.launch(launchOptions(executablePath));
@@ -67,26 +80,30 @@ export async function searchRatings(isin, { signal } = {}) {
     if (signal?.aborted) closeOnAbort();
     try {
       if (signal?.aborted) throw new Error('search aborted');
-      await page.goto(CBR_ORIGIN, { waitUntil: 'domcontentloaded', timeout: 20_000 });
+      stage = 'NAVIGATION';
+      checkResponse(await page.goto(CBR_ORIGIN, { waitUntil: 'domcontentloaded', timeout: 20_000 }), stage);
       const disclaimer = page.locator(SELECTORS.disclaimer);
       if (await disclaimer.isVisible().catch(() => false)) await disclaimer.click({ timeout: 2_000 });
-      if (await hasVisibleCaptcha(page)) throw new Error('search challenge detected');
+      if (await hasVisibleCaptcha(page)) throw new SearchFailure('CHALLENGE');
+      stage = 'SEARCH_FAILED';
       const input = page.locator(SELECTORS.isin);
       await input.waitFor({ state: 'visible', timeout: 10_000 });
       await input.fill(isin);
       const response = await submitAndWaitForSearch(page, SELECTORS.submit);
-      if (!response.ok()) throw new Error('search response unavailable');
-      const value = await response.json();
-      if (hasCaptchaPayload(value) || value?.status !== 'success' || !Array.isArray(value?.errors) || value.errors.length !== 0) {
-        throw new Error('search did not succeed');
-      }
-      if (await hasVisibleCaptcha(page)) throw new Error('search challenge detected');
+      checkResponse(response, stage);
+      if (await hasVisibleCaptcha(page)) throw new SearchFailure('CHALLENGE');
+      const value = await response.json().catch(() => { throw new SearchFailure('INVALID_ENVELOPE'); });
+      if (hasCaptchaPayload(value)) throw new SearchFailure('CHALLENGE');
+      if (value?.status === 'failure' || value?.errors?.length) throw new SearchFailure(stage);
       return value;
     } finally {
       signal?.removeEventListener('abort', closeOnAbort);
-      await context.close();
+      await context.close().catch(() => {});
     }
+  } catch (error) {
+    if (error instanceof SearchFailure) throw error;
+    throw new SearchFailure(signal?.aborted || error?.name === 'TimeoutError' ? 'TIMEOUT' : stage);
   } finally {
-    await browser?.close();
+    await browser?.close().catch(() => {});
   }
 }

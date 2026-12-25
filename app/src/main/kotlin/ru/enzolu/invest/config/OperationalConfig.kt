@@ -32,8 +32,9 @@ class OperationalConfig {
         route: OmniRouteProperties,
         tinvest: TinvestProperties,
         review: ObjectProvider<PortfolioReviewService>,
+        ideas: ObjectProvider<ru.enzolu.invest.digest.render.ShareIdeas>,
         @Value("\${invest.schedule.collection-cron:}") collectionCron: String,
     ) = OperationalStatusService(portfolio, market, { research.getIfAvailable() }, issue, ledger, registry, clock,
         telegram.enabled && digest.automaticEnabled, route, tinvest, collectionCron != Scheduled.CRON_DISABLED,
-        { review.getIfAvailable() })
+        { review.getIfAvailable() }, { ideas.getIfAvailable()?.lastScreen() })
 }

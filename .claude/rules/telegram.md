@@ -19,6 +19,8 @@ Reference checked 2026-12-14 at https://core.telegram.org/bots/api (documentatio
   same-date observed totals from reconciled real accounts excluding DFA. Never sum returns or missing totals.
   `/portfolio full` and inline-only `n1:portfolio_details` read the latest stored snapshots without live sync.
   They can be newer than the originating message. Keep the two paths distinct.
+- Review check buttons are single use. Revalidate the run-bound alias and active account membership
+  on click, including when the account was valid at button creation. Keep local IDs out of callback data.
 - `/income` period and report navigation is owner-only. Callback data carries opaque bounded in-memory tokens, never
   financial values. Resolve without reading; acknowledge the callback before rendering. View/page buttons reuse the
   same report snapshot until expiry. Like other commands, `/income` clears the previous `/check` draft. Callbacks

@@ -28,4 +28,4 @@ interface CbrPort {
     fun keyRates(from: LocalDate, till: LocalDate): List<KeyRate>
 }
 
-class MarketDataException(message: String, cause: Throwable? = null) : RuntimeException(message, cause)
+open class MarketDataException(message: String, cause: Throwable? = null) : RuntimeException(message, cause)

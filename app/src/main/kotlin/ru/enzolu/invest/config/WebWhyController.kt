@@ -13,12 +13,29 @@ import ru.enzolu.invest.domain.digest.Fact
 import ru.enzolu.invest.domain.digest.FactValue
 import ru.enzolu.invest.domain.port.DigestObservation
 import ru.enzolu.invest.domain.port.ObservationHistory
+import ru.enzolu.invest.domain.port.LastIssue
 import ru.enzolu.invest.telegram.web.TelegramWebAppAuth
 
 @RestController
 @RequestMapping("/api/web")
 @ConditionalOnProperty(name = ["invest.web.enabled"], havingValue = "true")
 class WebWhyController(private val auth: TelegramWebAppAuth, private val source: WebWhySource) {
+    @GetMapping("/why/available")
+    fun available(
+        @RequestHeader("X-Telegram-Init-Data", required = false) initData: String?,
+        @RequestParam(required = false) date: String?,
+    ): ResponseEntity<Any> {
+        if (initData == null || auth.authenticate(initData) == null) return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build()
+        val day = if (date == null) source.latestDay() ?: return ResponseEntity.ok(emptyList<WebWhyOption>())
+            else parseDay(date) ?: return ResponseEntity.badRequest().build()
+        return ResponseEntity.ok((1..6).mapNotNull { number ->
+            source.find(number, day)?.takeIf { it.date == day.toString() && it.number == number }?.option()
+        })
+    }
+
+    private fun parseDay(date: String) = date.takeIf { it.matches(Regex("[0-9]{4}-[0-9]{2}-[0-9]{2}")) }
+        ?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+
     @GetMapping("/why")
     fun why(
         @RequestHeader("X-Telegram-Init-Data", required = false) initData: String?,
@@ -27,11 +44,7 @@ class WebWhyController(private val auth: TelegramWebAppAuth, private val source:
     ): ResponseEntity<Any> {
         if (initData == null || auth.authenticate(initData) == null) return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build()
         val index = number.toIntOrNull()?.takeIf { it in 1..6 } ?: return ResponseEntity.badRequest().build()
-        val day = try {
-            date?.let(LocalDate::parse)
-        } catch (_: RuntimeException) {
-            return ResponseEntity.badRequest().build()
-        }
+        val day = date?.let { parseDay(it) ?: return ResponseEntity.badRequest().build() }
         return source.find(index, day)?.let { ResponseEntity.ok(it) }
             ?: ResponseEntity.ok(WebUnavailableResponse("UNAVAILABLE", "Разбор не найден в сохранённой официальной сводке"))
     }
@@ -39,7 +52,14 @@ class WebWhyController(private val auth: TelegramWebAppAuth, private val source:
 
 fun interface WebWhySource {
     fun find(number: Int, date: LocalDate?): WebWhyResponse?
+    fun latestDay(): LocalDate? = null
 }
+
+data class WebWhyOption(val number: Int, val date: String, val kind: String, val code: String)
+
+private fun WebWhyResponse.option() = WebWhyOption(
+    number, date, if (number <= 3) "WATCH" else "RECOMMENDATION", code,
+)
 
 data class WebWhyResponse(
     val state: String,
@@ -72,7 +92,6 @@ data class WebWhyFact(
 )
 
 private fun DigestObservation.toWebWhy(number: Int): WebWhyResponse {
-    val recommendation = recommendation
     val draft = recommendation
     val reason = entry.reason
     val counter = entry.counterArgument
@@ -83,7 +102,7 @@ private fun DigestObservation.toWebWhy(number: Int): WebWhyResponse {
         state = "FRESH",
         number = number,
         date = date.toString(),
-        code = draft?.code ?: entry.instrumentRef,
+        code = draft?.code ?: code,
         instrumentRef = entry.instrumentRef,
         action = draft?.action?.name ?: "WATCH",
         thesis = draft?.thesis?.businessView ?: reason.text,
@@ -118,6 +137,7 @@ private fun FactValue.displayText(): String = when (this) {
     is FactValue.Day -> date.toString()
 }
 
-fun observationWebWhySource(observations: ObservationHistory): WebWhySource = WebWhySource { number, date ->
-    observations.find(number, date)?.toWebWhy(number)
+fun observationWebWhySource(observations: ObservationHistory, issue: LastIssue): WebWhySource = object : WebWhySource {
+    override fun latestDay() = issue.firstPart()?.day
+    override fun find(number: Int, date: LocalDate?) = observations.find(number, date)?.toWebWhy(number)
 }

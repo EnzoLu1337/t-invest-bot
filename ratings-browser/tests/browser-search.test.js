@@ -97,3 +97,12 @@ test('browser adapter uses required CBR form selectors', () => {
   assert.equal(browserSearchInternals.SELECTORS.isin, 'input[name="isin"]');
   assert.equal(browserSearchInternals.SELECTORS.submit, '#prrFormSubmit');
 });
+
+test('blocked navigation and search never become an empty response', () => {
+  for (const stage of ['NAVIGATION', 'SEARCH_FAILED']) {
+    for (const status of [403, 429, 500]) {
+      assert.throws(() => browserSearchInternals.checkResponse({ status: () => status, ok: () => false }, stage),
+        { code: status === 500 ? stage : 'CHALLENGE' });
+    }
+  }
+});

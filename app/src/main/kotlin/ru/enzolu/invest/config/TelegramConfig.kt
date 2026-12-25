@@ -161,9 +161,9 @@ class TelegramConfig {
 
     @Bean
     fun financialReviewJob(ideas: ShareIdeas, monitor: FinancialMonitor, fundamentals: FundamentalsMonitor,
-        sync: PortfolioSync, watchlist: Watchlist) = FinancialReviewJob(monitor, ideas) {
-        fundamentals.refresh(sync.latestStored(), watchlist.entries())
-    }
+        sync: PortfolioSync, watchlist: Watchlist) = FinancialReviewJob(
+        monitor::refresh, { fundamentals.refresh(sync.latestStored(), watchlist.entries()) }, { ideas.report(start = true) },
+    )
 
     @Bean
     fun researchCommand(

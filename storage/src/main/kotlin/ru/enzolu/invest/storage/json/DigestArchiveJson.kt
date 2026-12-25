@@ -39,6 +39,7 @@ import ru.enzolu.invest.domain.instrument.InstrumentUid
 import ru.enzolu.invest.domain.money.Money
 import ru.enzolu.invest.domain.review.ReviewAction
 import ru.enzolu.invest.domain.review.ReviewArchiveState
+import ru.enzolu.invest.domain.review.ValidationFailure
 import ru.enzolu.invest.domain.review.ReviewCandidate
 import ru.enzolu.invest.domain.review.ReviewCoverage
 import ru.enzolu.invest.domain.review.ReviewEvidence
@@ -72,6 +73,13 @@ internal object DigestArchiveJson {
             gaps = row["gaps"]?.jsonArray?.map { it.jsonPrimitive.content }.orEmpty(),
             blockedReason = row.optional("blockedReason"),
             attempt = row["attempt"]?.jsonPrimitive?.content?.toInt() ?: 1,
+            draftPolicy = row.optional("draftPolicy")?.toBooleanStrictOrNull() ?: false,
+            marketNewsEnabled = row.optional("marketNewsEnabled")?.toBooleanStrictOrNull() ?: true,
+            validationFailure = (row["validationFailure"] as? JsonObject)?.let { failure ->
+                runCatching {
+                    ValidationFailure(failure.text("code"), failure.text("section"), failure.optional("ordinal")?.toInt())
+                }.getOrNull()
+            },
         ).report()
     }
 
@@ -237,6 +245,15 @@ internal object DigestArchiveJson {
         put("gaps", strings(value.gaps))
         put("blockedReason", value.blockedReason.jsonOrNull())
         put("attempt", value.attempt)
+        put("marketNewsEnabled", value.marketNewsEnabled)
+        put("draftPolicy", value.draftPolicy)
+        value.validationFailure?.let { failure ->
+            put("validationFailure", buildJsonObject {
+                put("code", failure.code)
+                put("section", failure.section)
+                failure.ordinal?.let { put("ordinal", it) }
+            })
+        }
     }
 
     private fun reviewEvidence(value: ReviewEvidence): JsonObject = buildJsonObject {
@@ -255,6 +272,7 @@ internal object DigestArchiveJson {
         put("code", value.code)
         put("accountRef", value.accountRef)
         put("held", value.held)
+        put("buyAdmitted", value.buyAdmitted)
         put("evidence", JsonArray(value.evidence.map(::reviewEvidence)))
         put("coverage", value.coverage.name)
         put("attributes", JsonObject(value.attributes.toSortedMap().mapValues { (_, attribute) -> JsonPrimitive(attribute) }))
@@ -286,6 +304,7 @@ internal object DigestArchiveJson {
         code = row.text("code"),
         accountRef = row.text("accountRef"),
         held = row.getValue("held").jsonPrimitive.content.toBoolean(),
+        buyAdmitted = row.optional("buyAdmitted")?.toBooleanStrictOrNull() ?: false,
         evidence = row["evidence"]?.jsonArray?.map { reviewEvidence(it.jsonObject) }.orEmpty(),
         coverage = ReviewCoverage.valueOf(row.text("coverage")),
         attributes = row["attributes"]?.jsonObject?.mapValues { it.value.jsonPrimitive.content }.orEmpty(),

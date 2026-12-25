@@ -13,6 +13,7 @@ data class ReviewResearchBundle(
     val evidence: List<ReviewEvidence>,
     val coverage: ReviewCoverage,
     val gaps: List<String>,
+    val marketNewsEnabled: Boolean = true,
 )
 
 /** Projects only verified research observations into the review contract. */
@@ -21,19 +22,14 @@ class ReviewResearch {
         collect(ru.enzolu.invest.domain.review.ReviewRequest(input.sheet.capturedAt), input)
 
     fun collect(request: ru.enzolu.invest.domain.review.ReviewRequest, input: DigestInput): ReviewResearchBundle {
-        val candidateIds = if (request.includeCandidates) input.candidateBuyContexts.values
-            .flatMap { it.facts }.map { it.id }.toSet() else emptySet()
-        val verified = input.reviewFacts(request.includeCandidates)
-            .filter { it.id.matches(Regex("F[0-9]{1,15}")) }
-            .sortedBy { it.id }
+        if (!request.includeMarketNews) return ReviewResearchBundle(emptyList(), ReviewCoverage.UNAVAILABLE, emptyList(), false)
+        // Screen facts belong to candidate cards and cannot establish independent market coverage.
         val withheld = input.research.withheld
-        val evidence = verified.map { fact ->
-            toEvidence(
-                fact,
-                if (fact.id in candidateIds) ReviewEvidenceSource.CANDIDATE_SCREEN else fact.source.reviewSource(),
-                input.sheet.date,
-            )
-        }
+        val verified = input.reviewFacts(includeCandidates = false)
+            .filter { it !in withheld && it.accountRef == null && it.instrumentRef == null &&
+                it.source.reviewSource() == ReviewEvidenceSource.MARKET && it.id.matches(Regex("F[0-9]{1,15}")) }
+            .sortedBy { it.id }
+        val evidence = verified.map { toEvidence(it, ReviewEvidenceSource.MARKET, input.sheet.date) }
         val coverage = when {
             verified.isEmpty() && withheld.isEmpty() && input.research.lines.isEmpty() -> ReviewCoverage.UNAVAILABLE
             verified.isEmpty() && withheld.isNotEmpty() -> ReviewCoverage.UNAVAILABLE
@@ -42,7 +38,10 @@ class ReviewResearch {
             else -> ReviewCoverage.VERIFIED
         }
         val gaps = buildList {
-            if (withheld.isNotEmpty()) add("Некоторые исследовательские факты не прошли проверку")
+            addAll(input.research.fxGaps)
+            if (withheld.any { it.metric != ru.enzolu.invest.domain.digest.FactMetric.FX } ||
+                withheld.isNotEmpty() && input.research.fxGaps.isEmpty())
+                add("Некоторые исследовательские факты не прошли проверку")
             if (evidence.any { it.coverage == ReviewCoverage.PARTIAL }) add("Некоторые исследовательские факты устарели")
             if (input.research.lines.isNotEmpty() && verified.isEmpty())
                 add("Результат исследования не содержит подтверждённого структурированного показателя")

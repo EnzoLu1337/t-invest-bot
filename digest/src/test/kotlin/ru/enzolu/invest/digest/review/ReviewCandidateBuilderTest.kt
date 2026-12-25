@@ -143,16 +143,34 @@ class ReviewCandidateBuilderTest {
             reviewCandidate("I3", "NEW", "A2", secondScreenFact, coverage = ReviewCoverage.PARTIAL),
             reviewCandidate("I4", "EXCLUDED", "A1", excludedFact),
         )
-        val input = DigestInput(sheet, policy(excluded = setOf("I4")), emptyMap())
+        val input = DigestInput(sheet, policy(excluded = setOf("I4")), emptyMap(), accountRefsById = mapOf(1L to "A1"))
             .withCandidateBuyContexts(mapOf("I2" to outsideContext("A1", "I2", "WATCH", watchedFact)))
             .withReviewCandidates(screened)
         input.policy?.universe?.exclude shouldBe setOf("I4")
+        ReviewResearch().collect(input).coverage shouldBe ReviewCoverage.UNAVAILABLE
 
         val result = ReviewCandidateBuilder().build(ReviewRequest(now), input)
 
         result.map { it.accountRef to it.instrumentRef } shouldContainExactlyInAnyOrder listOf(
             "A1" to "I1", "A1" to "I2", "A1" to "I3", "A2" to "I3",
         )
+        val repeated = input.withReviewCandidates(screened + screened)
+        val capped = ReviewCandidateBuilder().build(ReviewRequest(now, candidateLimit = 1), repeated)
+        capped.count { it.held } shouldBe 1
+        capped.count { !it.held } shouldBe 1
+        val positions = (1..3).map { index ->
+            val ref = "I${index + 10}"
+            val f = fact("F${index + 10}", "A1", ref)
+            DigestHolding(ref, "Held", listOf(f.id)) to f
+        }
+        val larger = repeated.copy(sheet = sheet.copy(
+            accounts = listOf(sheet.accounts.first().copy(holdings = positions.map { it.first })) + sheet.accounts.last(),
+            instruments = sheet.instruments + positions.map { DigestInstrument(it.first.instrumentRef!!, "TEST", "Test") },
+            facts = sheet.facts + positions.map { it.second }))
+        val limited = ReviewCandidateBuilder().build(ReviewRequest(now, candidateLimit = 1), larger)
+        limited.count { it.held } shouldBe 3
+        limited.count { !it.held } shouldBe 1
+        ReviewCandidateBuilder().build(ReviewRequest(now, candidateLimit = 0), repeated).single().held shouldBe true
         result.first { it.instrumentRef == "I1" }.held shouldBe true
         result.first { it.instrumentRef == "I2" }.held shouldBe false
         result.filter { it.instrumentRef == "I3" }.size shouldBe 2

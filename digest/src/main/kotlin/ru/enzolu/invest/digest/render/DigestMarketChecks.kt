@@ -40,13 +40,23 @@ internal class DigestMarketChecks(
     }
 
     private val tables = mutableMapOf<RateSource, RateTable?>()
+    private val failures = mutableSetOf<RateSource>()
+    private val keyPage = lazy { runCatching { pages.keyTable() }.getOrNull() }
+    override fun keyTable(): FetchedPage? = keyPage.value
+
+    fun failed(source: RateSource) = source in failures
 
     fun attempted(source: RateSource) = source in tables
 
     override fun rates(source: RateSource): RateTable? {
         if (source in tables) return tables[source]
         tables[source] = null
-        return pages.rates(source).also { tables[source] = it }
+        return try {
+            pages.rates(source).also { tables[source] = it }
+        } catch (error: Exception) {
+            failures += source
+            throw error
+        }
     }
 
     fun attempted(window: MarketWindow) = window in pairs
@@ -62,8 +72,9 @@ internal class DigestMarketChecks(
         val withheld = mutableSetOf<Fact>()
         val summary = mutableListOf<String>()
         val recent = sheet.date.minusDays(2)..sheet.date
-        val rates by lazy { budget.query()?.let { verifiedRates(this, clock, it) }.orEmpty() }
-        val table by lazy { budget.query()?.let { KeyRateReport(pages, clock).readTable(it) } }
+        val fxGaps = mutableListOf<String>()
+        val rates by lazy { readRates(this, clock, if (tables.size == RateSource.entries.size) null else budget.query()) }
+        val table by lazy { budget.query()?.let { KeyRateReport(this, clock).readTable(it) } }
         for (fact in sheet.facts) {
             if (fact.accountRef != null || fact.instrumentRef != null) continue
             val value = fact.value as? FactValue.Decimal ?: continue
@@ -92,21 +103,22 @@ internal class DigestMarketChecks(
                         withheld += fact
                         continue
                     }
-                    label = requireNotNull(code)
-                    if (fact.date in recent && value.unit == FactUnit.RUB_PER_UNIT && value.currency?.code == code) {
-                        val rows = rates.filter { it.input.topic == code && it.input.eventDate == fact.date }
-                        observations += rows.mapNotNull { it.value }
-                        primary = rows.any { it.input.url == RateSource.CBR.url }
-                        if (code in listOf("USD", "EUR", "CNY")) {
-                            val series = when (code) {
-                                "USD" -> MarketSeries.USD
-                                "EUR" -> MarketSeries.EUR
-                                else -> MarketSeries.CNY
-                            }
-                            pairs.entries.singleOrNull { it.key.series == series && it.key.till == fact.date }
-                                ?.value?.current?.let { primary = true; observations += it }
+                    val status = when {
+                        fact.date !in recent -> "STALE"
+                        value.unit != FactUnit.RUB_PER_UNIT || value.currency?.code != code || value.amount.signum() <= 0 -> "INVALID"
+                        else -> {
+                            val windows = pairs.filterKeys { it.series.name == code && it.till == fact.date }
+                                .values.mapNotNull { it?.current }
+                            rates.check(requireNotNull(code), fact.date, value.amount, windows)
                         }
                     }
+                    val detail = "$code · ${fxExplanation(status)} · ${RuFormat.date(fact.date)}"
+                    summary += detail
+                    if (status == "MATCH") checked += fact else {
+                        withheld += fact
+                        fxGaps += detail
+                    }
+                    continue
                 }
                 fact.source == FactSource.MOEX_ISS && fact.metric == FactMetric.INDEX_CLOSE -> {
                     val pair = pairs.entries.singleOrNull { it.key.series.name == fact.dimension &&
@@ -139,6 +151,6 @@ internal class DigestMarketChecks(
         }
         val extra = if (summary.isEmpty()) emptyList() else listOf("<b>Сверка рыночных данных</b>") +
             summary + listOfNotNull(sources.joinToString(" · ").takeIf { it.isNotEmpty() })
-        return DigestResearch(lines + extra, checked.toSet(), withheld.toSet())
+        return DigestResearch(lines + extra, checked.toSet(), withheld.toSet(), fxGaps.distinct().take(3))
     }
 }

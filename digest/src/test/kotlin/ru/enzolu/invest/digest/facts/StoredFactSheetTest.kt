@@ -1852,6 +1852,7 @@ class StoredFactSheetTest {
             listOf(pe, quote, benchmark), mapOf(candidateRef to "CAND"),
             ru.enzolu.invest.domain.digest.PolicyContext(loadedPolicy.status, loadedPolicy.strategic.allocation,
                 loadedPolicy.strategic.maxDrawdownAlert),
+            candidateInstrumentRefs = setOf(candidateRef),
         )
         fun statement(text: String, id: String) = EvidenceStatement("$text [$id]", listOf(id))
         val idea = TradeIdea(accountRef, candidateRef, ru.enzolu.invest.domain.policy.TradeSide.BUY, 1,
@@ -1867,6 +1868,44 @@ class StoredFactSheetTest {
                 "F3" to TradeEvidence(today),
             ),
         )
+        val full = context.copy(priceRub = BigDecimal("100.00"), facts = listOf(pe, quote))
+        fun project(row: CandidateBuyContext, status: PolicyStatus = PolicyStatus.APPROVED, at: Instant = now) =
+            requireNotNull(base.copy(policy = loadedPolicy.copy(status = status),
+                sheet = base.sheet.copy(commentaryAllowed = true, capturedAt = at))
+                .withCandidateBuyContexts(mapOf(candidateRef to row)).modelRequest())
+        project(full).candidateInstrumentRefs shouldBe setOf(candidateRef)
+        project(full.copy(priceRub = BigDecimal("50"))).candidateInstrumentRefs shouldBe emptySet()
+        project(full.copy(facts = listOf(pe, quote.copy(value = FactValue.Decimal(BigDecimal("100"), FactUnit.PERCENT)))))
+            .candidateInstrumentRefs shouldBe emptySet()
+        val previous = full.copy(facts = listOf(pe, quote.copy(date = today.minusDays(1))))
+        project(previous, at = now.minusSeconds(3600)).candidateInstrumentRefs shouldBe setOf(candidateRef)
+        project(previous).candidateInstrumentRefs shouldBe emptySet()
+        project(previous).instrumentCodes[candidateRef] shouldBe "CAND"
+        val sunday = today.plusDays(5)
+        val weekend = base.copy(policy = loadedPolicy, sheet = base.sheet.copy(date = sunday,
+            capturedAt = now.plusSeconds(5 * 86400), commentaryAllowed = true,
+            accounts = base.sheet.accounts.map { it.copy(snapshotDate = sunday) }))
+        val fridayQuote = full.copy(facts = listOf(pe.copy(date = sunday), quote.copy(date = sunday.minusDays(2))))
+        weekend.withCandidateBuyContexts(mapOf(candidateRef to fridayQuote)).modelRequest()!!.candidateInstrumentRefs shouldBe
+            setOf(candidateRef)
+        val monday = sunday.plusDays(1)
+        val mondayAt = now.plusSeconds(6 * 86400 - 3600)
+        val beforeClose = weekend.copy(sheet = weekend.sheet.copy(date = monday, capturedAt = mondayAt,
+            accounts = weekend.sheet.accounts.map { it.copy(snapshotDate = monday) }))
+            .withCandidateBuyContexts(mapOf(candidateRef to fridayQuote))
+        val row = ru.enzolu.invest.digest.review.ReviewCandidateBuilder().build(
+            ru.enzolu.invest.domain.review.ReviewRequest(mondayAt), beforeClose).single()
+        row.coverage shouldBe ru.enzolu.invest.domain.review.ReviewCoverage.VERIFIED
+        val oldQuote = fridayQuote.copy(facts = listOf(pe.copy(date = sunday), quote.copy(date = sunday.minusDays(3))))
+        weekend.withCandidateBuyContexts(mapOf(candidateRef to oldQuote)).modelRequest()!!.candidateInstrumentRefs shouldBe emptySet()
+        project(full, PolicyStatus.DRAFT).candidateInstrumentRefs shouldBe emptySet()
+        project(context).candidateInstrumentRefs shouldBe emptySet()
+        project(full.copy(facts = listOf(pe))).candidateInstrumentRefs shouldBe emptySet()
+        project(full.copy(binding = full.binding.copy(accountId = 42))).instrumentCodes.containsKey(candidateRef) shouldBe false
+        base.withCandidateBuyContexts(mapOf(candidateRef to full,
+            "CAND_2" to full.copy(binding = full.binding.copy(instrumentRef = "CAND_2"))))
+            .candidateBuyContexts.isEmpty() shouldBe true
+
         val result = base.copy(
             instrumentUids = base.instrumentUids + (candidateRef to candidateUid),
             candidateBuyContexts = mapOf(candidateRef to context),
@@ -1898,6 +1937,7 @@ class StoredFactSheetTest {
             listOf(close, benchmark), mapOf(candidateRef to "FUND"),
             ru.enzolu.invest.domain.digest.PolicyContext(loadedPolicy.status, loadedPolicy.strategic.allocation,
                 loadedPolicy.strategic.maxDrawdownAlert),
+            candidateInstrumentRefs = setOf(candidateRef),
         )
         fun statement(text: String) = EvidenceStatement("$text [F1]", listOf("F1"))
         val idea = TradeIdea(accountRef, candidateRef, ru.enzolu.invest.domain.policy.TradeSide.BUY, 1,

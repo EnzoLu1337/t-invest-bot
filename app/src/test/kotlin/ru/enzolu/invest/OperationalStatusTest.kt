@@ -4,6 +4,10 @@ import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import java.time.Clock
 import java.time.Instant
+import java.time.LocalDate
+import ru.enzolu.invest.digest.collect.MarketDataSync
+import ru.enzolu.invest.digest.collect.closeObservation
+import ru.enzolu.invest.config.exchangeStatus
 import java.time.ZoneOffset
 import org.junit.jupiter.api.Test
 import ru.enzolu.invest.config.OperationalComponent
@@ -12,6 +16,7 @@ import ru.enzolu.invest.config.OperationalStatusRegistry
 import ru.enzolu.invest.config.marketStatusDetail
 import ru.enzolu.invest.config.normalizedOperationalWarnings
 import ru.enzolu.invest.config.renderTelegram
+import ru.enzolu.invest.config.toWeb
 import ru.enzolu.invest.config.supportedInstrumentSeries
 
 class OperationalStatusTest {
@@ -62,15 +67,46 @@ class OperationalStatusTest {
             warnings = listOf("review blocked", "Некоторые исследовательские факты устарели"),
             review = OperationalComponent(
                 state = "BLOCKED",
-                detail = "PARTIAL, решений 1, попытка 2; VALIDATION_FAILED",
+                title = "Ревью остановлено",
+                detail = "Данные частичные · Решений нет · Попытка 2",
                 warnings = listOf("Некоторые исследовательские факты устарели"),
             ),
         )
 
         val rendered = status.renderTelegram()
 
-        rendered shouldContain "Ревью · BLOCKED"
-        rendered shouldContain "PARTIAL, решений 1, попытка 2"
+        rendered shouldContain "Ревью остановлено"
+        rendered shouldContain "Данные частичные · Решений нет · Попытка 2"
         rendered shouldContain "Некоторые исследовательские факты устарели"
+    }
+    @Test
+    fun `weekly outcome describes the failing asset class and bounded totals`() {
+        val outcome = ru.enzolu.invest.digest.render.ScreenOutcome(
+            java.time.LocalDate.parse("2026-12-21"), ru.enzolu.invest.digest.render.ScreenState.PARTIAL,
+            category = ru.enzolu.invest.digest.render.ScreenCategory.BONDS, selected = 2,
+            completedCategories = 1, failedCategories = 1)
+        outcome.detail shouldContain "облигации"
+        outcome.detail shouldContain "кандидатов 2"
+        val part = OperationalComponent("SUCCESS")
+        val status = OperationalStatus(Instant.EPOCH, "WARNING", part, part, part, part, part, part, part,
+            emptyList(), weeklySelection = outcome)
+        status.renderTelegram() shouldContain "Отбор выполнен частично"
+        status.toWeb().weeklySelection shouldBe outcome
+    }
+    @Test
+    fun `Friday closes remain current on Sunday and a missing index is visible even within 54 hours`() {
+        val friday = LocalDate.parse("2026-10-30")
+        val now = Instant.parse("2026-11-01T19:00:00Z")
+        val ready = MarketDataSync.INDICES.map { it.closeObservation(now, friday) }
+        exchangeStatus(now, ready, friday, friday, friday).state shouldBe "FRESH"
+        val delayed = ready.map {
+            if (it.series.secid == "RGBITR") it.series.closeObservation(now, friday.minusDays(1)) else it
+        }
+        val status = exchangeStatus(now, delayed, friday, friday, friday)
+        status.state shouldBe "STALE"
+        status.warnings.single() shouldContain "RGBITR/SNDX"
+        status.warnings.single() shouldContain "29.10.2026"
+        status.warnings.single() shouldContain "30.10.2026"
+        exchangeStatus(now, ready, friday, friday, friday).warnings shouldBe emptyList()
     }
 }

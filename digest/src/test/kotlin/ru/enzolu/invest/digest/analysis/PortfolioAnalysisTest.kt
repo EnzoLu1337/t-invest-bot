@@ -444,7 +444,7 @@ class PortfolioAnalysisTest {
         val collector = ru.enzolu.invest.digest.collect.IssueRatingSync(source, repository, clock)
         collector.refresh(listOf(held, held, dfa))
         calls shouldBe listOf(isin)
-        collector.refresh(listOf(held, other))
+        collector.refresh(listOf(held, other)) shouldBe mapOf(ru.enzolu.invest.domain.port.RatingStage.SEARCH_FAILED to 1)
         calls shouldBe listOf(isin, "RU0000000029")
         checks.getValue("RU0000000029").rows shouldBe null
         val result = PortfolioAnalysis(store, operations, snapshots, instruments, clock, policySource, overridesSource, repository).analyze(held)
@@ -795,5 +795,13 @@ class PortfolioAnalysisTest {
         metrics("2027-12-30") shouldBe null
         store.bondSchedules.upsert(ofzSchedule.copy(faceUnit = CurrencyCode.USD))
         metrics("2026-11-03", true) shouldBe null
+    }
+    @Test
+    fun `MCFTR is unavailable without an exact opening even if the ending close exists`() {
+        snapshots.save(balance(2, "100"))
+        snapshots.save(balance(1, "90"))
+        store.bars.saveAll(listOf(bar("MCFTR", "RTSI", "2026-10-29", "100", QuoteUnit.POINTS),
+            bar("MCFTR", "RTSI", "2026-10-30", "120", QuoteUnit.POINTS)))
+        both(balance(0, "95")).forEach { it.returns.mcftr shouldBe null }
     }
 }

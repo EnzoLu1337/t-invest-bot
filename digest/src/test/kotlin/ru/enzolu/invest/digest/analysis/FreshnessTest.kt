@@ -70,4 +70,12 @@ class FreshnessTest {
         MarketCalendar.tradingDaysBetween(date("2026-12-30"), date("2027-01-08")) shouldBe 4
         MarketCalendar.previousTradingDay(date("2027-01-08")) shouldBe date("2027-01-06")
     }
+    @Test
+    fun `future and non-session bars cannot establish readiness`() {
+        MarketCalendar.freshness(date("2026-11-02"), fridayEvening, false) shouldBe Freshness.STALE
+        MarketCalendar.freshness(date("2026-10-31"), fridayEvening, true) shouldBe Freshness.STALE
+        val sunday = Instant.parse("2026-11-01T22:00:00Z")
+        MarketCalendar.freshness(date("2026-10-30"), sunday, false) shouldBe Freshness.FRESH
+        MarketCalendar.freshness(date("2026-10-31"), sunday, false) shouldBe Freshness.STALE
+    }
 }

@@ -92,6 +92,7 @@ test('does not turn CBR challenge envelope into empty successful result', async 
     const response = await get('RU000A10AB12');
     const body = await response.text();
     assert.equal(response.status, 503);
+    assert.deepEqual(JSON.parse(body), { error: 'CHALLENGE' });
     assert.equal(body.includes('CAPTCHA required'), false);
     assert.equal(body.includes('RU000A10AB12'), false);
   });
@@ -136,8 +137,10 @@ test('keeps single-flight lock while timed-out search has not stopped', async ()
   }, async ({ get }) => {
     const first = await get('RU000A10AB12');
     assert.equal(first.status, 503);
+    assert.deepEqual(await first.json(), { error: 'TIMEOUT' });
     const second = await get('RU000A10AB12');
     assert.equal(second.status, 503);
+    assert.deepEqual(await second.json(), { error: 'BUSY' });
     assert.equal(searches, 1);
   }, 20);
 });
@@ -175,3 +178,29 @@ test('aborts timed-out searches and returns generic 503', async () => {
     assert.equal(body.includes('private browser failure detail'), false);
   }, 20);
 });
+
+test('search failures return only a bounded category', async () => {
+  for (const code of ['private-error', 'BROWSER_START', 'NAVIGATION']) {
+    await withServer(async () => { throw Object.assign(new Error('private-error'), { code }); }, async ({ get }) => {
+      const response = await get('RU000A10AB12');
+      assert.equal(response.status, 503);
+      assert.deepEqual(await response.json(), { error: code === 'private-error' ? 'SEARCH_FAILED' : code });
+    });
+  }
+});
+
+test('accepts a verified empty response and rejects missing rows and partial pages', async () => {
+  for (const [pageCount, itemCount, expected] of [[0, 0, 200], [1, 0, 200], [1, 1, 503], [2, 0, 503]]) {
+    const value = { ...envelope, data: { ...envelope.data, pageCount, itemCount, itemList: [] } };
+    await withServer(async () => value, async ({ get }) => {
+      const response = await get('RU000A10AB12');
+      assert.equal(response.status, expected);
+      assert.deepEqual(await response.json(), expected === 200 ? valueWithoutDebug(value) : { error: 'INVALID_ENVELOPE' });
+    });
+  }
+});
+
+function valueWithoutDebug(value) {
+  const { pageCount, pageNumber, itemCount, itemList } = value.data;
+  return { status: 'success', errors: [], data: { pageCount, pageNumber, itemCount, itemList } };
+}

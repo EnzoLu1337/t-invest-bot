@@ -63,6 +63,14 @@ paths:
   account. Compare Moscow dates inclusively; prefer checked boundary marks only without later same-day activity.
   Never mix unsupported venues, stale units or incomplete bond accruals into a complete return. Unavailable
   opening quotes need not suppress verified realized trades or cash. Reconstructed marks stay out of TWR and LLM.
+  The Mini App defaults to the full retained operation history. Compare the selected dates
+  with the digest snapshot interval before investigating differences. `FinancialPeriod.total`
+  requires both a gap-free period and a net result for every row in that currency.
+  `PeriodMovement` classifies executed margin as signed account cash, separate from fees,
+  security rankings and quantity replay. Preserve grouped unresolved movements by currency and date.
+  The independent snapshot result uses checked, unrecovered endpoints, reconciled cash and
+  signed external flows strictly after the opening cutoff through the closing cutoff.
+  A partial breakdown or disagreement between totals must never get a complete badge.
   After a recorded amortization, value an unchanged open bond only from checked snapshots at both boundaries
   with accrued interest. Never use recovered marks or today's nominal for that history. Leave FIFO cost unknown.
   For shares and ETFs without unit actions, allow a sale from a previously established flat balance only

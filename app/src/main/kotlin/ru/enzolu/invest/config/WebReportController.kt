@@ -39,7 +39,7 @@ class WebReportController(
         val parsed = parseRange(from, through) ?: return ResponseEntity.badRequest().build()
         val index = page.toIntOrNull()?.takeIf { it >= 1 } ?: return ResponseEntity.badRequest().build()
         if (view !in INCOME_VIEWS) return ResponseEntity.badRequest().build()
-        return safely { income.read(parsed.first, parsed.second).withView(view, index).filtered(account, instrument, assetClass, status) }
+        return safely { income.read(parsed.first, parsed.second).filtered(account, instrument, assetClass, status).withView(view, index) }
     }
 
     @GetMapping("/evaluation")
@@ -76,7 +76,7 @@ class WebReportController(
 
     private fun WebIncomeResponse.withView(view: String, page: Int): WebIncomeResponse {
         val allRows = accounts.flatMap { it.securities }
-        fun nonZero(value: String?) = value?.toBigDecimalOrNull()?.signum() != 0
+        fun nonZero(value: String?) = (value?.toBigDecimalOrNull()?.signum() ?: 0) != 0
         val rows = when (view) {
             "winners" -> allRows.filter { it.total?.toBigDecimalOrNull()?.signum() ?: 0 > 0 }
             "losers" -> allRows.filter { it.total?.toBigDecimalOrNull()?.signum() ?: 0 < 0 }
@@ -87,14 +87,19 @@ class WebReportController(
             "expenses" -> allRows.filter { nonZero(it.taxes) || nonZero(it.fees) }
             else -> allRows
         }
-        val pages = ((rows.size + PAGE_SIZE - 1) / PAGE_SIZE).coerceAtLeast(1)
-        val bounded = page.coerceAtMost(pages)
         val selectedPeriods = when (view) {
             "days" -> periods.filter { it.granularity == "day" }
             "months" -> periods.filter { it.granularity == "month" }
             else -> emptyList()
         }
-        return copy(view = view, page = bounded, pages = pages, rows = rows.drop((bounded - 1) * PAGE_SIZE).take(PAGE_SIZE), periods = selectedPeriods)
+        val periodView = view == "days" || view == "months"
+        val count = if (periodView) selectedPeriods.size else if (view == "summary") 0 else rows.size
+        val pages = ((count + PAGE_SIZE - 1) / PAGE_SIZE).coerceAtLeast(1)
+        val bounded = page.coerceAtMost(pages)
+        val offset = (bounded - 1) * PAGE_SIZE
+        return copy(view = view, page = bounded, pages = pages,
+            rows = if (periodView) emptyList() else rows.drop(offset).take(PAGE_SIZE),
+            periods = selectedPeriods.drop(offset).take(PAGE_SIZE))
     }
 
     private companion object {
@@ -127,6 +132,8 @@ data class WebOperationalStatus(
     val ai: WebOperationalComponent,
     val warnings: List<String>,
     val review: WebOperationalComponent = WebOperationalComponent("DISABLED", null, null, "Ревью ещё не запускалось", emptyList()),
+    val weeklySelection: ru.enzolu.invest.digest.render.ScreenOutcome? = null,
+    val ratings: WebOperationalComponent? = null,
 )
 
 data class WebOperationalComponent(
@@ -135,6 +142,8 @@ data class WebOperationalComponent(
     val ageSeconds: Long?,
     val detail: String?,
     val warnings: List<String>,
+    val runId: Long? = null,
+    val title: String? = null,
 )
 
 data class WebIncomeResponse(
@@ -188,6 +197,14 @@ data class WebIncomeCurrency(
     val realized: String?,
     val unrealized: String?,
     val total: String?,
+    val variationMargin: String? = null,
+    val knownSubtotal: String? = null,
+    val snapshotResult: String? = null,
+    val openingAt: String? = null,
+    val closingAt: String? = null,
+    val unresolved: List<String> = emptyList(),
+    val realizedPartial: Boolean = false,
+    val unrealizedPartial: Boolean = false,
 )
 
 data class WebIncomeSecurity(
@@ -206,6 +223,7 @@ data class WebIncomeSecurity(
     val coupons: String? = null,
     val taxes: String? = null,
     val fees: String? = null,
+    val account: String? = null,
 )
 
 data class WebIncomePeriod(

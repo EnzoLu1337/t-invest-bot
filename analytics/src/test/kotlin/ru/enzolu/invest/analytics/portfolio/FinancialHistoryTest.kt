@@ -288,4 +288,114 @@ class FinancialHistoryTest {
         val bad = snapshot.copy(totalValue = m(290), positions = listOf(Position(uid, BigDecimal.ONE, m(90), m(90), null, null, null)))
         report(ops, bad, bars, from = prior, through = prior).total(rub) shouldBe null
     }
+    @Test
+    fun `signed margin is separate from fees and never ranks a security`() {
+        val flows = listOf(
+            op(OTHER, 17, 1, id = null, raw = "ACCRUING_VARMARGIN"),
+            op(OTHER, -6, 2, raw = "WRITING_OFF_VARMARGIN"),
+            op(OTHER, -2, 3, id = null, raw = "MARGIN_FEE"),
+            op(OTHER, -12, 4, raw = "ACCRUING_VARMARGIN").copy(state = OperationState.CANCELED),
+            op(OTHER, 40, 501, raw = "ACCRUING_VARMARGIN"),
+            op(OTHER, 4, 5, raw = "DIVIDEND_TRANSFER"),
+        )
+        val period = report(flows)
+        period.cash.getValue(rub).net shouldBe m(-2)
+        period.variationMargin[rub] shouldBe m(11)
+        period.total(rub) shouldBe m(9)
+        period.securities shouldBe emptyList()
+        report(flows + op(OTHER, -4, 4, raw = "OPTION_EXPIRATION")).total(rub) shouldBe null
+    }
+
+    @Test
+    fun `signed corrections equal timestamps and prior periods are independent across currencies`() {
+        val usd = CurrencyCode.USD
+        val flows = listOf(
+            op(OTHER, -7, -1, raw = "ACCRUING_VARMARGIN"),
+            op(OTHER, 6, 0, raw = "WRITING_OFF_VARMARGIN"),
+            op(OTHER, -3, 0, raw = "ACCRUING_VARMARGIN").copy(brokerOpId = "second"),
+            op(OTHER, 0, 500, raw = "ACCRUING_VARMARGIN").copy(amount = Money.of("8", usd)),
+        )
+        val previous = date.minusDays(1)
+        report(flows, from = previous, through = previous).total(rub) shouldBe m(-7)
+        val current = report(flows)
+        current.total(rub) shouldBe m(3)
+        current.total(usd) shouldBe Money.of("8", usd)
+    }
+
+    @Test
+    fun `expiry cannot be matched by coincidence with premium delivery or duplicate settlement`() {
+        val expiry = op(OTHER, -4, 4, 1, raw = "OPTION_EXPIRATION").copy(instrumentKind = "INSTRUMENT_TYPE_OPTION")
+        val premium = op(BUY, -8, 1, 2).copy(instrumentKind = "INSTRUMENT_TYPE_OPTION")
+        val delivery = op(SELL, 15, 5, 1, raw = "DELIVERY_SELL")
+        val partial = op(SELL, 2, 2, 1)
+        val duplicate = expiry.copy(brokerOpId = "another")
+        for (extra in listOf(emptyList(), listOf(premium), listOf(premium, delivery), listOf(premium, partial),
+            listOf(premium, duplicate, op(OTHER, 4, 5, raw = "ACCRUING_VARMARGIN")))) {
+            val current = report(extra + expiry, known = emptyMap())
+            current.total(rub) shouldBe null
+            current.gap shouldBe ResultGap.MOVEMENT
+            current.unresolved.single().category shouldBe "OPTION_EXPIRATION"
+            current.unresolved.single().count shouldBe if (duplicate in extra) 2 else 1
+        }
+        val prior = snapshot.copy(tradingDate = date.minusDays(1), takenAt = start.minusSeconds(1))
+        val old = expiry.copy(ts = start.minusSeconds(2))
+        report(listOf(old), known = emptyMap(), prior = listOf(prior)).total(rub) shouldBe m(0)
+    }
+
+    @Test
+    fun `unidentified movements retain grouped dates and safe categories`() {
+        val previous = date.minusDays(1)
+        val flows = listOf(op(BUY, -12, -3, 1, null), op(SELL, 7, 7, 1, null),
+            op(REPAYMENT, 20, 1, id = null), op(OTHER, 14, 2, raw = "PRIVATE_UNKNOWN"))
+        val period = report(flows, from = previous)
+        period.total(rub) shouldBe null
+        period.unresolved shouldBe listOf(
+            MovementGap("UNIDENTIFIED_TRADE", previous, date, rub, 2),
+            MovementGap("UNIDENTIFIED_PRINCIPAL", date, date, rub, 1),
+            MovementGap("OTHER", date, date, rub, 1),
+        )
+    }
+    @Test
+    fun `a checked snapshot interval can measure an account despite an unresolved option`() {
+        val prior = snapshot.copy(tradingDate = date.minusDays(1), takenAt = start.minusSeconds(15000),
+            cash = m(214), totalValue = m(214))
+        val ops = listOf(op(OUTPUT, -10, 0), op(OTHER, -4, 1, raw = "OPTION_EXPIRATION"))
+        val period = report(ops, prior = listOf(prior))
+        period.total(rub) shouldBe null
+        period.snapshotResult shouldBe m(-4)
+        period.complete shouldBe false
+        report(ops).snapshotResult shouldBe null
+        report(ops, prior = listOf(prior.copy(operationsSynced = false))).snapshotResult shouldBe null
+        report(ops, prior = listOf(prior.copy(accountId = 2))).snapshotResult shouldBe null
+        report(ops, prior = listOf(prior, prior)).snapshotResult shouldBe null
+        report(ops + op(INPUT, 1, -1), prior = listOf(prior)).snapshotResult shouldBe null
+        report(ops + op(INPUT, 1, 501), prior = listOf(prior)).snapshotResult shouldBe null
+        report(ops + op(INPUT, 1, 2), prior = listOf(prior)).snapshotResult shouldBe null
+        report(ops + op(OTHER, 0, 3, raw = "UNIDENTIFIED"), prior = listOf(prior)).snapshotResult shouldBe null
+        report(ops + op(INPUT, 0, 3).copy(amount = Money.of("1", CurrencyCode.USD)),
+            prior = listOf(prior)).snapshotResult shouldBe null
+        FinancialHistory(snapshot, emptyList(), ops, emptyMap(), InstrumentActions(emptyList()), emptyMap(),
+            emptySet(), listOf(prior)).period(date, date).snapshotResult shouldBe null
+    }
+    @Test
+    fun `missing boundaries transfers or incompatible currencies cannot become zero`() {
+        snapshotResult(null, m(117), m(10)) shouldBe null
+        snapshotResult(m(100), m(117), m(10)) shouldBe m(7)
+        snapshotResult(m(100), m(97), m(-10)) shouldBe m(7)
+        snapshotResult(m(100), m(97), null) shouldBe null
+        snapshotResult(m(100), Money.of("97", CurrencyCode.USD), m(-10)) shouldBe null
+        val period = FinancialPeriod(emptyMap(), emptyMap(), emptyList(), null, null, setOf(rub), null, null,
+            snapshotResult = m(7))
+        period.reconciliationMismatch shouldBe true
+        period.complete shouldBe false
+    }
+    @Test
+    fun `a requested start before the first operation needs an opening observation`() {
+        val margin = op(OTHER, 5, 1, raw = "ACCRUING_VARMARGIN")
+        val partial = report(listOf(margin), from = date.minusDays(3))
+        partial.complete shouldBe false
+        partial.total(rub) shouldBe null
+        partial.knownSubtotal(rub) shouldBe m(5)
+        report(listOf(margin)).total(rub) shouldBe m(5)
+    }
 }

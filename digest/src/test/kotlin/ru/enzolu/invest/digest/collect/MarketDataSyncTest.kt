@@ -49,12 +49,13 @@ class FakeMoex : MoexPort {
     val scheduleCalls = mutableListOf<String>()
     val infoCalls = mutableListOf<String>()
     var failing = setOf<String>()
+    var delayed = emptySet<String>()
     var commodityResponse: List<CommodityFuture> = emptyList()
 
     override fun history(market: MoexMarket, board: String, secid: String, from: LocalDate, till: LocalDate): List<DailyBar> {
         historyCalls += HistoryCall(board, secid, from, till)
         if (secid in failing) throw MarketDataException("MOEX ISS history of $secid failed: 502 Bad Gateway")
-        return listOf(DailyBar(secid, board, till, BigDecimal.ONE, market.unit, null))
+        return listOf(DailyBar(secid, board, if (secid in delayed) till.minusDays(1) else till, BigDecimal.ONE, market.unit, null))
     }
 
     override fun gCurve(date: LocalDate): List<GCurvePoint> {
@@ -696,5 +697,17 @@ class MarketDataSyncTest {
         MarketDataSync(moex, cbr, store, accounts, snapshots, instruments, fixed, InMemoryOperations()).sync()
         (date("2027-02-20") in moex.gCurveCalls) shouldBe true
         (date("2027-02-23") in moex.gCurveCalls) shouldBe false
+    }
+    @Test
+    fun `successful requests can miss closes and a later inclusive refresh repairs them`() {
+        moex.delayed = setOf("MCFTR", "RGBITR")
+        val first = sync.sync()
+        (first.savedBars > 0) shouldBe true
+        for (code in moex.delayed) {
+            first.warnings.any { code in it && "30.10.2026" in it && "29.10.2026" in it } shouldBe true
+        }
+        moex.delayed = emptySet()
+        sync.sync().warnings.none { "MCFTR" in it || "RGBITR" in it } shouldBe true
+        moex.historyCalls.last { it.secid == "MCFTR" }.from shouldBe date("2026-10-29")
     }
 }

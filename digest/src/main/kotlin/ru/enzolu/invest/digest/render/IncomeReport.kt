@@ -27,8 +27,10 @@ class IncomeReport(private val view: IncomeView) {
         val warning = when {
             end == null -> "нет снимка"
             end < from -> "снимок раньше начала периода"
-            end < through -> "снимок устарел, учтено по ${RuFormat.date(end)}"
-            else -> result?.gap?.explain()
+            end < through -> listOfNotNull("снимок устарел, учтено по ${RuFormat.date(end)}",
+                result?.incomeWarning()).joinToString(" · ")
+            result == null -> "история недоступна"
+            else -> result.incomeWarning()
         }
         fun recovered(period: FinancialPeriod) = period.openingAt in source.recovered || period.closingAt in source.recovered
 
@@ -42,7 +44,7 @@ class IncomeReport(private val view: IncomeView) {
 
     private val accounts = view.accounts.map { Account(it, view.from, view.through) }
     private val securities = accounts.flatMap { account -> account.result?.securities.orEmpty().map { account to it } }
-    private val title = "${RuFormat.date(view.from)} – ${RuFormat.date(view.through)} · МСК"
+    private val title = (if (view.allHistory) "За всю историю · " else "") + "${RuFormat.date(view.from)} – ${RuFormat.date(view.through)} · МСК"
     private val stamp = DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm").withZone(MOSCOW)
 
     fun render(page: IncomePage, index: Int): IncomeText {
@@ -99,6 +101,7 @@ class IncomeReport(private val view: IncomeView) {
                     add("Комиссии и плата: ${signed(cash.fees)}")
                     add("<b>Выплаты после расходов: ${signed(cash.net)}</b>")
                 }
+                result.variationMargin[currency]?.let { add("Вариационная маржа · ${signed(it)}") }
                 val group = result.securities.filter { it.currency == currency }
                 if (group.isNotEmpty()) {
                     add(subtotal("Закрытые сделки (FIFO)", group.map { it.realized }, currency))
@@ -108,7 +111,9 @@ class IncomeReport(private val view: IncomeView) {
                         add("Не рассчитано: ${missing.size} из ${group.size}. Причины: «По бумагам».")
                     }
                 }
-                add("<b>Итог: ${result.total(currency)?.let(::signed) ?: "нет полной оценки (${currency.code})"}</b>")
+                addAll(result.incomeResults(currency))
+                if (result.total(currency) == null && result.snapshotResult?.currency != currency)
+                    add("Для другого периода выберите даты с проверенными снимками.")
             }
         }
         if (accounts.size > 1) {
@@ -124,7 +129,7 @@ class IncomeReport(private val view: IncomeView) {
                     else "Итог: ${signed(totals.sum(currency))}")
             }
         }
-        add("\nИтог = выплаты после расходов + закрытые сделки + изменение переоценки. Переводы не входят.")
+        add("\nИтог по операциям = выплаты после расходов + закрытые сделки + изменение переоценки + вариационная маржа. Переводы не входят.")
         add("Расчёт по сохранённой истории. Начальный остаток до первой операции не подтверждён.")
     }
 
@@ -261,12 +266,13 @@ class IncomeReport(private val view: IncomeView) {
                     slice.closingAt != null -> " · снимок ${stamp.format(slice.closingAt)}"
                     else -> " · оценка по закрытиям"
                 }
+                slice.incomeWarning()?.let { lines += "⚠ $it" }
                 lines += account.name + (slice.accountValue?.let { " · стоимость ${RuFormat.money(it)}" } ?: " · стоимость неизвестна") + evidence
                 for (c in slice.currencies) {
                     val cash = slice.cash[c]
-                    val result = slice.total(c)?.let(::signed) ?: "нет полной оценки (${c.code})"
-                    lines += if (cash == null) "Итог: $result" else
-                        "Выплаты ${signed(cash.payouts)} · расходы ${signed(cash.net - cash.payouts)} · итог: $result"
+                    if (cash != null) lines += "Выплаты ${signed(cash.payouts)} · расходы ${signed(cash.net - cash.payouts)}"
+                    slice.variationMargin[c]?.let { lines += "Вариационная маржа · ${signed(it)}" }
+                    lines += slice.incomeResults(c)
                 }
             }
         }
@@ -276,10 +282,44 @@ class IncomeReport(private val view: IncomeView) {
 
     private fun <T> List<T>.slicePage(index: Int, size: Int) = drop(index * size).take(size)
     private fun pages(count: Int, size: Int) = maxOf(1, (count + size - 1) / size)
+    private fun FinancialPeriod.incomeResults(currency: CurrencyCode) = buildList {
+        val total = total(currency)
+        if (total != null) add("<b>Итог по операциям: ${signed(total)}</b>")
+        else {
+            add("По операциям нет полной оценки (${currency.code})")
+            knownSubtotal(currency)?.let { add("Известная часть · ${signed(it)}") }
+        }
+        snapshotResult?.takeIf { it.currency == currency }?.let {
+            add("<b>Результат по снимкам · ${signed(it)}</b>")
+            add("${stamp.format(openingAt)} – ${stamp.format(closingAt)} МСК")
+        }
+        addAll(movementWarnings(currency))
+    }
+
     private fun signed(value: Money) = RuFormat.signedMoney(value)
 }
 
-private fun ResultGap.explain() = when (this) {
+fun FinancialPeriod.incomeWarning(): String? = when {
+    reconciliationMismatch -> "Результат по снимкам расходится с итогом по операциям"
+    gap != null -> gap?.explain()
+    !complete -> securities.firstNotNullOfOrNull { it.gap }?.explain() ?: "Не все позиции рассчитаны"
+    else -> null
+}
+
+fun FinancialPeriod.movementWarnings(currency: CurrencyCode): List<String> =
+    unresolved.filter { it.currency == currency }.map { item ->
+        val label = when (item.category) {
+            "OPTION_EXPIRATION" -> "Экспирация опционов без подтверждённой стоимости открытия"
+            "UNIDENTIFIED_TRADE" -> "Сделки без идентификатора бумаги"
+            "UNIDENTIFIED_PRINCIPAL" -> "Погашения без идентификатора бумаги"
+            else -> "Операции неизвестного типа"
+        }
+        val period = if (item.from == item.through) RuFormat.date(item.from)
+            else "${RuFormat.date(item.from)} – ${RuFormat.date(item.through)}"
+        "$label · ${item.count} · $period · ${currency.code}"
+    }
+
+fun ResultGap.explain() = when (this) {
     ResultGap.HISTORY -> "не удалось сверить историю позиции"
     ResultGap.QUOTE -> "нет цены, номинала или НКД на границе периода"
     ResultGap.QUOTE_MISSING -> "нет котировки, номинала или НКД на границе периода"

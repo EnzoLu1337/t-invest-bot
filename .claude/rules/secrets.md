@@ -36,6 +36,10 @@
   request on 2026-12-13. On 2026-12-14 a synthetic completion returned HTTP 200 and decoded, but failed
   `DecisionValidator`. Schema compliance does not establish evidence validity. Recheck both with synthetic
   facts after changing the route, model, or schema.
+  Check candidate projections with synthetic broker IDs before enabling new screens.
+  `StoredFactSheet` assigns account refs before DFA filtering. Pass its run-local map to
+  `ShareIdeas` and resolve owner checks only against that cached run and unchanged membership.
+  Keep broker IDs and UIDs local. Verify the encoded request, including nested evidence.
   This check does not establish whether the provider honors `X-OmniRoute-No-Cache`.
   A successful `/v1/models` check does not verify `/v1/chat/completions`. In OkHttp 5.5.1, `callTimeout`
   does not override the 10 s default read timeout. Set `readTimeout` explicitly to the same budget for

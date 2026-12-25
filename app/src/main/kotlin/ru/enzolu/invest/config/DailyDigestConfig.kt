@@ -138,9 +138,10 @@ class DailyDigestConfig {
     ): DigestRunner {
         val facts = StoredFactSheet(sync, analysis, overview, policy, overrides, corporateCalendar, fundamentals)
         val buildInput: (java.time.Instant) -> ru.enzolu.invest.digest.facts.DigestInput = { at ->
-            val base = facts.build(at)
-                .withCandidateBuyContexts(ideas?.candidateBuyContexts(at).orEmpty())
-                .withReviewCandidates(ideas?.reviewCandidates(at).orEmpty())
+            val sheet = facts.build(at)
+            val admitted = ideas?.candidateBuyContexts(at, sheet.accountRefsById).orEmpty()
+            val base = sheet.withCandidateBuyContexts(admitted)
+                .withReviewCandidates(ideas?.reviewCandidates(at, sheet.accountRefsById, admitted.values).orEmpty())
             val today = at.atZone(java.time.ZoneId.of("Europe/Moscow")).toLocalDate()
             val orderResult = runCatching { shadowOrders.find(today.minusDays(30), today) }
             val accountResult = runCatching {
@@ -224,7 +225,9 @@ class DailyDigestConfig {
 
     @Bean
     fun reviewCommand(runner: DigestRunner, clock: Clock, sync: PortfolioSync) =
-        ReviewCommand(runner::review, clock, runner::latestReview) { resolveReviewAccount(sync, it) }
+        ReviewCommand(runner::review, clock, runner::latestReview) { runId, ref ->
+            resolveReviewAccount(sync, runner.portfolioReviewService(), runId, ref)
+        }
 
     @Bean
     fun portfolioReviewService(runner: DigestRunner) = runner.portfolioReviewService()

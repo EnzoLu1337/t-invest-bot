@@ -67,17 +67,24 @@ class WebReviewControllerTest {
             provider(source),
             WebCheckExecutionSource { request -> requests += request; WebCheckResponse("ACCEPTED", "ok", false) },
             Clock.fixed(now, ZoneOffset.UTC),
-            WebReviewAccountResolver { ref -> if (ref == "A1") "broker-1" else null },
+            WebReviewAccountResolver { runId, ref -> if (runId == 7L && ref == "A1") "broker-1" else null },
         )
 
         wired.start(signedInitData(), ru.enzolu.invest.config.WebReviewRequest(accounts = listOf("A1"))).statusCode.value() shouldBe 202
         wired.read(signedInitData(), 7).body shouldBe report
-        wired.retry(signedInitData(), 7).body shouldBe report
+        wired.retry(signedInitData(), 7).statusCode.value() shouldBe 409
         val checked = wired.check(signedInitData(), 7, 0)
 
         checked.statusCode.value() shouldBe 200
         (checked.body as WebCheckResponse).submitted shouldBe false
         requests.single() shouldBe ru.enzolu.invest.config.WebCheckRequest("BUY", "SBER", "3", "123.45", "broker-1")
+    }
+
+    @Test
+    fun `archived alias without a live binding never checks a different account`() {
+        val wired = WebReviewController(auth, provider(FakeReviewSource(report())),
+            WebCheckExecutionSource { error("account resolution must fail closed") }, Clock.fixed(now, ZoneOffset.UTC))
+        wired.check(signedInitData(), 7, 0).statusCode.value() shouldBe 409
     }
 
     private fun absent() = object : ObjectProvider<PortfolioReviewSource> {
@@ -103,6 +110,7 @@ class WebReviewControllerTest {
     }
 
     private class FakeReviewSource(private val report: PortfolioReviewReport) : PortfolioReviewSource {
+        override fun canRetry(runId: Long) = report.runId == runId && report.blockedReason == "VALIDATION_FAILED"
         override fun latest() = report
         override fun read(runId: Long) = report.takeIf { it.runId == runId }
         override fun start(request: ru.enzolu.invest.domain.review.ReviewRequest) = report
@@ -153,4 +161,21 @@ class WebReviewControllerTest {
     }
 
     private fun ByteArray.toHex() = joinToString("") { "%02x".format(it) }
+    @Test
+    fun `partial coverage and validation reason remain separate in the owner response`() {
+        val blocked = report().copy(status = ReviewRunStatus.BLOCKED, coverage = ReviewCoverage.PARTIAL,
+            decisions = emptyList(), blockedReason = "VALIDATION_FAILED",
+            validationFailure = ru.enzolu.invest.domain.review.ValidationFailure("UNKNOWN_FACT", "review", 2))
+        val wired = WebReviewController(auth, provider(FakeReviewSource(blocked)),
+            WebCheckExecutionSource { error("no check") }, Clock.fixed(now, ZoneOffset.UTC))
+        val view = wired.latest(signedInitData()).body as PortfolioReviewReport
+        view.retryAvailable shouldBe true
+        view.display.coverage shouldBe "Данные частичные"
+        view.display.title shouldBe "Ревью остановлено"
+        view.display.reason?.contains("решения, пункт 2") shouldBe true
+        val body = tools.jackson.databind.json.JsonMapper.builder().build().writeValueAsString(view)
+        body.contains("Ревью остановлено") shouldBe true
+        body.contains("VALIDATION_FAILED") shouldBe true
+        wired.retry(signedInitData(), view.runId).statusCode.value() shouldBe 202
+    }
 }

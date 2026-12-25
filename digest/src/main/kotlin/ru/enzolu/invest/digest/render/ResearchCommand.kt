@@ -243,7 +243,7 @@ class ResearchCommand(
         }
         val extra = listOfNotNull(marketNews, calendar, schedule).flatMap { it.lines() }.filter { it.isNotBlank() }
         val result = if (extra.isEmpty()) research else
-            DigestResearch(research.lines + extra, research.verified, research.withheld)
+            DigestResearch(research.lines + extra, research.verified, research.withheld, research.fxGaps)
         return input.copy(research = result, reviewed = review.reviewed, calendarEvents = observations)
     }
 

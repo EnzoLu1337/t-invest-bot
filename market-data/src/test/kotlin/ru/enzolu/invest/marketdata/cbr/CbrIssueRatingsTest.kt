@@ -11,6 +11,8 @@ import org.springframework.test.web.client.response.MockRestResponseCreators.wit
 import org.springframework.web.client.RestClient
 import ru.enzolu.invest.domain.market.IssueRating
 import ru.enzolu.invest.domain.port.MarketDataException
+import ru.enzolu.invest.domain.port.RatingLookupException
+import ru.enzolu.invest.domain.port.RatingStage
 
 class CbrIssueRatingsTest {
     private val isin = "RU0000000011"
@@ -77,4 +79,34 @@ class CbrIssueRatingsTest {
             shouldThrow<MarketDataException> { search(response) }.message shouldBe "Rating lookup failed"
         }
     }
+
+    @Test
+    fun `only trusted stages cross the browser boundary`() {
+        for (code in listOf("BROWSER_START", "TIMEOUT", "NAVIGATION", "CHALLENGE", "INVALID_ENVELOPE", "BUSY", "CONFIRMED", "private-error")) {
+            val builder = RestClient.builder()
+            val server = MockRestServiceServer.bindTo(builder).build()
+            server.expect(requestTo("http://localhost:8787/issues/$isin")).andRespond(
+                org.springframework.test.web.client.response.MockRestResponseCreators
+                    .withStatus(org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE)
+                    .contentType(MediaType.APPLICATION_JSON).body("""{"error":"$code"}"""),
+            )
+            val error = shouldThrow<RatingLookupException> { CbrIssueRatings(builder, "http://localhost:8787").search(isin, day) }
+            error.message shouldBe "Rating lookup failed"
+            error.stage.name shouldBe if (code in listOf("private-error", "CONFIRMED")) "SEARCH_FAILED" else code
+            server.verify()
+        }
+    }
+
+    @Test
+    fun `transport failure malformed envelope and wrong issue have separate categories`() {
+        val builder = RestClient.builder()
+        val server = MockRestServiceServer.bindTo(builder).build()
+        server.expect(requestTo("http://localhost:8787/issues/$isin")).andRespond { throw java.net.ConnectException("private") }
+        shouldThrow<RatingLookupException> { CbrIssueRatings(builder, "http://localhost:8787").search(isin, day) }
+            .stage shouldBe RatingStage.CONNECTION
+        shouldThrow<RatingLookupException> { search(envelope(row, 2)) }.stage shouldBe RatingStage.INVALID_ENVELOPE
+        shouldThrow<RatingLookupException> { search(envelope(row.replace(isin, "RU0000000029"))) }
+            .stage shouldBe RatingStage.PARSER_REJECTED
+    }
+
 }

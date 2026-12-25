@@ -49,6 +49,7 @@ class IssueRatingIntegrationTest @Autowired constructor(
     private val snapshots: PortfolioSnapshotRepository, private val portfolio: PortfolioSync,
     private val analysis: PortfolioAnalysis, private val market: MarketOverview,
     private val policy: PolicySource, private val overrides: OverridesSource,
+    private val status: ru.enzolu.invest.config.OperationalStatusService,
     private val job: IssueRatingJob, private val source: FakeSource,
 ) {
     @TestConfiguration(proxyBeanMethods = false)
@@ -86,6 +87,9 @@ class IssueRatingIntegrationTest @Autowired constructor(
         text.joinToString("\n") shouldContain "RU0000000011 · НКР · A+.ru · 30.10.2026"
         input.analyses.values.single().profiles.getValue(uid).rating?.value?.rating?.grade shouldBe "A+"
         text.joinToString("\n") shouldContain "подтверждено НКР"
+        status.read().ratings!!.detail!! shouldContain "подтверждено агентством · 1"
+        val web = ru.enzolu.invest.config.WebAppConfig().webStatusSource(status).read()
+        web.ratings!!.detail!! shouldContain "подтверждено агентством · 1"
         source.confirmations shouldBe 1
         source.calls.toList() shouldBe listOf("RU0000000011")
     }

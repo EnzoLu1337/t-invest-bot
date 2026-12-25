@@ -17,9 +17,11 @@ class ReviewCommand(
     private val start: (ReviewRequest) -> PortfolioReviewReport,
     private val clock: Clock,
     private val latest: () -> PortfolioReviewReport? = { null },
-    private val accountResolver: (String) -> String? = { it },
+    private val accountResolver: (Long, String) -> String? = { _, _ -> null },
 ) {
-    private data class PendingCheck(val request: CheckRequest, val expiresAt: Instant)
+    private data class PendingCheck(
+        val request: CheckRequest, val expiresAt: Instant, val runId: Long, val accountRef: String,
+    )
     private val checks = linkedMapOf<String, PendingCheck>()
 
     fun run(args: String): String {
@@ -39,7 +41,9 @@ class ReviewCommand(
     fun checkRequest(data: String): CheckRequest? {
         if (!data.startsWith("review:check:")) return null
         val pending = synchronized(checks) { checks.remove(data) } ?: return null
-        return pending.request.takeIf { clock.instant() <= pending.expiresAt }
+        if (clock.instant() > pending.expiresAt) return null
+        val current = accountResolver(pending.runId, pending.accountRef) ?: return null
+        return pending.request.takeIf { it.expectedAccount == current }
     }
 
     private fun parse(args: String): ReviewRequest? {
@@ -68,9 +72,9 @@ class ReviewCommand(
 
     private fun render(report: PortfolioReviewReport): String {
         val text = buildString {
-            append("<b>Ревью портфеля</b> · ").append(report.status.name)
-            append("\nПокрытие данных: ").append(report.coverage.name)
-            report.blockedReason?.let { append("\nПричина: ").append(escapeHtml(it)) }
+            val display = report.display
+            append("<b>").append(display.title).append("</b>\n")
+            append(escapeHtml(display.summary(report.attempt)))
             report.gaps.take(3).forEach { append("\n⚠️ ").append(escapeHtml(it)) }
             if (report.decisions.isNotEmpty()) {
                 append("\n\n<b>Решения</b>")
@@ -89,10 +93,10 @@ class ReviewCommand(
                         .flatMap { it.evidence }
                     val coverage = (report.evidence + candidateEvidence).filter { it.id in cited }.map { it.coverage }.let { states ->
                         when {
-                            states.any { it == ru.enzolu.invest.domain.review.ReviewCoverage.UNAVAILABLE } -> "UNAVAILABLE"
-                            states.any { it == ru.enzolu.invest.domain.review.ReviewCoverage.PARTIAL } -> "PARTIAL"
-                            states.isNotEmpty() -> "VERIFIED"
-                            else -> "UNAVAILABLE"
+                            states.any { it == ru.enzolu.invest.domain.review.ReviewCoverage.UNAVAILABLE } -> "недоступны"
+                            states.any { it == ru.enzolu.invest.domain.review.ReviewCoverage.PARTIAL } -> "частичные"
+                            states.isNotEmpty() -> "проверены"
+                            else -> "недоступны"
                         }
                     }
                     append("\n  Доказательства: ").append(coverage)
@@ -117,12 +121,12 @@ class ReviewCommand(
         val candidates = report.candidates.associateBy { it.accountRef to it.instrumentRef }
         return report.decisions.flatMap { decision ->
             when (decision.action) {
-                ReviewAction.BUY -> listOfNotNull(checkButton("BUY", decision, decision.instrumentRef, candidates))
-                ReviewAction.SELL -> listOfNotNull(checkButton("SELL", decision, decision.instrumentRef, candidates))
+                ReviewAction.BUY -> listOfNotNull(checkButton(report.runId, "BUY", decision, decision.instrumentRef, candidates))
+                ReviewAction.SELL -> listOfNotNull(checkButton(report.runId, "SELL", decision, decision.instrumentRef, candidates))
                 ReviewAction.REPLACE -> listOfNotNull(
-                    checkButton("SELL", decision, decision.instrumentRef, candidates, "Проверить выход"),
+                    checkButton(report.runId, "SELL", decision, decision.instrumentRef, candidates, "Проверить выход"),
                     decision.replacementInstrumentRef?.let {
-                        checkButton("BUY", decision, it, candidates, "Проверить вход")
+                        checkButton(report.runId, "BUY", decision, it, candidates, "Проверить вход")
                     },
                 )
                 else -> emptyList<Button>()
@@ -131,6 +135,7 @@ class ReviewCommand(
     }
 
     private fun checkButton(
+        runId: Long,
         side: String,
         decision: ru.enzolu.invest.domain.digest.ReviewDecision,
         instrumentRef: String,
@@ -139,7 +144,7 @@ class ReviewCommand(
     ): Button? {
         val candidate = candidates[decision.accountRef to instrumentRef] ?: return null
         if (candidate.accountRef != decision.accountRef) return null
-        val account = accountResolver(decision.accountRef) ?: return null
+        val account = accountResolver(runId, decision.accountRef) ?: return null
         val lots = candidate.attributes["proposedLots"]?.toIntOrNull()?.takeIf { it in 1..1_000_000 } ?: 1
         val price = candidate.attributes["checkPrice"]?.toBigDecimalOrNull()?.takeIf { it.signum() > 0 }
         val request = CheckRequest(
@@ -151,7 +156,7 @@ class ReviewCommand(
         )
         val key = "review:check:${UUID.randomUUID()}"
         synchronized(checks) {
-            checks[key] = PendingCheck(request, clock.instant().plus(Duration.ofMinutes(10)))
+            checks[key] = PendingCheck(request, clock.instant().plus(Duration.ofMinutes(10)), runId, decision.accountRef)
             while (checks.size > 12) checks.remove(checks.keys.first())
         }
         return Button(label, key)

@@ -284,7 +284,12 @@ class StoredFactSheet internal constructor(
         val commentaryAllowed = policyLoad is PolicyLoad.Loaded && overridesLoad !is OverridesLoad.Invalid &&
             currentResolvedHolding && portfolioRows.all { it.issues.isEmpty() }
 
+        val accountRefsById = storedAccounts.mapIndexed { index, stored ->
+            requireNotNull(stored.account.id) to digestAccounts[index].ref
+        }.toMap()
+        require(accountRefsById.size == storedAccounts.size)
         val input = DigestInput(
+            accountRefsById = accountRefsById,
             sheet = FactSheet(
                 date = today,
                 capturedAt = now,

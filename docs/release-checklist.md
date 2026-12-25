@@ -12,7 +12,12 @@ target host.
   observations, and are included in recommendation history only after publication.
 - Keep `/review` and the Mini App Review tab owner-authenticated. Confirm `PARTIAL` and
   `UNAVAILABLE` coverage remain visible, invalid model output is inspectable through
-  the owner diagnostic path, and retry uses a new AI-ledger attempt over cached input.
+  the owner diagnostic path, and retry uses a new AI-ledger attempt over the same cached
+  input on the same Moscow date. Confirm the latest review run ID, attempt and status agree
+  across Telegram and the web API. Never trigger a paid retry for release diagnostics.
+- Verify that issued explanation numbers match the selected sent OFFICIAL day and sparse
+  slots remain absent. Check income intervals, currency, excluded operations and the separate
+  account result on synthetic fixtures before rollout. Keep unknown totals absent.
 
 - Confirm the intended commit is on `main` and the CI JVM verification and
   container publication jobs are green.
@@ -36,12 +41,22 @@ target host.
 
 ## Deploy and smoke
 
+- When the optional ratings protocol changes, deploy and verify the isolated `ratings-browser`
+  before updating the app. Check the sandbox, TLS, a synthetic empty search and a bounded 503
+  failure. After the next scheduled check verify the stage counts and check time in owner status.
+  Never bypass access restrictions or interpret unavailable registry data as agency confirmation.
+
 - Use `docker-compose.release.yml` with the exact image tag or digest from `.env`.
 - Wait for PostgreSQL and application health checks to become healthy.
 - Verify the running app's collection schedule independently of automatic delivery.
   For the standard VM setup, `docker compose -f docker-compose.release.yml -f docker-compose.ratings.yml -f docker-compose.deploy.yml exec -T app printenv INVEST_SCHEDULE_COLLECTION_CRON`
   should return `0 5 19 * * MON-FRI`. A dash disables collection even if the 19:15 MSK
   digest still runs. Verify current Moscow-date snapshots after the next collection.
+- Observe one normal weekly selection and the next scheduled collection and delivery.
+  Compare expected and stored closes for all indices, inspect FX and rating categories,
+  then verify model admission, local validation and archive publication separately.
+  Confirm observation-only mode. Stop rollout for identity, accounting or duplicate-delivery
+  regressions. Keep the prior immutable release available and never rewrite owner history.
 - Run `scripts/release-smoke.sh` with `RELEASE_BASE_URL` pointing at the
   application. Set `RELEASE_WEB_API_EXPECTED=true` only when the web API is
   enabled for that release.

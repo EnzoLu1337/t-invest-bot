@@ -1,4 +1,34 @@
-# Invest Bot handoff: 2026-12-24
+# Invest Bot handoff: 2026-12-26
+
+## Scheduled digest follow-up and owner review diagnosis
+
+Read-only checks on revision `91df612` confirmed the 19:05 MSK collection and
+19:15 official delivery with validated model commentary. The sync reported 62 bars
+and zero warnings, but index history stopped on December 24. Scheduled rating
+lookups failed. The December 25 review at 23:18 had PARTIAL coverage and reached
+the model. Local validation rejected the decoded response. The UNAVAILABLE
+research warnings match December 23. The archive lacks the failed validation rule.
+
+The [implementation plan](docs/superpowers/plans/2026-12-26-review-income-and-data-quality.md)
+is implemented and verified locally on `fix/review-income-data-quality` from `3d81afe`.
+The owner authorized publication to main and a server rollout after CI.
+Local checks used no owner data, paid retry or chat delivery.
+Review and status now share bounded validation diagnostics and run-bound eligibility.
+Income separates signed margin, explicit gaps, component totals and whole-account
+snapshot results. The weekly worker exposes its outcome. Exchange, FX and rating checks
+report data quality separately. Explanations use one fully sent official issue.
+
+Independent review findings were corrected and covered with regression tests.
+The full offline build with boot jar smoke passed (1574 passed, two opt-in live sandbox
+tests skipped). A loopback model verified a partial rejection and a metered manual retry
+with identical input, persisted reload and an independent scheduled delivery using fakes.
+All 32 Node tests, browser fixtures at 375 and 1366 pixels, script syntax and diff checks passed.
+
+For this release, use the [release checklist](docs/release-checklist.md).
+Verify the optional ratings browser before the app. Observe one weekly job and the next
+scheduled collection and delivery, comparing expected closes, FX and rating categories,
+AI admission, validation and archive publication. Confirm observation-only mode.
+Earlier missing source data and validation reasons were not reconstructed.
 
 ## Automatic digest skipped the model on 2026-12-24
 
@@ -37,8 +67,7 @@ and AI OK. The overall WARNING includes a blocked review from 2026-12-23
 that lacked verified market and news evidence. At verification time the
 MOEX history for IMOEX and RGBI still ended on 2026-12-23. The official
 slot was preserved. No new portfolio data was sent to a model for diagnostics.
-Next check the 19:05 weekday collection followed by the 19:15 official issue,
-the model attempt and the actual commentary outcome.
+The December 25 follow-up above covers the next scheduled collection and delivery.
 
 ## Target portfolio review flow: local implementation status
 

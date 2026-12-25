@@ -16,14 +16,6 @@ import ru.enzolu.invest.domain.operation.OperationType
 import ru.enzolu.invest.domain.portfolio.PortfolioSnapshot
 import ru.enzolu.invest.domain.time.moscowDate
 
-private const val MARGIN = "OPERATION_TYPE_MARGIN_FEE"
-private const val SERVICE = "OPERATION_TYPE_SERVICE_FEE"
-private fun Operation.isPayoutOrCost() = rawType != DIVIDEND_TRANSFER && when (type) {
-    OperationType.DIVIDEND, OperationType.COUPON, OperationType.TAX, OperationType.BROKER_FEE -> true
-    OperationType.OTHER -> rawType == MARGIN || rawType == SERVICE
-    else -> false
-}
-
 /** A cash subtotal, not the tax liability for this period. Keep returns and reversals signed. */
 class IncomeCash(val currency: CurrencyCode, val rows: List<Operation>) {
     private val summary = OperationLedger.summarize(rows, currency)
@@ -71,12 +63,29 @@ class FinancialPeriod(
     val currencies: Set<CurrencyCode>,
     val openingAt: java.time.Instant?,
     val closingAt: java.time.Instant?,
+    val variationMargin: Map<CurrencyCode, Money> = emptyMap(),
+    val unresolved: List<MovementGap> = emptyList(),
+    val snapshotResult: Money? = null,
 ) {
+    val reconciliationMismatch: Boolean = snapshotResult?.let { result ->
+        total(result.currency)?.let { it != result }
+    } == true
+
+    val complete: Boolean = !reconciliationMismatch && gap == null && currencies.isNotEmpty() &&
+        currencies.all { total(it) != null }
+
+    fun knownSubtotal(currency: CurrencyCode): Money? {
+        val known = securities.filter { it.currency == currency }.flatMap { listOfNotNull(it.realized, it.unrealizedChange) } +
+            listOfNotNull(cash[currency]?.net, variationMargin[currency])
+        return known.takeIf { it.isNotEmpty() }?.sum(currency)
+    }
+
     fun total(currency: CurrencyCode): Money? {
         if (gap != null || currency !in currencies) return null
         val rows = securities.filter { it.currency == currency }
         if (rows.any { it.net == null }) return null
-        return rows.mapNotNull { it.net }.sum(currency) + (unassigned[currency]?.net ?: Money.zero(currency))
+        return rows.mapNotNull { it.net }.sum(currency) + (unassigned[currency]?.net ?: Money.zero(currency)) +
+            (variationMargin[currency] ?: Money.zero(currency))
     }
 }
 
@@ -107,18 +116,20 @@ class FinancialHistory(
     private val checked = PortfolioConsistency.check(latest, known).let { it.ok && it.totalChecked } &&
         latest.cashObserved && latest.totalValueObserved
     private val series: List<SecurityHistory>
-    private val byDay = ops.groupBy { it.ts.moscowDate() }.toSortedMap()
-    private val unknown = ops.filter { it.type == OperationType.OTHER && !it.isPayoutOrCost() &&
-        !OperationLedger.isExternal(it) && it.rawType != DIVIDEND_TRANSFER || it.isTrade() && it.instrumentUid == null ||
-        it.type in setOf(OperationType.AMORTIZATION, OperationType.REPAYMENT) && it.instrumentUid == null }
+    private val classified = ops.map(::PeriodMovement)
+    private val byDay = classified.groupBy { it.day }.toSortedMap()
+    private val unknown = classified.filter { it.gap != null }
     private val cashRows: Map<InstrumentUid?, List<Operation>>
     private val marks: Map<LocalDate, PortfolioSnapshot>
+    private val checkedDays: Set<LocalDate>
 
     init {
         val changes = actions?.ordered.orEmpty().filter { it.effectiveAt <= latest.takenAt }
         for (change in changes.asReversed()) terminal[change.from] = end(change.to)
-        cashRows = ops.filter { it.isPayoutOrCost() }.groupBy { attributedUid(it)?.let(::end) }
-        val movements = ops.filter { it.isInstrumentMovement() || it.type == OperationType.AMORTIZATION || it.type == OperationType.REPAYMENT }
+        cashRows = classified.filter { it.kind == MovementKind.PAYOUT_OR_COST }
+            .map { it.operation }.groupBy { attributedUid(it)?.let(::end) }
+        val movements = classified.filter { it.kind.movesInstrument || it.kind == MovementKind.PRINCIPAL }
+            .map { it.operation }
             .filter { it.instrumentUid != null }.groupBy { end(it.instrumentUid!!) }
         val checkpoints = prior.filter { it.accountId == latest.accountId && it.takenAt < latest.takenAt && it.operationsSynced &&
             it.cashObserved && it.totalValueObserved && it.takenAt.moscowDate() == it.tradingDate &&
@@ -128,13 +139,17 @@ class FinancialHistory(
             it.takenAt.moscowDate() == it.tradingDate && PortfolioConsistency.check(it, known).let { report -> report.ok && report.totalChecked } }
         marks = (checkpoints + recovered).groupBy { it.tradingDate }.mapNotNull { (day, points) ->
             val point = points.singleOrNull() ?: return@mapNotNull null
-            if (byDay[day].orEmpty().any { it.ts > point.takenAt } ||
+            if (byDay[day].orEmpty().any { it.operation.ts > point.takenAt } ||
                 changes.any { it.effectiveAt.moscowDate() == day && it.effectiveAt > point.takenAt }) null else day to point
         }.toMap()
+        val ambiguous = (prior + latest).filter { it.accountId == latest.accountId }
+            .groupingBy { it.tradingDate }.eachCount().filterValues { it != 1 }.keys
+        val late = operations.filter { it.accountId == latest.accountId && it.state == OperationState.EXECUTED &&
+            it.ts > latest.takenAt }.map { it.ts.moscowDate() }.toSet()
+        checkedDays = checkpoints.map { it.tradingDate }.toSet() - ambiguous - late
         val instruments = checkpoints.flatMap { it.positions }.map { end(it.instrumentUid) }
         val dates = java.util.TreeSet(sessions)
-        val lastUnknown = unknown.filter { it.instrumentUid == null && (it.isInstrumentMovement() || it.type != OperationType.OTHER) }
-            .maxOfOrNull { it.ts.moscowDate() }
+        val lastUnknown = unknown.filter { it.operation.instrumentUid == null }.maxOfOrNull { it.day }
         series = (movements.keys + instruments + cashRows.keys.filterNotNull()).map { uid ->
             SecurityHistory(uid, changes.filter { end(it.from) == uid }, movements[uid].orEmpty(), checkpoints,
                 known, bars, dates, snapshotGap, checked, lastUnknown, marks)
@@ -157,8 +172,12 @@ class FinancialHistory(
     fun period(from: LocalDate, through: LocalDate): FinancialPeriod {
         require(from <= through && through <= latest.tradingDate)
         val range = from..through
-        val flows = byDay.subMap(from, through.plusDays(1)).values.flatten()
-        val cash = flows.filter { it.isPayoutOrCost() }.cashByCurrency()
+        val slice = byDay.subMap(from, through.plusDays(1)).values.flatten()
+        val flows = slice.map { it.operation }
+        val unresolved = slice.gaps()
+        val margin = slice.filter { it.kind == MovementKind.VARIATION_MARGIN }.map { it.operation.amount }
+            .groupBy { it.currency }.mapValues { (currency, amounts) -> amounts.sum(currency) }
+        val cash = slice.filter { it.kind == MovementKind.PAYOUT_OR_COST }.map { it.operation }.cashByCurrency()
         val unassigned = cashRows[null].orEmpty().filter { it.ts.moscowDate() in range }.cashByCurrency()
         val rows = series.flatMap { history ->
             val payouts = cashRows[history.uid].orEmpty().filter { it.ts.moscowDate() in range }.cashByCurrency()
@@ -170,8 +189,8 @@ class FinancialHistory(
             flows.any { it.amount.currency != base } || opening.cash + flows.map { it.amount }.sum(base) != closing.cash)
         val gap = snapshotGap ?: when {
             cashMismatch -> ResultGap.SNAPSHOT
-            through < firstDay && opening == null -> ResultGap.HISTORY
-            unknown.any { it.ts.moscowDate() in range } -> ResultGap.MOVEMENT
+            from < firstDay && opening == null -> ResultGap.HISTORY
+            unresolved.isNotEmpty() -> ResultGap.MOVEMENT
             !checked -> ResultGap.SNAPSHOT
             else -> null
         }
@@ -179,15 +198,24 @@ class FinancialHistory(
             !checked || snapshotGap != null -> null
             closing != null -> closing.totalValue
             through < firstDay -> null
-            rows.any { it.closing == null || it.currency != base } || unknown.any { it.ts.moscowDate() > through } -> null
+            rows.any { it.closing == null || it.currency != base } || unknown.any { it.day > through } -> null
             else -> {
-                val subsequent = byDay.tailMap(through.plusDays(1)).values.flatten()
+                val subsequent = byDay.tailMap(through.plusDays(1)).values.flatten().map { it.operation }
                 if (subsequent.any { it.amount.currency != base || it.rawType == DIVIDEND_TRANSFER }) null
                 else latest.cash - subsequent.map { it.amount }.sum(base) + rows.mapNotNull { it.closing }.sum(base)
             }
         }
-        return FinancialPeriod(cash, unassigned, rows, value, gap, cash.keys + rows.map { it.currency } + base,
-            opening?.takenAt, closing?.takenAt)
+        // The two observed cutoffs must delimit the whole slice. Recovered marks only value holdings.
+        val measured = if (checked && latest.operationsSynced && !cashMismatch && opening != null && closing != null &&
+            opening.tradingDate in checkedDays && closing.tradingDate in checkedDays &&
+            slice.all { it.kind != MovementKind.UNKNOWN && it.kind != MovementKind.TRANSFER &&
+                it.operation.ts > opening.takenAt && it.operation.ts <= closing.takenAt }) {
+            val transfers = slice.filter { it.kind == MovementKind.EXTERNAL }.map { it.operation.amount }.sum(base)
+            snapshotResult(opening.totalValue, closing.totalValue, transfers)
+        } else null
+        val currencies = cash.keys + rows.map { it.currency } + margin.keys + unresolved.map { it.currency } + base
+        return FinancialPeriod(cash, unassigned, rows, value, gap, currencies,
+            opening?.takenAt, closing?.takenAt, margin, unresolved, measured)
     }
 
     private companion object {

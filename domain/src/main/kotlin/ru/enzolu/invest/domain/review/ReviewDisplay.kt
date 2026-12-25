@@ -1,0 +1,84 @@
+package ru.enzolu.invest.domain.review
+
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+
+data class ReviewDisplay(
+    val title: String,
+    val time: String,
+    val coverage: String,
+    val decisions: String,
+    val reason: String?,
+    val policy: String? = null,
+) {
+    fun summary(attempt: Int) = listOfNotNull(time, coverage, decisions, "Попытка $attempt", policy, reason).joinToString(" · ")
+}
+
+private val moscow = DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm").withZone(ZoneId.of("Europe/Moscow"))
+
+internal fun PortfolioReviewReport.describeReview() = ReviewDisplay(
+    title = when (status) {
+        ReviewRunStatus.BLOCKED -> "Ревью остановлено"
+        ReviewRunStatus.FAILED -> "Ошибка ревью"
+        ReviewRunStatus.SUCCEEDED -> "Ревью завершено"
+        ReviewRunStatus.RUNNING -> "Ревью выполняется"
+    },
+    time = moscow.format(capturedAt) + " МСК",
+    coverage = if (!marketNewsEnabled) "Проверка рынка и новостей отключена" else when (coverage) {
+        ReviewCoverage.VERIFIED -> "Данные проверены"
+        ReviewCoverage.PARTIAL -> "Данные частичные"
+        ReviewCoverage.UNAVAILABLE -> "Нет проверенных данных"
+    },
+    decisions = if (decisions.isEmpty()) "Решений нет" else "Решений — ${decisions.size}",
+    policy = if (draftPolicy) "Черновик политики · решения предварительные" else null,
+    reason = when (blockedReason) {
+        null -> null
+        "VALIDATION_FAILED" -> "Ответ ИИ не прошёл проверку" + validationFailure?.description().orEmpty() +
+            ". Если повтор недоступен, запустите новое ревью."
+        "PROVIDER_FAILED", "NETWORK_ERROR", "SERVER_ERROR", "HTTP_ERROR", "TIMEOUT" ->
+            "Сервис ИИ недоступен. Повторите ревью позже."
+        "RATE_LIMITED", "DAILY_LIMIT" -> "Достигнут лимит запросов к ИИ. Дождитесь его обновления."
+        "LEDGER_UNAVAILABLE" -> "Не удалось проверить лимит запросов к ИИ."
+        "INPUT_TOO_LARGE" -> "Слишком много данных для ИИ. Сократите выборку счетов или отключите кандидатов."
+        "RESPONSE_TOO_LARGE", "INVALID_RESPONSE", "INVALID_ENVELOPE" -> "Сервис ИИ вернул неподходящий формат ответа."
+        "REVIEW_INPUT_EXPIRED" -> "Снимок этой попытки недоступен. Запустите новое ревью."
+        "REVIEW_ALREADY_SUCCEEDED" -> "Ревью уже завершено."
+        "REVIEW_BUSY" -> "Другая проверка уже выполняется."
+        "REVIEW_FAILED" -> "Не удалось подготовить ревью. Проверьте свежесть данных и повторите запуск."
+        "Проверенные данные рынка и новостей недоступны" ->
+            "Не удалось подтвердить рыночные данные. Обновите рынок и запустите ревью заново."
+        "ИИ-комментарий отключён", "DISABLED" -> "ИИ-комментарий отключён."
+        "Не найден выбранный счёт" -> "Выбранный счёт недоступен. Обновите портфель."
+        "Данных или утверждённой политики недостаточно для ревью", "DATA_OR_POLICY" ->
+            "Проверьте полноту портфеля и доступность политики."
+        else -> if (blockedReason.startsWith("Снимок портфеля") || blockedReason.startsWith("Выбранный счёт") ||
+            blockedReason.startsWith("Свежий полный снимок")) "Нужен свежий полный снимок. Обновите портфель."
+        else "Ревью не удалось выполнить. Проверьте статус источников."
+    },
+)
+
+private fun ValidationFailure.description(): String {
+    val field = when (section) {
+        "headline" -> "выводы"
+        "changes" -> "изменения"
+        "watch" -> "наблюдения"
+        "trades" -> "сделки"
+        "review" -> "решения"
+        else -> "входные данные"
+    }
+    val issue = when (code) {
+        "HEADLINE_COUNT", "ITEM_COUNT" -> "недопустимое число пунктов"
+        "UNKNOWN_FACT", "EVIDENCE_COUNT" -> "не подтверждены опорные факты"
+        "UNCITED_REFERENCE", "INVALID_REFERENCE" -> "неверная ссылка на факт"
+        "WRONG_INSTRUMENT", "UNKNOWN_INSTRUMENT", "DUPLICATE_INSTRUMENT" -> "неверно указан инструмент"
+        "CROSS_ACCOUNT" -> "смешаны данные разных счетов"
+        "INVALID_REPLACEMENT" -> "не подтверждены обе стороны замены"
+        "UNSUPPORTED_NUMBER" -> "число без ссылки на факт"
+        "DUPLICATE_TEXT" -> "повторяется вывод"
+        "UNADMITTED_ACTION", "UNAVAILABLE_CANDIDATE" -> "действие не допущено"
+        "INVALID_TEXT", "MISSING_PROSE" -> "недопустимый текст"
+        "INVALID_CODES", "DUPLICATE_FACT" -> "конфликт обозначений во входных данных"
+        else -> "изменение не подтверждено данными"
+    }
+    return " ($field${ordinal?.let { ", пункт $it" }.orEmpty()} — $issue)"
+}

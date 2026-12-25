@@ -1,6 +1,7 @@
 package ru.enzolu.invest.config
 
 import java.time.Clock
+import ru.enzolu.invest.digest.render.ScreenOutcome
 import java.time.Duration
 import java.time.Instant
 import ru.enzolu.invest.digest.collect.StoredAccount
@@ -18,6 +19,7 @@ data class WebIdeasResponse(
     val state: String,
     val candidates: List<WebIdeaItem> = emptyList(),
     val watchlist: List<WebWatchItem> = emptyList(),
+    val weeklySelection: ScreenOutcome? = null,
     val warnings: List<String> = emptyList(),
 )
 
@@ -51,8 +53,11 @@ class WebIdeasService(
     private val stored: () -> List<StoredAccount>,
     private val broker: BrokerPort,
     private val clock: Clock,
+    private val selection: () -> ScreenOutcome? = { null },
 ) {
-    fun read(): WebIdeasResponse {
+    fun read(): WebIdeasResponse = savedIdeas().copy(weeklySelection = selection())
+
+    private fun savedIdeas(): WebIdeasResponse {
         val candidates = runCatching { watchlist.candidates() }.getOrElse {
             return WebIdeasResponse("UNAVAILABLE", warnings = listOf("Кандидаты идей недоступны."))
         }

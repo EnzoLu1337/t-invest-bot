@@ -1,10 +1,18 @@
 package ru.enzolu.invest.digest.decision
 
+import java.time.Instant
+import ru.enzolu.invest.digest.analysis.Freshness
+import ru.enzolu.invest.digest.analysis.MarketCalendar
 import ru.enzolu.invest.domain.digest.DecisionRequest
+import ru.enzolu.invest.domain.digest.FactMetric
+import ru.enzolu.invest.domain.digest.FactSource
+import ru.enzolu.invest.domain.digest.FactUnit
 import ru.enzolu.invest.domain.digest.Fact
 import ru.enzolu.invest.domain.digest.TradeIdea
 import ru.enzolu.invest.domain.instrument.Instrument
 import ru.enzolu.invest.domain.instrument.InstrumentType
+import ru.enzolu.invest.domain.money.CurrencyCode
+import ru.enzolu.invest.domain.policy.Universe
 import ru.enzolu.invest.domain.instrument.InstrumentProfile
 import ru.enzolu.invest.domain.digest.FactValue
 import ru.enzolu.invest.domain.port.CandidateBuyBinding
@@ -12,6 +20,21 @@ import ru.enzolu.invest.domain.port.CandidatePromotion
 import ru.enzolu.invest.domain.port.CandidatePromotionEvidence
 import java.math.BigDecimal
 import ru.enzolu.invest.analytics.policy.TradeEvidence
+
+/** Recheck persisted screens against the active policy before emitting a review or a buy binding. */
+internal fun Universe.allowsCandidate(type: InstrumentType, board: String?, qualifiedOnly: Boolean): Boolean {
+    if (qualifiedOnly && !qualifiedInvestor || CurrencyCode.RUB !in currencies) return false
+    return when (type) {
+        InstrumentType.SHARE -> shares != "none"
+        InstrumentType.ETF -> funds
+        InstrumentType.BOND -> when (board) {
+            "TQOB" -> "ofz" in bonds
+            "TQCB" -> "corporate" in bonds
+            else -> false
+        }
+        InstrumentType.CURRENCY -> false
+    }
+}
 
 /** Local quote/profile context for an outside-portfolio candidate. */
 data class CandidateBuyContext(
@@ -26,6 +49,16 @@ data class CandidateBuyContext(
     val attributes: Map<String, String> = emptyMap(),
 )
 
+/** A quote must describe the same ruble price used by local pro forma. */
+internal fun CandidateBuyContext.hasCurrentQuote(at: Instant): Boolean {
+    val quote = facts.singleOrNull { it.metric == FactMetric.CLOSE_TO } ?: return false
+    val value = quote.value as? FactValue.Decimal ?: return false
+    return quote.id in binding.evidenceIds && quote.source == FactSource.MOEX_ISS &&
+        value.currency == CurrencyCode.RUB && value.unit == FactUnit.RUB_PER_UNIT &&
+        priceRub.signum() > 0 && value.amount.compareTo(priceRub) == 0 &&
+        MarketCalendar.freshness(quote.date, at, instrument.type == InstrumentType.BOND) == Freshness.FRESH
+}
+
 /**
  * Binds a model BUY to one screened candidate before any local trade planning.
  * The screen itself never satisfies this boundary. Identity, account scope and
@@ -39,6 +72,8 @@ internal object CandidateBuyAdmission {
 
     fun admit(request: DecisionRequest, binding: CandidateBuyBinding, evidence: CandidatePromotionEvidence,
         idea: TradeIdea, instrumentType: InstrumentType? = null): Result {
+        if (request.policy.status != ru.enzolu.invest.domain.policy.PolicyStatus.APPROVED ||
+            binding.instrumentRef !in request.candidateInstrumentRefs) return Result.Rejected("buy-not-admitted")
         val guard = CandidatePromotion.admitBuy(binding, evidence)
         if (guard !is ru.enzolu.invest.domain.port.CandidatePromotionResult.BoundBuy)
             return Result.Rejected((guard as? ru.enzolu.invest.domain.port.CandidatePromotionResult.Rejected)?.reason

@@ -114,5 +114,10 @@ class DigestArchiveJsonTest {
         root.getValue("schemaVersion").jsonPrimitive.content shouldBe "5"
         root.getValue("reviewReport").jsonObject.getValue("runId").jsonPrimitive.content shouldBe "41"
         DigestArchiveJson.reviewReport(encoded) shouldBe report.report()
+        val detailed = report.copy(blockedReason = "VALIDATION_FAILED", marketNewsEnabled = false, draftPolicy = true,
+            validationFailure = ru.enzolu.invest.domain.review.ValidationFailure("UNKNOWN_FACT", "headline", 1))
+        val current = DigestArchiveJson.encode(archive.copy(reviewReport = detailed))
+        DigestArchiveJson.reviewReport(current) shouldBe detailed.report()
+        DigestArchiveJson.reviewReport(current.replace("UNKNOWN_FACT", "sensitive"))?.validationFailure shouldBe null
     }
 }

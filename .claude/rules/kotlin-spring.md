@@ -12,6 +12,11 @@ paths:
   current Moscow date. Container health alone does not verify scheduled collection.
   The review component of `/status` reports the latest archived review. Check its
   age and blocked reason separately from the current portfolio and market states.
+  The Mini App refreshes status after review and retry. Preserve the review run ID in
+  the web DTO because retries share a snapshot timestamp. Admission requires the latest
+  cached validation failure on the same Moscow date under the date lock. For a REVIEW run, `digest_run.status=SENT`
+  means the archive was published. Read `reviewReport.status`, `coverage` and
+  `blockedReason` for the outcome. A successful `llm_call` only confirms transport.
 
 - Package `ru.enzolu.invest.<module>.<area>`; one responsibility per file, small related types may share a file.
 - `domain` and (later) `analytics` must not import Spring, Jakarta Persistence or kotlinx.serialization.

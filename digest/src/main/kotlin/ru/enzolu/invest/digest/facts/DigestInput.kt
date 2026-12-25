@@ -15,6 +15,8 @@ import ru.enzolu.invest.analytics.policy.RatingUnknownHeld
 import ru.enzolu.invest.digest.analysis.AccountAnalysis
 import ru.enzolu.invest.digest.decision.CandidateBuyContext
 import ru.enzolu.invest.digest.analysis.MarketCalendar
+import ru.enzolu.invest.digest.decision.hasCurrentQuote
+import ru.enzolu.invest.digest.decision.allowsCandidate
 import ru.enzolu.invest.domain.digest.DecisionRequest
 import ru.enzolu.invest.domain.digest.CloseReason
 import ru.enzolu.invest.domain.digest.ContextAvailability
@@ -39,6 +41,9 @@ import ru.enzolu.invest.domain.port.ShadowOrder
 import ru.enzolu.invest.domain.portfolio.PortfolioSnapshot
 import ru.enzolu.invest.domain.review.ReviewCandidate
 import ru.enzolu.invest.domain.policy.InvestmentPolicy
+import ru.enzolu.invest.domain.policy.PolicyStatus
+import ru.enzolu.invest.domain.port.CandidatePromotion
+import ru.enzolu.invest.domain.port.CandidatePromotionResult
 import ru.enzolu.invest.domain.port.MacroEvent
 
 /** Local analyses stay in digest and are not included in a provider or storage projection. */
@@ -65,11 +70,22 @@ data class DigestInput(
     internal val sandboxContext: SandboxRecommendationContext = SandboxRecommendationContext(),
     /** Candidate contexts are admitted only after exact identity and evidence checks. */
     internal val candidateBuyContexts: Map<String, CandidateBuyContext> = emptyMap(),
+    /** Local persisted account identities never leave the run. */
+    val accountRefsById: Map<Long, String> = emptyMap(),
     internal val reviewCandidates: List<ReviewCandidate> = emptyList(),
 ) {
     /** Add local candidate contexts after the portfolio sheet is built. */
-    fun withCandidateBuyContexts(contexts: Map<String, CandidateBuyContext>): DigestInput =
-        copy(candidateBuyContexts = contexts)
+    fun withCandidateBuyContexts(contexts: Map<String, CandidateBuyContext>): DigestInput {
+        val counts = contexts.values.groupingBy { it.binding.accountId to it.binding.uid }.eachCount()
+        return copy(candidateBuyContexts = contexts.filter { (ref, context) ->
+            val binding = context.binding
+            counts[binding.accountId to binding.uid] == 1 && binding.instrumentRef == ref &&
+                accountRefsById[binding.accountId] == binding.accountRef && binding.uid == context.instrument.uid &&
+                binding.code == context.instrument.ticker && ref !in instrumentUids && context.facts.all {
+                    it.accountRef == binding.accountRef && it.instrumentRef == ref
+                }
+        })
+    }
 
     fun withReviewCandidates(candidates: List<ReviewCandidate>): DigestInput =
         copy(reviewCandidates = candidates)
@@ -131,6 +147,7 @@ class DigestResearch internal constructor(
     val lines: List<String> = emptyList(),
     internal val verified: Set<Fact> = emptySet(),
     internal val withheld: Set<Fact> = emptySet(),
+    internal val fxGaps: List<String> = emptyList(),
 )
 
 /** Bounded structured facts available to the review layer. Raw research lines never leave this module. */
@@ -198,16 +215,28 @@ fun DigestInput.modelRequest(includeScreenedCandidates: Boolean = false): Decisi
                 observation.dimension == effective.dimension
         }
     }
-    val candidateFacts = candidateBuyContexts.values.flatMap { it.facts }
-        .filter { !it.metric.localOnly && it.date <= sheet.date }
+    val policy = policy ?: return null
+    val contexts = candidateBuyContexts.filterValues {
+        it.binding.accountRef in currentAccountRefs &&
+            policy.universe.allowsCandidate(it.instrument.type, it.instrument.classCode, it.instrument.qualifiedOnly)
+    }
+    val candidateFacts = contexts.values.flatMap { it.facts }
+        .filter { !it.metric.localOnly && it.date <= sheet.date && it !in research.withheld }
     val currentFacts = observations + effectiveDates + candidateFacts
     val codePattern = Regex("[A-Z0-9_./-]{1,32}")
     val instrumentsWithFacts = currentFacts.mapNotNull(Fact::instrumentRef).toSet()
     val codeMap = sheet.instruments.asSequence()
         .filter { it.ref in instrumentsWithFacts }
         .associate { it.ref to it.code.takeIf(codePattern::matches).orEmpty() }
-    val policy = policy ?: return null
-    val candidateCodes = candidateBuyContexts.values.associate { it.binding.instrumentRef to it.binding.code }
+    val candidateCodes = contexts.filterValues { row -> row.facts.any { it in candidateFacts } }
+        .mapValues { it.value.binding.code }
+    val tradable = contexts.filterValues { row ->
+        policy.status == PolicyStatus.APPROVED &&
+            CandidatePromotion.admitBuy(row.binding, row.evidence) is CandidatePromotionResult.BoundBuy &&
+            row.facts.all { it in candidateFacts && (it.metric == FactMetric.CLOSE_TO || it.date >= sheet.date.minusDays(2)) } &&
+            row.binding.evidenceIds.all { id -> row.facts.any { it.id == id } } &&
+            row.hasCurrentQuote(sheet.capturedAt)
+    }.keys
     val screenedCodes = if (includeScreenedCandidates) {
         reviewCandidates.associate { it.instrumentRef to it.code }
     } else {
@@ -293,7 +322,7 @@ fun DigestInput.modelRequest(includeScreenedCandidates: Boolean = false): Decisi
         heldInstrumentRefs = Collections.unmodifiableSet(instrumentUids.keys.intersect(
             sheet.accounts.flatMap { it.holdings.mapNotNull { holding -> holding.instrumentRef } }.toSet(),
         ).intersect(immutableCodes.keys)),
-        candidateInstrumentRefs = Collections.unmodifiableSet(candidateBuyContexts.keys),
+        candidateInstrumentRefs = Collections.unmodifiableSet(tradable),
         screenedCandidates = if (includeScreenedCandidates) reviewCandidates else emptyList(),
         rechecked = Collections.unmodifiableSet(observations.filter { it in research.verified }.map { it.id }.toSet()),
         policy = PolicyContext(policy.status, immutableAllocation, policy.strategic.maxDrawdownAlert),

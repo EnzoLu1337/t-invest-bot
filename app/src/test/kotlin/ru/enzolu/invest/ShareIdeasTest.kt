@@ -270,6 +270,7 @@ class ShareIdeasTest {
     private fun serviceForAccounts(
         bondScreen: BondScreener,
         advisor: IdeaAdvisor? = null,
+        screenClock: Clock = clock,
         accountRows: () -> List<StoredAccount>,
     ) = ShareIdeas(accountRows, { watched }, { view }, repo,
         ShareScreener({ requests++; check(!fail) { "private-error" }; setOf("ABC", "DEF", "GHI") }, { codes ->
@@ -278,7 +279,7 @@ class ShareIdeasTest {
         }, { code -> SecurityInfo(code, "issuer", null, null, false, false, now, qualifiedOnly = false) },
         { code, _, end -> generateSequence(end, ru.enzolu.invest.digest.analysis.MarketCalendar::previousTradingDay)
             .take(20).map { DailyBar(code, "TQBR", it, 1.toBigDecimal(), QuoteUnit.CURRENCY, 50000000.toBigDecimal()) }.toList()
-        }, { InstrumentActions(emptyList()) }), clock, { jobs.add(it) }, { overrides },
+        }, { InstrumentActions(emptyList()) }), screenClock, { jobs.add(it) }, { overrides },
         bondRepo, bondScreen, { codes -> codes.map { code ->
             BondSchedule(code, CurrencyCode.RUB, emptyList(), listOf(Amortization(
                 snapshot.tradingDate.plusDays(maturity), 100.toBigDecimal(), true)), emptyList(), now)
@@ -391,10 +392,13 @@ class ShareIdeasTest {
 
     @Test fun `only explicit refresh schedules work and weekly list is rechecked on read`() {
         service.report(false) shouldContain "нет отбора"
+        service.lastScreenState() shouldBe "IDLE"
         jobs.size shouldBe 0
         repeat(2) { service.report(true) shouldContain "Отбор запущен" }
         jobs.single().run()
+        service.lastScreenState() shouldBe "SAVED"
         val text = service.report(true)
+        service.lastScreenState() shouldBe "ALREADY_SAVED"
         text shouldContain "ABC"
         text shouldContain "Черновик"
         text shouldContain "P/E"
@@ -458,6 +462,7 @@ class ShareIdeasTest {
         bonds = null
         view = view.copy(load = PolicyLoad.Loaded(policy.copy(universe = policy.universe.copy(maxNewCandidatesPerWeek = 1))))
         service.report(true) shouldContain "лимит"
+        service.lastScreenState() shouldBe "BUDGET_USED"
         jobs.size shouldBe 1
         boards shouldBe 1
     }
@@ -473,6 +478,7 @@ class ShareIdeasTest {
             type = InstrumentType.SHARE, valueRub = 50.toBigDecimal())), 10.toBigDecimal()))
         maturity = 61
         service.report(true)
+        service.lastScreenState() shouldBe "NO_NEED"
         jobs.size shouldBe 0
         maturity = 60
         service.report(true) shouldContain "60 дней"
@@ -925,6 +931,17 @@ class ShareIdeasTest {
         jobs.size shouldBe 1
     }
 
+    @Test fun `saved government issue leaves the review when the current policy permits only corporate bonds`() {
+        service.report(true)
+        jobs.single().run()
+        val aliases = mapOf(1L to "A1")
+        service.reviewCandidates(now, aliases).any { it.code == issue.ticker } shouldBe true
+        view = view.copy(load = PolicyLoad.Loaded(policy.copy(universe = policy.universe.copy(bonds = setOf("corporate")))))
+        service.reviewCandidates(now, aliases).any { it.code == issue.ticker } shouldBe false
+        service.candidateBuyContexts(now, aliases).values.any { it.instrument.uid == issue.uid } shouldBe false
+        jobs.size shouldBe 1
+    }
+
     @Test fun `watched fund candidate binds exact close and local pro forma`() {
         service.report(true)
         jobs.single().run()
@@ -937,10 +954,12 @@ class ShareIdeasTest {
             WatchOrigin.SCREEN, "funds", screen.need.name, item.score, status = WatchStatus.WATCHED,
             lastResearchedAt = now)
 
-        val contexts = service.candidateBuyContexts(now)
+        val contexts = service.candidateBuyContexts(now, mapOf(1L to "A1"))
 
         contexts.values.single().instrument.type shouldBe InstrumentType.ETF
         contexts.values.single().binding.code shouldBe "FUND3"
+        contexts.values.single().binding.accountRef shouldBe "A1"
+        contexts.values.single().facts.all { it.accountRef == "A1" } shouldBe true
         contexts.values.single().priceRub shouldBe 1.toBigDecimal()
     }
 
@@ -958,11 +977,18 @@ class ShareIdeasTest {
             BoardQuote("TQBR", "ABC", "ABC", shareDay, 1.toBigDecimal(), 1, 1, "RUB"),
             null, shareDay.plusDays(60))
 
-        val context = service.candidateBuyContexts(now).values.single()
+        val context = service.candidateBuyContexts(now, mapOf(1L to "A1")).values.single()
 
         context.facts.single { it.metric == ru.enzolu.invest.domain.digest.FactMetric.DIVIDEND_YIELD }
             .value shouldBe ru.enzolu.invest.domain.digest.FactValue.Decimal(
                 7.5.toBigDecimal(), ru.enzolu.invest.domain.digest.FactUnit.PERCENT)
+        context.binding.accountRef shouldBe "A1"
+        context.facts.all { it.accountRef == "A1" } shouldBe true
+        service.reviewCandidates(now, mapOf(1L to "A1"), listOf(context)).isEmpty() shouldBe true
+        service.reviewCandidates(now, emptyMap()).isEmpty() shouldBe true
+        service.candidateBuyContexts(now, emptyMap()).isEmpty() shouldBe true
+        context.facts.single { it.metric == ru.enzolu.invest.domain.digest.FactMetric.CLOSE_TO }.date shouldBe shareDay
+        context.tradeEvidence.getValue("F900003").date shouldBe shareDay
         context.tradeEvidence.keys.contains("F900002") shouldBe true
         context.attributes["screenReasons"] shouldBe "PE"
         context.attributes["sectorMedianPe"] shouldBe "5"
@@ -984,7 +1010,7 @@ class ShareIdeasTest {
             1, 1, 1, listOf(candidate),
         )
 
-        val review = service.reviewCandidates(now).single()
+        val review = service.reviewCandidates(now, mapOf(1L to "A1")).single()
 
         review.coverage shouldBe ru.enzolu.invest.domain.review.ReviewCoverage.PARTIAL
         review.attributes["assetClass"] shouldBe "SHARE"
@@ -998,12 +1024,16 @@ class ShareIdeasTest {
         review.attributes["fcfStatus"] shouldBe "UNAVAILABLE"
         review.attributes["newsCoverage"] shouldBe "UNAVAILABLE"
         review.attributes["recentVerifiedEventIds"] shouldBe "UNAVAILABLE"
+        review.evidence.single().date shouldBe shareDay
+        view = view.copy(load = PolicyLoad.Loaded(policy.copy(universe = policy.universe.copy(qualifiedInvestor = false))))
+        stored = requireNotNull(stored).copy(candidates = listOf(candidate.copy(qualifiedOnly = true)))
+        service.reviewCandidates(now, mapOf(1L to "A1")).isEmpty() shouldBe true
     }
 
     @Test
     fun `screen evidence ids stay unique across eligible accounts`() {
         val candidate = ScreenCandidate(
-            InstrumentUid("ABC"), "ABC", "ABC", "financial", "issuer", false,
+            InstrumentUid("uid-private"), "ABC", "ABC", "financial", "issuer", false,
             1.toBigDecimal(), 5.toBigDecimal(), 50_000_000.toBigDecimal(),
             null, setOf("PE"),
         )
@@ -1011,14 +1041,20 @@ class ShareIdeasTest {
             FinancialObservation.weekOf(now), shareDay, ShareNeed.UNDERWEIGHT,
             1, 1, 1, listOf(candidate),
         )
-        val second = account.copy(id = 2, brokerAccountId = "second")
-        val secondSync = AccountSync(second, snapshot.copy(accountId = 2), ConsistencyReport(emptyList(), true), emptyMap(), 0)
+        val dfa = account.copy(id = 2, brokerAccountId = "digital", brokerType = BrokerAccountType.DFA)
+        val second = account.copy(id = 3, brokerAccountId = "second")
+        val secondSync = AccountSync(second, snapshot.copy(accountId = 3), ConsistencyReport(emptyList(), true), emptyMap(), 0)
 
         val reviews = serviceForAccounts(screener(false), accountRows = {
-            listOf(StoredAccount(account, sync), StoredAccount(second, secondSync))
-        }).reviewCandidates(now)
+            listOf(StoredAccount(account, sync), StoredAccount(dfa, null), StoredAccount(second, secondSync))
+        }).reviewCandidates(now, mapOf(1L to "A1", 2L to "A2", 3L to "A3"))
 
         reviews.size shouldBe 2
+        reviews.map { it.accountRef }.toSet() shouldBe setOf("A1", "A3")
+        reviews.all { row -> row.evidence.all {
+            it.accountRef == row.accountRef && it.instrumentRef == row.instrumentRef
+        } } shouldBe true
+        reviews.none { it.instrumentRef == "uid-private" } shouldBe true
         reviews.map { it.evidence.single().id }.distinct().size shouldBe 2
     }
 
@@ -1140,5 +1176,67 @@ class ShareIdeasTest {
         reply shouldNotContain "ABC"
         reply shouldNotContain "Банк"
         jobs.size shouldBe 0
+    }
+    @Test
+    fun `scheduled selection publishes terminal failure without duplicate admission`() {
+        fail = true
+        view = view.copy(load = PolicyLoad.Loaded(policy.copy(universe = policy.universe.copy(bonds = emptySet(), funds = false))))
+        repeat(2) { service.report(true) }
+        jobs.size shouldBe 1
+        service.lastScreenState() shouldBe "RUNNING"
+        service.lastScreen().completedAt shouldBe null
+        jobs.single().run()
+        service.lastScreenState() shouldBe "SOURCE_FAILED"
+        service.lastScreen().nextEligibleAt shouldBe now.plusSeconds(3600)
+        service.lastScreen().detail shouldNotContain "private-error"
+        service.report(false)
+        service.lastScreenState() shouldBe "SOURCE_FAILED"
+        stored shouldBe null
+    }
+
+    @Test
+    fun `isolated share failure preserves remaining category slots`() {
+        fail = true
+        service.report(true)
+        jobs.single().run()
+        stored shouldBe null
+        (bonds != null) shouldBe true
+        (funds != null) shouldBe true
+        service.lastScreenState() shouldBe "PARTIAL"
+        service.lastScreen().category?.name shouldBe "SHARES"
+        service.lastScreen().selected shouldBe bonds!!.candidates.size + funds!!.candidates.size
+        (service.lastScreen().selected < policy.universe.maxNewCandidatesPerWeek) shouldBe true
+        watched.size shouldBe 0
+    }
+    @Test
+    fun `skipped inputs and market closures are visible without enqueuing a worker`() {
+        view = view.copy(overridesErrors = listOf("expired"))
+        service.report(true)
+        service.lastScreenState() shouldBe "INPUT_INCOMPLETE"
+        view = view.copy(overridesErrors = emptyList(),
+            load = PolicyLoad.Loaded(policy.copy(universe = policy.universe.copy(shares = "none", bonds = emptySet(), funds = false))))
+        service.report(true)
+        service.lastScreenState() shouldBe "NO_NEED"
+        view = view.copy(load = PolicyLoad.Loaded(policy))
+        val holiday = Instant.parse("2026-12-19T10:00:00Z")
+        sync = sync.copy(snapshot = snapshot.copy(takenAt = holiday.minusSeconds(86400),
+            tradingDate = LocalDate.parse("2026-12-18")))
+        val weekend = serviceForAccounts(screener(false), screenClock = Clock.fixed(holiday, ZoneOffset.UTC)) {
+            listOf(StoredAccount(account, sync))
+        }
+        weekend.report(true)
+        weekend.lastScreenState() shouldBe "MARKET_CLOSED"
+        jobs.size shouldBe 0
+    }
+
+    @Test
+    fun `a successful empty screen is distinct from source failure`() {
+        view = view.copy(load = PolicyLoad.Loaded(policy.copy(universe = policy.universe.copy(
+            bonds = emptySet(), funds = false, exclude = setOf("ABC", "DEF", "GHI")))))
+        service.report(true)
+        jobs.single().run()
+        service.lastScreenState() shouldBe "EMPTY"
+        stored!!.candidates.size shouldBe 0
+        service.lastScreen().nextEligibleAt shouldBe null
     }
 }

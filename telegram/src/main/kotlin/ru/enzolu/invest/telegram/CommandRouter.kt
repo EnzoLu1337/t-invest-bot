@@ -109,7 +109,8 @@ class CommandRouter(
                 Reply(review.value, navigation.related(Action.NEWS))
             }
         }
-        review?.checkRequest(data)?.let { request ->
+        if (data.startsWith("review:check:") && review != null) {
+            val request = review.checkRequest(data) ?: return { Reply("Проверка устарела. Запустите новое ревью.") }
             return { dialog.review(request) }
         }
         publications[data]?.let { item ->

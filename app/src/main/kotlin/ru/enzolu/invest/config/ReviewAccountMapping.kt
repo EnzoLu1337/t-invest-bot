@@ -1,13 +1,12 @@
 package ru.enzolu.invest.config
 
 import ru.enzolu.invest.digest.collect.PortfolioSync
+import ru.enzolu.invest.digest.review.PortfolioReviewService
 import ru.enzolu.invest.domain.portfolio.AccountKind
 
-/** Resolves the stable A1-style review alias only inside the local application. */
-fun resolveReviewAccount(sync: PortfolioSync, reviewAccountRef: String): String? {
-    val index = reviewAccountRef.removePrefix("A").toIntOrNull()?.takeIf { it > 0 } ?: return null
-    return sync.storedAccounts()
-        .filter { it.account.kind == AccountKind.REAL }
-        .sortedBy { it.account.id ?: Long.MAX_VALUE }
-        .getOrNull(index - 1)?.account?.brokerAccountId
+/** Resolve the cached run binding only against the same active account membership. */
+fun resolveReviewAccount(sync: PortfolioSync, service: PortfolioReviewService, runId: Long, ref: String): String? {
+    val active = sync.storedAccounts().map { it.account }.filter { it.active && it.kind == AccountKind.REAL }
+    val id = service.accountId(runId, ref, active.mapNotNull { it.id }.toSet()) ?: return null
+    return active.singleOrNull { it.id == id }?.brokerAccountId
 }

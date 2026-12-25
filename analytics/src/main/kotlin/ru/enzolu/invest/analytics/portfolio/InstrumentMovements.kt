@@ -1,7 +1,6 @@
 package ru.enzolu.invest.analytics.portfolio
 
 import java.time.Instant
-import ru.enzolu.invest.analytics.corporate.DIVIDEND_TRANSFER
 import ru.enzolu.invest.domain.instrument.InstrumentUid
 import ru.enzolu.invest.domain.operation.Operation
 import ru.enzolu.invest.domain.operation.OperationState
@@ -10,13 +9,11 @@ import ru.enzolu.invest.domain.operation.OperationType
 internal val outsideScope = setOf(
     "INSTRUMENT_TYPE_BOND", "INSTRUMENT_TYPE_CURRENCY", "INSTRUMENT_TYPE_FUTURES", "INSTRUMENT_TYPE_OPTION",
 )
-private val cashOnly = setOf(
-    DIVIDEND_TRANSFER, "OPERATION_TYPE_SERVICE_FEE", "OPERATION_TYPE_MARGIN_FEE", "OPERATION_TYPE_ACCRUING_VARMARGIN",
-    "OPERATION_TYPE_WRITING_OFF_VARMARGIN",
-)
 
-internal fun Operation.isInstrumentMovement(): Boolean = state == OperationState.EXECUTED &&
-    (isTrade() || type == OperationType.OTHER && !OperationLedger.isExternal(this) && rawType !in cashOnly)
+internal val MovementKind.movesInstrument: Boolean
+    get() = this == MovementKind.TRADE || this == MovementKind.EXPIRY || this == MovementKind.UNKNOWN
+
+internal fun Operation.isInstrumentMovement(): Boolean = state == OperationState.EXECUTED && movementKind().movesInstrument
 
 /** A missing UID is not evidence that a potentially relevant movement belongs to a different share. */
 fun Operation.canMoveShare(uid: InstrumentUid): Boolean = (instrumentUid == uid || instrumentUid == null && instrumentKind !in outsideScope) &&

@@ -5,6 +5,16 @@ import java.time.LocalDate
 import ru.enzolu.invest.domain.market.IssueRating
 import ru.enzolu.invest.domain.market.RatingCheck
 
+enum class RatingStage(val failed: Boolean = true) {
+    CONNECTION, BUSY, BROWSER_START, NAVIGATION, CHALLENGE, TIMEOUT, SEARCH_FAILED,
+    INVALID_ENVELOPE, PARSER_REJECTED, AGENCY_UNAVAILABLE, AGENCY_MISMATCH,
+    AGENCY_BUDGET(false), NO_RATING(false), INFORMATIONAL(false), CONFIRMED(false),
+}
+
+class RatingLookupException(val stage: RatingStage) : MarketDataException("Rating lookup failed") {
+    init { require(stage.failed) }
+}
+
 fun interface IssueRatingSource {
     fun search(isin: String, today: LocalDate): List<IssueRating>
     fun confirm(isin: String, row: IssueRating): Boolean = false

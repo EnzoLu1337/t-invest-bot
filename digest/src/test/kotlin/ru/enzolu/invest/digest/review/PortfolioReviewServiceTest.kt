@@ -20,7 +20,7 @@ import ru.enzolu.invest.domain.port.DecisionPort
 import ru.enzolu.invest.domain.portfolio.BrokerAccountType
 import java.math.BigDecimal
 import ru.enzolu.invest.domain.money.CurrencyCode
-import ru.enzolu.invest.domain.review.ReviewCoverage
+import ru.enzolu.invest.domain.review.*
 import ru.enzolu.invest.domain.review.ReviewRequest
 import ru.enzolu.invest.domain.review.ReviewRunStatus
 
@@ -44,6 +44,11 @@ class PortfolioReviewServiceTest {
             fixture.modelEligibleInput.policy,
             emptyMap(),
         )
+        val screen = ReviewCandidate("S1", "SYN", "A1", false,
+            listOf(ReviewEvidence("F800001", ReviewEvidenceSource.CANDIDATE_SCREEN, fixture.date,
+                "A1", "S1", "SCREEN_SCORE")), ReviewCoverage.PARTIAL)
+        fixture.input = fixture.input.withReviewCandidates(listOf(screen))
+            .copy(accountRefsById = mapOf(10L to "A1", 11L to "A2"))
         var captured: DecisionRequest? = null
         val service = PortfolioReviewService(
             clock = fixture.clock,
@@ -66,6 +71,13 @@ class PortfolioReviewServiceTest {
         ))
 
         captured!!.facts.map { it.id } shouldBe listOf("F1")
+        captured.screenedCandidates shouldBe emptyList()
+        captured.instrumentCodes.containsKey("S1") shouldBe false
+        val runId = requireNotNull(service.latest()).runId
+        service.accountId(runId, "A1", setOf(10L, 11L)) shouldBe 10L
+        service.accountId(runId, "A2", setOf(10L, 11L)) shouldBe null
+        service.accountId(runId, "A1", setOf(11L)) shouldBe null
+        service.accountId(runId + 1, "A1", setOf(10L, 11L)) shouldBe null
     }
 
     @Test
@@ -89,7 +101,7 @@ class PortfolioReviewServiceTest {
     }
 
     @Test
-    fun `retry reuses cached input and creates a second review run`() {
+    fun `preflight block cannot be retried into a second run`() {
         val fixture = DigestRunFixture()
         var builds = 0
         val service = PortfolioReviewService(
@@ -103,10 +115,8 @@ class PortfolioReviewServiceTest {
         val second = service.retry(first.runId)
 
         builds shouldBe 1
-        second.runId shouldBe 2L
-        second.attempt shouldBe 2
-        fixture.store.reviewReport(second.runId)?.attempt shouldBe 2
-        fixture.store.runs.count { it.role == ru.enzolu.invest.domain.digest.DigestRole.REVIEW } shouldBe 2
+        second.blockedReason shouldBe "REVIEW_INPUT_EXPIRED"
+        fixture.store.runs.size shouldBe 1
     }
 
     @Test
@@ -136,13 +146,56 @@ class PortfolioReviewServiceTest {
 
         val first = service.start(ReviewRequest(fixture.now, includeMarketNews = false, includeCandidates = false))
         first.blockedReason shouldBe "VALIDATION_FAILED"
+        service.canRetry(first.runId) shouldBe true
 
         val second = service.retry(first.runId)
 
         second.status shouldBe ReviewRunStatus.SUCCEEDED
+        service.canRetry(first.runId) shouldBe false
+        service.retry(first.runId).blockedReason shouldBe "REVIEW_INPUT_EXPIRED"
+        service.latest() shouldBe second
+        fixture.store.reviewReport(second.runId)?.attempt shouldBe 2
         modelCalls shouldBe 2
         candidateBuilds shouldBe 2
         inputBuilds shouldBe 1
+    }
+
+    @Test
+    fun `previous Moscow day cannot spend todays budget on a cached review`() {
+        val fixture = DigestRunFixture()
+        var calls = 0
+        val service = PortfolioReviewService(fixture.clock, fixture.store, { fixture.modelEligibleInput },
+            DecisionPort { calls++; Commentary.Valid(fixture.invalidDecision) }, fixture.destination)
+        val first = service.start(ReviewRequest(fixture.now, includeMarketNews = false))
+        service.canRetry(first.runId) shouldBe true
+        fixture.clock.current = fixture.date.atTime(21, 0).toInstant(java.time.ZoneOffset.UTC)
+        service.canRetry(first.runId) shouldBe false
+        service.retry(first.runId).blockedReason shouldBe "REVIEW_INPUT_EXPIRED"
+        service.latest() shouldBe first
+        fixture.store.runs.size shouldBe 1
+        calls shouldBe 1
+    }
+
+    @Test
+    fun `busy retry never replaces an archived failure and a superseding run wins under the lock`() {
+        val fixture = DigestRunFixture()
+        var calls = 0
+        fun newService() = PortfolioReviewService(fixture.clock, fixture.store, { fixture.modelEligibleInput },
+            DecisionPort { calls++; Commentary.Valid(fixture.invalidDecision) }, fixture.destination)
+        val service = newService()
+        val request = ReviewRequest(fixture.now, includeMarketNews = false)
+        val first = service.start(request)
+        fixture.store.withHeldDate(fixture.date) {
+            java.util.concurrent.CompletableFuture.supplyAsync { service.retry(first.runId) }
+                .get(5, java.util.concurrent.TimeUnit.SECONDS).blockedReason shouldBe "REVIEW_BUSY"
+        }
+        service.latest() shouldBe first
+        service.canRetry(first.runId) shouldBe true
+        val other = newService().start(request)
+        service.retry(first.runId).blockedReason shouldBe "REVIEW_INPUT_EXPIRED"
+        service.latest() shouldBe other
+        fixture.store.runs.size shouldBe 2
+        calls shouldBe 2
     }
 
     @Test
@@ -170,6 +223,8 @@ class PortfolioReviewServiceTest {
 
         result.status shouldBe ReviewRunStatus.SUCCEEDED
         researchCalls shouldBe 0
+        result.gaps shouldBe emptyList()
+        result.display.coverage shouldBe "Проверка рынка и новостей отключена"
     }
 
     @Test
@@ -248,6 +303,7 @@ class PortfolioReviewServiceTest {
 
         result.status shouldBe ReviewRunStatus.SUCCEEDED
         result.coverage shouldBe ReviewCoverage.UNAVAILABLE
+        result.display.summary(result.attempt).contains("Черновик политики") shouldBe true
         calls shouldBe 1
         fixture.store.reviewReport(result.runId) shouldBe result
     }
@@ -270,6 +326,13 @@ class PortfolioReviewServiceTest {
 
         result.status shouldBe ReviewRunStatus.BLOCKED
         result.blockedReason shouldBe "VALIDATION_FAILED"
+        result.validationFailure?.code shouldBe "HEADLINE_COUNT"
+        var calls = 0
+        val restarted = PortfolioReviewService(fixture.clock, fixture.store, { error("no rebuild") },
+            DecisionPort { calls++; error("no model") }, fixture.destination)
+        restarted.read(result.runId) shouldBe result
+        restarted.retry(result.runId).blockedReason shouldBe "REVIEW_INPUT_EXPIRED"
+        calls shouldBe 0
         fixture.store.reviewReport(result.runId)?.decisions shouldBe emptyList()
     }
 
@@ -333,8 +396,20 @@ class PortfolioReviewServiceTest {
         val result = service.start(ReviewRequest(fixture.now, includeMarketNews = false, includeCandidates = false))
 
         result.status shouldBe ReviewRunStatus.FAILED
-        result.blockedReason shouldBe "IllegalStateException"
+        result.blockedReason shouldBe "REVIEW_FAILED"
         fixture.store.reviewReport(result.runId) shouldBe result
         fixture.store.runs.single().status shouldBe ru.enzolu.invest.domain.digest.DigestRunStatus.SENT
+    }
+    @Test
+    fun `text alone cannot start a model call when market checks are requested`() {
+        val fixture = DigestRunFixture()
+        var calls = 0
+        val service = PortfolioReviewService(fixture.clock, fixture.store, { fixture.modelEligibleInput },
+            DecisionPort { calls++; error("no model") }, fixture.destination,
+            research = { it.copy(research = ru.enzolu.invest.digest.facts.DigestResearch(lines = listOf("Текст"))) })
+        val result = service.start(ReviewRequest(fixture.now))
+        calls shouldBe 0
+        result.coverage shouldBe ReviewCoverage.PARTIAL
+        result.status shouldBe ReviewRunStatus.BLOCKED
     }
 }

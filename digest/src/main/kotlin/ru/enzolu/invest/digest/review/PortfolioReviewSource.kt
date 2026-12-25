@@ -9,4 +9,5 @@ interface PortfolioReviewSource {
     fun read(runId: Long): PortfolioReviewReport?
     fun start(request: ReviewRequest): PortfolioReviewReport
     fun retry(runId: Long): PortfolioReviewReport
+    fun canRetry(runId: Long): Boolean = false
 }

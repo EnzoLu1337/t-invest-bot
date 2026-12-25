@@ -1,6 +1,11 @@
 package ru.enzolu.invest
 
+import com.sun.net.httpserver.HttpServer
 import io.kotest.matchers.shouldBe
+import io.kotest.matchers.string.shouldNotContain
+import java.net.InetSocketAddress
+import java.net.URI
+import java.util.concurrent.CopyOnWriteArrayList
 import java.math.BigDecimal
 import java.nio.file.Path
 import java.time.Clock
@@ -19,9 +24,24 @@ import org.springframework.test.context.DynamicPropertyRegistry
 import org.springframework.test.context.DynamicPropertySource
 import org.junit.jupiter.api.Test
 import ru.enzolu.invest.digest.review.PortfolioReviewService
-import ru.enzolu.invest.domain.digest.Commentary
-import ru.enzolu.invest.domain.digest.DecisionSet
-import ru.enzolu.invest.domain.digest.EvidenceStatement
+import ru.enzolu.invest.digest.run.DigestRunner
+import ru.enzolu.invest.digest.run.RunReply
+import ru.enzolu.invest.domain.digest.DigestRunKind
+import ru.enzolu.invest.domain.port.CbrEvents
+import ru.enzolu.invest.domain.port.DigestRunStore
+import ru.enzolu.invest.domain.port.FetchedPage
+import ru.enzolu.invest.domain.port.Headline
+import ru.enzolu.invest.domain.port.KEY_TABLE
+import ru.enzolu.invest.domain.port.LastIssue
+import ru.enzolu.invest.domain.port.LlmLedger
+import ru.enzolu.invest.domain.port.NewsPage
+import ru.enzolu.invest.domain.port.NewsSource
+import ru.enzolu.invest.domain.port.RateSource
+import ru.enzolu.invest.domain.port.ResearchPages
+import ru.enzolu.invest.domain.review.ReviewCoverage
+import ru.enzolu.invest.llm.CallMeter
+import ru.enzolu.invest.llm.OmniRouteDecisionAdapter
+import tools.jackson.databind.json.JsonMapper
 import ru.enzolu.invest.domain.digest.MarketSession
 import ru.enzolu.invest.domain.digest.SendOutcome
 import ru.enzolu.invest.domain.instrument.Instrument
@@ -68,6 +88,7 @@ import ru.enzolu.invest.storage.PostgresTestcontainer
     "invest.market.sync-on-startup=false",
     "invest.schedule.collection-cron=-",
     "invest.digest.automatic-enabled=false",
+    "invest.digest.research-enabled=true",
     "invest.digest.omniroute.enabled=false",
     "invest.corporate-events.enabled=false",
     "invest.corporate-events.cron=-",
@@ -84,9 +105,17 @@ class PortfolioReviewIntegrationTest @Autowired constructor(
     private val curve: GCurveRepository,
     private val dataSource: javax.sql.DataSource,
     private val broker: NoCallBroker,
+    private val status: ru.enzolu.invest.config.OperationalStatusService,
+    private val feed: SyntheticFeed,
+    private val endpoint: LocalModel,
+    private val ledger: LlmLedger,
+    private val store: DigestRunStore,
+    private val runner: DigestRunner,
+    private val issue: LastIssue,
+    private val clock: Clock,
 ) {
     @Test
-    fun `review persists a report through postgres without broker writes`() {
+    fun `partial review rejection and manual retry survive reload independently of official delivery`() {
         seedPortfolio()
 
         val result = review.start(ReviewRequest(TEST_NOW, includeMarketNews = false, includeCandidates = false))
@@ -99,6 +128,43 @@ class PortfolioReviewIntegrationTest @Autowired constructor(
         ).param("id", result.runId).query { rs, _ ->
             Triple(rs.getString("kind"), rs.getString("role"), rs.getString("status"))
         }.single() shouldBe Triple("REVIEW", "REVIEW", "SENT")
+
+        feed.reads shouldBe 0
+        ledger.calls(TEST_DATE).size shouldBe 1
+        endpoint.rejectNext = true
+        val rejected = review.start(ReviewRequest(TEST_NOW, includeCandidates = false))
+        rejected.coverage shouldBe ReviewCoverage.PARTIAL
+        rejected.status shouldBe ReviewRunStatus.BLOCKED
+        rejected.blockedReason shouldBe "VALIDATION_FAILED"
+        rejected.validationFailure?.code shouldBe "HEADLINE_COUNT"
+        rejected.decisions.size shouldBe 0
+        review.canRetry(rejected.runId) shouldBe true
+        ledger.calls(TEST_DATE).size shouldBe 2
+        val retried = review.retry(rejected.runId)
+        retried.status shouldBe ReviewRunStatus.SUCCEEDED
+        val web = ru.enzolu.invest.config.WebAppConfig().webStatusSource(status).read()
+        web.review.runId shouldBe retried.runId
+        web.review.title shouldBe retried.display.title
+        retried.attempt shouldBe 2
+        retried.evidence shouldBe rejected.evidence
+        feed.reads shouldBe 1
+        endpoint.requests.size shouldBe 3
+        endpoint.requests[1] shouldBe endpoint.requests[2]
+        endpoint.requests[1] shouldNotContain "review-integration-instrument"
+        endpoint.requests[1] shouldNotContain "synthetic-private-news"
+        ledger.calls(TEST_DATE).size shouldBe 3
+        val reopened = PortfolioReviewService(clock, store, { error("unexpected rebuild") }, null, "a".repeat(64))
+        reopened.read(rejected.runId)?.validationFailure shouldBe rejected.validationFailure
+        reopened.latest()?.runId shouldBe retried.runId
+        reopened.retry(rejected.runId).blockedReason shouldBe "REVIEW_INPUT_EXPIRED"
+        ledger.calls(TEST_DATE).size shouldBe 3
+        issue.firstPart() shouldBe null
+        runner.automatic(DigestRunKind.SCHEDULED) shouldBe RunReply.Delivered
+        issue.firstPart()?.day shouldBe TEST_DATE
+        reopened.latest()?.runId shouldBe retried.runId
+        ledger.calls(TEST_DATE).size shouldBe 4
+        endpoint.requests.size shouldBe 4
+        broker.calls.get() shouldBe 0
     }
 
     private fun seedPortfolio() {
@@ -137,6 +203,43 @@ class PortfolioReviewIntegrationTest @Autowired constructor(
         })
     }
 
+    class SyntheticFeed : NewsSource, CbrEvents, ResearchPages {
+        var reads = 0
+        override fun headlines() = NewsPage(listOf(Headline(1, "synthetic-private-news", TEST_NOW)), false)
+        override fun events(now: Instant) = NewsPage(emptyList(), false)
+        override fun rates(source: RateSource) = null
+        override fun mirror(item: Headline) = null
+        override fun keyTable() = FetchedPage(KEY_TABLE, "23.12.2026 16,50", TEST_NOW).also { reads++ }
+    }
+
+    class LocalModel : AutoCloseable {
+        private val mapper = JsonMapper.builder().build()
+        private val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        val requests = CopyOnWriteArrayList<String>()
+        @Volatile var rejectNext = false
+        val url = URI("http://127.0.0.1:${server.address.port}/v1")
+
+        init {
+            server.createContext("/v1/chat/completions") { exchange ->
+                val request = mapper.readTree(exchange.requestBody)
+                val payload = request.path("messages").path(1).path("content").asString()
+                requests += payload
+                val id = mapper.readTree(payload).path("facts").path(0).path("id").asString()
+                val headline = if (rejectNext) "[]" else """[{"text":"Снимок проверен [$id]","evidence":["$id"]}]"""
+                rejectNext = false
+                val content = """{"noMaterialChange":false,"headline":$headline,"changes":[],"watch":[],"trades":[],"review":[]}"""
+                val message = mapOf("role" to "assistant", "content" to content)
+                val body = mapper.writeValueAsBytes(mapOf("choices" to listOf(mapOf("finish_reason" to "stop", "message" to message))))
+                exchange.responseHeaders.add("Content-Type", "application/json")
+                exchange.sendResponseHeaders(200, body.size.toLong())
+                exchange.responseBody.use { it.write(body) }
+            }
+            server.start()
+        }
+
+        override fun close() = server.stop(0)
+    }
+
     @TestConfiguration(proxyBeanMethods = false)
     class Fakes {
         @Bean @Primary
@@ -151,16 +254,12 @@ class PortfolioReviewIntegrationTest @Autowired constructor(
         @Bean @Primary
         fun reviewCalendar(): TradingCalendar = TradingCalendar { MarketSession.Trading(TEST_NOW) }
 
+        @Bean @Primary fun syntheticFeed() = SyntheticFeed()
+        @Bean(destroyMethod = "close") fun localModel() = LocalModel()
+
         @Bean @Primary
-        fun reviewDecision(): DecisionPort = DecisionPort { request ->
-            val fact = request.facts.first()
-            Commentary.Valid(DecisionSet(
-                noMaterialChange = false,
-                headline = listOf(EvidenceStatement("Снимок проверен [${fact.id}]", listOf(fact.id))),
-                changes = emptyList(),
-                watch = emptyList(),
-            ))
-        }
+        fun reviewDecision(endpoint: LocalModel, ledger: LlmLedger, clock: Clock): DecisionPort =
+            OmniRouteDecisionAdapter(endpoint.url, "test-key", "test-model", meter = CallMeter(ledger, clock, 5))
 
         @Bean @Primary
         fun reviewBroker() = NoCallBroker()
@@ -210,7 +309,7 @@ class PortfolioReviewIntegrationTest @Autowired constructor(
     companion object {
         private val UID = InstrumentUid("review-integration-instrument")
         private val TEST_DATE = LocalDate.parse("2026-12-23")
-        private val TEST_NOW = Instant.parse("2026-12-23T16:00:00Z")
+        private val TEST_NOW = Instant.parse("2026-12-23T16:15:00Z")
 
         @JvmStatic
         @DynamicPropertySource

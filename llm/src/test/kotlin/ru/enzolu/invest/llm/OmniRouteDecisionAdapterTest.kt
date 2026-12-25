@@ -1,5 +1,6 @@
 package ru.enzolu.invest.llm
 
+import ru.enzolu.invest.domain.review.*
 import com.sun.net.httpserver.HttpExchange
 import com.sun.net.httpserver.HttpServer
 import io.kotest.assertions.throwables.shouldThrow
@@ -96,6 +97,32 @@ class OmniRouteDecisionAdapterTest {
     @AfterEach
     fun stopServers() {
         servers.forEach { it.stop(0) }
+    }
+
+    @Test
+    fun `candidate projection filters private attributes and rejects unbound identifiers before transport`() {
+        val fact = syntheticRequest.facts.first()
+        val row = ReviewCandidate("S1", "SYN", "A1", false,
+            listOf(ReviewEvidence("F800001", ReviewEvidenceSource.CANDIDATE_SCREEN, fact.date,
+                "A1", "S1", "SCREEN_SCORE")), ReviewCoverage.PARTIAL,
+            mapOf("assetClass" to "SHARE", "raw" to "private-uid", "sector" to "https://private.invalid",
+                "issuer" to "broker-secret", "pe" to "1.5"))
+        val clean = syntheticRequest.copy(screenedCandidates = listOf(row),
+            instrumentCodes = syntheticRequest.instrumentCodes + ("S1" to "SYN"))
+        val encoded = DecisionJson.encode(clean)
+        encoded shouldNotContain "broker-secret"
+        encoded shouldNotContain "private-uid"
+        encoded shouldNotContain "https://"
+        encoded shouldContain "SCREEN_SCORE"
+        encoded shouldContain "1.5"
+        val server = server { exchange -> reply(exchange, 200, envelope(candidate())) }
+        val invalid = row.copy(accountRef = "broker-secret", evidence = row.evidence.map { it.copy(accountRef = "broker-secret") })
+        listOf(clean.copy(screenedCandidates = listOf(invalid)),
+            clean.copy(instrumentCodes = clean.instrumentCodes + ("private-uid" to "TEST")),
+            clean.copy(facts = listOf(fact.copy(accountRef = "broker-secret")))).forEach {
+            adapter(server).decide(it) shouldBe Commentary.Absent(NoCommentary.INVALID_RESPONSE)
+        }
+        server.captured.size shouldBe 0
     }
 
     @Test

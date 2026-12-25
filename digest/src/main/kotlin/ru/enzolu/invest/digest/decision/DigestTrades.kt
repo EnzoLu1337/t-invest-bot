@@ -362,7 +362,8 @@ private fun DigestInput.resolveCandidate(
         candidate.instrument.lot <= 0 || candidate.priceRub.signum() <= 0 ||
         snapshot.takenAt.moscowDate() != sheet.date || snapshot.takenAt > sheet.capturedAt ||
         account.policy?.state == null) return null
-    if (idea.side != TradeSide.BUY || candidate.binding.accountRef != idea.accountRef) return null
+    if (idea.side != TradeSide.BUY || candidate.binding.accountRef != idea.accountRef ||
+        candidate.binding.accountId != snapshot.accountId) return null
     val benchmarkDimension = if (candidate.instrument.type == InstrumentType.BOND) "RGBITR" else "MCFTR"
     val index = candidate.benchmark?.let { expected -> request.facts.singleOrNull { it.id == expected.id } }
         ?: request.facts.singleOrNull { it.metric == FactMetric.INDEX_CLOSE && it.source == FactSource.MOEX_ISS &&

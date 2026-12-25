@@ -1446,7 +1446,7 @@ class CommandRouterTest {
             }, Clock.fixed(Instant.parse("2026-12-23T12:00:00Z"), ZoneOffset.UTC)),
         )
 
-        full.handle("/review no-news no-candidates account A1") shouldContain "Ревью портфеля"
+        full.handle("/review no-news no-candidates account A1") shouldContain "Ревью остановлено"
         full.handle("/review unknown") shouldContain "/review [news|no-news]"
         full.message(1, "/review", false)!!.html shouldBe "Неизвестная команда. Список команд: /help"
     }

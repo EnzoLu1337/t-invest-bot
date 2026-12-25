@@ -53,7 +53,7 @@ class IncomeReportTest {
         summary shouldContain "Test &lt;1&gt;"
         summary shouldNotContain "Test &lt;3&gt;"
         summary shouldContain "Выплаты после расходов: +2,00 ₽"
-        summary shouldContain "Итог: +72,00 ₽"
+        summary shouldContain "Итог по операциям: +72,00 ₽"
         summary shouldContain "Итог: +81,00 ₽"
         summary shouldNotContain "400,00"
         val list = view.render(IncomePage.SECURITIES, 0)
@@ -87,7 +87,7 @@ class IncomeReportTest {
         months shouldContain "+25,00 ₽"
         months shouldContain "+30,00 ₽"
         view.render(IncomePage.DAYS, 0).html shouldContain "220,00 ₽"
-        view.render(IncomePage.SUMMARY, 0).html shouldContain "Итог: +55,00 ₽"
+        view.render(IncomePage.SUMMARY, 0).html shouldContain "Итог по операциям: +55,00 ₽"
     }
 
     @Test
@@ -104,7 +104,7 @@ class IncomeReportTest {
         snapshots.flags = ru.enzolu.invest.domain.port.SnapshotFlags(now, now)
         ops.saveAll(listOf(row(BUY, "-75", -300000)))
         val summary = report(entry, days = 1).render(IncomePage.SUMMARY, 0).html
-        summary shouldContain "Итог: +20,00 ₽"
+        summary shouldContain "Итог по операциям: +20,00 ₽"
         summary shouldContain "восстановлен"
         report(entry, days = 1).render(IncomePage.DAYS, 0).html shouldContain "восстановлен"
         report(entry, days = 1).render(IncomePage.DETAILS, 0).html shouldContain "восстановлен"
@@ -139,5 +139,20 @@ class IncomeReportTest {
         summary shouldContain "Из них выплаты фондов: +3,00 ₽"
         summary shouldContain "Выплаты после расходов: +10,00 ₽"
         view.render(IncomePage.DIVIDENDS, 0).html shouldContain "FUND (фонд)"
+    }
+    @Test
+    fun `summary distinguishes checked result from margin and unresolved expirations`() {
+        val at = now.minusSeconds(86400)
+        snapshots.save(PortfolioSnapshot(1, at.moscowDate(), at, rub("243"), rub("243"), emptyList(), operationsSynced = true))
+        ops.saveAll(listOf(row(OTHER, "11", -3, "ACCRUING_VARMARGIN"), row(OTHER, "-4", -2, "OPTION_EXPIRATION")))
+        val html = report(stored(1)).render(IncomePage.SUMMARY, 0).html
+        html shouldContain "Результат по снимкам"
+        html shouldContain "+7,00 ₽"
+        html shouldContain "Вариационная маржа"
+        html shouldContain "+11,00 ₽"
+        html shouldContain "Экспирация опционов"
+        html shouldContain "01.10.2026"
+        html shouldNotContain "Итог по операциям: +7"
+        html shouldNotContain "never-print"
     }
 }

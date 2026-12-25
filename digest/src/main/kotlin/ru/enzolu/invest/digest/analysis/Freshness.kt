@@ -65,7 +65,9 @@ object MarketCalendar {
     /** Shares, funds and indices are fresh only with the expected close; bonds may lag up to 5 trading days. */
     fun freshness(lastClose: LocalDate?, now: Instant, bond: Boolean): Freshness {
         if (lastClose == null) return Freshness.NO_DATA
-        val lag = tradingDaysBetween(lastClose, expectedCloseDate(now))
+        val expected = expectedCloseDate(now)
+        if (lastClose > expected || !isTradingDay(lastClose)) return Freshness.STALE
+        val lag = tradingDaysBetween(lastClose, expected)
         return when {
             lag == 0 -> Freshness.FRESH
             bond && lag <= BOND_LAG_DAYS -> Freshness.LAGGING

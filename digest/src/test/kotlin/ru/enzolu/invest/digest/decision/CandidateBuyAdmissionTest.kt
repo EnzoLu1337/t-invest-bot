@@ -37,7 +37,8 @@ class CandidateBuyAdmissionTest {
                 CurrencyCode.RUB), FactSource.MOEX_ISS, day, accountRef = "main", instrumentRef = "I-CANDIDATE"),
         ),
         instrumentCodes = mapOf("I-CANDIDATE" to "SBER"),
-        policy = PolicyContext(ru.enzolu.invest.domain.policy.PolicyStatus.DRAFT,
+        candidateInstrumentRefs = setOf("I-CANDIDATE"),
+        policy = PolicyContext(ru.enzolu.invest.domain.policy.PolicyStatus.APPROVED,
             AssetClass.entries.associateWith { Band(Ratio(BigDecimal("0.10")), Ratio(BigDecimal("0.05"))) },
             Ratio(BigDecimal("0.20"))),
     )
@@ -102,7 +103,8 @@ class CandidateBuyAdmissionTest {
             valuation = EvidenceStatement("Цена фонда подтверждена [F2]", listOf("F2")),
             reason = EvidenceStatement("Ликвидность подтверждена [F2]", listOf("F2")),
         )
-        val badRequest = request.copy(facts = request.facts.map {
+        val badRequest = request.copy(instrumentCodes = mapOf("I-FUND" to "FUND"),
+            candidateInstrumentRefs = setOf("I-FUND"), facts = request.facts.map {
             if (it.id == "F2") it.copy(value = FactValue.Decimal(BigDecimal("250"), FactUnit.RATIO),
                 source = FactSource.TINVEST, instrumentRef = "I-FUND")
             else it.copy(instrumentRef = "I-FUND")
@@ -115,5 +117,14 @@ class CandidateBuyAdmissionTest {
         })
         CandidateBuyAdmission.admit(fundRequest, fundBinding, complete, fundIdea, InstrumentType.ETF) shouldBe
             CandidateBuyAdmission.Result.Accepted(fundBinding, fundIdea)
+    }
+
+    @Test
+    fun `draft policy and watch-only contexts cannot authorize a buy`() {
+        val draft = request.copy(policy = request.policy.copy(status = ru.enzolu.invest.domain.policy.PolicyStatus.DRAFT))
+        listOf(draft, request.copy(candidateInstrumentRefs = emptySet())).forEach {
+            CandidateBuyAdmission.admit(it, binding, complete, idea) shouldBe
+                CandidateBuyAdmission.Result.Rejected("buy-not-admitted")
+        }
     }
 }

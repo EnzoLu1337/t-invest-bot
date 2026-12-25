@@ -65,6 +65,7 @@ data class ReviewCandidate(
     val evidence: List<ReviewEvidence>,
     val coverage: ReviewCoverage,
     val attributes: Map<String, String> = emptyMap(),
+    val buyAdmitted: Boolean = false,
 ) {
     init {
         require(instrumentRef.isNotBlank()) { "Instrument ref must not be blank" }
@@ -95,6 +96,25 @@ data class ReplacementLink(
     }
 }
 
+/** Only application-owned values may be persisted or shown in review diagnostics. */
+data class ValidationFailure(val code: String, val section: String, val ordinal: Int? = null) {
+    init {
+        require(code in codes && section in sections)
+        require(ordinal == null || ordinal in 1..6)
+    }
+
+    private companion object {
+        val sections = setOf("input", "headline", "changes", "watch", "trades", "review")
+        val codes = setOf(
+            "DUPLICATE_FACT", "INVALID_CODES", "HEADLINE_COUNT", "ITEM_COUNT", "INCONSISTENT_CHANGE",
+            "NO_BASELINE", "DUPLICATE_TEXT", "STABILITY_CLAIM", "BASELINE_CLAIM", "UNKNOWN_INSTRUMENT",
+            "DUPLICATE_INSTRUMENT", "CHANGE_EVIDENCE", "CROSS_ACCOUNT", "INVALID_REPLACEMENT",
+            "UNADMITTED_ACTION", "UNAVAILABLE_CANDIDATE", "EVIDENCE_COUNT", "UNKNOWN_FACT", "WRONG_INSTRUMENT",
+            "INVALID_TEXT", "UNCITED_REFERENCE", "INVALID_REFERENCE", "UNSUPPORTED_NUMBER", "MISSING_PROSE",
+        )
+    }
+}
+
 data class PortfolioReviewReport(
     val runId: Long,
     val capturedAt: Instant,
@@ -106,7 +126,14 @@ data class PortfolioReviewReport(
     val gaps: List<String> = emptyList(),
     val blockedReason: String? = null,
     val attempt: Int = 1,
-)
+    val validationFailure: ValidationFailure? = null,
+    val marketNewsEnabled: Boolean = true,
+    val draftPolicy: Boolean = false,
+    /** Recomputed per HTTP request. Never persisted as a promise of availability. */
+    val retryAvailable: Boolean = false,
+) {
+    val display: ReviewDisplay get() = describeReview()
+}
 
 /** Durable representation embedded in a review archive. */
 data class ReviewArchiveState(
@@ -120,12 +147,15 @@ data class ReviewArchiveState(
     val gaps: List<String> = emptyList(),
     val blockedReason: String? = null,
     val attempt: Int = 1,
+    val validationFailure: ValidationFailure? = null,
+    val marketNewsEnabled: Boolean = true,
+    val draftPolicy: Boolean = false,
 ) {
     fun report() = PortfolioReviewReport(
-        runId, capturedAt, status, coverage, evidence, candidates, decisions, gaps, blockedReason, attempt,
+        runId, capturedAt, status, coverage, evidence, candidates, decisions, gaps, blockedReason, attempt, validationFailure, marketNewsEnabled, draftPolicy,
     )
 }
 
 fun PortfolioReviewReport.archiveState() = ReviewArchiveState(
-    runId, capturedAt, status, coverage, evidence, candidates, decisions, gaps, blockedReason, attempt,
+    runId, capturedAt, status, coverage, evidence, candidates, decisions, gaps, blockedReason, attempt, validationFailure, marketNewsEnabled, draftPolicy,
 )

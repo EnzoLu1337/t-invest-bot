@@ -4,6 +4,7 @@ import java.time.Clock
 import java.time.Instant
 import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import ru.enzolu.invest.analytics.policy.PolicyCheck
 import ru.enzolu.invest.analytics.policy.PortfolioState
 import ru.enzolu.invest.analytics.policy.ProForma
@@ -39,6 +40,7 @@ import ru.enzolu.invest.digest.policy.OverridesLoad
 import ru.enzolu.invest.digest.policy.OverridesSource
 import ru.enzolu.invest.digest.policy.PolicyLoad
 import ru.enzolu.invest.domain.instrument.InstrumentType
+import ru.enzolu.invest.digest.decision.allowsCandidate
 import ru.enzolu.invest.domain.instrument.InstrumentUid
 import ru.enzolu.invest.domain.instrument.Instrument
 import ru.enzolu.invest.domain.money.CurrencyCode
@@ -92,6 +94,22 @@ class ShareIdeas(
     private val candidateStore: Watchlist? = null,
 ) {
     private val running = AtomicBoolean()
+    private val selection = AtomicReference(ScreenOutcome(FinancialObservation.weekOf(clock.instant())))
+
+    fun lastScreen(): ScreenOutcome {
+        val week = FinancialObservation.weekOf(clock.instant())
+        return selection.get().takeIf { it.week == week } ?: ScreenOutcome(week)
+    }
+
+    fun lastScreenState(): String = lastScreen().state.name
+
+    private fun failedSelection(now: Instant, category: ScreenCategory) {
+        val end = clock.instant()
+        retryAfter = end.plusSeconds(3600)
+        selection.set(ScreenOutcome(FinancialObservation.weekOf(now), ScreenState.SOURCE_FAILED,
+            now, end, category, failedCategories = 1, nextEligibleAt = retryAfter))
+    }
+
     @Volatile private var retryAfter = Instant.MIN
 
     @Volatile private var reviewRetryAfter = Instant.MIN
@@ -103,10 +121,23 @@ class ShareIdeas(
         return report(start = false, ai = theses)
     }
 
-    fun report(start: Boolean): String = report(start, null)
+    @Synchronized
+    fun report(start: Boolean): String {
+        if (!start) return report(false, null)
+        val now = clock.instant()
+        return try {
+            report(true, null)
+        } catch (error: Exception) {
+            if (!running.get()) failedSelection(now, ScreenCategory.INPUT)
+            if (error is InterruptedException) Thread.currentThread().interrupt()
+            "Не удалось подготовить недельный отбор. Повтор возможен через час."
+        }
+    }
 
     /** Read persisted weekly screens for digest ranking without running selection or research. */
-    fun rankingCandidates(now: Instant): List<ResearchCandidate> {
+    fun rankingCandidates(now: Instant): List<ResearchCandidate> = rankingCandidates(now, forReview = false)
+
+    private fun rankingCandidates(now: Instant, forReview: Boolean): List<ResearchCandidate> {
         val week = FinancialObservation.weekOf(now)
         val policy = runCatching {
             val main = accounts().mapNotNull { it.sync }
@@ -162,6 +193,8 @@ class ShareIdeas(
         return buildList {
             history.find(week)?.let { screen ->
                 screen.candidates.forEach { candidate ->
+                    if (forReview && !policy.universe.allowsCandidate(InstrumentType.SHARE, "TQBR", candidate.qualifiedOnly))
+                        return@forEach
                     if (allowed(candidate.uid.value, candidate.ticker, candidate.isin)) add(
                         candidateState(candidate.reasons.size, CandidateFingerprint.shareParts(candidate)).let { current ->
                             val previous = previousStates[CandidateKind.SHARE to candidate.uid.value]
@@ -188,6 +221,8 @@ class ShareIdeas(
             }
             bonds.find(week)?.let { screen ->
                 screen.candidates.forEach { candidate ->
+                    if (forReview && !policy.universe.allowsCandidate(InstrumentType.BOND, candidate.board, candidate.qualifiedOnly))
+                        return@forEach
                     if (allowed(candidate.uid.value, candidate.ticker, candidate.isin)) add(
                         candidateState(candidate.score, CandidateFingerprint.bondParts(candidate)).let { current ->
                             val previous = previousStates[CandidateKind.BOND to candidate.uid.value]
@@ -195,7 +230,7 @@ class ShareIdeas(
                             ResearchCandidate(candidate.uid, candidate.ticker, CandidateCategory.BOND,
                                 candidate.score, screen.asOf, status, current.fingerprint, candidateChanges(previous, current),
                                 attributes(
-                                    "assetClass" to "BOND", "sector" to candidate.sector,
+                                    "assetClass" to "BOND", "sector" to candidate.sector, "board" to candidate.board,
                                     "issuer" to candidate.issuer, "issueYield" to candidate.yieldPercent.toPlainString(),
                                     "curveYield" to candidate.benchmark.toPlainString(),
                                     "durationDays" to candidate.durationDays.toString(),
@@ -216,6 +251,8 @@ class ShareIdeas(
             funds.find(week)?.let { screen ->
                 screen.candidates.forEach { candidate ->
                     val listing = candidate.listing
+                    if (forReview && !policy.universe.allowsCandidate(InstrumentType.ETF, "TQBR", listing.qualifiedOnly))
+                        return@forEach
                     if (allowed(listing.uid.value, listing.ticker, listing.isin)) add(
                         candidateState(candidate.score, CandidateFingerprint.fundParts(candidate)).let { current ->
                             val previous = previousStates[CandidateKind.FUND to listing.uid.value]
@@ -237,16 +274,28 @@ class ShareIdeas(
                     )
                 }
             }
-        }.distinctBy { it.category to it.uid }
+        }.groupBy { it.uid }.values.mapNotNull { rows ->
+            rows.singleOrNull()
+        }
     }
 
     /** Exposes newly screened identities with an explicit partial screen-only coverage state. */
-    fun reviewCandidates(now: Instant, accountRefs: Set<String> = emptySet()): List<ReviewCandidate> {
+    fun reviewCandidates(
+        now: Instant,
+        accountRefsById: Map<Long, String>,
+        admitted: Collection<CandidateBuyContext> = emptyList(),
+    ): List<ReviewCandidate> {
         val accounts = accounts().filter { it.account.brokerType != BrokerAccountType.DFA &&
-            it.sync?.let(PortfolioStates::isEligible) == true && (accountRefs.isEmpty() || it.account.brokerAccountId in accountRefs) }
+            it.sync?.let(PortfolioStates::isEligible) == true && it.account.id in accountRefsById }
         if (accounts.isEmpty()) return emptyList()
-        return rankingCandidates(now).take(12).flatMapIndexed { index, candidate ->
-            accounts.mapIndexed { accountIndex, account ->
+        return rankingCandidates(now, forReview = true).take(12).flatMapIndexed { index, candidate ->
+            accounts.mapIndexedNotNull { accountIndex, account ->
+                val accountId = requireNotNull(account.account.id)
+                val accountRef = accountRefsById.getValue(accountId)
+                // An admitted binding carries stronger evidence. Duplicate screen rows could downgrade it.
+                if (admitted.any { it.binding.uid == candidate.uid && it.binding.accountId == accountId })
+                    return@mapIndexedNotNull null
+                val reference = "S${index + 1}"
                 val coverageAttributes = when (candidate.category) {
                     CandidateCategory.SHARE -> mapOf(
                         "profitStatus" to "UNAVAILABLE",
@@ -261,16 +310,16 @@ class ShareIdeas(
                     )
                 }
                 ReviewCandidate(
-                    instrumentRef = candidate.uid.value,
+                    instrumentRef = reference,
                     code = candidate.ticker,
-                    accountRef = account.account.brokerAccountId,
+                    accountRef = accountRef,
                     held = false,
                     evidence = listOf(ReviewEvidence(
                         id = "F${800001 + index * 16 + accountIndex}",
                         source = ReviewEvidenceSource.CANDIDATE_SCREEN,
-                        date = now.moscowDate(),
-                        accountRef = account.account.brokerAccountId,
-                        instrumentRef = candidate.uid.value,
+                        date = candidate.date,
+                        accountRef = accountRef,
+                        instrumentRef = reference,
                         metric = "SCREEN_SCORE",
                         value = candidate.score.toBigDecimal(),
                         coverage = ReviewCoverage.PARTIAL,
@@ -347,12 +396,15 @@ class ShareIdeas(
         }
 
     /** Build only fully researched share, bond and fund contexts for the official recommendation request. */
-    fun candidateBuyContexts(now: Instant): Map<String, CandidateBuyContext> {
+    fun candidateBuyContexts(now: Instant, accountRefsById: Map<Long, String>): Map<String, CandidateBuyContext> {
         val store = candidateStore ?: return emptyMap()
-        val main = accounts().mapNotNull { it.sync?.let { sync -> it to sync } }
+        val main = accounts().filter { it.account.id in accountRefsById && it.account.brokerType != BrokerAccountType.DFA }
+            .mapNotNull { it.sync?.let { sync -> it to sync } }
             .filter { (_, sync) -> PortfolioStates.isEligible(sync) }
             .maxByOrNull { (_, sync) -> sync.snapshot.totalValue.amount } ?: return emptyMap()
         val account = main.first
+        val accountId = account.account.id ?: return emptyMap()
+        val accountRef = accountRefsById[accountId] ?: return emptyMap()
         val sync = main.second
         val view = analyze(sync) ?: return emptyMap()
         val policy = (view.load as? PolicyLoad.Loaded)?.policy ?: return emptyMap()
@@ -429,6 +481,7 @@ class ShareIdeas(
         return buildMap {
             var ordinal = 0
             watchedShares.forEach { (candidate, item) ->
+                if (!policy.universe.allowsCandidate(InstrumentType.SHARE, "TQBR", item.qualifiedOnly)) return@forEach
                 val index = ordinal++
                 val target = ReviewTarget(item.uid, item.ticker, item.isin, "TQBR")
                 val review = reviews.match(target) ?: return@forEach
@@ -448,14 +501,14 @@ class ShareIdeas(
                     ru.enzolu.invest.domain.digest.FactValue.Decimal(item.pe, ru.enzolu.invest.domain.digest.FactUnit.RATIO),
                     ru.enzolu.invest.domain.digest.FactSource.TINVEST, now.moscowDate(),
                     observedAt = review.checkedAt, fetchedAt = review.checkedAt,
-                    accountRef = account.account.brokerAccountId, instrumentRef = reference)
+                    accountRef = accountRef, instrumentRef = reference)
                 val quote = ru.enzolu.invest.domain.digest.Fact(quoteId,
                     ru.enzolu.invest.domain.digest.FactMetric.CLOSE_TO,
                     ru.enzolu.invest.domain.digest.FactValue.Decimal(review.quote.price,
                         ru.enzolu.invest.domain.digest.FactUnit.RUB_PER_UNIT, CurrencyCode.RUB),
-                    ru.enzolu.invest.domain.digest.FactSource.MOEX_ISS, now.moscowDate(),
+                    ru.enzolu.invest.domain.digest.FactSource.MOEX_ISS, review.quote.previous,
                     observedAt = review.checkedAt, fetchedAt = review.checkedAt,
-                    accountRef = account.account.brokerAccountId, instrumentRef = reference)
+                    accountRef = accountRef, instrumentRef = reference)
                 val dividend = item.dividendYield?.takeIf { it.signum() >= 0 }?.let {
                     ru.enzolu.invest.domain.digest.Fact(yieldId,
                         ru.enzolu.invest.domain.digest.FactMetric.DIVIDEND_YIELD,
@@ -463,12 +516,12 @@ class ShareIdeas(
                             ru.enzolu.invest.domain.digest.FactUnit.PERCENT),
                         ru.enzolu.invest.domain.digest.FactSource.TINVEST, now.moscowDate(),
                         observedAt = review.checkedAt, fetchedAt = review.checkedAt,
-                        accountRef = account.account.brokerAccountId, instrumentRef = reference)
+                        accountRef = accountRef, instrumentRef = reference)
                 }
                 val evidence = buildMap {
                     put(peId, TradeEvidence(now.moscowDate(), valuation = true))
                     dividend?.let { put(yieldId, TradeEvidence(now.moscowDate(), valuation = true)) }
-                    put(quoteId, TradeEvidence(now.moscowDate()))
+                    put(quoteId, TradeEvidence(review.quote.previous))
                 }
                 val oneLot = ProposedTrade(item.uid, ru.enzolu.invest.domain.policy.TradeSide.BUY, 1,
                     review.quote.lot, review.quote.price, 4, instrumentType = InstrumentType.SHARE)
@@ -477,8 +530,7 @@ class ShareIdeas(
                         ru.enzolu.invest.analytics.policy.TradeStatus.BLOCKED
                 }.getOrDefault(false)
                 if (!proFormaAccepted) return@forEach
-                val accountId = account.account.id ?: return@forEach
-                val binding = CandidateBuyBinding(item.uid, accountId, account.account.brokerAccountId, item.ticker,
+                val binding = CandidateBuyBinding(item.uid, accountId, accountRef, item.ticker,
                     setOf(peId, quoteId), reference)
                 val insight = shareFacts[item.uid]
                 fun status(metric: Ttm) = insight?.figures?.amounts?.get(metric)?.amount?.let {
@@ -516,6 +568,7 @@ class ShareIdeas(
                     ).filterValues { it != null }.mapValues { it.value!! }))
             }
             watchedBonds.forEach { (_, item) ->
+                if (!policy.universe.allowsCandidate(InstrumentType.BOND, item.board, item.qualifiedOnly)) return@forEach
                 val index = ordinal++
                 val target = ReviewTarget(item.uid, item.ticker, item.isin, item.board, item.maturity)
                 val review = reviews.match(target) ?: return@forEach
@@ -528,7 +581,7 @@ class ShareIdeas(
                     quote.faceUnit !in setOf("RUB", "SUR") || quote.maturity != item.maturity) return@forEach
                 val bar = bondScreen.bar(instrument, quote.previous) ?: return@forEach
                 val accrued = bar.accruedInterest?.takeIf { it.signum() >= 0 } ?: return@forEach
-                if (bar.unit != ru.enzolu.invest.domain.market.QuoteUnit.PERCENT_OF_NOMINAL ||
+                if (bar.date != quote.previous || bar.unit != ru.enzolu.invest.domain.market.QuoteUnit.PERCENT_OF_NOMINAL ||
                     bar.close != quote.price || bar.yieldPercent?.let { it == item.yieldPercent } != true ||
                     bar.secid != item.ticker || bar.board != item.board) return@forEach
                 val nominal = instrument.nominal?.amount ?: return@forEach
@@ -555,24 +608,24 @@ class ShareIdeas(
                         ru.enzolu.invest.domain.digest.FactUnit.PERCENT),
                     ru.enzolu.invest.domain.digest.FactSource.MOEX_ISS, now.moscowDate(),
                     observedAt = review.checkedAt, fetchedAt = review.checkedAt,
-                    accountRef = account.account.brokerAccountId, instrumentRef = reference)
+                    accountRef = accountRef, instrumentRef = reference)
                 val curve = ru.enzolu.invest.domain.digest.Fact(curveId,
                     ru.enzolu.invest.domain.digest.FactMetric.CURVE_YIELD,
                     ru.enzolu.invest.domain.digest.FactValue.Decimal(item.benchmark,
                         ru.enzolu.invest.domain.digest.FactUnit.PERCENT),
                     ru.enzolu.invest.domain.digest.FactSource.MOEX_ISS, now.moscowDate(),
                     observedAt = review.checkedAt, fetchedAt = review.checkedAt,
-                    accountRef = account.account.brokerAccountId, instrumentRef = reference,
+                    accountRef = accountRef, instrumentRef = reference,
                     dimension = item.durationDays.toString())
                 val price = ru.enzolu.invest.domain.digest.Fact(priceId,
                     ru.enzolu.invest.domain.digest.FactMetric.CLOSE_TO,
                     ru.enzolu.invest.domain.digest.FactValue.Decimal(dirtyPrice,
                         ru.enzolu.invest.domain.digest.FactUnit.RUB_PER_UNIT, CurrencyCode.RUB),
-                    ru.enzolu.invest.domain.digest.FactSource.MOEX_ISS, now.moscowDate(),
+                    ru.enzolu.invest.domain.digest.FactSource.MOEX_ISS, quote.previous,
                     observedAt = review.checkedAt, fetchedAt = review.checkedAt,
-                    accountRef = account.account.brokerAccountId, instrumentRef = reference)
+                    accountRef = accountRef, instrumentRef = reference)
                 val evidence = mapOf(yieldId to TradeEvidence(now.moscowDate(), valuation = true),
-                    curveId to TradeEvidence(now.moscowDate(), valuation = true), priceId to TradeEvidence(now.moscowDate()))
+                    curveId to TradeEvidence(now.moscowDate(), valuation = true), priceId to TradeEvidence(quote.previous))
                 val oneLot = ProposedTrade(item.uid, ru.enzolu.invest.domain.policy.TradeSide.BUY, 1,
                     instrument.lot, dirtyPrice, 4, instrumentType = InstrumentType.BOND)
                 val proFormaAccepted = runCatching {
@@ -580,8 +633,7 @@ class ShareIdeas(
                         ru.enzolu.invest.analytics.policy.TradeStatus.BLOCKED
                 }.getOrDefault(false)
                 if (!proFormaAccepted) return@forEach
-                val accountId = account.account.id ?: return@forEach
-                val binding = CandidateBuyBinding(item.uid, accountId, account.account.brokerAccountId, item.ticker,
+                val binding = CandidateBuyBinding(item.uid, accountId, accountRef, item.ticker,
                     setOf(yieldId, curveId, priceId), reference)
                 val schedule = runCatching { schedules(listOf(item.ticker)).singleOrNull { it.secid == item.ticker } }.getOrNull()
                 put(reference, CandidateBuyContext(binding,
@@ -607,6 +659,7 @@ class ShareIdeas(
                     ).filterValues { it != null }.mapValues { it.value!! }))
             }
             watchedFunds.forEach { (candidate, item) ->
+                if (!policy.universe.allowsCandidate(InstrumentType.ETF, "TQBR", item.listing.qualifiedOnly)) return@forEach
                 val index = ordinal++
                 val listing = item.listing
                 if (candidate.ticker != listing.ticker || candidate.isin != listing.isin) return@forEach
@@ -637,10 +690,10 @@ class ShareIdeas(
                     ru.enzolu.invest.domain.digest.FactMetric.CLOSE_TO,
                     ru.enzolu.invest.domain.digest.FactValue.Decimal(quote.price,
                         ru.enzolu.invest.domain.digest.FactUnit.RUB_PER_UNIT, CurrencyCode.RUB),
-                    ru.enzolu.invest.domain.digest.FactSource.MOEX_ISS, now.moscowDate(),
+                    ru.enzolu.invest.domain.digest.FactSource.MOEX_ISS, quote.previous,
                     observedAt = review.checkedAt, fetchedAt = review.checkedAt,
-                    accountRef = account.account.brokerAccountId, instrumentRef = reference)
-                val evidence = mapOf(closeId to TradeEvidence(now.moscowDate(), valuation = true))
+                    accountRef = accountRef, instrumentRef = reference)
+                val evidence = mapOf(closeId to TradeEvidence(quote.previous, valuation = true))
                 val oneLot = ProposedTrade(listing.uid, ru.enzolu.invest.domain.policy.TradeSide.BUY, 1,
                     quote.lot, quote.price, 4, instrumentType = InstrumentType.ETF)
                 val proFormaAccepted = runCatching {
@@ -648,8 +701,7 @@ class ShareIdeas(
                         ru.enzolu.invest.analytics.policy.TradeStatus.BLOCKED
                 }.getOrDefault(false)
                 if (!proFormaAccepted) return@forEach
-                val accountId = account.account.id ?: return@forEach
-                val binding = CandidateBuyBinding(listing.uid, accountId, account.account.brokerAccountId, listing.ticker,
+                val binding = CandidateBuyBinding(listing.uid, accountId, accountRef, listing.ticker,
                     setOf(closeId), reference)
                 put(reference, CandidateBuyContext(binding,
                     CandidatePromotionEvidence(true, true, true, true, proFormaAccepted, false), instrument, profile,
@@ -677,27 +729,31 @@ class ShareIdeas(
         val previous = MarketCalendar.previousTradingDay(day)
         val stored = accounts().filter { it.account.brokerType != BrokerAccountType.DFA }
         val syncs = stored.mapNotNull { it.sync }
+        fun skip(message: String, state: ScreenState = ScreenState.INPUT_INCOMPLETE, next: Instant? = null): String {
+            if (start && !running.get()) selection.set(ScreenOutcome(week, state, now, clock.instant(), nextEligibleAt = next))
+            return message
+        }
         val incomplete = "Нужен свежий полный снимок портфеля. Обновите через /portfolio."
         if (syncs.size != stored.size || syncs.any { account ->
                 val snapshot = account.snapshot
                 snapshot.takenAt > now || snapshot.takenAt.moscowDate() < previous ||
                     !snapshot.cashObserved || !snapshot.totalValueObserved || !account.consistency.ok
-            }) return incomplete
+            }) return skip(incomplete)
         val main = syncs.filter(PortfolioStates::isEligible).maxByOrNull { it.snapshot.totalValue.amount }
-            ?: return incomplete
-        val view = analyze(main) ?: return incomplete
-        val policy = (view.load as? PolicyLoad.Loaded)?.policy ?: return "Политика недоступна."
-        val overrides = (corrections.load() as? OverridesLoad.Loaded)?.overrides ?: return incomplete
-        val state = view.state ?: return incomplete
+            ?: return skip(incomplete)
+        val view = analyze(main) ?: return skip(incomplete)
+        val policy = (view.load as? PolicyLoad.Loaded)?.policy ?: return skip("Политика недоступна.")
+        val overrides = (corrections.load() as? OverridesLoad.Loaded)?.overrides ?: return skip(incomplete)
+        val state = view.state ?: return skip(incomplete)
         if (!view.cashValued || view.unvalued.isNotEmpty() || view.overridesErrors.isNotEmpty() ||
             state.totalRub.signum() <= 0 || state.cashRub.signum() < 0 ||
-            state.holdings.any { it.pieces.signum() <= 0 || it.valueRub.signum() <= 0 }) return incomplete
+            state.holdings.any { it.pieces.signum() <= 0 || it.valueRub.signum() <= 0 }) return skip(incomplete)
         val header = "<b>Недельный отбор</b>" +
             (if (policy.status == PolicyStatus.DRAFT) "\nЧерновик политики." else "") +
             "\nПо крупнейшему брокерскому счёту или ИИС."
         val universe = policy.universe
         if (CurrencyCode.RUB !in universe.currencies)
-            return "$header\nПолитика не предусматривает отбор в рублях."
+            return skip("$header\nПолитика не предусматривает отбор в рублях.", ScreenState.NO_NEED)
         val band = policy.strategic.allocation.getValue(AssetClass.SHARES)
         val shares = state.holdings.filter { it.type == InstrumentType.SHARE }.sumOf { it.valueRub }
         val need = if (universe.shares != "MOEXBMI") null else shareNeed(shares, state.cashRub, state.totalRub, band.target.value, band.band.value,
@@ -804,8 +860,20 @@ class ShareIdeas(
         }
         val select = canScreen && now >= retryAfter
         val review = wantReview && now >= reviewRetryAfter
+        if (!select && !(canScreen && now < retryAfter)) {
+            val reason = when {
+                wantScreen && available <= 0 -> ScreenState.BUDGET_USED
+                saved != null || fixed != null || savedFunds != null -> ScreenState.ALREADY_SAVED
+                else -> ScreenState.NO_NEED
+            }
+            skip(message, reason)
+        }
         if (!select && !review && !context.due) return message
-        if (!MarketCalendar.isTradingDay(day)) return "$message\nБлижайшая проверка в торговый день."
+        if (!MarketCalendar.isTradingDay(day)) {
+            val closed = "$message\nБлижайшая проверка в торговый день."
+            return if (select) skip(closed, ScreenState.MARKET_CLOSED,
+                MarketCalendar.nextTradingDay(day).atStartOfDay(ru.enzolu.invest.domain.time.MOSCOW).toInstant()) else closed
+        }
         if (!start && !running.get()) return if (select) "$message\nПо части бумаг за неделю ещё нет отбора."
             else "$message\nЗапустить сверку можно через /ideas screen."
         fun selectWeekly() {
@@ -813,35 +881,50 @@ class ShareIdeas(
             val prior = history.find(week)
             val previousBonds = bonds.find(week)
             val previousFunds = funds.find(week)
-            var left = budget - prior?.candidates.orEmpty().size - previousBonds?.candidates.orEmpty().size -
-                previousFunds?.candidates.orEmpty().size
+            val session = WeeklySelection(selection.get(), budget - prior?.candidates.orEmpty().size -
+                previousBonds?.candidates.orEmpty().size - previousFunds?.candidates.orEmpty().size)
             val pendingBonds = wantBonds && previousBonds == null
             val pendingFunds = wantFunds && previousFunds == null
-            if (left > 0 && need != null && prior == null) {
+            if (session.remaining > 0 && need != null && prior == null) {
                 val buckets = 1 + listOf(pendingBonds, pendingFunds).count { it }
-                val slots = 1 + (left - 1) / buckets
-                val result = screen.select(week, previous, need, policy.limits.liquidity.sharesMinAvgDailyValueRub,
-                    slots, eligible)
-                if (!history.save(result)) return
-                persistShareCandidates(result.candidates, result.need.name, now)
-                left -= result.candidates.size
+                val slots = 1 + (session.remaining - 1) / buckets
+                session.attempt(ScreenCategory.SHARES, slots, {
+                    screen.select(week, previous, need, policy.limits.liquidity.sharesMinAvgDailyValueRub, slots, eligible)
+                }) { result ->
+                    if (!history.save(result)) return@attempt null
+                    persistShareCandidates(result.candidates, result.need.name, now)
+                    result.candidates.size
+                }
             }
-            if (left > 0 && pendingBonds) {
-                val slots = if (pendingFunds) left - left / 2 else left
-                val result = bondScreen.select(week, previous, bondNeed, universe.bonds, policy.strategic.horizonYears,
-                    policy.limits.liquidity.bondsMinAvgDailyValueRub, slots) { allowedBond(it, false) }
-                if (!bonds.save(result)) return
-                persistBondCandidates(result.candidates, result.need.name, now)
-                left -= result.candidates.size
+            if (session.remaining > 0 && pendingBonds) {
+                val slots = if (pendingFunds) session.remaining - session.remaining / 2 else session.remaining
+                session.attempt(ScreenCategory.BONDS, slots, {
+                    bondScreen.select(week, previous, bondNeed, universe.bonds, policy.strategic.horizonYears,
+                        policy.limits.liquidity.bondsMinAvgDailyValueRub, slots) { allowedBond(it, false) }
+                }) { result ->
+                    if (!bonds.save(result)) return@attempt null
+                    persistBondCandidates(result.candidates, result.need.name, now)
+                    result.candidates.size
+                }
             }
-            if (left > 0 && pendingFunds) {
-                val result = fundScreen.select(week, previous, fundIdeas.need,
-                    policy.limits.liquidity.sharesMinAvgDailyValueRub, left, allowedFund)
-                if (funds.save(result)) persistFundCandidates(result.candidates, result.need.name, now)
+            if (session.remaining > 0 && pendingFunds) {
+                val slots = session.remaining
+                session.attempt(ScreenCategory.FUNDS, slots, {
+                    fundScreen.select(week, previous, fundIdeas.need,
+                        policy.limits.liquidity.sharesMinAvgDailyValueRub, slots, allowedFund)
+                }) { result ->
+                    if (!funds.save(result)) return@attempt null
+                    persistFundCandidates(result.candidates, result.need.name, now)
+                    result.candidates.size
+                }
             }
+            val outcome = session.finish(clock.instant())
+            retryAfter = outcome.nextEligibleAt ?: Instant.MIN
+            selection.set(outcome)
         }
         if (start && running.compareAndSet(false, true)) {
-            worker.execute {
+            if (select) selection.set(ScreenOutcome(week, ScreenState.RUNNING, now))
+            val task = Runnable {
                 try {
                     if (select) {
                         try {
@@ -849,7 +932,7 @@ class ShareIdeas(
                         } catch (e: InterruptedException) {
                             throw e
                         } catch (_: Exception) {
-                            retryAfter = clock.instant().plusSeconds(3600)
+                            failedSelection(now, ScreenCategory.STORAGE)
                         }
                     }
                     val sharesNow = history.find(week)
@@ -871,8 +954,17 @@ class ShareIdeas(
                 } catch (_: Exception) {
                     reviewRetryAfter = clock.instant().plusSeconds(3600)
                 } finally {
+                    if (select && selection.get().state == ScreenState.RUNNING)
+                        failedSelection(now, ScreenCategory.WORKER)
                     running.set(false)
                 }
+            }
+            try {
+                worker.execute(task)
+            } catch (_: java.util.concurrent.RejectedExecutionException) {
+                if (select) failedSelection(now, ScreenCategory.WORKER)
+                running.set(false)
+                return "$message\nНе удалось запустить проверку."
             }
         }
         val action = when {

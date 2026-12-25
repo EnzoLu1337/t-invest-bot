@@ -15,6 +15,15 @@ class WebAppStaticShellTest {
 
         html shouldContain "telegram-web-app.js"
         html shouldContain "/web/app.js"
+        html shouldContain "/web/review-state.js"
+        html shouldContain "/web/income-range.js"
+        script shouldContain "За всю историю"
+        script shouldContain "Результат по снимкам"
+        script shouldContain "Итог по операциям"
+        (html.indexOf("review-state.js") < html.indexOf("/web/app.js")) shouldBe true
+        script shouldContain "reviewState.afterReview"
+        script shouldContain "data.weeklySelection"
+        script shouldContain "candidate.buyAdmitted"
         html shouldContain "aria-label=\"Разделы\""
         html shouldContain "class=\"app-shell\""
         html shouldContain "id=\"system-status\""
@@ -40,7 +49,9 @@ class WebAppStaticShellTest {
         script shouldContain "/api/web/watch"
         script shouldContain "/api/web/position"
         script shouldContain "/api/web/assistant"
-        script shouldContain "/api/web/why"
+        script shouldContain "/api/web/why/available"
+        script shouldContain "В этой сводке нет разборов"
+        script.contains("index <= 6") shouldBe false
         script shouldContain "Разбор официальной сводки"
         script shouldContain "/api/web/check"
         script shouldContain "/api/web/review/"

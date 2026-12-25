@@ -607,4 +607,15 @@ class MoexIssClientTest {
         client.candidateArticle(headline)?.quote shouldBe text
         client.candidateArticle(headline.copy(title = "Other")) shouldBe null
     }
+    @Test
+    fun `RTSI index history omits a pending session with null close`() {
+        expect(
+            historyUrl("index", "RTSI", "MCFTR", "TRADEDATE,CLOSE,VALUE", 0),
+            """{"history":{"columns":["TRADEDATE","CLOSE","VALUE"],"data":[
+                ["2026-10-29",101.55,null],["2026-10-30",null,null]]},
+                "history.cursor":{"columns":["INDEX","TOTAL","PAGESIZE"],"data":[[0,2,100]]}}""",
+        )
+        client.history(MoexMarket.INDEX, "RTSI", "MCFTR", date("2026-10-28"), date("2026-10-30"))
+            .map { it.date } shouldContainExactly listOf(date("2026-10-29"))
+    }
 }

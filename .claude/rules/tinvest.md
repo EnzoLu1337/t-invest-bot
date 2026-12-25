@@ -72,7 +72,10 @@ paths:
   Distinguish unsupported `INSTRUMENT_TYPE_FUTURES`/`INSTRUMENT_TYPE_OPTION` from `NOT_FOUND`. Contract 1.51
   defines `OPERATION_TYPE_SERVICE_FEE`, `OPERATION_TYPE_MARGIN_FEE`, `OPERATION_TYPE_ACCRUING_VARMARGIN` and
   `OPERATION_TYPE_WRITING_OFF_VARMARGIN` as cash charges or credits, not unidentified share trades. Do not
-  generalize this to arbitrary `OTHER` rows.
+  generalize this to arbitrary `OTHER` rows. Use the signed payment for variation margin.
+  Contract 1.51 defines `OPERATION_TYPE_DELIVERY_BUY/SELL` for futures and
+  `OPERATION_TYPE_OPTION_EXPIRATION` separately. The stored operation does not prove a
+  complete option premium, settlement and delivery match. Keep unmatched expiry explicit.
 - Contract 1.51 `OperationItem.quantity_done` is filled quantity, `quantity_rest` unfilled. On executed trades
   use positive filled units when available; reject contradictory breakdowns. Use positive `quantity` only
   when both breakdown fields are zero. Equal net balances can hide two offsetting partial fills.

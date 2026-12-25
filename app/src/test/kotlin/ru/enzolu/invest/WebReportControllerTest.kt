@@ -1,6 +1,17 @@
 package ru.enzolu.invest
 
 import io.kotest.matchers.shouldBe
+import ru.enzolu.invest.analytics.portfolio.FinancialHistory
+import ru.enzolu.invest.analytics.portfolio.InstrumentActions
+import ru.enzolu.invest.digest.analysis.IncomeAccount
+import ru.enzolu.invest.digest.analysis.IncomeView
+import ru.enzolu.invest.domain.instrument.InstrumentUid
+import ru.enzolu.invest.domain.money.CurrencyCode
+import ru.enzolu.invest.domain.money.Money
+import ru.enzolu.invest.domain.operation.Operation
+import ru.enzolu.invest.domain.operation.OperationState
+import ru.enzolu.invest.domain.operation.OperationType
+import ru.enzolu.invest.domain.portfolio.PortfolioSnapshot
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 import java.time.Clock
@@ -13,6 +24,7 @@ import org.junit.jupiter.api.Test
 import ru.enzolu.invest.config.WebEvaluationResponse
 import ru.enzolu.invest.config.WebEvaluationSource
 import ru.enzolu.invest.config.WebIncomeResponse
+import ru.enzolu.invest.config.toWeb
 import ru.enzolu.invest.config.WebIncomeSource
 import ru.enzolu.invest.config.WebIncomeAccount
 import ru.enzolu.invest.config.WebIncomeSecurity
@@ -117,4 +129,34 @@ class WebReportControllerTest {
     }
 
     private fun ByteArray.toHex() = joinToString("") { "%02x".format(it) }
+    @Test
+    fun `missing security total prevents both account and period completion`() {
+        val day = LocalDate.parse("2026-12-19")
+        val at = Instant.parse("2026-12-19T13:00:00Z")
+        val cash = Money.of("100", CurrencyCode.RUB)
+        val snapshot = PortfolioSnapshot(1, day, at, cash, cash, emptyList(), operationsSynced = true)
+        val buy = Operation("synthetic", 1, null, at, OperationType.BUY, "OPERATION_TYPE_BUY",
+            OperationState.EXECUTED, InstrumentUid("missing"), 1.toBigDecimal(), null, -cash)
+        val history = FinancialHistory(snapshot, emptyList(), listOf(buy), emptyMap(), InstrumentActions(emptyList()),
+            emptyMap(), emptySet())
+        val view = IncomeView(day, day, listOf(IncomeAccount("A", at, history, emptyMap())))
+        val data = view.toWeb()
+        val truncated = view.copy(through = day.plusDays(1)).toWeb().accounts.single()
+        requireNotNull(truncated.warning).contains("устарел") shouldBe true
+        truncated.warning.contains(requireNotNull(data.accounts.single().warning)) shouldBe true
+        data.accounts.single().complete shouldBe false
+        data.accounts.single().currencies.single().realizedPartial shouldBe true
+        data.accounts.single().currencies.single().total shouldBe null
+        data.periods.map { it.complete } shouldBe listOf(false, false)
+        val margin = buy.copy(type = OperationType.OTHER, rawType = "OPERATION_TYPE_ACCRUING_VARMARGIN",
+            instrumentUid = null, quantity = null, amount = cash)
+        val cashOnly = FinancialHistory(snapshot, emptyList(), listOf(margin), emptyMap(), InstrumentActions(emptyList()),
+            emptyMap(), emptySet())
+        val full = view.copy(accounts = listOf(view.accounts.single().copy(history = cashOnly))).toWeb()
+        val currency = full.accounts.single().currencies.single()
+        currency.total shouldBe cash.amount.toPlainString()
+        currency.variationMargin shouldBe currency.total
+        currency.snapshotResult shouldBe null
+        full.periods.all { it.complete } shouldBe true
+    }
 }

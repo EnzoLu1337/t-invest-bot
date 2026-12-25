@@ -1,0 +1,93 @@
+package ru.enzolu.invest.digest.render
+
+import java.time.Instant
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+import ru.enzolu.invest.domain.time.MOSCOW
+
+enum class ScreenState(val label: String) {
+    IDLE("На этой неделе запусков не было"),
+    RUNNING("Отбор выполняется"),
+    INPUT_INCOMPLETE("Проверьте снимок портфеля, политику и исключения"),
+    MARKET_CLOSED("Нет основной торговой сессии"),
+    NO_NEED("Текущая политика и распределение не требуют отбора"),
+    BUDGET_USED("Недельный лимит исчерпан"),
+    ALREADY_SAVED("Отбор за неделю уже сохранён"),
+    EMPTY("Отбор завершён без подходящих кандидатов"),
+    PARTIAL("Отбор выполнен частично"),
+    SOURCE_FAILED("Не удалось завершить отбор"),
+    SAVED("Отбор сохранён"),
+}
+
+enum class ScreenCategory(val label: String) {
+    INPUT("подготовка"), SHARES("акции"), BONDS("облигации"), FUNDS("фонды"), STORAGE("сохранение"), WORKER("запуск"),
+}
+
+data class ScreenOutcome(
+    val week: LocalDate,
+    val state: ScreenState = ScreenState.IDLE,
+    val attemptedAt: Instant? = null,
+    val completedAt: Instant? = null,
+    val category: ScreenCategory? = null,
+    val selected: Int = 0,
+    val completedCategories: Int = 0,
+    val failedCategories: Int = 0,
+    val nextEligibleAt: Instant? = null,
+) {
+    val detail: String get() = buildString {
+        append(state.label)
+        category?.let { append(" · ").append(it.label) }
+        append(" · неделя с ").append(RuFormat.date(week))
+        if (completedCategories > 0) append(" · кандидатов $selected")
+        if (failedCategories > 0) append(" · ошибок $failedCategories")
+        nextEligibleAt?.let { append(" · повтор с ").append(stamp.format(it)).append(" МСК") }
+    }
+
+    private companion object {
+        val stamp = DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm").withZone(MOSCOW)
+    }
+}
+
+/** Successful empty screens release slots. Failed sources retain their reservation for a later attempt. */
+internal class WeeklySelection(private val running: ScreenOutcome, var remaining: Int) {
+    private var selected = 0
+    private var completed = 0
+    private var failed = 0
+    private var firstFailure: ScreenCategory? = null
+    private var stage = ScreenCategory.INPUT
+
+    fun <T> attempt(category: ScreenCategory, slots: Int, select: () -> T, save: (T) -> Int?) {
+        stage = category
+        try {
+            val result = select()
+            stage = ScreenCategory.STORAGE
+            val count = save(result)
+            if (count == null) {
+                // A concurrent insert won. Its slot count is unknown until the next read.
+                remaining = 0
+                return
+            }
+            selected += count
+            remaining -= count
+            completed++
+        } catch (e: InterruptedException) {
+            throw e
+        } catch (_: Exception) {
+            remaining -= slots
+            failed++
+            if (firstFailure == null) firstFailure = stage
+        }
+    }
+
+    fun finish(at: Instant): ScreenOutcome = running.copy(
+        state = when {
+            failed > 0 && completed > 0 -> ScreenState.PARTIAL
+            failed > 0 -> ScreenState.SOURCE_FAILED
+            completed == 0 -> ScreenState.ALREADY_SAVED
+            selected == 0 -> ScreenState.EMPTY
+            else -> ScreenState.SAVED
+        },
+        completedAt = at, category = firstFailure, selected = selected, completedCategories = completed,
+        failedCategories = failed, nextEligibleAt = if (failed == 0) null else at.plusSeconds(3600),
+    )
+}

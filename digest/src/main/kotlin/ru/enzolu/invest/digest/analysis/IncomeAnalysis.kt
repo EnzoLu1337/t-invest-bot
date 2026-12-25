@@ -18,7 +18,7 @@ import ru.enzolu.invest.domain.port.MarketBarRepository
 import ru.enzolu.invest.domain.port.OperationRepository
 import ru.enzolu.invest.domain.port.PortfolioSnapshotRepository
 
-data class IncomeView(val from: LocalDate, val through: LocalDate, val accounts: List<IncomeAccount>)
+data class IncomeView(val from: LocalDate, val through: LocalDate, val accounts: List<IncomeAccount>, val allHistory: Boolean = false)
 
 data class IncomeAccount(
     val name: String,
@@ -46,7 +46,7 @@ class IncomeAnalysis(
             val snapshot = entry.sync?.snapshot?.takeIf { it.takenAt <= asOf && it.accountId == entry.account.id }
                 ?: return@map IncomeAccount(name, null, null, emptyMap())
             val ops = operations.findSince(snapshot.accountId, Instant.EPOCH)
-                .filter { it.accountId == snapshot.accountId && it.ts <= snapshot.takenAt }
+                .filter { it.accountId == snapshot.accountId && it.ts <= asOf }
             val prior = snapshots.findRange(snapshot.accountId, LocalDate.EPOCH, snapshot.tradingDate.minusDays(1))
             val ids = ops.mapNotNull { it.instrumentUid }.toSet() + changes?.uids.orEmpty() +
                 (prior + snapshot).flatMap { it.positions }.map { it.instrumentUid }
@@ -60,7 +60,7 @@ class IncomeAnalysis(
                 known, recovered.map { it.takenAt }.toSet())
         }
         val earliest = accounts.mapNotNull { it.history?.firstDay }.minOrNull() ?: through
-        return IncomeView(from ?: minOf(earliest, through), through, accounts)
+        return IncomeView(from ?: minOf(earliest, through), through, accounts, allHistory = from == null)
     }
 
     /** Allow only a contiguous, corroborated path back from a checked snapshot. No legacy FIFO anchors. */

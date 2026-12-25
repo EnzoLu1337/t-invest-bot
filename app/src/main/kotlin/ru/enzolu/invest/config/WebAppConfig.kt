@@ -17,7 +17,9 @@ import ru.enzolu.invest.domain.money.Money
 import ru.enzolu.invest.digest.analysis.IncomeView
 import ru.enzolu.invest.digest.analysis.IncomeAccount
 import ru.enzolu.invest.analytics.portfolio.FinancialPeriod
-import ru.enzolu.invest.analytics.portfolio.ResultGap
+import ru.enzolu.invest.digest.render.explain
+import ru.enzolu.invest.digest.render.incomeWarning
+import ru.enzolu.invest.digest.render.movementWarnings
 import ru.enzolu.invest.domain.time.moscowDate
 import ru.enzolu.invest.telegram.web.TelegramWebAppAuth
 import ru.enzolu.invest.domain.port.SandboxPortfolioReader
@@ -33,6 +35,7 @@ import ru.enzolu.invest.domain.port.Watchlist
 import ru.enzolu.invest.domain.port.DigestRunStore
 import ru.enzolu.invest.domain.port.LlmLedger
 import ru.enzolu.invest.domain.port.ObservationHistory
+import ru.enzolu.invest.domain.port.LastIssue
 
 @Configuration(proxyBeanMethods = false)
 @ConditionalOnProperty(name = ["invest.web.enabled"], havingValue = "true")
@@ -50,8 +53,9 @@ class WebAppConfig {
         WebCorporateCalendarSource(sync, calendar.orElse(null), clock)
 
     @Bean
-    fun webIdeasService(watchlist: Watchlist, sync: PortfolioSync, broker: BrokerPort, clock: Clock): WebIdeasService =
-        WebIdeasService(watchlist, sync::storedAccounts, broker, clock)
+    fun webIdeasService(watchlist: Watchlist, sync: PortfolioSync, broker: BrokerPort, clock: Clock,
+        ideas: org.springframework.beans.factory.ObjectProvider<ru.enzolu.invest.digest.render.ShareIdeas>): WebIdeasService =
+        WebIdeasService(watchlist, sync::storedAccounts, broker, clock) { ideas.getIfAvailable()?.lastScreen() }
 
     @Bean
     fun webPositionService(sync: PortfolioSync, clock: Clock): WebPositionService =
@@ -70,7 +74,7 @@ class WebAppConfig {
         WebDigestSource(store.orElse(null), clock)
 
     @Bean
-    fun webWhySource(observations: ObservationHistory): WebWhySource = observationWebWhySource(observations)
+    fun webWhySource(observations: ObservationHistory, issue: LastIssue) = observationWebWhySource(observations, issue)
 
     @Bean
     fun webCheckSuggestionsSource(service: CheckService): WebCheckSuggestionsSource = checkWebSuggestionsSource(service)
@@ -79,8 +83,10 @@ class WebAppConfig {
     fun webCheckExecutionSource(service: CheckService): WebCheckExecutionSource = checkWebExecutionSource(service)
 
     @Bean
-    fun webReviewAccountResolver(sync: PortfolioSync): WebReviewAccountResolver = WebReviewAccountResolver { ref ->
-        resolveReviewAccount(sync, ref)
+    fun webReviewAccountResolver(sync: PortfolioSync,
+        review: org.springframework.beans.factory.ObjectProvider<ru.enzolu.invest.digest.review.PortfolioReviewService>,
+    ): WebReviewAccountResolver = WebReviewAccountResolver { runId, ref ->
+        review.getIfAvailable()?.let { resolveReviewAccount(sync, it, runId, ref) }
     }
 
     @Bean
@@ -155,7 +161,7 @@ fun interface WebPortfolioSource {
     fun latestStored(): List<AccountSync>
 }
 
-private fun IncomeView.toWeb(): WebIncomeResponse {
+internal fun IncomeView.toWeb(): WebIncomeResponse {
     val webAccounts = accounts.map { it.toWeb(from, through) }
     return WebIncomeResponse(
         from = from.toString(),
@@ -168,20 +174,18 @@ private fun IncomeView.toWeb(): WebIncomeResponse {
 private fun IncomeAccount.toWeb(from: LocalDate, through: LocalDate): WebIncomeAccount {
     val end = takenAt?.moscowDate()?.let { minOf(it, through) }
     val period = end?.takeIf { it >= from }?.let { history?.period(from, it) }
-    val gap = period?.gap
     val warning = when {
         end == null -> "Нет сохранённого снимка портфеля"
         end < from -> "Снимок портфеля раньше начала выбранного периода"
-        end < through -> "Снимок устарел, расчёт выполнен по ${end}"
+        end < through -> listOfNotNull("Снимок устарел, расчёт выполнен по $end", period?.incomeWarning()).joinToString(" · ")
         period == null -> "История доходов недоступна для выбранного периода"
-        gap != null -> "Недостаточно данных: ${gap.explainForWeb()}"
-        else -> null
+        else -> period.incomeWarning()
     }
     return WebIncomeAccount(
         name = name,
         takenAt = takenAt?.toString(),
         availableThrough = end?.toString(),
-        complete = end == through && period?.gap == null,
+        complete = end == through && period?.complete == true,
         currencies = period?.currencies.orEmpty().sortedBy { it.code }.mapNotNull { currency ->
             period?.currency(currency)
         },
@@ -199,7 +203,8 @@ private fun IncomeAccount.toWeb(from: LocalDate, through: LocalDate): WebIncomeA
                 realized = row.realized?.amount?.toPlainString(),
                 unrealized = row.unrealizedChange?.amount?.toPlainString(),
                 total = row.net?.amount?.toPlainString(),
-                gap = row.gap?.explainForWeb(),
+                gap = row.gap?.explain(),
+                account = name,
                 dividends = row.cash.dividends.amount.toPlainString(),
                 coupons = row.cash.coupons.amount.toPlainString(),
                 taxes = (row.cash.withheld + row.cash.refunded).amount.toPlainString(),
@@ -222,8 +227,8 @@ private fun IncomeAccount.toWebPeriods(from: LocalDate, through: LocalDate): Lis
             from = start.toString(),
             through = finish.toString(),
             granularity = granularity,
-            complete = period.gap == null,
-            warning = period.gap?.explainForWeb(),
+            complete = period.complete,
+            warning = period.incomeWarning(),
             currencies = period.currencies.sortedBy { it.code }.mapNotNull(period::currency),
         )
     }
@@ -241,22 +246,11 @@ private fun IncomeAccount.toWebPeriods(from: LocalDate, through: LocalDate): Lis
     return daily + monthly
 }
 
-private fun ResultGap.explainForWeb() = when (this) {
-    ResultGap.HISTORY -> "не удалось сверить историю позиции"
-    ResultGap.QUOTE -> "нет цены, номинала или НКД на границе периода"
-    ResultGap.QUOTE_MISSING -> "нет котировки, номинала или НКД на границе периода"
-    ResultGap.QUOTE_STALE -> "последняя котировка старше допустимого окна"
-    ResultGap.SNAPSHOT -> "сверка снимка или операций не подтверждена"
-    ResultGap.INSTRUMENT -> "нет надёжных данных об инструменте"
-    ResultGap.CURRENCY -> "разные валюты"
-    ResultGap.ACTIONS -> "недоступны данные о преобразованиях"
-    ResultGap.MOVEMENT -> "есть неразобранные операции"
-}
-
 private fun FinancialPeriod.currency(currency: CurrencyCode): WebIncomeCurrency? {
     val cash = cash[currency]
     val securities = securities.filter { it.currency == currency }
-    if (cash == null && securities.isEmpty()) return null
+    val measured = snapshotResult?.takeIf { it.currency == currency }
+    val total = this.total(currency)
     fun total(values: List<Money?>) = values.filterNotNull().takeIf { it.isNotEmpty() }?.let { values ->
         values.reduce(Money::plus).amount.toPlainString()
     }
@@ -268,7 +262,15 @@ private fun FinancialPeriod.currency(currency: CurrencyCode): WebIncomeCurrency?
         fees = cash?.fees?.amount?.toPlainString() ?: "0",
         realized = total(securities.map { it.realized }),
         unrealized = total(securities.map { it.unrealizedChange }),
-        total = this.total(currency)?.amount?.toPlainString(),
+        total = total?.amount?.toPlainString(),
+        knownSubtotal = if (total == null) knownSubtotal(currency)?.amount?.toPlainString() else null,
+        variationMargin = variationMargin[currency]?.amount?.toPlainString(),
+        snapshotResult = measured?.amount?.toPlainString(),
+        openingAt = measured?.let { openingAt?.toString() },
+        closingAt = measured?.let { closingAt?.toString() },
+        unresolved = movementWarnings(currency),
+        realizedPartial = securities.any { it.realized == null },
+        unrealizedPartial = securities.any { it.unrealizedChange == null },
     )
 }
 
@@ -324,7 +326,7 @@ private fun RecommendationReport.toWeb() = WebRecommendationReport(
     },
 )
 
-private fun OperationalStatus.toWeb() = WebOperationalStatus(
+internal fun OperationalStatus.toWeb() = WebOperationalStatus(
     generatedAt = generatedAt.toString(),
     overall = overall,
     portfolio = portfolio.toWeb(),
@@ -336,12 +338,16 @@ private fun OperationalStatus.toWeb() = WebOperationalStatus(
     ai = ai.toWeb(),
     warnings = warnings,
     review = review.toWeb(),
+    weeklySelection = weeklySelection,
+    ratings = ratings?.toWeb(),
 )
 
 private fun OperationalComponent.toWeb() = WebOperationalComponent(
     state = state,
     observedAt = observedAt?.toString(),
     ageSeconds = ageSeconds,
+    runId = runId,
+    title = title,
     detail = detail,
     warnings = warnings,
 )

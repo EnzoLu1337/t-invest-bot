@@ -41,7 +41,7 @@ class ReviewCommandTest {
             clock = Clock.fixed(now, java.time.ZoneOffset.UTC),
         ).run("news")
 
-        result shouldContain "Доказательства: PARTIAL"
+        result shouldContain "Доказательства: частичные"
     }
 
     @Test
@@ -68,7 +68,7 @@ class ReviewCommandTest {
         val command = ReviewCommand(
             start = { report },
             clock = Clock.fixed(now, java.time.ZoneOffset.UTC),
-            accountResolver = { ref -> "broker-${ref.removePrefix("A")}" },
+            accountResolver = { _, ref -> "broker-${ref.removePrefix("A")}" },
         )
 
         val buttons = ((command.reply("news").markup as Markup.Inline).rows.flatten())
@@ -103,11 +103,11 @@ class ReviewCommandTest {
 
         val result = command.run("news candidates account A1")
 
-        result shouldContain "Покрытие данных: PARTIAL"
+        result shouldContain "Данные частичные"
         result shouldContain "Причина: Причина [F1]"
         result shouldContain "Контраргумент: Риск [F1]"
         result shouldContain "Неопределённость: Проверить [F1]"
-        result shouldContain "Доказательства: PARTIAL"
+        result shouldContain "Доказательства: частичные"
         result shouldContain "/check buy SBER 1"
         result shouldNotContain "заявка отправлена"
     }
@@ -131,7 +131,7 @@ class ReviewCommandTest {
         val result = command.run("news")
 
         starts shouldBe 0
-        result shouldContain "Ревью портфеля</b> · RUNNING"
+        result shouldContain "Ревью выполняется"
         result shouldContain "Проверка рынка ещё выполняется"
 
         val blocked = ReviewCommand({
@@ -144,8 +144,10 @@ class ReviewCommandTest {
 
         val blockedText = blocked.run("news")
 
-        blockedText shouldContain "Ревью портфеля</b> · BLOCKED"
-        blockedText shouldContain "Причина: PROVIDER_FAILED"
+        blockedText shouldContain "Ревью остановлено"
+        blockedText shouldContain "Решений нет"
+        blockedText shouldContain "23.12.2026 15:00 МСК"
+        blockedText shouldContain "Сервис ИИ недоступен"
         blockedText shouldContain "Проверенные исследовательские факты отсутствуют"
     }
 
@@ -181,10 +183,11 @@ class ReviewCommandTest {
             )),
         )
         val testClock = MutableTestClock(now)
+        var active: String? = "broker-1"
         val command = ReviewCommand(
             start = { report },
             clock = testClock,
-            accountResolver = { ref -> if (ref == "A1") "broker-1" else null },
+            accountResolver = { run, ref -> if (run == report.runId && ref == "A1") active else null },
         )
 
         val reply = command.reply("news")
@@ -196,6 +199,13 @@ class ReviewCommandTest {
         request?.price?.toPlainString() shouldBe "101.25"
         request?.expectedAccount shouldBe "broker-1"
 
+        for (changed in listOf(null, "broker-2")) {
+            val stale = (command.reply("news").markup as Markup.Inline).rows.flatten().single()
+            active = changed
+            command.checkRequest(stale.data) shouldBe null
+            active = "broker-1"
+        }
+
         val expiredReply = command.reply("news")
         val expiredButton = ((expiredReply.markup as Markup.Inline).rows.flatten()).single()
         testClock.current = now.plusSeconds(601)
@@ -205,12 +215,12 @@ class ReviewCommandTest {
         ReviewCommand(
             start = { crossAccount },
             clock = Clock.fixed(now, java.time.ZoneOffset.UTC),
-            accountResolver = { "broker-2" },
+            accountResolver = { _, _ -> "broker-2" },
         ).reply("news").markup shouldBe null
         ReviewCommand(
             start = { report.copy(status = ReviewRunStatus.BLOCKED) },
             clock = Clock.fixed(now, java.time.ZoneOffset.UTC),
-            accountResolver = { "broker-1" },
+            accountResolver = { _, _ -> "broker-1" },
         ).reply("news").markup shouldBe null
     }
 

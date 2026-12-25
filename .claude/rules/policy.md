@@ -81,6 +81,13 @@
   See docs/policy.md for the two-pass ranking and evidence windows.
 - Weekly share, bond and fund screens share one candidate budget. Count saved rows even when the
   current report hides them. Keep issue lookups independent of holdings and watchlists.
+  `FinancialReviewJob` calls `ShareIdeas.report(start = true)` after the two financial refreshes.
+  Check both admission and completion of the asynchronous screen worker. An empty weekly
+  table alone cannot distinguish a skipped run, a failed source and an absent schedule.
+  Recheck saved candidates against the current universe, bond board and qualification rule
+  when projecting review evidence and purchase bindings. Keep the original screen for history.
+  Test review visibility with more holdings than the candidate limit. Check the
+  archived list and encoded request separately from the weekly selection budget.
   For TQCB require current agency evidence for the exact ISIN at selection and on display.
   Do not enable ratings implicitly. With ratings off skip TQCB, and keep TQOB independent.
   Reuse IssueRatingSync for the daily gate and shared reservation of agency lookups.

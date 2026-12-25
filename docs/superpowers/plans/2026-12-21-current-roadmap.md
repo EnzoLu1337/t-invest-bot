@@ -5,6 +5,14 @@ roadmap. Historical implementation plans retain their original checklists and
 are not active task lists. Runtime evidence belongs in
 [`HANDOFF.md`](../../../HANDOFF.md).
 
+## Active follow-up for stages 2–6
+
+[Review, income and data quality](2026-12-26-review-income-and-data-quality.md) is implemented locally.
+The work covers run-bound identities, review validation and status, period results,
+weekly selection, source diagnostics and explanations for one sent issue.
+Local test evidence and the remaining post-release observations are recorded in
+[`HANDOFF.md`](../../../HANDOFF.md). Deployment remains a separate owner action.
+
 ## Stage 1 — sandbox observability
 
 **Status: complete.** The Mini App and bot observation surfaces now cover the
@@ -29,8 +37,9 @@ recommendation outcomes, risk profile, horizon, contribution plan, liquidity
 limits, structured corporate events, selected issuer-report facts, and policy
 block codes. Missing sandbox data stays explicit as `DISABLED`, `NO_ACCOUNT`,
 `FRESH`, `STALE`, `UNAVAILABLE` or `INCOMPLETE`. The OmniRoute payload uses
-prompt/schema version `digest-decisions-v8` and sends no raw text, provider
-account identifiers or unverified news.
+prompt/schema version `digest-decisions-v8`. Broker account identifiers, raw
+text and unverified news must stay local. The candidate projection still needs
+the isolation work in the active follow-up.
 
 The context is assembled in `DigestInput.modelRequest()` and wired into the
 scheduled digest in `DailyDigestConfig`. It is bounded to 50 positions, 30

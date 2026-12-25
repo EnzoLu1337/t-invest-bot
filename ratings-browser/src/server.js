@@ -4,18 +4,20 @@ import { hasCaptchaPayload } from './captcha.js';
 
 const ISSUE_FIELDS = ['isin', 'objectType', 'kraName', 'ratingValue', 'releaseDate', 'ratingAction'];
 const DEFAULT_TIMEOUT_MS = 25_000;
-const GENERIC_FAILURE = { error: 'Rating search unavailable' };
+function safeFailure(code) {
+  const known = ['BUSY', 'BROWSER_START', 'NAVIGATION', 'CHALLENGE', 'TIMEOUT', 'INVALID_ENVELOPE'];
+  return { error: known.includes(code) ? code : 'SEARCH_FAILED' };
+}
 
 function validEnvelope(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
   if (value.status !== 'success' || !Array.isArray(value.errors) || value.errors.length !== 0) return false;
-  if (hasCaptchaPayload(value)) return false;
   const data = value.data;
   if (!data || typeof data !== 'object' || Array.isArray(data)) return false;
-  if (![data.pageCount, data.pageNumber, data.itemCount].every(Number.isFinite)) return false;
-  if (!Array.isArray(data.itemList)) return false;
+  if (!Array.isArray(data.itemList) || data.itemCount !== data.itemList.length || data.itemCount > 25) return false;
+  if (data.pageNumber !== 1 || !(data.pageCount === 1 || (data.itemCount === 0 && data.pageCount === 0))) return false;
   return data.itemList.every((item) => item && typeof item === 'object' && !Array.isArray(item)
-    && ISSUE_FIELDS.every((field) => Object.hasOwn(item, field)));
+    && ISSUE_FIELDS.every((field) => typeof item[field] === 'string'));
 }
 
 function publicEnvelope(value) {
@@ -63,7 +65,7 @@ export function createRatingsServer({ search, loadNkr, timeoutMs = DEFAULT_TIMEO
       return;
     }
     if (searching) {
-      reply(response, 503, GENERIC_FAILURE);
+      reply(response, 503, safeFailure('BUSY'));
       return;
     }
 
@@ -93,13 +95,17 @@ export function createRatingsServer({ search, loadNkr, timeoutMs = DEFAULT_TIMEO
         if (timedOutFlag) searching = false;
       });
       const value = await Promise.race([searchResult, timedOut]);
+      if (!nkr && hasCaptchaPayload(value)) {
+        reply(response, 503, safeFailure('CHALLENGE'));
+        return;
+      }
       if (nkr ? !value : !validEnvelope(value)) {
-        reply(response, 503, GENERIC_FAILURE);
+        reply(response, 503, safeFailure('INVALID_ENVELOPE'));
         return;
       }
       reply(response, 200, nkr ? value : publicEnvelope(value));
-    } catch {
-      reply(response, 503, GENERIC_FAILURE);
+    } catch (error) {
+      reply(response, 503, safeFailure(timedOutFlag ? 'TIMEOUT' : error?.code));
     } finally {
       clearTimeout(timer);
       if (!timedOutFlag || settled) searching = false;

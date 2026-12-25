@@ -1,6 +1,7 @@
 package ru.enzolu.invest.digest.decision
 
 import io.kotest.matchers.shouldBe
+import ru.enzolu.invest.domain.review.ValidationFailure
 import java.math.BigDecimal
 import java.time.Instant
 import java.time.LocalDate
@@ -196,6 +197,9 @@ class DecisionValidatorTest {
         )
         val result = DecisionValidator.validate(scoped, candidate().copy(review = listOf(sell, replacement)))
         result?.review shouldBe listOf(sell, replacement)
+        val invalid = replacement.copy(replacementInstrumentRef = "I1")
+        DecisionValidator.validateDetailed(scoped, candidate().copy(review = listOf(sell, invalid))).failure shouldBe
+            ValidationFailure("INVALID_REPLACEMENT", "review", 2)
 
         val crossAccount = replacement.copy(reason = EvidenceStatement("Замена [F4]", listOf("F4")))
         DecisionValidator.validate(scoped, candidate().copy(review = listOf(crossAccount))) shouldBe null
@@ -272,6 +276,8 @@ class DecisionValidatorTest {
             EvidenceStatement("Проверить цену и профиль [F3]", listOf("F3")),
         )
         val buy = watch.copy(action = ReviewAction.BUY)
+        DecisionValidator.validateDetailed(scoped, candidate().copy(review = listOf(buy))).failure shouldBe
+            ValidationFailure("UNADMITTED_ACTION", "review", 1)
 
         DecisionValidator.validate(scoped, candidate().copy(review = listOf(watch)))?.review shouldBe listOf(watch)
         DecisionValidator.validate(scoped, candidate().copy(review = listOf(buy))) shouldBe null
@@ -471,5 +477,34 @@ class DecisionValidatorTest {
 
         input.modelRequest()?.facts?.map { it.id } shouldBe listOf("F1", "F4", "F6", "F5", "F7")
         input.modelRequest()?.instrumentCodes shouldBe mapOf("I1" to "RU000A1")
+    }
+    @Test
+    fun `unknown evidence has a safe section and ordinal`() {
+        val bad = candidate(headline = listOf(EvidenceStatement("Оценка [F999]", listOf("F999"))))
+        DecisionValidator.validate(request(), bad) shouldBe null
+        val result = DecisionValidator.validateDetailed(request(), bad)
+        result.failure shouldBe ValidationFailure("UNKNOWN_FACT", "headline", 1)
+        result.value shouldBe null
+    }
+
+    @Test
+    fun `first failure is bounded and cannot leak statement text`() {
+        val valid = candidate()
+        DecisionValidator.validateDetailed(request(), valid).value shouldBe valid
+        val first = valid.headline.single()
+        fun check(text: String, code: String) {
+            val value = candidate(headline = listOf(first, first.copy(text = text)))
+            DecisionValidator.validateDetailed(request(), value).failure shouldBe ValidationFailure(code, "headline", 2)
+        }
+        check(first.text, "DUPLICATE_TEXT")
+        check("Другое [F2]", "UNCITED_REFERENCE")
+        check("Значение 4982 [F1]", "UNSUPPORTED_NUMBER")
+        val unrelated = EvidenceStatement("Общий факт [F2]", listOf("F2"))
+        val watch = WatchEntry("I1", unrelated, first, first)
+        DecisionValidator.validateDetailed(request(), candidate(watch = listOf(watch))).failure shouldBe
+            ValidationFailure("WRONG_INSTRUMENT", "watch", 1)
+        val scoped = request().copy(facts = listOf(fact("F1"), fact("F2", accountRef = "A2")))
+        val mixed = candidate(headline = listOf(first.copy(evidence = listOf("F1", "F2"))))
+        DecisionValidator.validateDetailed(scoped, mixed).failure shouldBe ValidationFailure("CROSS_ACCOUNT", "headline", 1)
     }
 }

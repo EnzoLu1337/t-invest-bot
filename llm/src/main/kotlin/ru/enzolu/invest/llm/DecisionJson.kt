@@ -29,7 +29,58 @@ internal object DecisionJson {
         .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
         .build()
 
+    private val accountRef = Regex("A[1-9][0-9]{0,8}")
+    private val instrumentRef = Regex("(?:I|S|CAND_)[1-9][0-9]{0,8}")
+    private val publicCode = Regex("[A-Z0-9_./-]{0,32}")
+    private val evidenceMetrics = ru.enzolu.invest.domain.digest.FactMetric.entries.map { it.name }.toSet() + "SCREEN_SCORE"
+    private val numericAttributes = setOf("pe", "sectorMedianPe", "turnover20", "drawdown", "dividendYield",
+        "screenScore", "issueYield", "curveYield", "durationDays", "fee")
+    private val coverageAttributes = setOf("profitStatus", "fcfStatus", "newsCoverage", "scheduleCoverage",
+        "trackingCoverage", "priceCoverage")
+
+    private fun publicAttribute(name: String, value: String): Boolean = when (name) {
+        "assetClass" -> value in setOf("SHARE", "BOND", "FUND")
+        "qualifiedOnly", "fitsHorizon", "liquid", "lowerFee" -> value == "true" || value == "false"
+        in numericAttributes -> value.length <= 32 && value.toBigDecimalOrNull()?.scale() in 0..18
+        in coverageAttributes -> value in setOf("POSITIVE", "NEGATIVE", "VERIFIED", "PARTIAL", "UNAVAILABLE")
+        "screenAsOf", "maturity" -> runCatching { java.time.LocalDate.parse(value) }.isSuccess
+        else -> false
+    }
+
+    /** Reject malformed local aliases even if a future builder skips normalization. */
+    private fun requireLocalReferences(request: DecisionRequest) {
+        fun account(ref: String?) = require(ref == null || ref.matches(accountRef))
+        fun instrument(ref: String?) = require(ref == null || ref.matches(instrumentRef))
+        fun checkFact(fact: Fact) {
+            account(fact.accountRef)
+            instrument(fact.instrumentRef)
+        }
+        request.instrumentCodes.forEach { (ref, code) ->
+            instrument(ref)
+            require(code.matches(publicCode))
+        }
+        request.facts.forEach(::checkFact)
+        request.screenedCandidates.forEach { row ->
+            account(row.accountRef)
+            instrument(row.instrumentRef)
+            require(request.instrumentCodes[row.instrumentRef] == row.code)
+            require(row.evidence.all {
+                it.accountRef == row.accountRef && it.instrumentRef == row.instrumentRef &&
+                    it.metric in evidenceMetrics
+            })
+        }
+        with(request.context) {
+            sandbox.positions.forEach { instrument(it.instrumentRef) }
+            sandbox.executions.forEach { instrument(it.instrumentRef) }
+            outcomes.forEach { instrument(it.instrumentRef) }
+            corporateEvents.forEach { account(it.accountRef); instrument(it.instrumentRef) }
+            issuerReports.forEach { instrument(it.instrumentRef); it.facts.forEach(::checkFact) }
+            policyBlocks.forEach { account(it.accountRef); instrument(it.instrumentRef) }
+        }
+    }
+
     fun encode(request: DecisionRequest): String = buildJsonObject {
+        requireLocalReferences(request)
         putJsonObject("policy") {
             put("status", request.policy.status.name)
             putJsonObject("allocation") {
@@ -64,7 +115,9 @@ internal object DecisionJson {
                         put("held", candidate.held)
                         put("coverage", candidate.coverage.name)
                         if (candidate.attributes.isNotEmpty()) {
-                            putJsonObject("attributes") { candidate.attributes.toSortedMap().forEach { (key, value) -> put(key, value) } }
+                            putJsonObject("attributes") { candidate.attributes.toSortedMap().forEach { (key, value) ->
+                                if (publicAttribute(key, value)) put(key, value)
+                            } }
                         }
                         putJsonArray("evidence") {
                             candidate.evidence.forEach { evidence ->

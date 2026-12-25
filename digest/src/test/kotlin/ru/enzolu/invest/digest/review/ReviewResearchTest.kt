@@ -33,6 +33,11 @@ class ReviewResearchTest {
         result.evidence.map { it.id } shouldBe listOf("F1")
         result.coverage shouldBe ru.enzolu.invest.domain.review.ReviewCoverage.PARTIAL
         result.gaps.size shouldBe 1
+        val onlyWithheld = input.copy(research = DigestResearch(listOf("Публикация"), withheld = setOf(withheld)))
+        ReviewResearch().collect(onlyWithheld).coverage shouldBe ru.enzolu.invest.domain.review.ReviewCoverage.UNAVAILABLE
+        val disabled = ReviewResearch().collect(ReviewRequest(input.sheet.capturedAt, includeMarketNews = false), input)
+        disabled.gaps shouldBe emptyList()
+        disabled.evidence shouldBe emptyList()
     }
 
     @Test

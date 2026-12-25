@@ -2,6 +2,10 @@ package ru.enzolu.invest.digest.review
 
 import ru.enzolu.invest.digest.facts.DigestInput
 import ru.enzolu.invest.digest.decision.CandidateBuyContext
+import ru.enzolu.invest.digest.decision.allowsCandidate
+import ru.enzolu.invest.digest.analysis.MarketCalendar
+import ru.enzolu.invest.digest.decision.hasCurrentQuote
+import ru.enzolu.invest.domain.digest.FactMetric
 import ru.enzolu.invest.domain.digest.Fact
 import ru.enzolu.invest.domain.instrument.InstrumentType
 import ru.enzolu.invest.domain.review.ReviewCandidate
@@ -35,7 +39,7 @@ class ReviewCandidateBuilder {
                     val evidence = scopedFacts.map { evidence(it, input) }
                     if (evidence.isEmpty()) null
                     else ReviewCandidate(
-                        instrumentRef, code, account.ref, true, evidence, coverage(evidence, input),
+                        instrumentRef, code, account.ref, true, evidence, coverage(evidence),
                         attributes = buildMap {
                             put("proposedLots", "1")
                             scopedFacts.firstOrNull { it.metric == ru.enzolu.invest.domain.digest.FactMetric.CLOSE_TO }
@@ -63,17 +67,20 @@ class ReviewCandidateBuilder {
                     candidate.binding.accountRef,
                     false,
                     evidence,
-                    outsideCoverage(candidate.facts, evidence, input),
+                    outsideCoverage(candidate, evidence, input),
                     candidate.attributes,
                 )
             }
             .toList()
         val screened = input.reviewCandidates.filter { it.accountRef in eligibleAccounts }
             .filter { candidate -> screenAllowed(candidate, input.policy) }
-        return (held + outside + screened)
-            .distinctBy { it.accountRef to it.instrumentRef }
-            .sortedWith(compareByDescending<ReviewCandidate> { it.held }.thenBy { it.accountRef }.thenBy { it.code })
-            .take(request.candidateLimit.coerceAtLeast(held.size))
+        val positions = held.distinctBy { it.accountRef to it.instrumentRef }
+        if (!request.includeCandidates) return positions
+        val heldKeys = positions.map { it.accountRef to it.instrumentRef }.toSet()
+        val extras = (outside + screened).distinctBy { it.accountRef to it.instrumentRef }
+            .filterNot { (it.accountRef to it.instrumentRef) in heldKeys }
+            .take(request.candidateLimit)
+        return positions + extras
     }
 
     private fun evidence(
@@ -96,50 +103,49 @@ class ReviewCandidateBuilder {
         value = (fact.value as? ru.enzolu.invest.domain.digest.FactValue.Decimal)?.amount,
         coverage = when {
             input.research.withheld.any { it.id == fact.id } -> ReviewCoverage.UNAVAILABLE
+            fact.metric == FactMetric.CLOSE_TO ->
+                if (fact.date == MarketCalendar.expectedCloseDate(input.sheet.capturedAt)) ReviewCoverage.VERIFIED
+                else ReviewCoverage.PARTIAL
             fact.date < input.sheet.date.minusDays(2) -> ReviewCoverage.PARTIAL
             else -> ReviewCoverage.VERIFIED
         },
     )
 
-    private fun coverage(evidence: List<ReviewEvidence>, input: DigestInput) = when {
+    private fun coverage(evidence: List<ReviewEvidence>) = when {
         evidence.any { it.coverage == ReviewCoverage.UNAVAILABLE } -> ReviewCoverage.UNAVAILABLE
         evidence.any { it.coverage == ReviewCoverage.PARTIAL } -> ReviewCoverage.PARTIAL
         else -> ReviewCoverage.VERIFIED
     }
 
     private fun outsideCoverage(
-        facts: List<Fact>,
+        candidate: CandidateBuyContext,
         evidence: List<ReviewEvidence>,
         input: DigestInput,
     ): ReviewCoverage {
-        val current = coverage(evidence, input)
+        val current = coverage(evidence)
         if (current == ReviewCoverage.UNAVAILABLE) return current
-        val quotePresent = facts.any { it.metric == ru.enzolu.invest.domain.digest.FactMetric.CLOSE_TO }
-        return if (!quotePresent) ReviewCoverage.PARTIAL else current
+        return if (candidate.hasCurrentQuote(input.sheet.capturedAt)) current else ReviewCoverage.PARTIAL
     }
 
     private fun outsideAllowed(candidate: CandidateBuyContext, policy: ru.enzolu.invest.domain.policy.InvestmentPolicy?): Boolean {
         policy ?: return true
         val excluded = policy.universe.exclude.map(String::uppercase).toSet()
         if (candidate.binding.instrumentRef.uppercase() in excluded || candidate.binding.code.uppercase() in excluded) return false
-        if (candidate.instrument.qualifiedOnly && !policy.universe.qualifiedInvestor) return false
-        return when (candidate.instrument.type) {
-            InstrumentType.SHARE -> policy.universe.shares != "none"
-            InstrumentType.BOND -> policy.universe.bonds.isNotEmpty()
-            InstrumentType.ETF -> policy.universe.funds
-            InstrumentType.CURRENCY -> candidate.instrument.currency in policy.universe.currencies
-        }
+        return policy.universe.allowsCandidate(candidate.instrument.type, candidate.instrument.classCode,
+            candidate.instrument.qualifiedOnly)
     }
 
     private fun screenAllowed(candidate: ReviewCandidate, policy: ru.enzolu.invest.domain.policy.InvestmentPolicy?): Boolean {
         policy ?: return true
         val excluded = policy.universe.exclude.map(String::uppercase).toSet()
         if (candidate.instrumentRef.uppercase() in excluded || candidate.code.uppercase() in excluded) return false
-        return when (candidate.attributes["assetClass"]?.uppercase()) {
-            "SHARE", "SHARES" -> policy.universe.shares != "none"
-            "BOND", "BONDS" -> policy.universe.bonds.isNotEmpty()
-            "FUND", "FUNDS", "ETF" -> policy.universe.funds
-            else -> true
+        val qualified = candidate.attributes["qualifiedOnly"] == "true"
+        val type = when (candidate.attributes["assetClass"]?.uppercase()) {
+            "SHARE", "SHARES" -> InstrumentType.SHARE
+            "BOND", "BONDS" -> InstrumentType.BOND
+            "FUND", "FUNDS", "ETF" -> InstrumentType.ETF
+            else -> return !qualified || policy.universe.qualifiedInvestor
         }
+        return policy.universe.allowsCandidate(type, candidate.attributes["board"], qualified)
     }
 }

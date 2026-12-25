@@ -115,7 +115,8 @@ class JdbcDigestRunStoreTest @Autowired constructor(
     @Test
     fun `review report survives reopening the digest run store`() {
         val state = ReviewArchiveState(0L, now, ReviewRunStatus.BLOCKED, ReviewCoverage.PARTIAL,
-            gaps = listOf("synthetic gap"))
+            gaps = listOf("synthetic gap"), blockedReason = "VALIDATION_FAILED",
+            validationFailure = ru.enzolu.invest.domain.review.ValidationFailure("HEADLINE_COUNT", "headline"))
         val runId = requireNotNull(store().tryWithDate(date) { locked ->
             val run = locked.start(DigestRunKind.REVIEW, DigestRole.REVIEW, now, destination)
             val persisted = state.copy(runId = run.id)

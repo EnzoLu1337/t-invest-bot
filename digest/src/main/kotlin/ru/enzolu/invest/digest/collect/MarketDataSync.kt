@@ -2,6 +2,7 @@ package ru.enzolu.invest.digest.collect
 
 import java.time.Clock
 import java.time.Duration
+import java.time.Instant
 import java.time.LocalDate
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
@@ -51,6 +52,24 @@ data class MarketStore(
 /** A MOEX series the bot keeps daily bars for. */
 data class MarketSeries(val market: MoexMarket, val board: String, val secid: String)
 
+/** Compare persisted main-session dates, independently of request and upsert counts. */
+data class CloseObservation(val series: MarketSeries, val stored: LocalDate?, val expected: LocalDate, val ready: Boolean) {
+    fun warning(): String {
+        val label = when {
+            series in MarketDataSync.INDICES || series == MarketDataSync.CNY_RUB -> "${series.secid}/${series.board}"
+            else -> "Бумага на ${series.board}"
+        }
+        val format = java.time.format.DateTimeFormatter.ofPattern("dd.MM.yyyy")
+        return "$label · ожидается закрытие ${format.format(expected)}, сохранено ${stored?.let(format::format) ?: "нет данных"}"
+    }
+}
+
+fun MarketSeries.closeObservation(now: Instant, stored: LocalDate?): CloseObservation {
+    val state = MarketCalendar.freshness(stored, now, market == MoexMarket.BONDS)
+    return CloseObservation(this, stored, MarketCalendar.expectedCloseDate(now),
+        state == ru.enzolu.invest.digest.analysis.Freshness.FRESH || state == ru.enzolu.invest.digest.analysis.Freshness.LAGGING)
+}
+
 /** Outcome of one sync; every failed request is one warning. */
 data class MarketSyncReport(val savedBars: Int, val warnings: List<String>)
 
@@ -95,10 +114,12 @@ class MarketDataSync(
         val heldSeries = heldInstruments().mapNotNull { instrument -> seriesOf(instrument)?.let { instrument to it } }
         var savedBars = 0
         val incremental = mutableMapOf<MarketSeries, LocalDate>()
+        val fetched = mutableListOf<MarketSeries>()
         (INDICES + listOf(CNY_RUB) + heldSeries.map { (_, series) -> series }).distinct().forEach { series ->
             attempt(warnings) {
                 val latest = store.bars.latestDate(series.secid, series.board)
                 savedBars += syncBars(series, today, latest)
+                fetched += series
                 if (latest != null && series.market != MoexMarket.INDEX) incremental[series] = latest
             }
         }
@@ -149,6 +170,10 @@ class MarketDataSync(
         val sold = soldSeries(today).minus(heldSeries.map { it.second }.toSet())
         savedBars += repairBarGaps(today, incremental, sold, warnings)
         repairSessions(today, expected, current.toSet(), warnings)
+        fetched.forEach { series ->
+            val close = series.closeObservation(now, store.bars.latestDate(series.secid, series.board))
+            if (!close.ready) warnings += close.warning()
+        }
         log.info("Market data synced: {} bars, {} warnings", savedBars, warnings.size)
         MarketSyncReport(savedBars, warnings)
     }
