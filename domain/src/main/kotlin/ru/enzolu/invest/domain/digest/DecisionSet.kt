@@ -118,4 +118,4 @@ sealed interface Commentary {
 }
 
 const val DIGEST_PROMPT_VERSION = "digest-decisions-v8"
-const val REVIEW_PROMPT_VERSION = "portfolio-review-v1"
+const val REVIEW_PROMPT_VERSION = "portfolio-review-v2"

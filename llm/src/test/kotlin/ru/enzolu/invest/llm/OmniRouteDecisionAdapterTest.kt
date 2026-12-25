@@ -273,6 +273,9 @@ class OmniRouteDecisionAdapterTest {
         messages[1][0].toString() shouldNotContain "Ты комментируешь уже рассчитанную сводку портфеля"
         messages[1][0].toString() shouldContain "Пиши по-русски"
         messages[1][0].toString() shouldContain "без разметки"
+        messages[1][0].toString() shouldContain "Внутри review"
+        messages[1][0].toString() shouldContain "без цифр"
+        messages[0][0].toString() shouldNotContain "Внутри review"
         messages[0][1] shouldBe messages[1][1]
     }
 

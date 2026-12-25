@@ -189,7 +189,8 @@ object DecisionValidator {
         val codeTexts = evidence.mapNotNull { it.instrumentRef?.let(codesByInstrument::get)?.takeIf(instrumentCode::matches) }.distinct()
         val accountRefs = evidence.mapNotNull { it.accountRef }.distinct()
         for (code in codeTexts + accountRefs) {
-            val pattern = Regex("(?<![\\p{L}\\p{N}_./-])${Regex.escape(code)}(?![\\p{L}\\p{N}_./-])")
+            // A final period is punctuation. A dot inside a symbol or decimal is part of the token.
+            val pattern = Regex("""(?<![\p{L}\p{N}_./-])${Regex.escape(code)}(?![\p{L}\p{N}_/-]|\.(?!\s|$))""")
             residual = pattern.replace(residual, " ")
         }
         if (number.containsMatchIn(residual)) reject("UNSUPPORTED_NUMBER")

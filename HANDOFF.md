@@ -92,8 +92,24 @@ were skipped. All 33 Node tests passed. Synthetic Chrome checks at 375 and 1366
 pixels verified escaped analysis, evidence, no action controls for observations,
 distinct candidate counts, retry and the status refresh.
 
-Verify the new release with `/review latest`, `/ideas screen`, a fresh
-`/review news candidates` and `/status`. Confirm the next normal weekly worker
+Released `aa6c438` after [CI 51859145800](https://github.com/EnzoLu1337/t-invest-bot/actions/runs/51859145800).
+Backup, rollback script and checks are in `/var/backups/invest/release-aa6c438-20261225-224248/`.
+The deployed app and browser passed health, static file and unauthenticated API checks.
+A synthetic search returned REGISTRY_ERROR. The owner chat showed the old archive's
+analysis via `/review latest`, with no new charge. `/ideas screen` reached the
+weekend gate. The first two live portfolio-review-v1 runs both had current news
+pages and VERIFIED market data. The validator rejected UNSUPPORTED_NUMBER in
+decision 3 and decision 1, respectively. Neither created any trade recommendation.
+
+The follow-up fixes a reproducible false rejection for a cited account alias or
+instrument code followed by a sentence-ending period. It still rejects suffixes,
+uncited codes, raw figures and wrong accounts. The archived category alone cannot
+establish which numeric token caused either live rejection. Portfolio-review-v2
+asks for qualitative explanations in decision cards, with identifiers in their
+structured fields only. The validator still checks the entire response.
+
+Verify the updated prompt via the owner chat and the archived evidence.
+Confirm the next normal weekly worker
 run and scheduled collection and delivery against the [release checklist](docs/release-checklist.md).
 The authenticated Mini App and a non-empty live review decision remain unverified.
 

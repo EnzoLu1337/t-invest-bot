@@ -22,6 +22,8 @@ Reference checked 2026-12-14 at https://core.telegram.org/bots/api (documentatio
 - `/review latest` is read-only. Expand only cited values from that run's archived fact sheet for
   both Telegram and the web report. Validated headlines, changes and watch entries are independent
   of the decision count. Never derive action buttons, trade terms or recommendations from them.
+  Review cards already identify the account and instrument. Keep decision prose qualitative.
+  In validated text, distinguish a sentence-ending period after a cited code from a symbol suffix.
 - Review check buttons are single use. Revalidate the run-bound alias and active account membership
   on click, including when the account was valid at button creation. Keep local IDs out of callback data.
 - `/income` period and report navigation is owner-only. Callback data carries opaque bounded in-memory tokens, never

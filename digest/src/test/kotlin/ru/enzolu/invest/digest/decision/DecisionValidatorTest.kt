@@ -308,6 +308,22 @@ class DecisionValidatorTest {
     }
 
     @Test
+    fun `sentence punctuation after a cited code does not allow suffixes or unrelated numbers`() {
+        val scoped = request().copy(heldInstrumentRefs = setOf("I1"), portfolioReview = true)
+        fun check(text: String) = DecisionValidator.validateDetailed(scoped, candidate().copy(review = listOf(
+            ReviewDecision(ReviewAction.WATCH, "A1", "I1",
+                reason = EvidenceStatement(text, listOf("F1")),
+                counterArgument = EvidenceStatement("Оценка может измениться", listOf("F1")),
+                uncertainty = EvidenceStatement("Проверить цену", listOf("F1"))),
+        )))
+        check("Проверить счёт A1. Пересмотреть позицию RU000A1.").failure shouldBe null
+        for (invalid in listOf("RU000A1.OTHER", "XRU000A1.", "RU000A1/NEW", "RU000A1-OLD", "A1.2",
+            "A1. Доходность 5%", "A2.", "I1.", "F1.", "RU000A2.")) {
+            check("Проверить $invalid").failure shouldBe ValidationFailure("UNSUPPORTED_NUMBER", "review", 1)
+        }
+    }
+
+    @Test
     fun `cited local account reference is allowed in prose`() {
         val account = candidate(headline = listOf(EvidenceStatement("Счёт A1: наблюдение [F1]", listOf("F1"))))
 
