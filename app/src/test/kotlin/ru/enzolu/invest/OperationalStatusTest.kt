@@ -21,6 +21,14 @@ import ru.enzolu.invest.config.supportedInstrumentSeries
 
 class OperationalStatusTest {
     @Test
+    fun `rating repository application errors are visible without server details`() {
+        val registry = OperationalStatusRegistry(Clock.systemUTC())
+        registry.recordRatings(mapOf(ru.enzolu.invest.domain.port.RatingStage.REGISTRY_ERROR to 2))
+        registry.snapshot("ratings").state shouldBe "INCOMPLETE"
+        registry.snapshot("ratings").detail shouldBe "реестр ЦБ вернул ошибку поиска · 2"
+    }
+
+    @Test
     fun `unsupported instrument boards are excluded from required market series`() {
         supportedInstrumentSeries(listOf("SBER" to "TQBR", "UNSUPPORTED" to "SPBRU")) shouldBe
             listOf("SBER" to "TQBR")

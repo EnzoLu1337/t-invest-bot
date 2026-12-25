@@ -26,6 +26,27 @@ import ru.enzolu.invest.domain.review.ReviewRunStatus
 
 class PortfolioReviewServiceTest {
     @Test
+    fun `screen scores come from the cited review candidate without leaking another account or missing facts`() {
+        val fixture = DigestRunFixture()
+        val evidence = ReviewEvidence("F800001", ReviewEvidenceSource.CANDIDATE_SCREEN,
+            fixture.modelEligibleInput.sheet.date, "A1", "C1", "SCREEN_SCORE", BigDecimal("7"), ReviewCoverage.PARTIAL)
+        val candidate = ReviewCandidate("C1", "TEST", "A1", false, listOf(evidence), ReviewCoverage.PARTIAL)
+        val statement = EvidenceStatement("Оценка [F800001]", listOf("F800001"))
+        val decision = ru.enzolu.invest.domain.digest.ReviewDecision(ReviewAction.WATCH, "A1", "C1",
+            reason = statement, counterArgument = statement, uncertainty = statement)
+        val report = PortfolioReviewReport(1, fixture.now, ReviewRunStatus.SUCCEEDED, ReviewCoverage.PARTIAL,
+            candidates = listOf(candidate), decisions = listOf(decision))
+        fun shown(input: PortfolioReviewReport) = ru.enzolu.invest.domain.port.StoredReview(input, emptyList())
+            .forDisplay().decisions.single().reason.text
+        shown(report) shouldBe "Оценка 7"
+        shown(report.copy(decisions = listOf(decision.copy(accountRef = "A2")))) shouldBe "Оценка нет данных"
+        shown(report.copy(candidates = emptyList())) shouldBe "Оценка нет данных"
+        val yield = evidence.copy(metric = "BOND_YIELD", value = BigDecimal("12.34"))
+        shown(report.copy(candidates = listOf(candidate.copy(evidence = listOf(yield))))) shouldBe
+            "Оценка " + ru.enzolu.invest.digest.render.RuFormat.percentValue(requireNotNull(yield.value))
+    }
+
+    @Test
     fun `selected account facts are isolated from the model request`() {
         val fixture = DigestRunFixture()
         val first = Fact(
@@ -154,7 +175,7 @@ class PortfolioReviewServiceTest {
         service.canRetry(first.runId) shouldBe false
         service.retry(first.runId).blockedReason shouldBe "REVIEW_INPUT_EXPIRED"
         service.latest() shouldBe second
-        fixture.store.reviewReport(second.runId)?.attempt shouldBe 2
+        fixture.store.reviewReport(second.runId)?.report?.attempt shouldBe 2
         modelCalls shouldBe 2
         candidateBuilds shouldBe 2
         inputBuilds shouldBe 1
@@ -289,6 +310,7 @@ class PortfolioReviewServiceTest {
             build = { fixture.input },
             decide = DecisionPort {
                 calls++
+                it.portfolioReview shouldBe true
                 Commentary.Valid(DecisionSet(
                     noMaterialChange = false,
                     headline = listOf(EvidenceStatement("Портфель наблюдается [F1]", listOf("F1"))),
@@ -303,9 +325,11 @@ class PortfolioReviewServiceTest {
 
         result.status shouldBe ReviewRunStatus.SUCCEEDED
         result.coverage shouldBe ReviewCoverage.UNAVAILABLE
+        result.analysis?.headline?.single()?.text shouldBe "Портфель наблюдается 12\u00a0345,67 ₽"
+        result.decisions shouldBe emptyList()
         result.display.summary(result.attempt).contains("Черновик политики") shouldBe true
         calls shouldBe 1
-        fixture.store.reviewReport(result.runId) shouldBe result
+        fixture.store.reviewReport(result.runId)?.forDisplay() shouldBe result
     }
 
     @Test
@@ -333,7 +357,7 @@ class PortfolioReviewServiceTest {
         restarted.read(result.runId) shouldBe result
         restarted.retry(result.runId).blockedReason shouldBe "REVIEW_INPUT_EXPIRED"
         calls shouldBe 0
-        fixture.store.reviewReport(result.runId)?.decisions shouldBe emptyList()
+        fixture.store.reviewReport(result.runId)?.report?.decisions shouldBe emptyList()
     }
 
     @Test
@@ -397,7 +421,7 @@ class PortfolioReviewServiceTest {
 
         result.status shouldBe ReviewRunStatus.FAILED
         result.blockedReason shouldBe "REVIEW_FAILED"
-        fixture.store.reviewReport(result.runId) shouldBe result
+        fixture.store.reviewReport(result.runId)?.forDisplay() shouldBe result
         fixture.store.runs.single().status shouldBe ru.enzolu.invest.domain.digest.DigestRunStatus.SENT
     }
     @Test

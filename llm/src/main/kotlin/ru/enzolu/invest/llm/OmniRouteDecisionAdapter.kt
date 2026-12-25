@@ -11,6 +11,7 @@ import org.springframework.ai.chat.prompt.Prompt
 import org.springframework.ai.model.tool.DefaultStructuredOutputChatOptions
 import ru.enzolu.invest.domain.digest.Commentary
 import ru.enzolu.invest.domain.digest.DIGEST_PROMPT_VERSION
+import ru.enzolu.invest.domain.digest.REVIEW_PROMPT_VERSION
 import ru.enzolu.invest.domain.digest.DecisionRequest
 import ru.enzolu.invest.domain.digest.NoCommentary
 import ru.enzolu.invest.domain.port.DecisionPort
@@ -35,6 +36,8 @@ class OmniRouteDecisionAdapter internal constructor(
         timeout.isPositive && timeout <= MAX_TIMEOUT && it > 0
     } ?: invalidConfiguration("Timeout must be between 1 millisecond and 2 minutes")
     private val promptText = resourceText("/digest/$DIGEST_PROMPT_VERSION.txt")
+    private val reviewPrompt = resourceText("/digest/$REVIEW_PROMPT_VERSION.txt") + "\n" +
+        promptText.removePrefix("Ты комментируешь уже рассчитанную сводку портфеля. ")
     private val schemaText = resourceText("/digest/$DIGEST_PROMPT_VERSION.schema.json")
     private val chatModel: ChatModel = OmniRouteChatModel(endpointBase, configuredKey, durationMillis, builder, meter = meter)
     @Volatile private var lastResponse: String? = null
@@ -54,7 +57,7 @@ class OmniRouteDecisionAdapter internal constructor(
 
         return try {
             val options = DigestOptionsBuilder().model(configuredModel).outputSchema(schemaText).build()
-            val response = chatModel.call(Prompt(listOf(SystemMessage(promptText), UserMessage(encoded)), options))
+            val response = chatModel.call(Prompt(listOf(SystemMessage(if (request.portfolioReview) reviewPrompt else promptText), UserMessage(encoded)), options))
             val content = response.result?.output?.text ?: return Commentary.Absent(NoCommentary.INVALID_ENVELOPE)
             lastResponse = content
             val candidate = try {

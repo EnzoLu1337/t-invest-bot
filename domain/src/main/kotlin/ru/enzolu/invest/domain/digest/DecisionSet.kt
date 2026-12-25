@@ -87,6 +87,8 @@ data class DecisionRequest(
     val heldInstrumentRefs: Set<String> = emptySet(),
     val candidateInstrumentRefs: Set<String> = emptySet(),
     val screenedCandidates: List<ReviewCandidate> = emptyList(),
+    /** Local prompt selection. Never serialized as a portfolio fact. */
+    val portfolioReview: Boolean = false,
 ) {
     init {
         require(heldInstrumentRefs.intersect(candidateInstrumentRefs).isEmpty())
@@ -116,3 +118,4 @@ sealed interface Commentary {
 }
 
 const val DIGEST_PROMPT_VERSION = "digest-decisions-v8"
+const val REVIEW_PROMPT_VERSION = "portfolio-review-v1"

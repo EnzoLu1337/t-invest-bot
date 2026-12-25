@@ -6,7 +6,7 @@ import java.time.format.DateTimeFormatter
 import ru.enzolu.invest.domain.time.MOSCOW
 
 enum class ScreenState(val label: String) {
-    IDLE("На этой неделе запусков не было"),
+    IDLE("Нет данных об отборе после запуска бота"),
     RUNNING("Отбор выполняется"),
     INPUT_INCOMPLETE("Проверьте снимок портфеля, политику и исключения"),
     MARKET_CLOSED("Нет основной торговой сессии"),
@@ -40,7 +40,11 @@ data class ScreenOutcome(
         append(" · неделя с ").append(RuFormat.date(week))
         if (completedCategories > 0) append(" · кандидатов $selected")
         if (failedCategories > 0) append(" · ошибок $failedCategories")
-        nextEligibleAt?.let { append(" · повтор с ").append(stamp.format(it)).append(" МСК") }
+        nextEligibleAt?.let {
+            if (state == ScreenState.MARKET_CLOSED)
+                append(" · следующий торговый день ").append(RuFormat.date(it.atZone(MOSCOW).toLocalDate()))
+            else append(" · повтор с ").append(stamp.format(it)).append(" МСК")
+        }
     }
 
     private companion object {

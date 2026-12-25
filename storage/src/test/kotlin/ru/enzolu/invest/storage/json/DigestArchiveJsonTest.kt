@@ -113,11 +113,29 @@ class DigestArchiveJsonTest {
         val root = Json.parseToJsonElement(encoded).jsonObject
         root.getValue("schemaVersion").jsonPrimitive.content shouldBe "5"
         root.getValue("reviewReport").jsonObject.getValue("runId").jsonPrimitive.content shouldBe "41"
-        DigestArchiveJson.reviewReport(encoded) shouldBe report.report()
+        DigestArchiveJson.storedReview(encoded)?.report shouldBe report.report()
         val detailed = report.copy(blockedReason = "VALIDATION_FAILED", marketNewsEnabled = false, draftPolicy = true,
             validationFailure = ru.enzolu.invest.domain.review.ValidationFailure("UNKNOWN_FACT", "headline", 1))
         val current = DigestArchiveJson.encode(archive.copy(reviewReport = detailed))
-        DigestArchiveJson.reviewReport(current) shouldBe detailed.report()
-        DigestArchiveJson.reviewReport(current.replace("UNKNOWN_FACT", "sensitive"))?.validationFailure shouldBe null
+        DigestArchiveJson.storedReview(current)?.report shouldBe detailed.report()
+        DigestArchiveJson.storedReview(current.replace("UNKNOWN_FACT", "sensitive"))?.report?.validationFailure shouldBe null
     }
+
+    @Test
+    fun `validated commentary is recovered from v5 without inventing actions or exposing failed output`() {
+        val report = ReviewArchiveState(51, now, ReviewRunStatus.SUCCEEDED, ReviewCoverage.VERIFIED)
+        val point = ru.enzolu.invest.domain.digest.EvidenceStatement("Вывод [F1]", listOf("F1"))
+        val watch = ru.enzolu.invest.domain.digest.WatchEntry("I1", point, point, point)
+        val answer = Commentary.Valid(ru.enzolu.invest.domain.digest.DecisionSet(false,
+            listOf(point), listOf(point), listOf(watch)))
+        val saved = archive.copy(reviewReport = report, commentary = answer)
+        val read = requireNotNull(DigestArchiveJson.storedReview(DigestArchiveJson.encode(saved))).report
+        read.analysis?.headline shouldBe listOf(point)
+        read.analysis?.changes shouldBe listOf(point)
+        read.analysis?.watch shouldBe listOf(watch)
+        read.decisions shouldBe emptyList()
+        val blocked = saved.copy(reviewReport = report.copy(status = ReviewRunStatus.BLOCKED))
+        DigestArchiveJson.storedReview(DigestArchiveJson.encode(blocked))?.report?.analysis shouldBe null
+    }
+
 }

@@ -6,6 +6,13 @@ paths:
 
 # Kotlin and Spring conventions
 
+- On the release VM, render the release, ratings and deploy Compose files in that order.
+  Check the VM deploy overlay for an explicit app image pin. It takes precedence over
+  `INVEST_IMAGE` interpolation in the base file. Keep the image and its container
+  setting on the same immutable digest. Compare the effective image, running container
+  and OCI revision without printing resolved configuration. The ratings browser uses
+  a separate build. Confirm its sandbox and TLS checks before recreating the app.
+
 - On the release VM, check the effective `INVEST_SCHEDULE_COLLECTION_CRON` independently
   of `DIGEST_AUTOMATIC_ENABLED`. A dash disables both weekday portfolio and market collection.
   Startup sync only refreshes market data. Digest admission reads stored snapshots for the
@@ -17,6 +24,11 @@ paths:
   cached validation failure on the same Moscow date under the date lock. For a REVIEW run, `digest_run.status=SENT`
   means the archive was published. Read `reviewReport.status`, `coverage` and
   `blockedReason` for the outcome. A successful `llm_call` only confirms transport.
+  A valid review may have no decisions. Compare `commentary.decision` headlines,
+  changes and watch entries separately from `reviewReport.decisions`. VERIFIED
+  describes the projected market evidence, not the completeness of news or screening.
+  After Moscow midnight, a current close does not satisfy the same-day portfolio
+  snapshot check. Use the owner refresh path before an authorized live review.
 
 - Package `ru.enzolu.invest.<module>.<area>`; one responsibility per file, small related types may share a file.
 - `domain` and (later) `analytics` must not import Spring, Jakarta Persistence or kotlinx.serialization.

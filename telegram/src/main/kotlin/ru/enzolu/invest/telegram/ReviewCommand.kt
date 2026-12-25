@@ -24,13 +24,17 @@ class ReviewCommand(
     )
     private val checks = linkedMapOf<String, PendingCheck>()
 
+    private fun saved(): String = latest()?.let(::render) ?: "Ревью ещё не запускалось."
+
     fun run(args: String): String {
+        if (args.trim() == "latest") return saved()
         val request = parse(args) ?: return USAGE
         val current = latest()?.takeIf { it.status == ReviewRunStatus.RUNNING }
         return render(current ?: start(request))
     }
 
     fun reply(args: String): Reply {
+        if (args.trim() == "latest") return Reply(saved())
         val request = parse(args) ?: return Reply(USAGE)
         val report = latest()?.takeIf { it.status == ReviewRunStatus.RUNNING } ?: start(request)
         val buttons = buildCheckButtons(report)
@@ -76,9 +80,22 @@ class ReviewCommand(
             append("<b>").append(display.title).append("</b>\n")
             append(escapeHtml(display.summary(report.attempt)))
             report.gaps.take(3).forEach { append("\n⚠️ ").append(escapeHtml(it)) }
+            val codes = report.candidates.associate { it.instrumentRef to it.code }
+            if (report.status == ReviewRunStatus.SUCCEEDED) report.analysis?.let { analysis ->
+                if (analysis.headline.isNotEmpty()) append("\n\n<b>Выводы</b>")
+                analysis.headline.forEach { append("\n• ").append(escapeHtml(it.text)) }
+                if (analysis.changes.isNotEmpty()) append("\n\n<b>Изменения</b>")
+                analysis.changes.forEach { append("\n• ").append(escapeHtml(it.text)) }
+                if (analysis.watch.isNotEmpty()) append("\n\n<b>На что смотреть</b>")
+                analysis.watch.forEach { entry ->
+                    append("\n• ").append(escapeHtml(codes[entry.instrumentRef] ?: "Наблюдение"))
+                    append(" · ").append(escapeHtml(entry.reason.text))
+                    append("\n  Контраргумент — ").append(escapeHtml(entry.counterArgument.text))
+                    append("\n  Что проверить — ").append(escapeHtml(entry.uncertainty.text))
+                }
+            }
             if (report.decisions.isNotEmpty()) {
                 append("\n\n<b>Решения</b>")
-                val codes = report.candidates.associate { it.instrumentRef to it.code }
                 report.decisions.forEach { decision ->
                     val code = codes[decision.instrumentRef] ?: decision.instrumentRef
                     append("\n• ").append(decision.action.name).append(" ").append(escapeHtml(code))
@@ -110,7 +127,9 @@ class ReviewCommand(
                     }
                     if (checkSide != null) append("\n  Проверка без заявки: /check $checkSide ${escapeHtml(code)} 1")
                 }
-            } else if (report.status.name == "SUCCEEDED") append("\nРешений, прошедших локальную проверку, нет.")
+            } else if (report.status == ReviewRunStatus.SUCCEEDED) {
+                append("\n\nИИ не предложил отдельных действий по портфелю.")
+            }
             append("\n\nПроверка только расчётная. Заявки брокеру не отправляются.")
         }
         return text
@@ -165,6 +184,6 @@ class ReviewCommand(
     private fun escapeHtml(value: String) = value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
     private companion object {
-        const val USAGE = "/review [news|no-news] [candidates|no-candidates] [account A1]"
+        const val USAGE = "/review latest · /review [news|no-news] [candidates|no-candidates] [account A1]"
     }
 }

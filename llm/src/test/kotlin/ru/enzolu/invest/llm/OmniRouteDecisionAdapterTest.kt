@@ -260,6 +260,23 @@ class OmniRouteDecisionAdapterTest {
     }
 
     @Test
+    fun `review has its own instructions and uses the same restricted evidence envelope`() {
+        val server = server { exchange -> reply(exchange, 200, envelope(candidate())) }
+        val model = adapter(server)
+        model.decide(syntheticRequest)
+        model.decide(syntheticRequest.copy(portfolioReview = true))
+        val messages = server.captured.map { it.body.jsonObject.getValue("messages").jsonArray }
+        messages.size shouldBe 2
+        messages[0][0].toString() shouldNotContain "Портфельное ревью"
+        messages[1][0].toString() shouldContain "Портфельное ревью"
+        messages[1][0].toString() shouldContain "риск"
+        messages[1][0].toString() shouldNotContain "Ты комментируешь уже рассчитанную сводку портфеля"
+        messages[1][0].toString() shouldContain "Пиши по-русски"
+        messages[1][0].toString() shouldContain "без разметки"
+        messages[0][1] shouldBe messages[1][1]
+    }
+
+    @Test
     fun `strict single request contains only scoped data and preserves decimal text`() {
         val server = server { exchange -> reply(exchange, 200, envelope(candidate())) }
 

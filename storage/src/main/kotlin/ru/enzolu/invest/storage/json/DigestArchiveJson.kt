@@ -37,8 +37,12 @@ import ru.enzolu.invest.domain.digest.WatchEntry
 import ru.enzolu.invest.domain.digest.ReviewDecision
 import ru.enzolu.invest.domain.instrument.InstrumentUid
 import ru.enzolu.invest.domain.money.Money
+import ru.enzolu.invest.domain.port.StoredReview
 import ru.enzolu.invest.domain.review.ReviewAction
+import ru.enzolu.invest.domain.review.FeedState
+import ru.enzolu.invest.domain.review.ReviewAnalysis
 import ru.enzolu.invest.domain.review.ReviewArchiveState
+import ru.enzolu.invest.domain.review.ReviewNews
 import ru.enzolu.invest.domain.review.ValidationFailure
 import ru.enzolu.invest.domain.review.ReviewCandidate
 import ru.enzolu.invest.domain.review.ReviewCoverage
@@ -59,13 +63,20 @@ internal object DigestArchiveJson {
         )
     }
 
-    fun reviewReport(json: String): ru.enzolu.invest.domain.review.PortfolioReviewReport? {
+    fun storedReview(json: String): StoredReview? {
         val root = Json.parseToJsonElement(json).jsonObject
         val row = root["reviewReport"]?.takeUnless { it is JsonNull }?.jsonObject ?: return null
-        return ReviewArchiveState(
+        val status = ReviewRunStatus.valueOf(row.text("status"))
+        val report = ReviewArchiveState(
             runId = row.text("runId").toLong(),
             capturedAt = Instant.parse(row.text("capturedAt")),
-            status = ReviewRunStatus.valueOf(row.text("status")),
+            status = status,
+            analysis = if (status == ReviewRunStatus.SUCCEEDED) readAnalysis(root) else null,
+            candidatesRequested = row.optional("candidatesRequested")?.toBooleanStrictOrNull(),
+            news = (row["news"] as? JsonObject)?.let { sources ->
+                runCatching { ReviewNews(FeedState.valueOf(sources.text("exchange")),
+                    FeedState.valueOf(sources.text("centralBank"))) }.getOrNull()
+            },
             coverage = ReviewCoverage.valueOf(row.text("coverage")),
             evidence = row["evidence"]?.jsonArray?.map { reviewEvidence(it.jsonObject) }.orEmpty(),
             candidates = row["candidates"]?.jsonArray?.map { reviewCandidate(it.jsonObject) }.orEmpty(),
@@ -81,6 +92,26 @@ internal object DigestArchiveJson {
                 }.getOrNull()
             },
         ).report()
+        val facts = if (status != ReviewRunStatus.SUCCEEDED) emptyList() else {
+            val rows = (root["factSheet"] as? JsonObject)?.get("facts") as? JsonArray
+            rows.orEmpty().mapNotNull { runCatching { readFact(it.jsonObject) }.getOrNull() }
+        }
+        return StoredReview(report, facts)
+    }
+
+    // Read the original validated commentary, including archives predating the review UI.
+    private fun readAnalysis(root: JsonObject): ReviewAnalysis? {
+        val decision = (root["commentary"] as? JsonObject)?.get("decision") as? JsonObject ?: return null
+        return runCatching {
+            fun statements(key: String) = decision.getValue(key).jsonArray.map { readStatement(it.jsonObject) }
+            val watch = decision.getValue("watch").jsonArray.map { entry ->
+                val row = entry.jsonObject
+                WatchEntry(row.text("instrumentRef"), readStatement(row.getValue("reason").jsonObject),
+                    readStatement(row.getValue("counterArgument").jsonObject),
+                    readStatement(row.getValue("uncertainty").jsonObject))
+            }
+            ReviewAnalysis(statements("headline"), statements("changes"), watch)
+        }.getOrNull()
     }
 
     fun observation(json: String, number: Int, day: LocalDate, previous: LocalDate?): DigestObservation? {
@@ -247,6 +278,13 @@ internal object DigestArchiveJson {
         put("attempt", value.attempt)
         put("marketNewsEnabled", value.marketNewsEnabled)
         put("draftPolicy", value.draftPolicy)
+        value.candidatesRequested?.let { put("candidatesRequested", it) }
+        value.news?.let { sources ->
+            put("news", buildJsonObject {
+                put("exchange", sources.exchange.name)
+                put("centralBank", sources.centralBank.name)
+            })
+        }
         value.validationFailure?.let { failure ->
             put("validationFailure", buildJsonObject {
                 put("code", failure.code)

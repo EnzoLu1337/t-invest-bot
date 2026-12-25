@@ -117,7 +117,10 @@ internal class FakeDigestRunStore : DigestRunStore {
         return data.keys.sorted()
     }
 
-    override fun reviewReport(runId: Long) = data.values.asSequence().mapNotNull { it.archives[runId]?.reviewReport?.report() }.firstOrNull()
+    override fun reviewReport(runId: Long) = data.values.asSequence().mapNotNull { it.archives[runId] }
+        .mapNotNull { archive -> archive.reviewReport?.let {
+            ru.enzolu.invest.domain.port.StoredReview(it.report(), archive.facts.facts)
+        } }.firstOrNull()
 
     override fun latestReviewReport() = data.values.asSequence().flatMap { it.runs.asSequence() }
         .filter { it.role == DigestRole.REVIEW && it.status == DigestRunStatus.SENT }

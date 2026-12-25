@@ -19,6 +19,9 @@ Reference checked 2026-12-14 at https://core.telegram.org/bots/api (documentatio
   same-date observed totals from reconciled real accounts excluding DFA. Never sum returns or missing totals.
   `/portfolio full` and inline-only `n1:portfolio_details` read the latest stored snapshots without live sync.
   They can be newer than the originating message. Keep the two paths distinct.
+- `/review latest` is read-only. Expand only cited values from that run's archived fact sheet for
+  both Telegram and the web report. Validated headlines, changes and watch entries are independent
+  of the decision count. Never derive action buttons, trade terms or recommendations from them.
 - Review check buttons are single use. Revalidate the run-bound alias and active account membership
   on click, including when the account was valid at button creation. Keep local IDs out of callback data.
 - `/income` period and report navigation is owner-only. Callback data carries opaque bounded in-memory tokens, never

@@ -105,6 +105,7 @@ private fun RatingStage.label() = when (this) {
     RatingStage.CHALLENGE -> "доступ ограничен"
     RatingStage.TIMEOUT -> "истекло время ожидания"
     RatingStage.SEARCH_FAILED -> "ошибка поиска"
+    RatingStage.REGISTRY_ERROR -> "реестр ЦБ вернул ошибку поиска"
     RatingStage.INVALID_ENVELOPE -> "неполный или неверный ответ"
     RatingStage.PARSER_REJECTED -> "запись не прошла проверку"
     RatingStage.AGENCY_UNAVAILABLE -> "агентство недоступно"

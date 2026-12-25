@@ -180,7 +180,7 @@ test('aborts timed-out searches and returns generic 503', async () => {
 });
 
 test('search failures return only a bounded category', async () => {
-  for (const code of ['private-error', 'BROWSER_START', 'NAVIGATION']) {
+  for (const code of ['private-error', 'BROWSER_START', 'NAVIGATION', 'REGISTRY_ERROR']) {
     await withServer(async () => { throw Object.assign(new Error('private-error'), { code }); }, async ({ get }) => {
       const response = await get('RU000A10AB12');
       assert.equal(response.status, 503);

@@ -392,6 +392,7 @@ class ShareIdeasTest {
 
     @Test fun `only explicit refresh schedules work and weekly list is rechecked on read`() {
         service.report(false) shouldContain "нет отбора"
+        service.lastScreen().detail shouldContain "после запуска бота"
         service.lastScreenState() shouldBe "IDLE"
         jobs.size shouldBe 0
         repeat(2) { service.report(true) shouldContain "Отбор запущен" }
@@ -1209,6 +1210,23 @@ class ShareIdeasTest {
         watched.size shouldBe 0
     }
     @Test
+    fun `sandbox and inactive snapshots are irrelevant but every active real account must be fresh`() {
+        val secondary = account.copy(id = 2, brokerAccountId = "second")
+        val rows = mutableListOf(StoredAccount(account, sync), StoredAccount(secondary, null))
+        val ideas = serviceForAccounts(screener(false)) { rows }
+        ideas.report(true)
+        ideas.lastScreenState() shouldBe "INPUT_INCOMPLETE"
+        jobs.size shouldBe 0
+
+        rows[1] = StoredAccount(secondary.copy(active = false), null)
+        rows += StoredAccount(account.copy(id = 3, kind = AccountKind.SANDBOX_SHADOW), null)
+        rows += StoredAccount(account.copy(id = 4, kind = AccountKind.SANDBOX_AUTO), null)
+        ideas.report(true)
+        ideas.lastScreenState() shouldBe "RUNNING"
+        jobs.size shouldBe 1
+    }
+
+    @Test
     fun `skipped inputs and market closures are visible without enqueuing a worker`() {
         view = view.copy(overridesErrors = listOf("expired"))
         service.report(true)
@@ -1222,10 +1240,12 @@ class ShareIdeasTest {
         sync = sync.copy(snapshot = snapshot.copy(takenAt = holiday.minusSeconds(86400),
             tradingDate = LocalDate.parse("2026-12-18")))
         val weekend = serviceForAccounts(screener(false), screenClock = Clock.fixed(holiday, ZoneOffset.UTC)) {
-            listOf(StoredAccount(account, sync))
+            listOf(StoredAccount(account, sync), StoredAccount(account.copy(id = 2, kind = AccountKind.SANDBOX_SHADOW), null))
         }
         weekend.report(true)
         weekend.lastScreenState() shouldBe "MARKET_CLOSED"
+        weekend.lastScreen().detail shouldContain "торговый день 21.12.2026"
+        weekend.lastScreen().detail shouldNotContain "00:00"
         jobs.size shouldBe 0
     }
 

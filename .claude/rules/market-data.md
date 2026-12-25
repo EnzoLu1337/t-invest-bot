@@ -180,7 +180,8 @@ Facts verified against the live services on 2026-11-01. Re-verify before relying
 
 - The isolated browser returns HTTP 503 with an allowlisted failure code. Do not propagate arbitrary response
   text or turn incomplete pagination, a challenge, or failed transport into an empty registry observation.
-  Keep scheduled status aggregated by stage. Agency mismatch preserves unconfirmed registry rows.
+  The public form can return HTTP 200 with status error and a generic error array. Treat that
+  as REGISTRY_ERROR, with challenge detection taking precedence. Keep scheduled status aggregated by stage. Agency mismatch preserves unconfirmed registry rows.
 
 - Separate opt-in `docker-compose.ratings.yml`; use no credentials, shared app volumes or published ports for the
   browser. Under Colima the default container profile failed with `No usable sandbox`; sandboxed Chromium launched
@@ -322,6 +323,9 @@ Facts verified against the live services on 2026-11-01. Re-verify before relying
   on retry or recovery. Test enabled wiring with primary NewsSource,
   CbrEvents and ResearchPages fakes. A fake MoexPort or CbrPort alone does not replace them.
 
+- Review market evidence and news availability are separate. Report the MOEX and CBR pages
+  from the existing scan. A recent feed needs a usable title dated today or on either of the
+  previous two Moscow dates. Reject future items. Never use a feed state as evidence for a claim.
 - DigestMarketChecks uses the same budget as event research. Compare stored CBR rates
   from the last three Moscow dates by effective date, unit and exact decimal value.
   Finmarket republishes CBR. It can expose a conflict but cannot confirm a rate alone.

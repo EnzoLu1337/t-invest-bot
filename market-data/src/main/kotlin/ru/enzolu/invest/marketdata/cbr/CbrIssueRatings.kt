@@ -92,7 +92,7 @@ class CbrIssueRatings(builder: RestClient.Builder, baseUrl: String) : IssueRatin
     private companion object {
         val BROWSER_FAILURES = listOf(
             RatingStage.BUSY, RatingStage.BROWSER_START, RatingStage.NAVIGATION, RatingStage.CHALLENGE,
-            RatingStage.TIMEOUT, RatingStage.INVALID_ENVELOPE,
+            RatingStage.TIMEOUT, RatingStage.INVALID_ENVELOPE, RatingStage.REGISTRY_ERROR,
         ).associateBy { it.name }
         const val MAX_BYTES = 65_536
         val DATE: DateTimeFormatter = DateTimeFormatter.ofPattern("dd.MM.uuuu").withResolverStyle(ResolverStyle.STRICT)

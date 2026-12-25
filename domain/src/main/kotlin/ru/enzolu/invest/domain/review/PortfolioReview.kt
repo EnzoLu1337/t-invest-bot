@@ -3,7 +3,9 @@ package ru.enzolu.invest.domain.review
 import java.math.BigDecimal
 import java.time.Instant
 import java.time.LocalDate
+import ru.enzolu.invest.domain.digest.EvidenceStatement
 import ru.enzolu.invest.domain.digest.ReviewDecision
+import ru.enzolu.invest.domain.digest.WatchEntry
 
 /** Explicit read-only action categories returned by a portfolio review. */
 enum class ReviewAction { HOLD, BUY, SELL, REBALANCE, REPLACE, WATCH }
@@ -115,6 +117,20 @@ data class ValidationFailure(val code: String, val section: String, val ordinal:
     }
 }
 
+/** The validated non-trading portion of commentary.decision. No draft or trade terms. */
+data class ReviewAnalysis(
+    val headline: List<EvidenceStatement>,
+    val changes: List<EvidenceStatement>,
+    val watch: List<WatchEntry>,
+)
+
+enum class FeedState(val label: String) {
+    RECENT("есть свежие заголовки"), PARTIAL("получена частично"), EMPTY("нет заголовков"),
+    STALE("нет свежих заголовков"), INVALID("некорректные данные"), UNAVAILABLE("недоступна"),
+}
+
+data class ReviewNews(val exchange: FeedState, val centralBank: FeedState)
+
 data class PortfolioReviewReport(
     val runId: Long,
     val capturedAt: Instant,
@@ -129,6 +145,9 @@ data class PortfolioReviewReport(
     val validationFailure: ValidationFailure? = null,
     val marketNewsEnabled: Boolean = true,
     val draftPolicy: Boolean = false,
+    val analysis: ReviewAnalysis? = null,
+    val news: ReviewNews? = null,
+    val candidatesRequested: Boolean? = null,
     /** Recomputed per HTTP request. Never persisted as a promise of availability. */
     val retryAvailable: Boolean = false,
 ) {
@@ -150,12 +169,15 @@ data class ReviewArchiveState(
     val validationFailure: ValidationFailure? = null,
     val marketNewsEnabled: Boolean = true,
     val draftPolicy: Boolean = false,
+    val analysis: ReviewAnalysis? = null,
+    val news: ReviewNews? = null,
+    val candidatesRequested: Boolean? = null,
 ) {
     fun report() = PortfolioReviewReport(
-        runId, capturedAt, status, coverage, evidence, candidates, decisions, gaps, blockedReason, attempt, validationFailure, marketNewsEnabled, draftPolicy,
+        runId, capturedAt, status, coverage, evidence, candidates, decisions, gaps, blockedReason, attempt, validationFailure, marketNewsEnabled, draftPolicy, analysis, news, candidatesRequested,
     )
 }
 
 fun PortfolioReviewReport.archiveState() = ReviewArchiveState(
-    runId, capturedAt, status, coverage, evidence, candidates, decisions, gaps, blockedReason, attempt, validationFailure, marketNewsEnabled, draftPolicy,
+    runId, capturedAt, status, coverage, evidence, candidates, decisions, gaps, blockedReason, attempt, validationFailure, marketNewsEnabled, draftPolicy, analysis, news, candidatesRequested,
 )

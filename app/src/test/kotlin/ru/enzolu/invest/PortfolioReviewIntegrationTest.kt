@@ -134,6 +134,9 @@ class PortfolioReviewIntegrationTest @Autowired constructor(
         endpoint.rejectNext = true
         val rejected = review.start(ReviewRequest(TEST_NOW, includeCandidates = false))
         rejected.coverage shouldBe ReviewCoverage.PARTIAL
+        rejected.news?.exchange?.name shouldBe "RECENT"
+        rejected.news?.centralBank?.name shouldBe "EMPTY"
+        rejected.analysis shouldBe null
         rejected.status shouldBe ReviewRunStatus.BLOCKED
         rejected.blockedReason shouldBe "VALIDATION_FAILED"
         rejected.validationFailure?.code shouldBe "HEADLINE_COUNT"
@@ -147,6 +150,9 @@ class PortfolioReviewIntegrationTest @Autowired constructor(
         web.review.title shouldBe retried.display.title
         retried.attempt shouldBe 2
         retried.evidence shouldBe rejected.evidence
+        retried.news shouldBe rejected.news
+        retried.analysis!!.headline.single().text shouldNotContain "[F"
+        retried.analysis!!.headline.single().text shouldNotContain "нет данных"
         feed.reads shouldBe 1
         endpoint.requests.size shouldBe 3
         endpoint.requests[1] shouldBe endpoint.requests[2]
@@ -155,7 +161,7 @@ class PortfolioReviewIntegrationTest @Autowired constructor(
         ledger.calls(TEST_DATE).size shouldBe 3
         val reopened = PortfolioReviewService(clock, store, { error("unexpected rebuild") }, null, "a".repeat(64))
         reopened.read(rejected.runId)?.validationFailure shouldBe rejected.validationFailure
-        reopened.latest()?.runId shouldBe retried.runId
+        reopened.latest() shouldBe retried
         reopened.retry(rejected.runId).blockedReason shouldBe "REVIEW_INPUT_EXPIRED"
         ledger.calls(TEST_DATE).size shouldBe 3
         issue.firstPart() shouldBe null

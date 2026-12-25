@@ -6,6 +6,7 @@ import ru.enzolu.invest.domain.digest.DeliveryFailure
 import ru.enzolu.invest.domain.digest.DigestArchive
 import ru.enzolu.invest.domain.digest.DigestPart
 import ru.enzolu.invest.domain.digest.DigestRun
+import ru.enzolu.invest.domain.digest.Fact
 import ru.enzolu.invest.domain.digest.DigestRunKind
 import ru.enzolu.invest.domain.digest.DigestRole
 import ru.enzolu.invest.domain.digest.MarketSession
@@ -22,11 +23,14 @@ interface DigestSender {
     fun send(html: String, finalPart: Boolean = true): SendOutcome
 }
 
+/** Internal archive projection. Only resolved statements are sent to the owner UI. */
+data class StoredReview(val report: PortfolioReviewReport, val facts: List<Fact>)
+
 interface DigestRunStore {
     fun recoveryDates(): List<LocalDate>
     fun <T : Any> tryWithDate(date: LocalDate, block: (LockedDigestDate) -> T): T?
-    fun reviewReport(runId: Long): PortfolioReviewReport? = null
-    fun latestReviewReport(): PortfolioReviewReport? = null
+    fun reviewReport(runId: Long): StoredReview? = null
+    fun latestReviewReport(): StoredReview? = null
 }
 
 interface LockedDigestDate {

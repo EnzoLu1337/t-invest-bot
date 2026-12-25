@@ -82,7 +82,7 @@ class CbrIssueRatingsTest {
 
     @Test
     fun `only trusted stages cross the browser boundary`() {
-        for (code in listOf("BROWSER_START", "TIMEOUT", "NAVIGATION", "CHALLENGE", "INVALID_ENVELOPE", "BUSY", "CONFIRMED", "private-error")) {
+        for (code in listOf("BROWSER_START", "TIMEOUT", "NAVIGATION", "CHALLENGE", "REGISTRY_ERROR", "INVALID_ENVELOPE", "BUSY", "CONFIRMED", "private-error")) {
             val builder = RestClient.builder()
             val server = MockRestServiceServer.bindTo(builder).build()
             server.expect(requestTo("http://localhost:8787/issues/$isin")).andRespond(

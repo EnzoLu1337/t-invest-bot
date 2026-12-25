@@ -70,6 +70,7 @@ import ru.enzolu.invest.domain.review.ReviewCandidate
 import ru.enzolu.invest.domain.review.ReviewCoverage
 import ru.enzolu.invest.domain.review.ReviewEvidence
 import ru.enzolu.invest.domain.review.ReviewEvidenceSource
+import ru.enzolu.invest.domain.portfolio.AccountKind
 import ru.enzolu.invest.domain.portfolio.BrokerAccountType
 import ru.enzolu.invest.domain.time.moscowDate
 
@@ -134,13 +135,18 @@ class ShareIdeas(
         }
     }
 
+    private fun realAccounts() = accounts().filter {
+        it.account.active && it.account.kind == AccountKind.REAL && it.account.brokerType != BrokerAccountType.DFA
+    }
+
     /** Read persisted weekly screens for digest ranking without running selection or research. */
     fun rankingCandidates(now: Instant): List<ResearchCandidate> = rankingCandidates(now, forReview = false)
 
     private fun rankingCandidates(now: Instant, forReview: Boolean): List<ResearchCandidate> {
         val week = FinancialObservation.weekOf(now)
+        val stored = realAccounts()
         val policy = runCatching {
-            val main = accounts().mapNotNull { it.sync }
+            val main = stored.mapNotNull { it.sync }
                 .filter(PortfolioStates::isEligible)
                 .maxByOrNull { it.snapshot.totalValue.amount }
             val load = main?.let { analyze(it)?.load } as? PolicyLoad.Loaded
@@ -149,7 +155,7 @@ class ShareIdeas(
         val policyExcluded = policy.universe.exclude.map(String::uppercase).toSet()
         val blocked = buildSet {
             addAll(policyExcluded)
-            accounts().forEach { account ->
+            stored.forEach { account ->
                 account.sync?.let { sync ->
                     sync.snapshot.positions.forEach { position ->
                         add(position.instrumentUid.value)
@@ -285,8 +291,7 @@ class ShareIdeas(
         accountRefsById: Map<Long, String>,
         admitted: Collection<CandidateBuyContext> = emptyList(),
     ): List<ReviewCandidate> {
-        val accounts = accounts().filter { it.account.brokerType != BrokerAccountType.DFA &&
-            it.sync?.let(PortfolioStates::isEligible) == true && it.account.id in accountRefsById }
+        val accounts = realAccounts().filter { it.sync?.let(PortfolioStates::isEligible) == true && it.account.id in accountRefsById }
         if (accounts.isEmpty()) return emptyList()
         return rankingCandidates(now, forReview = true).take(12).flatMapIndexed { index, candidate ->
             accounts.mapIndexedNotNull { accountIndex, account ->
@@ -398,7 +403,7 @@ class ShareIdeas(
     /** Build only fully researched share, bond and fund contexts for the official recommendation request. */
     fun candidateBuyContexts(now: Instant, accountRefsById: Map<Long, String>): Map<String, CandidateBuyContext> {
         val store = candidateStore ?: return emptyMap()
-        val main = accounts().filter { it.account.id in accountRefsById && it.account.brokerType != BrokerAccountType.DFA }
+        val main = realAccounts().filter { it.account.id in accountRefsById }
             .mapNotNull { it.sync?.let { sync -> it to sync } }
             .filter { (_, sync) -> PortfolioStates.isEligible(sync) }
             .maxByOrNull { (_, sync) -> sync.snapshot.totalValue.amount } ?: return emptyMap()
@@ -727,7 +732,7 @@ class ShareIdeas(
         val week = FinancialObservation.weekOf(now)
         val day = now.moscowDate()
         val previous = MarketCalendar.previousTradingDay(day)
-        val stored = accounts().filter { it.account.brokerType != BrokerAccountType.DFA }
+        val stored = realAccounts()
         val syncs = stored.mapNotNull { it.sync }
         fun skip(message: String, state: ScreenState = ScreenState.INPUT_INCOMPLETE, next: Instant? = null): String {
             if (start && !running.get()) selection.set(ScreenOutcome(week, state, now, clock.instant(), nextEligibleAt = next))

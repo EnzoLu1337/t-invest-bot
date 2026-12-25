@@ -5,7 +5,7 @@ import { hasCaptchaPayload } from './captcha.js';
 const ISSUE_FIELDS = ['isin', 'objectType', 'kraName', 'ratingValue', 'releaseDate', 'ratingAction'];
 const DEFAULT_TIMEOUT_MS = 25_000;
 function safeFailure(code) {
-  const known = ['BUSY', 'BROWSER_START', 'NAVIGATION', 'CHALLENGE', 'TIMEOUT', 'INVALID_ENVELOPE'];
+  const known = ['BUSY', 'BROWSER_START', 'NAVIGATION', 'CHALLENGE', 'REGISTRY_ERROR', 'TIMEOUT', 'INVALID_ENVELOPE'];
   return { error: known.includes(code) ? code : 'SEARCH_FAILED' };
 }
 

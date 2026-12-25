@@ -57,7 +57,15 @@ function checkResponse(response, stage) {
   if (!response?.ok()) throw new SearchFailure(stage);
 }
 
-export const browserSearchInternals = { checkResponse, isSearchResponse, submitAndWaitForSearch, launchOptions, isCbrOrigin, SELECTORS, hasVisibleCaptcha };
+function checkSearchResult(value) {
+  if (hasCaptchaPayload(value)) throw new SearchFailure('CHALLENGE');
+  if (value?.status === 'error' || value?.status === 'failure' || value?.errors?.length) {
+    throw new SearchFailure('REGISTRY_ERROR');
+  }
+  return value;
+}
+
+export const browserSearchInternals = { checkSearchResult, checkResponse, isSearchResponse, submitAndWaitForSearch, launchOptions, isCbrOrigin, SELECTORS, hasVisibleCaptcha };
 
 export async function searchRatings(isin, { signal } = {}) {
   if (signal?.aborted) throw new Error('search aborted');
@@ -93,9 +101,7 @@ export async function searchRatings(isin, { signal } = {}) {
       checkResponse(response, stage);
       if (await hasVisibleCaptcha(page)) throw new SearchFailure('CHALLENGE');
       const value = await response.json().catch(() => { throw new SearchFailure('INVALID_ENVELOPE'); });
-      if (hasCaptchaPayload(value)) throw new SearchFailure('CHALLENGE');
-      if (value?.status === 'failure' || value?.errors?.length) throw new SearchFailure(stage);
-      return value;
+      return checkSearchResult(value);
     } finally {
       signal?.removeEventListener('abort', closeOnAbort);
       await context.close().catch(() => {});

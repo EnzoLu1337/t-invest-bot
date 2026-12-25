@@ -104,7 +104,8 @@ class Navigation(digest: Boolean, corporate: Boolean, research: Boolean = false,
         if (interactive && macro) append("\n/news macro · ставка ЦБ и сверка курсов без ИИ\n/news macro history · история ИПЦ и аукционов ОФЗ\n/news web · Интерфакс без ИИ\n/news web index · сверка IMOEX с биржей\n/news web fx · сверка курсов с ЦБ")
         if (interactive && webSearch) append("\n/news web search · поиск через OmniRoute")
         if (interactive && eventResearch) append("\n/news events · новости по событиям в портфеле")
-        if (interactive && Action.REVIEW in enabled) append("\n/review · единая проверка портфеля, рынка и новых кандидатов")
+        if (interactive && Action.REVIEW in enabled) append("\n/review · проверка портфеля, рынка и новых кандидатов с ИИ" +
+            "\n/review latest · последнее ревью без нового запроса к ИИ")
         if (interactive && Action.POSITION in enabled) append("\nМожно спросить «Сколько у меня SBER?» или «Какая моя позиция по SBER TQBR?»")
         if (Action.INCOME in enabled) append("\nКалендарь и доходы используют сохранённые данные. /dividends при необходимости обновляет портфель.")
     }

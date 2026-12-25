@@ -148,6 +148,7 @@ class DigestResearch internal constructor(
     internal val verified: Set<Fact> = emptySet(),
     internal val withheld: Set<Fact> = emptySet(),
     internal val fxGaps: List<String> = emptyList(),
+    val news: ru.enzolu.invest.domain.review.ReviewNews? = null,
 )
 
 /** Bounded structured facts available to the review layer. Raw research lines never leave this module. */

@@ -10,9 +10,9 @@ the model. Local validation rejected the decoded response. The UNAVAILABLE
 research warnings match December 23. The archive lacks the failed validation rule.
 
 The [implementation plan](docs/superpowers/plans/2026-12-26-review-income-and-data-quality.md)
-is implemented and verified locally on `fix/review-income-data-quality` from `3d81afe`.
-The owner authorized publication to main and a server rollout after CI.
-Local checks used no owner data, paid retry or chat delivery.
+was implemented on `fix/review-income-data-quality` from `3d81afe`.
+Commit `7586fd6` was fast-forwarded to main and pushed. [CI run 51852649886](https://github.com/EnzoLu1337/t-invest-bot/actions/runs/51852649886)
+passed JVM verification, the release contract and container publication.
 Review and status now share bounded validation diagnostics and run-bound eligibility.
 Income separates signed margin, explicit gaps, component totals and whole-account
 snapshot results. The weekly worker exposes its outcome. Exchange, FX and rating checks
@@ -24,11 +24,78 @@ tests skipped). A loopback model verified a partial rejection and a metered manu
 with identical input, persisted reload and an independent scheduled delivery using fakes.
 All 32 Node tests, browser fixtures at 375 and 1366 pixels, script syntax and diff checks passed.
 
-For this release, use the [release checklist](docs/release-checklist.md).
-Verify the optional ratings browser before the app. Observe one weekly job and the next
-scheduled collection and delivery, comparing expected closes, FX and rating categories,
-AI admission, validation and archive publication. Confirm observation-only mode.
+### Release verification on December 26 (Moscow)
+
+The owner authorized deployment. The verified backup and rollback script are in
+`/var/backups/invest/release-7586fd6-20261225-214733/` on the VM. The previous app
+and browser images remain available. Deployed the isolated ratings browser first,
+then app revision `7586fd6` with the immutable image
+`ghcr.io/enzolu1337/t-invest-bot@sha256:4e92678234730140778cf988185a9618525988f4309e924787d3f9d37d12e757`.
+The host deploy overlay now pins the image and its matching container setting.
+The environment file is unchanged. Check this pin on the next release.
+
+PostgreSQL kept its container. Liquibase applied zero new changesets (60 recorded).
+Health, readiness, external static asset hashes, HTTP 401 on unauthenticated owner
+routes and the public Chrome sign-in shell at 375 and 1366 pixels passed.
+The collection cron remained 19:05 MSK on weekdays. Production access remains
+read-only. Existing sandbox automation is enabled. No sandbox submissions, new
+model calls or pending deliveries were observed during the rollout.
+
+Startup market sync saved 62 bars with zero warnings. All twelve tracked indices
+have December 25 closes. Three rating lookups failed. The isolated browser passed
+26 tests plus sandbox and TLS checks. A separate synthetic lookup returned
+`503 SEARCH_FAILED`. A public search using a test identifier returned HTTP 200
+with one application error. The reasons for the three real failures remain unverified.
+
+The rollout itself did not trigger a private Telegram command or paid retry.
 Earlier missing source data and validation reasons were not reconstructed.
+
+### Owner-authorized AI review on December 26
+
+After Moscow midnight, the previous close was current but the portfolio snapshots
+were from the preceding day. The owner chat's `/portfolio` refreshed them before
+`/review news candidates`. At 01:23 MSK the first attempt completed in 21 seconds.
+The archived REVIEW report was SUCCEEDED with VERIFIED market evidence, no
+reported gaps and DRAFT policy. The ledger recorded one successful DIGEST call.
+The bot's reply and `/status` matched the archive. No official slot was taken,
+no recommendation with trade terms was stored and no sandbox order appeared.
+
+The validated commentary contained two headlines, two changes and one watch
+entry. All 18 evidence references resolved. The review decision array was empty,
+as allowed by the contract. The owner-facing report exposed none of that commentary.
+No outside candidates were attached. All three weekly screen tables lacked rows
+for the current week. The overall status still warned, with three failed rating
+lookups on startup. The four verified review facts do not prove news coverage.
+
+### Review analysis and source follow-up
+
+The owner authorized another main push, CI, deployment and a paid bot review.
+Work on `fix/review-commentary-and-sources` adds a separate review prompt over
+the existing evidence contract. Successful reviews show validated commentary
+even with zero decisions. `/review latest` reads the last saved run without calling
+the model. The same renderer resolves cited numbers, units and dates for a fresh
+report and a reloaded v5 archive. The review response does not expose a raw fact sheet.
+Market evidence and the two news feeds are reported separately. A headline alone
+does not qualify for the model. The weekly screen previously required a local
+snapshot for sandbox accounts. The real accounts were current and the sandbox
+had no such snapshot. Selection now scopes input to active real non-DFA accounts.
+
+Two public form searches from the isolated browser returned HTTP 200 with an
+application error, including one after page initialization with a public bond code.
+There was no actionable explanation in either response. The new REGISTRY_ERROR
+stage distinguishes this case from transport failure or a verified empty response.
+The previous failed lookups cannot be attributed to it retroactively.
+
+Local verification passed 1,581 JVM tests including the disposable PostgreSQL
+boot jar smoke and saved review reload. The two opt-in live broker sandbox tests
+were skipped. All 33 Node tests passed. Synthetic Chrome checks at 375 and 1366
+pixels verified escaped analysis, evidence, no action controls for observations,
+distinct candidate counts, retry and the status refresh.
+
+Verify the new release with `/review latest`, `/ideas screen`, a fresh
+`/review news candidates` and `/status`. Confirm the next normal weekly worker
+run and scheduled collection and delivery against the [release checklist](docs/release-checklist.md).
+The authenticated Mini App and a non-empty live review decision remain unverified.
 
 ## Automatic digest skipped the model on 2026-12-24
 

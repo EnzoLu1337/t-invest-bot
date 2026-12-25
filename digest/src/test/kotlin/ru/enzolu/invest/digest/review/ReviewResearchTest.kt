@@ -33,6 +33,14 @@ class ReviewResearchTest {
         result.evidence.map { it.id } shouldBe listOf("F1")
         result.coverage shouldBe ru.enzolu.invest.domain.review.ReviewCoverage.PARTIAL
         result.gaps.size shouldBe 1
+        val feeds = ru.enzolu.invest.domain.review.ReviewNews(ru.enzolu.invest.domain.review.FeedState.RECENT,
+            ru.enzolu.invest.domain.review.FeedState.UNAVAILABLE)
+        val partialFeeds = input.copy(research = DigestResearch(emptyList(), setOf(verified), news = feeds))
+        val report = ReviewResearch().collect(partialFeeds)
+        report.coverage shouldBe ru.enzolu.invest.domain.review.ReviewCoverage.VERIFIED
+        report.gaps shouldBe listOf("Ограничена проверка новостей ЦБ")
+        ReviewResearch().collect(ReviewRequest(input.sheet.capturedAt, includeMarketNews = false), partialFeeds)
+            .gaps shouldBe emptyList()
         val onlyWithheld = input.copy(research = DigestResearch(listOf("Публикация"), withheld = setOf(withheld)))
         ReviewResearch().collect(onlyWithheld).coverage shouldBe ru.enzolu.invest.domain.review.ReviewCoverage.UNAVAILABLE
         val disabled = ReviewResearch().collect(ReviewRequest(input.sheet.capturedAt, includeMarketNews = false), input)
@@ -79,4 +87,20 @@ class ReviewResearchTest {
         result.coverage shouldBe ru.enzolu.invest.domain.review.ReviewCoverage.UNAVAILABLE
         result.gaps shouldBe listOf("Проверенные исследовательские факты отсутствуют")
     }
+
+    @Test
+    fun `news coverage rejects future and stale items and distinguishes partial and empty feeds`() {
+        val at = Instant.parse("2026-12-25T18:00:00Z")
+        fun item(seconds: Long) = ru.enzolu.invest.domain.port.Headline(1, "sample", at.plusSeconds(seconds))
+        fun feed(vararg seconds: Long, partial: Boolean = false) =
+            ru.enzolu.invest.domain.port.NewsPage(seconds.map(::item), partial)
+        newsState(null, at).name shouldBe "UNAVAILABLE"
+        newsState(feed(), at).name shouldBe "EMPTY"
+        newsState(feed(-345600), at).name shouldBe "STALE"
+        newsState(feed(60), at).name shouldBe "INVALID"
+        newsState(feed(-5, 60), at).name shouldBe "PARTIAL"
+        newsState(feed(-5, partial = true), at).name shouldBe "PARTIAL"
+        newsState(feed(-5), at).name shouldBe "RECENT"
+    }
+
 }

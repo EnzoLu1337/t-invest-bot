@@ -35,6 +35,9 @@ import ru.enzolu.invest.digest.check.CheckParser
 import ru.enzolu.invest.digest.collect.AccountSync
 import ru.enzolu.invest.digest.facts.DigestInput
 import ru.enzolu.invest.digest.facts.DigestResearch
+import ru.enzolu.invest.digest.review.newsState
+import ru.enzolu.invest.domain.review.FeedState
+import ru.enzolu.invest.domain.review.ReviewNews
 import ru.enzolu.invest.domain.digest.FactMetric
 import ru.enzolu.invest.domain.instrument.InstrumentUid
 import ru.enzolu.invest.domain.instrument.InstrumentType
@@ -242,13 +245,14 @@ class ResearchCommand(
             weekly.render(pages, input.sheet.capturedAt, budget, review.announcements) { observations = it }
         }
         val extra = listOfNotNull(marketNews, calendar, schedule).flatMap { it.lines() }.filter { it.isNotBlank() }
-        val result = if (extra.isEmpty()) research else
-            DigestResearch(research.lines + extra, research.verified, research.withheld, research.fxGaps)
+        val result = DigestResearch(research.lines + extra, research.verified, research.withheld, research.fxGaps,
+            review.news)
         return input.copy(research = result, reviewed = review.reviewed, calendarEvents = observations)
     }
 
     private data class Review(
         val text: String, val reviewed: Set<InstrumentUid> = emptySet(), val announcements: OfzAnnouncements? = null,
+        val news: ReviewNews = ReviewNews(FeedState.UNAVAILABLE, FeedState.UNAVAILABLE),
     )
 
     private fun reviewEvents(
@@ -289,7 +293,8 @@ class ResearchCommand(
             articles.shown.mapNotNull { it.uid }.intersect(eligible.keys)
         } else emptySet()
         return Review(listOf(heading, review, overview, ranking).filter { it.isNotEmpty() }.joinToString("\n"),
-            reviewed, OfzAnnouncements(source, articles.selected) { page })
+            reviewed, OfzAnnouncements(source, articles.selected) { page },
+            ReviewNews(newsState(page, now), newsState(feed, now)))
     }
 
     private fun marketOverview(exchange: Set<Headline>, central: Set<Headline>, now: Instant): String {

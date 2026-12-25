@@ -106,3 +106,14 @@ test('blocked navigation and search never become an empty response', () => {
     }
   }
 });
+
+test('registry application errors stay distinct from transport, challenges and missing rows', () => {
+  const check = browserSearchInternals.checkSearchResult;
+  for (const payload of [
+    { status: 'error', data: null, errors: [{ code: 0, message: 'Array' }] },
+    { status: 'error' }, { status: 'failure' }, { status: 'success', errors: ['private'] },
+  ]) assert.throws(() => check(payload), { code: 'REGISTRY_ERROR' });
+  assert.throws(() => check({ status: 'error', errors: ['captcha'] }), { code: 'CHALLENGE' });
+  const result = { status: 'success', errors: [], data: { itemList: [] } };
+  assert.equal(check(result), result);
+});

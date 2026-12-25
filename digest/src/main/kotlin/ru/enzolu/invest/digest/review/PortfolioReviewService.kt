@@ -3,27 +3,35 @@ package ru.enzolu.invest.digest.review
 import java.time.Clock
 import java.time.Instant
 import ru.enzolu.invest.digest.decision.DecisionValidator
-import ru.enzolu.invest.digest.decision.assessTrades
 import ru.enzolu.invest.digest.decision.adaptReviewDecisions
+import ru.enzolu.invest.digest.decision.assessTrades
 import ru.enzolu.invest.digest.facts.DigestInput
 import ru.enzolu.invest.digest.facts.modelRequest
+import ru.enzolu.invest.digest.render.RuFormat
+import ru.enzolu.invest.digest.render.expandFactText
+import ru.enzolu.invest.digest.render.formatValue
 import ru.enzolu.invest.digest.run.DigestModelDiagnostics
 import ru.enzolu.invest.domain.digest.Commentary
-import ru.enzolu.invest.domain.digest.DIGEST_PROMPT_VERSION
 import ru.enzolu.invest.domain.digest.DigestArchive
 import ru.enzolu.invest.domain.digest.DigestRole
 import ru.enzolu.invest.domain.digest.DigestRunKind
 import ru.enzolu.invest.domain.digest.DigestRunStatus
+import ru.enzolu.invest.domain.digest.EvidenceStatement
 import ru.enzolu.invest.domain.digest.InputIssue
+import ru.enzolu.invest.domain.digest.REVIEW_PROMPT_VERSION
 import ru.enzolu.invest.domain.port.DecisionPort
 import ru.enzolu.invest.domain.port.DecisionResponseCapture
 import ru.enzolu.invest.domain.port.DigestRunStore
 import ru.enzolu.invest.domain.port.RecommendationHistory
+import ru.enzolu.invest.domain.port.StoredReview
 import ru.enzolu.invest.domain.review.PortfolioReviewReport
+import ru.enzolu.invest.domain.review.ReviewAnalysis
 import ru.enzolu.invest.domain.review.ReviewCandidate
+import ru.enzolu.invest.domain.review.ReviewCoverage
+import ru.enzolu.invest.domain.review.ReviewEvidence
+import ru.enzolu.invest.domain.review.ReviewEvidenceSource
 import ru.enzolu.invest.domain.review.ReviewRequest
 import ru.enzolu.invest.domain.review.ReviewRunStatus
-import ru.enzolu.invest.domain.review.ReviewCoverage
 import ru.enzolu.invest.domain.review.archiveState
 import ru.enzolu.invest.domain.time.moscowDate
 
@@ -54,10 +62,10 @@ class PortfolioReviewService(
     }
 
     override fun latest(): PortfolioReviewReport? =
-        listOfNotNull(lastReport, store.latestReviewReport()).maxByOrNull { it.runId }
+        listOfNotNull(lastReport, store.latestReviewReport()?.forDisplay()).maxByOrNull { it.runId }
 
     override fun read(runId: Long): PortfolioReviewReport? =
-        lastReport?.takeIf { it.runId == runId } ?: store.reviewReport(runId)
+        lastReport?.takeIf { it.runId == runId } ?: store.reviewReport(runId)?.forDisplay()
 
     override fun canRetry(runId: Long): Boolean {
         val cached = cache[runId] ?: return false
@@ -126,7 +134,7 @@ class PortfolioReviewService(
                     },
                     reviewCandidates = candidateRows.filterNot { it.held },
                 )
-                val modelRequest = modelInput.modelRequest(includeScreenedCandidates = request.includeCandidates)
+                val modelRequest = modelInput.modelRequest(includeScreenedCandidates = request.includeCandidates)?.copy(portfolioReview = true)
                     ?: return@tryWithDate publishBlocked(locked, run.id, prepared, evidence, candidateRows,
                         "Данных или утверждённой политики недостаточно для ревью", attempt)
                 val raw = try { model.decide(modelRequest) } catch (_: Exception) {
@@ -163,11 +171,13 @@ class PortfolioReviewService(
                     }, decisionRows, evidence.gaps,
                     (commentary as? Commentary.Absent)?.reason?.name,
                     marketNewsEnabled = request.includeMarketNews, attempt = attempt, validationFailure = validation?.failure,
+                    analysis = (commentary as? Commentary.Valid)?.value?.let { ReviewAnalysis(it.headline, it.changes, it.watch) },
+                    news = evidence.news, candidatesRequested = request.includeCandidates,
                     draftPolicy = modelRequest.policy.status == ru.enzolu.invest.domain.policy.PolicyStatus.DRAFT,
                 )
                 val archive = DigestArchive(
                     facts = assessed.sheet,
-                    promptVersion = DIGEST_PROMPT_VERSION,
+                    promptVersion = REVIEW_PROMPT_VERSION,
                     commentary = commentary,
                     instrumentUids = persisted.instrumentUids,
                     recommendations = persisted.recommendations,
@@ -176,8 +186,9 @@ class PortfolioReviewService(
                     tradeReviews = persisted.tradeReviews,
                     reviewReport = report.archiveState(),
                 )
+                val display = StoredReview(report, assessed.sheet.facts).forDisplay()
                 locked.publishReview(run.id, archive)
-                report
+                display
             } catch (_: Exception) {
                 val reason = "REVIEW_FAILED"
                 val failureInput = preparedForFailure
@@ -189,10 +200,11 @@ class PortfolioReviewService(
                         evidenceForFailure.coverage, evidenceForFailure.evidence, candidateRowsForFailure,
                         gaps = evidenceForFailure.gaps + "Локальная подготовка ревью завершилась ошибкой",
                         blockedReason = reason, attempt = attempt, marketNewsEnabled = request.includeMarketNews,
+                        news = evidenceForFailure.news, candidatesRequested = request.includeCandidates,
                     )
                     locked.publishReview(run.id, DigestArchive(
                         facts = failureInput.sheet,
-                        promptVersion = DIGEST_PROMPT_VERSION,
+                        promptVersion = REVIEW_PROMPT_VERSION,
                         commentary = Commentary.Absent(ru.enzolu.invest.domain.digest.NoCommentary.SERVER_ERROR),
                         instrumentUids = failureInput.instrumentUids,
                         reviewReport = failed.archiveState(),
@@ -297,11 +309,48 @@ class PortfolioReviewService(
     ): PortfolioReviewReport {
         val report = PortfolioReviewReport(runId, input.sheet.capturedAt, ReviewRunStatus.BLOCKED, evidence.coverage,
             evidence.evidence, candidateRows, gaps = evidence.gaps, blockedReason = reason, attempt = attempt,
-            marketNewsEnabled = evidence.marketNewsEnabled)
-        val archive = DigestArchive(input.sheet, DIGEST_PROMPT_VERSION, Commentary.Absent(
+            marketNewsEnabled = evidence.marketNewsEnabled, news = evidence.news, candidatesRequested = evidence.candidatesRequested)
+        val archive = DigestArchive(input.sheet, REVIEW_PROMPT_VERSION, Commentary.Absent(
             ru.enzolu.invest.domain.digest.NoCommentary.DATA_OR_POLICY,
         ), instrumentUids = input.instrumentUids, reviewReport = report.archiveState())
         locked.publishReview(runId, archive)
         return report
+    }
+}
+
+/** Resolve only the cited values from this exact snapshot, without rewriting the audit record. */
+internal fun StoredReview.forDisplay(): PortfolioReviewReport {
+    if (report.status != ReviewRunStatus.SUCCEEDED) return report
+    val byId = facts.associateBy { it.id }
+    val outside = report.candidates.filterNot { it.held }.flatMap { it.evidence }
+        .filter { it.source == ReviewEvidenceSource.CANDIDATE_SCREEN && it.coverage != ReviewCoverage.UNAVAILABLE }
+        .groupBy { it.id }
+    fun display(point: EvidenceStatement, account: String? = null) = point.copy(text = expandFactText(point) { id ->
+        fun inScope(ref: String?) = account == null || ref == null || ref == account
+        byId[id]?.takeIf { inScope(it.accountRef) }?.let(::formatValue)
+            ?: outside[id]?.singleOrNull { inScope(it.accountRef) }?.candidateValue()
+    })
+    return report.copy(
+        analysis = report.analysis?.let { analysis ->
+            ReviewAnalysis(analysis.headline.map(::display), analysis.changes.map(::display),
+                analysis.watch.map { it.copy(reason = display(it.reason),
+                    counterArgument = display(it.counterArgument), uncertainty = display(it.uncertainty)) })
+        },
+        decisions = report.decisions.map {
+            it.copy(reason = display(it.reason, it.accountRef),
+                counterArgument = display(it.counterArgument, it.accountRef),
+                uncertainty = display(it.uncertainty, it.accountRef))
+        },
+    )
+}
+
+// Only metrics projected by the weekly screen have a known unit outside the portfolio sheet.
+private fun ReviewEvidence.candidateValue(): String? = value?.let {
+    when (metric) {
+        "SCREEN_SCORE" -> RuFormat.quantity(it)
+        "PE_RATIO" -> RuFormat.number(it, 2)
+        "BOND_YIELD", "CURVE_YIELD", "DIVIDEND_YIELD" -> RuFormat.percentValue(it)
+        "CLOSE_TO" -> RuFormat.number(it, 4) + " ₽"
+        else -> null
     }
 }

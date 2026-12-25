@@ -21,12 +21,10 @@ import ru.enzolu.invest.domain.digest.DigestRole
 import ru.enzolu.invest.domain.digest.Fact
 import ru.enzolu.invest.domain.digest.FactMetric
 import ru.enzolu.invest.domain.digest.FactSource
-import ru.enzolu.invest.domain.digest.FactUnit
 import ru.enzolu.invest.domain.digest.FactValue
 import ru.enzolu.invest.domain.digest.InputIssue
 import ru.enzolu.invest.domain.digest.NoCommentary
 import ru.enzolu.invest.domain.money.Money
-import ru.enzolu.invest.domain.money.Pp
 import ru.enzolu.invest.domain.money.Ratio
 import ru.enzolu.invest.domain.policy.PolicyStatus
 import ru.enzolu.invest.domain.portfolio.BrokerAccountType
@@ -470,26 +468,8 @@ class DailyDigestRenderer {
         append("Ссылки на факты проверены при выпуске. Вывод модели может быть ошибочным.")
     }
 
-    private fun expandStatement(statement: ru.enzolu.invest.domain.digest.EvidenceStatement, facts: Map<String, Fact>): String {
-        val references = FACT_REFERENCE.findAll(statement.text).toList()
-        val expanded = buildString(statement.text.length) {
-            var cursor = 0
-            references.forEachIndexed { index, match ->
-                append(statement.text, cursor, match.range.first)
-                if (index > 0 && match.range.first == references[index - 1].range.last + 1) append(" · ")
-                val id = match.value.substring(1, match.value.length - 1)
-                append(facts[id]?.let(::formatValue) ?: "нет данных")
-                cursor = match.range.last + 1
-            }
-            append(statement.text, cursor, statement.text.length)
-        }
-        return safeMarkup(boundSingleLine(localizeTechnicalMetricNames(expanded), STATEMENT_LIMIT + 1))
-    }
-
-    private fun localizeTechnicalMetricNames(text: String): String = text
-        .replace("FLOW_ADJUSTED_CHANGE", "изменение стоимости без переводов")
-        .replace("VALUE_CHANGE", "изменение стоимости")
-        .replace("NET_EXTERNAL_FLOW", "чистый поток переводов")
+    private fun expandStatement(statement: EvidenceStatement, facts: Map<String, Fact>): String =
+        safeMarkup(boundSingleLine(expandFactText(statement) { facts[it]?.let(::formatValue) }, STATEMENT_LIMIT + 1))
 
     private fun safeMarkup(value: String): String {
         val escaped = escapeHtml(value)
@@ -500,27 +480,6 @@ class DailyDigestRenderer {
         if (entityStart >= 0 && escaped.indexOf(';', entityStart).let { it < 0 || it >= end }) end = entityStart
         if (end > 0 && Character.isHighSurrogate(escaped[end - 1])) end--
         return escaped.substring(0, end) + "…"
-    }
-
-    private fun formatValue(fact: Fact): String = when (val value = fact.value) {
-        is FactValue.Day -> RuFormat.date(value.date)
-        is FactValue.Decimal -> when (value.unit) {
-            FactUnit.MONEY -> RuFormat.money(Money(value.amount, requireNotNull(value.currency)))
-            FactUnit.RUB_PER_UNIT -> "${RuFormat.number(value.amount, 4)} ₽ за ${value.currency}"
-            FactUnit.PIECES -> RuFormat.quantity(value.amount)
-            FactUnit.POINTS -> RuFormat.number(value.amount, 2)
-            FactUnit.PERCENT -> RuFormat.percentValue(value.amount)
-            FactUnit.PERCENT_POINTS -> RuFormat.pp(Pp(value.amount))
-            FactUnit.RATIO -> when (fact.metric) {
-                FactMetric.TWR, FactMetric.MCFTR_RETURN, FactMetric.POLICY_RETURN,
-                FactMetric.CURRENT_DRAWDOWN, FactMetric.MAX_DRAWDOWN -> RuFormat.performance(Ratio(value.amount))
-                FactMetric.PE_RATIO -> RuFormat.number(value.amount, 2)
-                FactMetric.DIVIDEND_YIELD -> RuFormat.percentValue(value.amount)
-                else -> RuFormat.percent(Ratio(value.amount))
-            }
-            FactUnit.YEARS -> RuFormat.number(value.amount, 2)
-            FactUnit.DATE -> error("Decimal date facts are forbidden")
-        }
     }
 
     private fun marketLabel(fact: Fact): String = when (fact.metric) {
@@ -591,7 +550,6 @@ class DailyDigestRenderer {
         val MARKET_SOURCES = setOf(FactSource.MOEX_ISS, FactSource.CBR)
         const val STATEMENT_LIMIT = 700
         val REQUEST_TIME: DateTimeFormatter = DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm").withZone(MOSCOW)
-        val FACT_REFERENCE = Regex("\\[F[1-9][0-9]*]")
         val POLICY_INCOMPLETE_ISSUES = setOf(
             InputIssue.PARTIAL_POLICY, InputIssue.UNRESOLVED_HOLDING, InputIssue.MISSING_HOLDING_PRICE,
             InputIssue.CONSISTENCY, InputIssue.MISSING_POLICY, InputIssue.INVALID_POLICY, InputIssue.INVALID_OVERRIDES,

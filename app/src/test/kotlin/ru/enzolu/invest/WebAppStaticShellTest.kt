@@ -22,6 +22,12 @@ class WebAppStaticShellTest {
         script shouldContain "Итог по операциям"
         (html.indexOf("review-state.js") < html.indexOf("/web/app.js")) shouldBe true
         script shouldContain "reviewState.afterReview"
+        script shouldContain "data.analysis"
+        script shouldContain "display.news"
+        script shouldContain "display.selection"
+        script shouldContain "analysis.watch"
+        script shouldContain "analysis.changes"
+        script shouldContain "analysis.headline"
         script shouldContain "data.weeklySelection"
         script shouldContain "candidate.buyAdmitted"
         html shouldContain "aria-label=\"Разделы\""

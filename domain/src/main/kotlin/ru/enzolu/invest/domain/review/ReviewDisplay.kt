@@ -10,8 +10,13 @@ data class ReviewDisplay(
     val decisions: String,
     val reason: String?,
     val policy: String? = null,
+    val news: String? = null,
+    val selection: String? = null,
 ) {
-    fun summary(attempt: Int) = listOfNotNull(time, coverage, decisions, "Попытка $attempt", policy, reason).joinToString(" · ")
+    fun summary(attempt: Int) = listOfNotNull(
+        listOf(time, coverage, decisions, "Попытка $attempt").joinToString(" · "),
+        policy, reason, news, selection,
+    ).joinToString("\n")
 }
 
 private val moscow = DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm").withZone(ZoneId.of("Europe/Moscow"))
@@ -25,9 +30,19 @@ internal fun PortfolioReviewReport.describeReview() = ReviewDisplay(
     },
     time = moscow.format(capturedAt) + " МСК",
     coverage = if (!marketNewsEnabled) "Проверка рынка и новостей отключена" else when (coverage) {
-        ReviewCoverage.VERIFIED -> "Данные проверены"
+        ReviewCoverage.VERIFIED -> "Рыночные показатели проверены"
         ReviewCoverage.PARTIAL -> "Данные частичные"
         ReviewCoverage.UNAVAILABLE -> "Нет проверенных данных"
+    },
+    news = if (!marketNewsEnabled) null else news?.let {
+        "Ленты новостей · Мосбиржа — ${it.exchange.label} · ЦБ — ${it.centralBank.label}"
+    } ?: "Сведения о лентах не сохранены",
+    selection = when (candidatesRequested) {
+        false -> "Поиск новых бумаг отключён"
+        true -> candidates.filterNot { it.held }.distinctBy { it.code }.size.let {
+            if (it == 0) "Новых кандидатов нет · /ideas" else "Новых кандидатов — $it"
+        }
+        null -> null
     },
     decisions = if (decisions.isEmpty()) "Решений нет" else "Решений — ${decisions.size}",
     policy = if (draftPolicy) "Черновик политики · решения предварительные" else null,

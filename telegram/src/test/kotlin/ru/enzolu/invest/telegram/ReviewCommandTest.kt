@@ -16,6 +16,33 @@ import ru.enzolu.invest.telegram.api.Markup
 
 class ReviewCommandTest {
     @Test
+    fun `latest shows escaped analysis without actions or a new model call`() {
+        val now = Instant.parse("2026-12-23T12:00:00Z")
+        val point = EvidenceStatement("Риск <выше> [F1]", listOf("F1"))
+        val observation = ru.enzolu.invest.domain.digest.WatchEntry("I1", point, point, point)
+        val report = PortfolioReviewReport(11, now, ReviewRunStatus.SUCCEEDED, ReviewCoverage.VERIFIED,
+            analysis = ru.enzolu.invest.domain.review.ReviewAnalysis(listOf(point), listOf(point), listOf(observation)))
+        val command = ReviewCommand({ error("paid call") }, Clock.fixed(now, java.time.ZoneOffset.UTC), { report })
+        val reply = command.reply("latest")
+        reply.html shouldContain "Выводы"
+        reply.html shouldContain "Изменения"
+        reply.html shouldContain "На что смотреть"
+        reply.html shouldContain "Риск &lt;выше&gt;"
+        reply.html shouldNotContain "/check"
+        reply.html shouldNotContain "прошедших локальную проверку, нет"
+        reply.markup shouldBe null
+        command.run("latest") shouldBe reply.html
+        reply.html shouldContain "Сведения о лентах не сохранены"
+        val scoped = report.copy(news = ru.enzolu.invest.domain.review.ReviewNews(
+            ru.enzolu.invest.domain.review.FeedState.RECENT, ru.enzolu.invest.domain.review.FeedState.UNAVAILABLE),
+            candidatesRequested = true)
+        val message = ReviewCommand({ scoped }, Clock.fixed(now, java.time.ZoneOffset.UTC)).run("news candidates")
+        message shouldContain "Новых кандидатов нет"
+        message shouldContain "ЦБ — недоступна"
+        message shouldContain "Рыночные показатели проверены"
+    }
+
+    @Test
     fun `review coverage uses candidate evidence when report evidence is empty`() {
         val now = Instant.parse("2026-12-23T12:00:00Z")
         val evidence = ru.enzolu.invest.domain.review.ReviewEvidence(
@@ -42,6 +69,10 @@ class ReviewCommandTest {
         ).run("news")
 
         result shouldContain "Доказательства: частичные"
+        val duplicate = report.candidates.single().copy(accountRef = "A2",
+            evidence = listOf(evidence.copy(id = "F10", accountRef = "A2")))
+        val expanded = report.copy(candidatesRequested = true, candidates = report.candidates + duplicate)
+        expanded.display.selection shouldBe "Новых кандидатов — 1"
     }
 
     @Test

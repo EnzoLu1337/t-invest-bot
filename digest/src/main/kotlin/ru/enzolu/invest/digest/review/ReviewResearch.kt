@@ -1,19 +1,39 @@
 package ru.enzolu.invest.digest.review
 
+import java.time.Instant
+import java.time.LocalDate
 import ru.enzolu.invest.digest.facts.DigestInput
 import ru.enzolu.invest.digest.facts.reviewFacts
 import ru.enzolu.invest.domain.digest.Fact
 import ru.enzolu.invest.domain.digest.FactSource
-import java.time.LocalDate
+import ru.enzolu.invest.domain.port.NewsPage
+import ru.enzolu.invest.domain.review.FeedState
 import ru.enzolu.invest.domain.review.ReviewCoverage
 import ru.enzolu.invest.domain.review.ReviewEvidence
 import ru.enzolu.invest.domain.review.ReviewEvidenceSource
+import ru.enzolu.invest.domain.time.moscowDate
+
+/** Availability is measured locally. Headlines never serve as verified facts. */
+internal fun newsState(page: NewsPage?, at: Instant): FeedState {
+    if (page == null) return FeedState.UNAVAILABLE
+    if (page.partial) return FeedState.PARTIAL
+    if (page.items.isEmpty()) return FeedState.EMPTY
+    val usable = page.items.filter { it.publishedAt <= at && it.title.isNotBlank() }
+    return when {
+        usable.isEmpty() -> FeedState.INVALID
+        usable.size < page.items.size -> FeedState.PARTIAL
+        usable.none { it.publishedAt.moscowDate() >= at.moscowDate().minusDays(2) } -> FeedState.STALE
+        else -> FeedState.RECENT
+    }
+}
 
 data class ReviewResearchBundle(
     val evidence: List<ReviewEvidence>,
     val coverage: ReviewCoverage,
     val gaps: List<String>,
     val marketNewsEnabled: Boolean = true,
+    val news: ru.enzolu.invest.domain.review.ReviewNews? = null,
+    val candidatesRequested: Boolean? = null,
 )
 
 /** Projects only verified research observations into the review contract. */
@@ -22,7 +42,9 @@ class ReviewResearch {
         collect(ru.enzolu.invest.domain.review.ReviewRequest(input.sheet.capturedAt), input)
 
     fun collect(request: ru.enzolu.invest.domain.review.ReviewRequest, input: DigestInput): ReviewResearchBundle {
-        if (!request.includeMarketNews) return ReviewResearchBundle(emptyList(), ReviewCoverage.UNAVAILABLE, emptyList(), false)
+        if (!request.includeMarketNews) return ReviewResearchBundle(
+            emptyList(), ReviewCoverage.UNAVAILABLE, emptyList(), false, candidatesRequested = request.includeCandidates,
+        )
         // Screen facts belong to candidate cards and cannot establish independent market coverage.
         val withheld = input.research.withheld
         val verified = input.reviewFacts(includeCandidates = false)
@@ -39,6 +61,11 @@ class ReviewResearch {
         }
         val gaps = buildList {
             addAll(input.research.fxGaps)
+            input.research.news?.let { news ->
+                val incomplete = setOf(FeedState.PARTIAL, FeedState.UNAVAILABLE, FeedState.INVALID, FeedState.STALE)
+                if (news.exchange in incomplete) add("Ограничена проверка новостей Мосбиржи")
+                if (news.centralBank in incomplete) add("Ограничена проверка новостей ЦБ")
+            }
             if (withheld.any { it.metric != ru.enzolu.invest.domain.digest.FactMetric.FX } ||
                 withheld.isNotEmpty() && input.research.fxGaps.isEmpty())
                 add("Некоторые исследовательские факты не прошли проверку")
@@ -48,7 +75,8 @@ class ReviewResearch {
             if (verified.isEmpty() && withheld.isEmpty() && input.research.lines.isEmpty())
                 add("Проверенные исследовательские факты отсутствуют")
         }
-        return ReviewResearchBundle(evidence, coverage, gaps)
+        return ReviewResearchBundle(evidence, coverage, gaps, news = input.research.news,
+            candidatesRequested = request.includeCandidates)
     }
 
     private fun toEvidence(fact: Fact, source: ReviewEvidenceSource, asOf: LocalDate): ReviewEvidence = ReviewEvidence(

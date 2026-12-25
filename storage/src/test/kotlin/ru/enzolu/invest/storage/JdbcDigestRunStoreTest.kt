@@ -124,8 +124,8 @@ class JdbcDigestRunStoreTest @Autowired constructor(
             run.id
         })
 
-        store().reviewReport(runId) shouldBe state.copy(runId = runId).report()
-        store().latestReviewReport() shouldBe state.copy(runId = runId).report()
+        store().reviewReport(runId)?.report shouldBe state.copy(runId = runId).report()
+        store().latestReviewReport()?.report shouldBe state.copy(runId = runId).report()
     }
 
     @Test fun `assistant only reads first part of latest fully delivered official issue`() {

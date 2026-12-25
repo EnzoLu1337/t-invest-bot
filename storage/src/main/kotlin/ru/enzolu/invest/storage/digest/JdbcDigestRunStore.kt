@@ -21,7 +21,7 @@ import ru.enzolu.invest.domain.digest.DigestRunStatus
 import ru.enzolu.invest.domain.digest.PartStatus
 import ru.enzolu.invest.domain.port.DigestRunStore
 import ru.enzolu.invest.domain.port.LockedDigestDate
-import ru.enzolu.invest.domain.review.PortfolioReviewReport
+import ru.enzolu.invest.domain.port.StoredReview
 import ru.enzolu.invest.storage.json.DigestArchiveJson
 import ru.enzolu.invest.storage.stageRecommendations
 
@@ -34,15 +34,15 @@ class JdbcDigestRunStore(
         .query(RowMapper { rs, _ -> rs.getObject("run_date", LocalDate::class.java) })
         .list()
 
-    override fun reviewReport(runId: Long): PortfolioReviewReport? = JdbcClient.create(dataSource)
+    override fun reviewReport(runId: Long): StoredReview? = JdbcClient.create(dataSource)
         .sql("select archive from digest_run where id = :id and role = 'REVIEW' and status = 'SENT' and archive is not null")
         .param("id", runId).query(String::class.java).optional()
-        .map(DigestArchiveJson::reviewReport).orElse(null)
+        .map(DigestArchiveJson::storedReview).orElse(null)
 
-    override fun latestReviewReport(): PortfolioReviewReport? = JdbcClient.create(dataSource)
+    override fun latestReviewReport(): StoredReview? = JdbcClient.create(dataSource)
         .sql("select archive from digest_run where role = 'REVIEW' and status = 'SENT' and archive is not null order by id desc limit 1")
         .query(String::class.java).optional()
-        .map(DigestArchiveJson::reviewReport).orElse(null)
+        .map(DigestArchiveJson::storedReview).orElse(null)
 
     override fun <T : Any> tryWithDate(date: LocalDate, block: (LockedDigestDate) -> T): T? = openSession().use { session ->
         val sessionDataSource = SingleConnectionDataSource(session, true)

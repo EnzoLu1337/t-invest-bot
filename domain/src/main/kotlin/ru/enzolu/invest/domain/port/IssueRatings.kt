@@ -6,7 +6,7 @@ import ru.enzolu.invest.domain.market.IssueRating
 import ru.enzolu.invest.domain.market.RatingCheck
 
 enum class RatingStage(val failed: Boolean = true) {
-    CONNECTION, BUSY, BROWSER_START, NAVIGATION, CHALLENGE, TIMEOUT, SEARCH_FAILED,
+    CONNECTION, BUSY, BROWSER_START, NAVIGATION, CHALLENGE, TIMEOUT, SEARCH_FAILED, REGISTRY_ERROR,
     INVALID_ENVELOPE, PARSER_REJECTED, AGENCY_UNAVAILABLE, AGENCY_MISMATCH,
     AGENCY_BUDGET(false), NO_RATING(false), INFORMATIONAL(false), CONFIRMED(false),
 }

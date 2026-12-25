@@ -649,7 +649,7 @@
     var news = document.createElement("label"); news.className = "filter-field"; text(news, "span", "Рынок и новости", "filter-label");
     var newsInput = document.createElement("input"); newsInput.type = "checkbox"; newsInput.checked = data.marketNewsEnabled !== false; news.appendChild(newsInput); actions.appendChild(news);
     var candidates = document.createElement("label"); candidates.className = "filter-field"; text(candidates, "span", "Новые кандидаты", "filter-label");
-    var candidateInput = document.createElement("input"); candidateInput.type = "checkbox"; candidateInput.checked = true; candidates.appendChild(candidateInput); actions.appendChild(candidates);
+    var candidateInput = document.createElement("input"); candidateInput.type = "checkbox"; candidateInput.checked = data.candidatesRequested !== false; candidates.appendChild(candidateInput); actions.appendChild(candidates);
     var run = document.createElement("button"); run.type = "button"; run.className = "action-button compact-button"; run.textContent = "Запустить ревью"; actions.appendChild(run); panel.appendChild(actions);
     run.addEventListener("click", function () {
       run.disabled = true; setStatus("Ревью выполняется…");
@@ -662,10 +662,14 @@
     if (data.runId != null) {
       metricGrid(panel, [
         { label: display.time || "Время ревью", value: display.title, note: "Попытка " + (data.attempt || 1) },
-        { label: "Рынок и новости", value: display.coverage || "—" },
-        { label: "Кандидаты", value: reviewCandidates.length },
+        { label: "Показатели рынка", value: display.coverage || "—" },
+        { label: "Новые кандидаты", value: new Set(reviewCandidates.filter(function (c) {
+          return !c.held;
+        }).map(function (c) { return c.code; })).size },
         { label: "Решения", value: display.decisions || "Решений нет" },
       ]);
+      if (display.news) text(panel, "p", display.news, "card-copy");
+      if (display.selection) text(panel, "p", display.selection, "card-copy");
       if (display.policy) text(panel, "p", display.policy, "notice is-warning");
       if (display.reason) text(panel, "p", display.reason, "notice is-warning");
     }
@@ -682,9 +686,41 @@
       });
       panel.appendChild(retry);
     }
+    if (data.status === "SUCCEEDED" && data.analysis) {
+      var analysis = data.analysis;
+      function analysisSection(title, points) {
+        if (!Array.isArray(points) || !points.length) return;
+        var card = document.createElement("article"); card.className = "card";
+        text(card, "h3", title, "card-title");
+        points.forEach(function (point) { text(card, "p", point.text, "card-copy"); });
+        appendReviewEvidence(card, points.flatMap(function (point) { return point.evidence || []; }));
+        panel.appendChild(card);
+      }
+      analysisSection("Выводы", analysis.headline);
+      analysisSection("Изменения", analysis.changes);
+      (analysis.watch || []).forEach(function (entry) {
+        var item = reviewCandidates.find(function (c) { return c.instrumentRef === entry.instrumentRef; });
+        var card = document.createElement("article"); card.className = "card";
+        text(card, "h3", "На что смотреть" + (item && item.code ? " · " + item.code : ""), "card-title");
+        text(card, "p", entry.reason.text, "card-copy");
+        text(card, "p", "Контраргумент — " + entry.counterArgument.text, "card-copy");
+        text(card, "p", "Что проверить — " + entry.uncertainty.text, "card-copy");
+        appendReviewEvidence(card, [entry.reason, entry.counterArgument, entry.uncertainty].flatMap(function (point) {
+          return point.evidence || [];
+        }));
+        panel.appendChild(card);
+      });
+      if (!(data.decisions || []).length) text(panel, "p", "ИИ не предложил отдельных действий по портфелю.", "muted");
+    }
+    function reviewCode(account, ref) {
+      var candidate = reviewCandidates.find(function (item) {
+        return item.accountRef === account && item.instrumentRef === ref;
+      });
+      return candidate && candidate.code || "Инструмент";
+    }
     (data.decisions || []).forEach(function (decision, decisionIndex) {
       var card = document.createElement("article"); card.className = "card";
-      text(card, "h3", decision.action + " · " + (decision.instrumentRef || "Инструмент"), "card-title");
+      text(card, "h3", decision.action + " · " + reviewCode(decision.accountRef, decision.instrumentRef), "card-title");
       if (decision.accountRef) text(card, "p", "Счёт: " + decision.accountRef, "card-subtitle");
       if (decision.reason && decision.reason.text) text(card, "p", "Причина: " + decision.reason.text, "card-copy");
       if (decision.counterArgument && decision.counterArgument.text) text(card, "p", "Контраргумент: " + decision.counterArgument.text, "card-copy");
@@ -694,7 +730,7 @@
         decision.counterArgument && decision.counterArgument.evidence || [],
         decision.uncertainty && decision.uncertainty.evidence || [],
       ));
-      if (decision.replacementInstrumentRef) text(card, "p", "Замена на " + decision.replacementInstrumentRef, "card-subtitle");
+      if (decision.replacementInstrumentRef) text(card, "p", "Замена на " + reviewCode(decision.accountRef, decision.replacementInstrumentRef), "card-subtitle");
       if ((decision.action === "BUY" || decision.action === "SELL" || decision.action === "REPLACE") && data.runId) {
         var legs = decision.action === "REPLACE" ? [{ label: "Проверить продажу", value: "outgoing" }, { label: "Проверить покупку", value: "incoming" }] : [{ label: "Проверить", value: null }];
         legs.forEach(function (leg) {

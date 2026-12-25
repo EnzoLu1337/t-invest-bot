@@ -1447,6 +1447,8 @@ class CommandRouterTest {
         )
 
         full.handle("/review no-news no-candidates account A1") shouldContain "Ревью остановлено"
+        full.handle("/help") shouldContain "/review latest"
+        full.handle("/review latest") shouldContain "ещё не запускалось"
         full.handle("/review unknown") shouldContain "/review [news|no-news]"
         full.message(1, "/review", false)!!.html shouldBe "Неизвестная команда. Список команд: /help"
     }
