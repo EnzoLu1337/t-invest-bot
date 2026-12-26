@@ -279,6 +279,60 @@ class PortfolioReviewIntegrationTest @Autowired constructor(
             .param("id", result.runId).query(String::class.java).single().contains("Условия оферты") shouldBe true
     }
 
+    @Test
+    fun `mixed watch evidence stays local to the observation and outside performance in both clients`() {
+        val day = TEST_DATE.minusDays(50)
+        val now = day.atTime(19, 15).atZone(MOSCOW).toInstant()
+        val asOf = Clock.fixed(now, MOSCOW)
+        val total = Fact("F1", FactMetric.TOTAL, FactValue.Decimal(BigDecimal("1000"), FactUnit.MONEY, CurrencyCode.RUB),
+            FactSource.TINVEST, day, accountRef = "A1")
+        val primary = Fact("F2", FactMetric.BOND_YIELD, FactValue.Decimal(BigDecimal("10"), FactUnit.PERCENT),
+            FactSource.MOEX_ISS, day, accountRef = "A1", instrumentRef = "I1")
+        val other = primary.copy(id = "F3", instrumentRef = "I2", value = FactValue.Decimal(BigDecimal("20"), FactUnit.PERCENT))
+        val account = DigestAccount("A1", BrokerAccountType.BROKERAGE, day, now, listOf("F1"),
+            listOf(DigestHolding("I1", "ONE", listOf("F2")), DigestHolding("I2", "TWO", listOf("F3"))), emptySet())
+        val policy = (policies.load() as PolicyLoad.Loaded).policy
+        val sheet = FactSheet(day, now, listOf(account),
+            listOf(DigestInstrument("I1", "ONE", "One"), DigestInstrument("I2", "TWO", "Two")),
+            listOf(total, primary, other), emptySet(), emptyList(), policy.status, true)
+        val input = DigestInput(sheet, policy, emptyMap(),
+            instrumentUids = mapOf("I1" to InstrumentUid("first"), "I2" to InstrumentUid("second")))
+        val watch = ReviewDecision(ReviewAction.WATCH, "A1", "I1",
+            reason = EvidenceStatement("Сравним доходности [F2] и [F3]", listOf("F2", "F3")),
+            counterArgument = EvidenceStatement("Стоимость портфеля может измениться", listOf("F1")),
+            uncertainty = EvidenceStatement("Нужно проверить условия", listOf("F2")))
+        val result = PortfolioReviewService(asOf, store, { input }, DecisionPort {
+            Commentary.Valid(DecisionSet(false, listOf(EvidenceStatement("Портфель проверен [F1]", listOf("F1"))),
+                emptyList(), emptyList(), review = listOf(watch)))
+        }, "a".repeat(64)).start(ReviewRequest(now, includeMarketNews = false))
+        result.status shouldBe ReviewRunStatus.SUCCEEDED
+        val jdbc = JdbcClient.create(dataSource)
+        val report = RecommendationEvaluationReport(JdbcRecommendationHistory(jdbc), instruments, bars, asOf,
+            observations = ru.enzolu.invest.storage.JdbcObservationHistory(jdbc))
+        val view = ru.enzolu.invest.config.WebAppConfig().webEvaluationSource(report, asOf).read(1)
+        view.total shouldBe 0
+        view.hitSamples shouldBe 0
+        val card = view.recommendations.single()
+        card.currentStatus shouldBe "OBSERVATION"
+        card.officialOrdinal shouldBe null
+        card.sandboxExecutions.isEmpty() shouldBe true
+        card.supportingFacts.map { it.id } shouldBe listOf("F2")
+        card.contextFacts.map { it.id } shouldBe listOf("F1")
+        card.comparisonFacts.map { it.id } shouldBe listOf("F3")
+        card.comparisonFacts.single().instrumentCode shouldBe "TWO"
+        card.comparisonFacts.single().displayValue.contains("%") shouldBe true
+        val message = report.render(1)
+        message.contains("Наблюдение") shouldBe true
+        message.contains("Для сравнения") shouldBe true
+        message.contains("TWO") shouldBe true
+        message.contains("Общие показатели") shouldBe true
+        message shouldNotContain "[F2]"
+        message shouldNotContain "[F3]"
+        message shouldNotContain "BLOCKED"
+        message shouldNotContain "REVIEW_ACTION"
+        message shouldNotContain "Sandbox"
+    }
+
     private fun seedPortfolio() {
         val account = accounts.upsert(Account(
             null, "portfolio-review-${System.identityHashCode(this)}", AccountKind.REAL,

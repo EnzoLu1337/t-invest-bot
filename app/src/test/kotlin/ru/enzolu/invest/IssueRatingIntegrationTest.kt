@@ -125,11 +125,48 @@ class IssueRatingIntegrationTest @Autowired constructor(
     fun `legacy failed searches remain visible without inventing a registry reason`() {
         holdings()
         repository.append(RatingCheck("RU0000000011", now, null))
-        val report = requireNotNull(status.read().ratings)
+        val summary = status.read()
+        val report = requireNotNull(summary.ratings)
         report.state shouldBe "INCOMPLETE"
         report.detail!! shouldContain "причина ошибки не сохранена"
+        report.detail shouldContain "Запросы сегодня · 1/1"
+        report.detail shouldContain "Успешных поисков в реестре · 0"
+        val warning = summary.warnings.single { it.startsWith("Рейтинги") }
+        warning shouldContain "причина ошибки не сохранена"
+        warning shouldContain "с 31.10.2026 МСК"
+        warning shouldContain "ratings.cbr.ru"
+        warning.contains("Последняя попытка") shouldBe false
+        summary.renderTelegram() shouldContain warning
+        summary.toWeb().warnings shouldBe summary.warnings
         job.refreshStored() shouldBe 0
         source.calls.size shouldBe 0
+    }
+
+    @Test
+    fun `the next Moscow day replaces a legacy error once and shares the daily gate with candidate checks`() {
+        val isin = "RU0000000011"
+        holdings(listOf(isin))
+        repository.append(RatingCheck(isin, now, null))
+        val held = portfolio.latestStored()
+        val bond = held.single().instruments.getValue(InstrumentUid("synthetic-bond-0"))
+        val midnight = Instant.parse("2026-10-30T21:00:00Z")
+        fun reopened(at: Instant) = IssueRatingSync(source, repository, Clock.fixed(at, MOSCOW))
+        source.failure = RatingStage.REGISTRY_ERROR
+        val before = reopened(midnight.minusSeconds(1))
+        before.refreshCandidate(bond)
+        before.refresh(held) shouldBe emptyMap()
+        source.calls.size shouldBe 0
+        reopened(midnight).refresh(held) shouldBe mapOf(RatingStage.REGISTRY_ERROR to 1)
+        val sameDay = reopened(midnight.plusSeconds(5))
+        sameDay.refreshCandidate(bond)
+        sameDay.refresh(held) shouldBe emptyMap()
+        val coverage = sameDay.coverage(held, midnight.plusSeconds(5))
+        coverage.unknownErrors shouldBe 0
+        coverage.stages shouldBe mapOf(RatingStage.REGISTRY_ERROR to 1)
+        coverage.lastAttempt shouldBe midnight
+        source.calls.toList() shouldBe listOf(isin)
+        source.confirmations shouldBe 0
+        repository.latest(setOf(isin), now)[isin] shouldBe RatingCheck(isin, now, null)
     }
 
     @Test
@@ -164,9 +201,32 @@ class IssueRatingIntegrationTest @Autowired constructor(
         ratings.detail!! shouldContain "реестр ЦБ вернул ошибку поиска · 1"
         ratings.detail shouldContain "29.10.2026 19:15"
         report.overall shouldBe "WARNING"
+        val warning = report.warnings.single { it.startsWith("Рейтинги") }
+        warning shouldContain "реестр ЦБ вернул ошибку поиска"
+        warning shouldContain "с 31.10.2026 МСК"
+        warning.contains("рейтинг не найден") shouldBe false
         report.renderTelegram() shouldContain ratings.detail
         report.toWeb().ratings?.detail shouldBe ratings.detail
         source.calls.size shouldBe 1
+    }
+
+    @Test
+    fun `failed worker keeps the retry guidance for the issue that already failed today`() {
+        holdings(listOf("RU0000000011", "RU0000000029"))
+        repository.append(RatingCheck("RU0000000011", now, null, RatingStage.REGISTRY_ERROR))
+        registry.failure("ratings", "Не удалось обновить рейтинги")
+
+        val report = status.read()
+        report.overall shouldBe "FAILED"
+        report.ratings?.state shouldBe "FAILED"
+        val warning = report.warnings.single { "реестр ЦБ вернул ошибку поиска" in it }
+        warning shouldContain "Не удалось обновить рейтинги"
+        warning shouldContain "Сегодня без запроса · 1"
+        warning shouldContain "с 31.10.2026 МСК"
+        warning shouldContain "ratings.cbr.ru"
+        report.renderTelegram() shouldContain warning
+        report.toWeb().warnings shouldBe report.warnings
+        source.calls.size shouldBe 0
     }
 
     @Test
@@ -186,6 +246,9 @@ class IssueRatingIntegrationTest @Autowired constructor(
         partial.ratingCoverage?.successful shouldBe 10
         partial.ratingCoverage?.confirmed shouldBe 0
         partial.detail!! shouldContain "10/11"
+        partial.detail shouldContain "Сегодня без запроса · 1"
+        partial.detail shouldContain "Без истории проверок · 1"
+        status.read().warnings.none { "ratings.cbr.ru" in it } shouldBe true
         job.refreshStored()
         val complete = requireNotNull(status.read().ratings)
         complete.state shouldBe "SUCCESS"
@@ -194,6 +257,22 @@ class IssueRatingIntegrationTest @Autowired constructor(
         complete.detail!! shouldContain "11/11"
         complete.detail shouldContain "рейтинг не найден · 11"
         source.calls.size shouldBe 11
+    }
+
+    @Test
+    fun `an older failed check is pending today without deferring it to tomorrow`() {
+        holdings()
+        repository.append(RatingCheck("RU0000000011", now.minusSeconds(86400), null, RatingStage.REGISTRY_ERROR))
+        val report = status.read()
+        val ratings = requireNotNull(report.ratings)
+        ratings.state shouldBe "INCOMPLETE"
+        ratings.detail!! shouldContain "Сегодня без запроса · 1"
+        ratings.detail.contains("Без истории проверок") shouldBe false
+        ratings.detail shouldContain "реестр ЦБ вернул ошибку поиска"
+        val warning = report.warnings.single { it.startsWith("Рейтинги") }
+        warning shouldContain "Сегодня без запроса · 1"
+        warning.contains("31.10.2026") shouldBe false
+        source.calls.size shouldBe 0
     }
 
     @Test

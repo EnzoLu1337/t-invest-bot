@@ -612,8 +612,9 @@ class DailyDigestRendererTest {
         val uid = InstrumentUid("private-uid")
         val local = analysis(date, now, ru.enzolu.invest.analytics.policy.RatingUnknownHeld(uid))
         val row = ru.enzolu.invest.domain.market.IssueRating("А & Б", "AAA(ru.sf)", date.minusDays(2), "TMNB", "AF")
-        fun render(rows: List<ru.enzolu.invest.domain.market.IssueRating>?, at: Instant = now): String {
-            val check = ru.enzolu.invest.domain.market.RatingCheck("RU0000000011", at, rows)
+        fun render(rows: List<ru.enzolu.invest.domain.market.IssueRating>?, at: Instant = now,
+            stage: ru.enzolu.invest.domain.port.RatingStage? = null): String {
+            val check = ru.enzolu.invest.domain.market.RatingCheck("RU0000000011", at, rows, stage)
             val result = renderer.render(input(analyses = mapOf("A1" to local.copy(registryRatings = mapOf(uid to check)))),
                 DigestRole.PREVIEW, Commentary.Absent(NoCommentary.DISABLED))
             assertBalancedXml(result)
@@ -632,7 +633,11 @@ class DailyDigestRendererTest {
         val withdrawn = render(listOf(row.copy(action = "WD")))
         withdrawn shouldContain "рейтинг отозван"
         withdrawn shouldNotContain "AAA(ru.sf)"
-        render(null) shouldContain "проверка не удалась"
+        render(null) shouldContain "проверка не удалась · причина ошибки не сохранена"
+        val error = render(null, stage = ru.enzolu.invest.domain.port.RatingStage.REGISTRY_ERROR)
+        error shouldContain "проверка не удалась · реестр ЦБ вернул ошибку поиска"
+        error shouldNotContain "выпуск не найден"
+        error shouldNotContain "подтверждено НКР"
         render(emptyList()) shouldContain "выпуск не найден"
         render(listOf(row), now.minusSeconds(172800)) shouldContain "данные устарели"
     }

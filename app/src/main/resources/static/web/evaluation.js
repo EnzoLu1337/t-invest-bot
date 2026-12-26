@@ -10,6 +10,7 @@
   }
 
   function officialTarget(card) {
+    if (card.currentStatus === "OBSERVATION" || card.action === "WATCH") return null;
     const number = card.officialOrdinal;
     if (!Number.isInteger(number) || number < 4 || number > 6 || !card.issuedDate || !card.code) return null;
     return { number, date: card.issuedDate, code: card.code };
@@ -17,7 +18,7 @@
 
   function lifecycle(code) {
     const labels = {
-      ACTIVE: "Действует", EXPIRED: "Срок истёк", EXECUTED: "Исполнена",
+      OBSERVATION: "Наблюдение", ACTIVE: "Действует", EXPIRED: "Срок истёк", EXECUTED: "Исполнена",
       CANCELLED: "Отменена", INVALIDATED: "Условие отмены выполнено", BLOCKED: "Заблокирована",
       TRIGGERED: "Условие входа выполнено", SANDBOX_PLANNED: "Песочница · запланирована",
       SANDBOX_PARTIAL: "Песочница · частичное исполнение", SANDBOX_FILLED: "Песочница · исполнена",
@@ -35,27 +36,7 @@
     formatPercent, metricGrid, sectionHeading, emptyState, load }) {
     let openIssue;
 
-    function renderEvaluation(data) {
-      var container = panels.evaluation;
-      container.replaceChildren();
-      sectionHeading(container, "КОНТРОЛЬ РЕКОМЕНДАЦИЙ", "Качество рекомендаций", "Что уже можно оценить по историческим выпускам.", data.from + " — " + data.through);
-      var allRecommendations = Array.isArray(data.recommendations) ? data.recommendations : [];
-      filterBar(container, "Фильтры рекомендаций", [
-        { id: "evaluation-instrument-filter", label: "Инструмент", value: evaluationView.instrument, options: filterOptions(allRecommendations.map(function (item) { return item.code || "Неизвестно"; })), change: function (value) { evaluationView.instrument = value; renderEvaluation(data); } },
-        { id: "evaluation-action-filter", label: "Действие", value: evaluationView.action, options: filterOptions(allRecommendations.map(function (item) { return actionLabel(item.action); })), change: function (value) { evaluationView.action = value; renderEvaluation(data); } },
-        { id: "evaluation-status-filter", label: "Статус", value: evaluationView.status, options: filterOptions(allRecommendations.map(function (item) { return lifecycle(item.currentStatus); })), change: function (value) { evaluationView.status = value; renderEvaluation(data); } },
-      ]);
-      var recommendations = allRecommendations.filter(function (recommendation) {
-        return (evaluationView.instrument === "all" || (recommendation.code || "Неизвестно") === evaluationView.instrument) &&
-          (evaluationView.action === "all" || (actionLabel(recommendation.action)) === evaluationView.action) &&
-          (evaluationView.status === "all" || (lifecycle(recommendation.currentStatus)) === evaluationView.status);
-      });
-      metricGrid(container, [
-        { label: "Выпусков", value: recommendations.length, note: "после фильтров" },
-        { label: "Оценено", value: data.ready || 0, note: "есть горизонт" },
-        { label: "Ожидают", value: data.pending || 0, note: "горизонт ещё не наступил" },
-        { label: "Триггер", value: data.triggered || 0, note: "достигнут сценарий" },
-      ], "evaluation-grid");
+    function renderQuality(container, data) {
       var quality = document.createElement("article");
       quality.className = "card";
       text(quality, "h3", "Качество результата", "card-title");
@@ -108,25 +89,56 @@
         text(card, "p", "Sandbox shadow orders: " + data.shadowOrders.orders + " · filled: " + data.shadowOrders.filled + " · partial: " + data.shadowOrders.partial, "card-subtitle");
       }
       container.appendChild(card);
+    }
+
+    function renderEvaluation(data) {
+      var container = panels.evaluation;
+      container.replaceChildren();
+      sectionHeading(container, "КОНТРОЛЬ РЕКОМЕНДАЦИЙ", "Качество рекомендаций", "Что уже можно оценить по историческим выпускам.", data.from + " — " + data.through);
+      var allRecommendations = Array.isArray(data.recommendations) ? data.recommendations : [];
+      filterBar(container, "Фильтры рекомендаций", [
+        { id: "evaluation-instrument-filter", label: "Инструмент", value: evaluationView.instrument, options: filterOptions(allRecommendations.map(function (item) { return item.code || "Неизвестно"; })), change: function (value) { evaluationView.instrument = value; renderEvaluation(data); } },
+        { id: "evaluation-action-filter", label: "Действие", value: evaluationView.action, options: filterOptions(allRecommendations.map(function (item) { return actionLabel(item.action); })), change: function (value) { evaluationView.action = value; renderEvaluation(data); } },
+        { id: "evaluation-status-filter", label: "Статус", value: evaluationView.status, options: filterOptions(allRecommendations.map(function (item) { return lifecycle(item.currentStatus); })), change: function (value) { evaluationView.status = value; renderEvaluation(data); } },
+      ]);
+      var recommendations = allRecommendations.filter(function (recommendation) {
+        return (evaluationView.instrument === "all" || (recommendation.code || "Неизвестно") === evaluationView.instrument) &&
+          (evaluationView.action === "all" || (actionLabel(recommendation.action)) === evaluationView.action) &&
+          (evaluationView.status === "all" || (lifecycle(recommendation.currentStatus)) === evaluationView.status);
+      });
+      var observations = allRecommendations.filter(function (row) { return row.currentStatus === "OBSERVATION"; }).length;
+      if (observations) {
+        text(container, "p", "Наблюдения из ревью · " + observations + ". Бот не выставляет по ним заявки и не учитывает их в доходности.", "card-subtitle");
+      }
+      metricGrid(container, [
+        { label: "Карточек", value: recommendations.length, note: "после фильтров" },
+        { label: "Оценено", value: data.ready || 0, note: "есть горизонт" },
+        { label: "Ожидают", value: data.pending || 0, note: "горизонт ещё не наступил" },
+        { label: "Триггер", value: data.triggered || 0, note: "достигнут сценарий" },
+      ], "evaluation-grid");
+      if (data.total > 0 || !observations || data.missingInstruments || data.missingBars || (data.shadowOrders && data.shadowOrders.orders)) {
+        renderQuality(container, data);
+      }
 
       if (recommendations.length === 0) {
-        emptyState(container, "◔", "Детализация пока пуста", "Подробные карточки появятся после сохранения официальных рекомендаций.");
+        emptyState(container, "◔", "Нет подходящих карточек", allRecommendations.length ? "Измените фильтры." : "Здесь появятся рекомендации и наблюдения из ревью.");
         return;
       }
-      sectionHeading(container, "СВОДКИ И РЕВЬЮ", "Рекомендации", "Тезис, доказательства, условия, ограничения и результат Sandbox.", recommendations.length + " рекомендаций");
+      sectionHeading(container, "СВОДКИ И РЕВЬЮ", "Карточки за период", "Основания и риски на дату выпуска.", "Показано · " + recommendations.length);
       var list = document.createElement("div");
       list.className = "recommendation-list";
       recommendations.forEach(function (recommendation) {
+        var observation = recommendation.currentStatus === "OBSERVATION";
         var item = document.createElement("article");
         item.className = "recommendation-card";
         var head = document.createElement("div");
         head.className = "recommendation-head";
         var title = document.createElement("div");
-        text(title, "h3", (recommendation.code || "Инструмент") + " · " + (actionLabel(recommendation.action)), "recommendation-title");
+        text(title, "h3", (recommendation.code || "Инструмент") + (observation ? "" : " · " + actionLabel(recommendation.action)), "recommendation-title");
         text(title, "div", "Выпуск " + (recommendation.issuedDate || "—") + " · версия " + (recommendation.version || 1) +
           " · до " + (recommendation.validUntil || "—") + " · " + (recommendation.horizonDays || "—") + " дн.", "recommendation-meta");
         head.appendChild(title);
-        text(head, "span", lifecycle(recommendation.currentStatus), recommendation.currentStatus === "ACTIVE" ? "badge" : "badge is-warning");
+        text(head, "span", lifecycle(recommendation.currentStatus), observation || recommendation.currentStatus === "ACTIVE" ? "badge" : "badge is-warning");
         item.appendChild(head);
 
         var body = document.createElement("div");
@@ -143,45 +155,47 @@
         field("Оценка", recommendation.valuation);
         field("Контраргумент", recommendation.counterArgument);
         field("Неопределённость", recommendation.uncertainty);
-        if (recommendation.evaluationStatus === "INSUFFICIENT_DATA") {
-          field("Оценка результата", recommendation.priceOnly ? "Недостаточно данных о цене, номинале, НКД или индексе" : "Нет сопоставимых цен на дату оценки");
-        } else if (recommendation.evaluationStatus === "PENDING") {
-          field("Оценка результата", "Ожидаем закрытия торгов на горизонте оценки");
-        } else if (recommendation.priceOnly) {
-          field("Изменение цены с НКД с учётом направления, без выплат", formatPercent(recommendation.forecastReturn));
-        } else if (recommendation.forecastReturn != null) {
-          field("Доходность / бенчмарк", (recommendation.forecastReturn == null ? "—" : formatPercent(recommendation.forecastReturn)) +
-          " / " + (recommendation.benchmarkReturn == null ? "—" : formatPercent(recommendation.benchmarkReturn)) +
-          " · превышение " + (recommendation.forecastExcess == null ? "—" : formatPercent(recommendation.forecastExcess)));
-        field("Попадание / просадка", (recommendation.hit == null ? "—" : (recommendation.hit ? "да" : "нет")) +
-          " / " + formatPercent(recommendation.maxDrawdown));
-        }
-        var target = officialTarget(recommendation);
-        if (target) {
-          var link = document.createElement("button");
-          link.type = "button"; link.className = "action-button compact-button";
-          link.textContent = "Сводка за " + target.date + " · разбор №" + target.number;
-          link.addEventListener("click", function () {
-            activateTab("digest", true);
-            if (openIssue) openIssue(target);
-          });
-          body.appendChild(link);
-        }
-        field("Условия входа", (recommendation.entryConditions || []).join(" · "));
-        field("Условия отмены", (recommendation.cancellationConditions || []).join(" · "));
-        if (recommendation.positionLots != null) {
-          field("Размер позиции", recommendation.positionLots + " лот." + (recommendation.lotSize ? " по " + recommendation.lotSize + " шт." : "") +
-            (recommendation.requestedLots != null ? " · запрос " + recommendation.requestedLots : ""));
-        }
-        if (recommendation.amountRub != null || recommendation.maxBudgetRub != null) {
-          field("Бюджет", "Сумма " + (recommendation.amountRub == null ? "—" : formatAmount(recommendation.amountRub) + " RUB") +
-            " · максимум " + (recommendation.maxBudgetRub == null ? "—" : formatAmount(recommendation.maxBudgetRub) + " RUB"));
-        }
-        if (recommendation.policyBlocks && recommendation.policyBlocks.length > 0) {
-          field("Ограничения политики", recommendation.policyBlocks.join(" · "));
-        }
-        if (recommendation.policyConstraints && recommendation.policyConstraints.length > 0) {
-          field("Параметры политики", recommendation.policyConstraints.join(" · "));
+        if (!observation) {
+          if (recommendation.evaluationStatus === "INSUFFICIENT_DATA") {
+            field("Оценка результата", recommendation.priceOnly ? "Недостаточно данных о цене, номинале, НКД или индексе" : "Нет сопоставимых цен на дату оценки");
+          } else if (recommendation.evaluationStatus === "PENDING") {
+            field("Оценка результата", "Ожидаем закрытия торгов на горизонте оценки");
+          } else if (recommendation.priceOnly) {
+            field("Изменение цены с НКД с учётом направления, без выплат", formatPercent(recommendation.forecastReturn));
+          } else if (recommendation.forecastReturn != null) {
+            field("Доходность / бенчмарк", (recommendation.forecastReturn == null ? "—" : formatPercent(recommendation.forecastReturn)) +
+              " / " + (recommendation.benchmarkReturn == null ? "—" : formatPercent(recommendation.benchmarkReturn)) +
+              " · превышение " + (recommendation.forecastExcess == null ? "—" : formatPercent(recommendation.forecastExcess)));
+            field("Попадание / просадка", (recommendation.hit == null ? "—" : (recommendation.hit ? "да" : "нет")) +
+              " / " + formatPercent(recommendation.maxDrawdown));
+          }
+          var target = officialTarget(recommendation);
+          if (target) {
+            var link = document.createElement("button");
+            link.type = "button"; link.className = "action-button compact-button";
+            link.textContent = "Сводка за " + target.date + " · разбор №" + target.number;
+            link.addEventListener("click", function () {
+              activateTab("digest", true);
+              if (openIssue) openIssue(target);
+            });
+            body.appendChild(link);
+          }
+          field("Условия входа", (recommendation.entryConditions || []).join(" · "));
+          field("Условия отмены", (recommendation.cancellationConditions || []).join(" · "));
+          if (recommendation.positionLots != null) {
+            field("Размер позиции", recommendation.positionLots + " лот." + (recommendation.lotSize ? " по " + recommendation.lotSize + " шт." : "") +
+              (recommendation.requestedLots != null ? " · запрос " + recommendation.requestedLots : ""));
+          }
+          if (recommendation.amountRub != null || recommendation.maxBudgetRub != null) {
+            field("Бюджет", "Сумма " + (recommendation.amountRub == null ? "—" : formatAmount(recommendation.amountRub) + " RUB") +
+              " · максимум " + (recommendation.maxBudgetRub == null ? "—" : formatAmount(recommendation.maxBudgetRub) + " RUB"));
+          }
+          if (recommendation.policyBlocks && recommendation.policyBlocks.length > 0) {
+            field("Ограничения политики", recommendation.policyBlocks.join(" · "));
+          }
+          if (recommendation.policyConstraints && recommendation.policyConstraints.length > 0) {
+            field("Параметры политики", recommendation.policyConstraints.join(" · "));
+          }
         }
         if (Array.isArray(recommendation.history) && recommendation.history.length > 1) {
           var history = document.createElement("details");
@@ -202,50 +216,66 @@
           history.appendChild(historyList);
           body.appendChild(history);
         }
-        var facts = Array.isArray(recommendation.supportingFacts) ? recommendation.supportingFacts : [];
-        if (facts.length > 0) {
+        function evidenceGroup(label, facts) {
+          if (!Array.isArray(facts) || !facts.length) return;
           var factsRow = document.createElement("details");
           factsRow.className = "recommendation-field";
-          text(factsRow, "summary", "Подтверждающие факты", "recommendation-field-label");
+          text(factsRow, "summary", label + " · " + facts.length, "recommendation-field-label");
           var factsList = document.createElement("div");
           factsList.className = "recommendation-facts";
           facts.forEach(function (fact) {
             var factRow = document.createElement("div");
             factRow.className = "recommendation-fact";
-            text(factRow, "span", (fact.id || "Факт") + " · " + (fact.metric || "—"));
-            text(factRow, "strong", (fact.value || "—") + (fact.unit ? " · " + fact.unit : ""));
+            var title = [fact.instrumentCode, fact.label || fact.metric, fact.id].filter(Boolean).join(" · ");
+            var origin = [fact.sourceLabel || fact.source, fact.date].filter(Boolean).join(" · ");
+            var description = document.createElement("div");
+            text(description, "span", title || "Факт");
+            if (origin) text(description, "div", origin, "recommendation-meta");
+            factRow.appendChild(description);
+            text(factRow, "strong", fact.displayValue || (fact.value || "—") + (fact.unit ? " · " + fact.unit : ""));
             factsList.appendChild(factRow);
           });
           factsRow.appendChild(factsList);
           body.appendChild(factsRow);
+        }
+        if (recommendation.supportingFacts && recommendation.supportingFacts.length) {
+          evidenceGroup(observation ? "По этой бумаге" : "Подтверждающие факты", recommendation.supportingFacts);
+          if (observation) {
+            evidenceGroup("Общие показатели", recommendation.contextFacts);
+            evidenceGroup("Для сравнения", recommendation.comparisonFacts);
+          }
         } else {
           field("Источники", "Нет подтверждённых фактов для этого выпуска");
         }
-        var executions = Array.isArray(recommendation.sandboxExecutions) ? recommendation.sandboxExecutions : [];
-        var executionValue = document.createElement("div");
-        executionValue.className = "recommendation-field";
-        text(executionValue, "div", "Результат Sandbox", "recommendation-field-label");
-        if (executions.length === 0) {
-          text(executionValue, "div", "Исполнение не зафиксировано", "recommendation-field-value");
-        } else {
-          var executionList = document.createElement("div");
-          executionList.className = "recommendation-execution";
-          executions.forEach(function (execution) {
-            var executionRow = document.createElement("div");
-            executionRow.className = "recommendation-execution-row";
-            text(executionRow, "span", execution.status || "—");
-            text(executionRow, "strong", "Лоты " + (execution.executedLots || 0) + "/" + (execution.requestedLots || 0) +
-              " · fill " + formatPercent(execution.fillRatio) +
-              (execution.adverseSlippage == null ? "" : " · slippage " + formatPercent(execution.adverseSlippage)));
-            executionList.appendChild(executionRow);
-          });
-          executionValue.appendChild(executionList);
-        }
-        body.appendChild(executionValue);
+        if (!observation) renderExecutions(body, recommendation);
         item.appendChild(body);
         list.appendChild(item);
       });
       container.appendChild(list);
+    }
+
+    function renderExecutions(body, recommendation) {
+      var executions = Array.isArray(recommendation.sandboxExecutions) ? recommendation.sandboxExecutions : [];
+      var executionValue = document.createElement("div");
+      executionValue.className = "recommendation-field";
+      text(executionValue, "div", "Результат Sandbox", "recommendation-field-label");
+      if (executions.length === 0) {
+        text(executionValue, "div", "Исполнение не зафиксировано", "recommendation-field-value");
+      } else {
+        var executionList = document.createElement("div");
+        executionList.className = "recommendation-execution";
+        executions.forEach(function (execution) {
+          var executionRow = document.createElement("div");
+          executionRow.className = "recommendation-execution-row";
+          text(executionRow, "span", execution.status || "—");
+          text(executionRow, "strong", "Лоты " + (execution.executedLots || 0) + "/" + (execution.requestedLots || 0) +
+            " · fill " + formatPercent(execution.fillRatio) +
+            (execution.adverseSlippage == null ? "" : " · slippage " + formatPercent(execution.adverseSlippage)));
+          executionList.appendChild(executionRow);
+        });
+        executionValue.appendChild(executionList);
+      }
+      body.appendChild(executionValue);
     }
 
     function renderWhyControl(container, defaultDate) {

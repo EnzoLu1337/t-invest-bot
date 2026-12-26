@@ -24,6 +24,7 @@ import ru.enzolu.invest.domain.time.moscowDate
 import ru.enzolu.invest.telegram.web.TelegramWebAppAuth
 import ru.enzolu.invest.domain.port.SandboxPortfolioReader
 import ru.enzolu.invest.domain.port.InstrumentRepository
+import ru.enzolu.invest.digest.evaluation.RecommendationFactReport
 import ru.enzolu.invest.digest.evaluation.RecommendationReport
 import ru.enzolu.invest.digest.corporate.CorporateCalendar
 import ru.enzolu.invest.digest.collect.MarketDataSync
@@ -279,6 +280,10 @@ private fun FinancialPeriod.currency(currency: CurrencyCode, wholeRange: Boolean
     )
 }
 
+private fun RecommendationFactReport.toWeb() = WebRecommendationFact(
+    id, metric, value, unit, date.toString(), source, label, displayValue, sourceLabel, instrumentCode,
+)
+
 private fun RecommendationReport.toWeb() = WebRecommendationReport(
     issuedDate = issuedDate.toString(),
     runId = runId,
@@ -289,9 +294,9 @@ private fun RecommendationReport.toWeb() = WebRecommendationReport(
     stance = stance.name,
     thesis = thesis,
     valuation = valuation,
-    supportingFacts = supportingFacts.map { fact ->
-        WebRecommendationFact(fact.id, fact.metric, fact.value, fact.unit, fact.date.toString(), fact.source)
-    },
+    supportingFacts = supportingFacts.map(RecommendationFactReport::toWeb),
+    contextFacts = contextFacts.map(RecommendationFactReport::toWeb),
+    comparisonFacts = comparisonFacts.map(RecommendationFactReport::toWeb),
     sourceFactIds = sourceFactIds,
     counterArgument = counterArgument,
     uncertainty = uncertainty,

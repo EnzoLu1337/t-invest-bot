@@ -433,31 +433,7 @@ class DailyDigestRenderer {
         appendLine()
         appendLine("<b>Основания на дату выпуска</b>")
         for (fact in item.facts.take(40)) {
-            val label = when (fact.metric) {
-                FactMetric.BOND_YIELD -> "Доходность выпуска на Мосбирже"
-                FactMetric.MARKET_VALUE -> "Стоимость позиции"
-                FactMetric.TOTAL -> "Портфель"
-                FactMetric.CASH -> "Деньги"
-                FactMetric.QUANTITY -> "Количество"
-                FactMetric.CLOSE_CHANGE -> "Изменение цены закрытия"
-                FactMetric.PRICE_CONTRIBUTION -> "Вклад цены"
-                FactMetric.CURRENT_DRAWDOWN -> "Текущая просадка"
-                FactMetric.MAX_DRAWDOWN -> "Максимальная просадка"
-                FactMetric.CASH_SHARE -> "Доля денег"
-                FactMetric.EVENT_DATE -> "Дата события"
-                FactMetric.EVENT_AMOUNT -> "Сумма выплаты"
-                FactMetric.PE_RATIO -> "P/E T-Invest"
-                FactMetric.DIVIDEND_YIELD -> "Дивидендная доходность T-Invest"
-                FactMetric.CONSENSUS_TARGET_PRICE -> "Целевая цена консенсуса (оценка)"
-                FactMetric.CONSENSUS_TARGET_LOW -> "Нижняя цель консенсуса (оценка)"
-                FactMetric.CONSENSUS_TARGET_HIGH -> "Верхняя цель консенсуса (оценка)"
-                FactMetric.CONSENSUS_BUY_COUNT -> "Покупать по консенсусу (оценка)"
-                FactMetric.CONSENSUS_HOLD_COUNT -> "Держать по консенсусу (оценка)"
-                FactMetric.CONSENSUS_SELL_COUNT -> "Продавать по консенсусу (оценка)"
-                FactMetric.CONSENSUS_RECOMMENDATION -> "Рекомендация консенсуса (код, оценка)"
-                FactMetric.INDEX_CLOSE, FactMetric.KEY_RATE, FactMetric.FX, FactMetric.CURVE_YIELD -> marketLabel(fact)
-                else -> fact.metric.name
-            }
+            val label = observationFactLabel(fact)
             appendLine("${escapeHtml(fact.id)} · ${escapeHtml(boundSingleLine(label, LABEL_LIMIT))} · ${formatValue(fact)}")
             appendLine("${sourceLabel(fact.source)} · ${RuFormat.date(fact.date)}")
             fact.formula?.let { formula ->
@@ -482,28 +458,12 @@ class DailyDigestRenderer {
         return escaped.substring(0, end) + "…"
     }
 
-    private fun marketLabel(fact: Fact): String = when (fact.metric) {
-        FactMetric.INDEX_CLOSE -> "Индекс ${fact.dimension ?: "MOEX"}"
-        FactMetric.KEY_RATE -> "Ключевая ставка"
-        FactMetric.FX -> "Курс ${fact.dimension.orEmpty()}"
-        FactMetric.CURVE_YIELD -> "Кривая ОФЗ ${fact.dimension.orEmpty()} г."
-        else -> "${sourceLabel(fact.source)} ${fact.metric.name.lowercase()}${fact.dimension?.let { " $it" }.orEmpty()}"
-    }
-
     private fun marketMetricLabel(metric: FactMetric): String = when (metric) {
         FactMetric.INDEX_CLOSE -> "индекс"
         FactMetric.KEY_RATE -> "ключевая ставка"
         FactMetric.FX -> "курс ЦБ"
         FactMetric.CURVE_YIELD -> "кривая ОФЗ"
         else -> metric.name.lowercase()
-    }
-
-    private fun sourceLabel(source: FactSource): String = when (source) {
-        FactSource.TINVEST -> "T-Invest"
-        FactSource.MOEX_ISS -> "MOEX"
-        FactSource.CBR -> "ЦБ"
-        FactSource.POLICY -> "политика"
-        FactSource.CALC -> "расчёт"
     }
 
     private fun accountType(type: BrokerAccountType): String = when (type) {
@@ -530,19 +490,6 @@ class DailyDigestRenderer {
         NoCommentary.INVALID_ENVELOPE -> "Комментарий модели отклонён: неожиданный формат ответа сервиса."
         NoCommentary.INVALID_RESPONSE -> "Комментарий модели отклонён: ответ не прошёл проверку формата."
         NoCommentary.VALIDATION_FAILED -> "Комментарий модели не прошёл проверку содержания и ссылок на факты."
-    }
-
-    private fun boundSingleLine(value: String, maxUnits: Int): String {
-        val singleLine = buildString(value.length) {
-            value.forEach { character ->
-                if (character == '\n' || character == '\r' || Character.getType(character) == Character.CONTROL.toInt()) append(' ')
-                else append(character)
-            }
-        }.trim()
-        if (singleLine.length <= maxUnits) return singleLine
-        var end = maxUnits
-        if (end > 0 && Character.isHighSurrogate(singleLine[end - 1])) end--
-        return singleLine.substring(0, end) + "…"
     }
 
     private companion object {

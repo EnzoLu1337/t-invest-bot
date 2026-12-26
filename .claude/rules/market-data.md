@@ -181,17 +181,40 @@ Facts verified against the live services on 2026-11-01. Re-verify before relying
 - The isolated browser returns HTTP 503 with an allowlisted failure code. Do not propagate arbitrary response
   text or turn incomplete pagination, a challenge, or failed transport into an empty registry observation.
   The public form can return HTTP 200 with status error and a generic error array. Treat that
-  as REGISTRY_ERROR, with challenge detection taking precedence. Agency mismatch preserves unconfirmed registry rows.
+  as REGISTRY_ERROR, with challenge detection taking precedence. The form can display «0 материалов найдено»
+  on an application error. Only a complete successful response establishes an empty result.
   Persist only allowlisted RatingStage values. A null stage on old failures means the reason is unknown.
-  Rebuild coverage from latest checks for current held issues, even when the daily queue is empty.
-  A non-null observations array proves a completed registry search, including an empty result.
-  Keep last successful search across all retained checks separate from current agency proof and its age.
-  Never call a source or spend an agency reservation when reading status.
+
+- Share the persisted once-per-ISIN Moscow-day limit across startup, scheduled batches, weekly bond
+  selection and `/check`. A failure with a null stage still counts. Take up to 10 pending holdings per batch,
+  never checked first, then oldest attempt. Recheck the day and latest attempt under the shared lock.
+  Status reads never contact a source or spend an agency reservation. Rebuild coverage from the latest
+  checks for current held issues, even when the daily queue is empty. Stage counts can include older
+  checks. Count today's attempts and completed registry searches separately. A non-null observations
+  array means a completed search, even if empty or missing agency confirmation. Show the earliest retry
+  date only for today's failed registry searches. Keep the last successful search across all retained
+  checks separate from current agency proof and its age.
+
+- In archived facts, an instrument-bound candidate curve has duration in days. Common market
+  tenors are in years. A RUB_PER_UNIT candidate CLOSE_TO is rubles per security, including
+  accrued interest for a bond. An FX quote uses the foreign currency as its denominator.
+
+- NKR initial assignments can cover an issuer and issue together or one exchange-traded issue alone.
+  For the latter, require one date, one two-cell ISIN row and one opening paragraph matching the
+  headline on issuer, series and grade. Match its ISIN against the table and the sole senior unsecured
+  issue description. Require the exact sentence about no impact on the issuer either at the end of
+  that description or in the next paragraph. The explicit issue grade must immediately follow that
+  sentence. Match ISIN, date and grade to the registry record. An issuer grade alone cannot confirm
+  an issue. Preserve unconfirmed registry rows on an agency mismatch.
 
 - Separate opt-in `docker-compose.ratings.yml`; use no credentials, shared app volumes or published ports for the
   browser. Under Colima the default container profile failed with `No usable sandbox`; sandboxed Chromium launched
   as `pwuser` with Playwright v1.58.2's `utils/docker/seccomp_profile.json` (SHA-256
   `cc3e61cabda6bbc1e53e54d27ba4d55a9d3be829b6dd1a596f4a7b31b1cc7849`). Keep browser sandbox and TLS verification on.
+  Chromium headless shell can reject chrome://sandbox with ERR_INVALID_URL. On the ratings VM
+  verify the active renderer after opening a local page. Its process must omit --no-sandbox,
+  have NoNewPrivs=1 and Seccomp=2 and install additional filters beyond the Node process.
+  Chromium may rewrite its argument list as a single space-separated process title.
 
 - On 2026-12-13 CBR `releaseUrl` pointed to `https://ratings.ru/ratings/press-releases/` for NKR and
   `https://www.acra-ratings.ru/press-releases/` for ACRA. These are untrusted pointers, not proof.

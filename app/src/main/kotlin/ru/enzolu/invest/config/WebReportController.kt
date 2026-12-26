@@ -303,6 +303,10 @@ data class WebRecommendationFact(
     val unit: String,
     val date: String,
     val source: String,
+    val label: String = metric,
+    val displayValue: String = value,
+    val sourceLabel: String = source,
+    val instrumentCode: String? = null,
 )
 
 data class WebRecommendationExecution(
@@ -353,6 +357,8 @@ data class WebRecommendationReport(
     val history: List<WebRecommendationVersion>,
     val priceOnly: Boolean = false,
     val officialOrdinal: Int? = null,
+    val contextFacts: List<WebRecommendationFact> = emptyList(),
+    val comparisonFacts: List<WebRecommendationFact> = emptyList(),
 )
 
 data class WebRecommendationVersion(

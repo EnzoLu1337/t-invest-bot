@@ -117,3 +117,17 @@ test('registry application errors stay distinct from transport, challenges and m
   const result = { status: 'success', errors: [], data: { itemList: [] } };
   assert.equal(check(result), result);
 });
+
+test('a generic CBR rejection remains a failed search even when the form renders its no-results message', async () => {
+  // The public page uses the same notice for an empty list and a rejected search.
+  const rejected = { status: 'error', data: null, errors: [{ code: 0, message: 'Array', customData: null }] };
+  const server = createRatingsServer({ search: async () => browserSearchInternals.checkSearchResult(rejected) });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const response = await fetch(`http://127.0.0.1:${server.address().port}/issues/RU000A10AB19`);
+    assert.equal(response.status, 503);
+    assert.deepEqual(await response.json(), { error: 'REGISTRY_ERROR' });
+  } finally {
+    await new Promise(resolve => server.close(resolve));
+  }
+});

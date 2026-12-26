@@ -55,6 +55,9 @@ data class RecommendationDraft(
     val blocks: Set<String> = emptySet(),
     val trade: TradeTerms? = null,
 ) {
+    val isReviewWatch: Boolean
+        get() = action == Advice.WATCH && trade == null && blocks == setOf("REVIEW_ACTION")
+
     init {
         require(listOf(code, reason, counterArgument, uncertainty).none(String::isBlank))
         require((trade != null) == (action in setOf(Advice.BUY, Advice.SELL) && blocks.isEmpty()))

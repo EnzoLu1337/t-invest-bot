@@ -34,6 +34,12 @@ Reference checked 2026-12-14 at https://core.telegram.org/bots/api (documentatio
 - Use the exact sent run and instrument for evaluation evidence and receipts. A sandbox account
   is distinct from the original account in the trade terms. Never look up a review by official
   ordinal. Only a verified official card may open the dated /why selector in the digest panel.
+  A non-trading WATCH from a successful review may show directly cited account and peer
+  facts separately from its own evidence. Require the exact archived decision, a direct
+  reason for the target, matching account scope and unambiguous UID bindings throughout
+  the dependency graph. For a legacy WATCH without a review report, require a single account
+  and only direct instrument citations. Never attach comparison facts to a trade or show
+  calculation inputs as cited WATCH evidence.
 - `/income` period and report navigation is owner-only. Callback data carries opaque bounded in-memory tokens, never
   financial values. Resolve without reading; acknowledge the callback before rendering. View/page buttons reuse the
   same report snapshot until expiry. Like other commands, `/income` clears the previous `/check` draft. Callbacks

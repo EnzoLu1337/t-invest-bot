@@ -34,6 +34,12 @@ import ru.enzolu.invest.domain.port.ShadowOrderRepository
 import ru.enzolu.invest.domain.time.moscowDate
 import ru.enzolu.invest.digest.render.RuFormat
 import ru.enzolu.invest.digest.render.escapeHtml
+import ru.enzolu.invest.digest.render.boundSingleLine
+import ru.enzolu.invest.digest.render.expandFactText
+import ru.enzolu.invest.digest.render.formatValue
+import ru.enzolu.invest.digest.render.observationFactLabel
+import ru.enzolu.invest.digest.render.sourceLabel
+import ru.enzolu.invest.domain.digest.EvidenceStatement
 
 data class RecommendationFactReport(
     val id: String,
@@ -42,6 +48,10 @@ data class RecommendationFactReport(
     val unit: String,
     val date: LocalDate,
     val source: String,
+    val label: String = metric,
+    val displayValue: String = value,
+    val sourceLabel: String = source,
+    val instrumentCode: String? = null,
 )
 
 data class RecommendationExecutionReport(
@@ -99,6 +109,8 @@ data class RecommendationReport(
     val evaluationStatus: String? = null,
     val priceOnly: Boolean = false,
     val officialOrdinal: Int? = null,
+    val contextFacts: List<RecommendationFactReport> = emptyList(),
+    val comparisonFacts: List<RecommendationFactReport> = emptyList(),
     val history: List<RecommendationVersionReport> = emptyList(),
 )
 
@@ -231,6 +243,15 @@ class RecommendationEvaluationReport(
         return buildString {
             append("<b>Качество рекомендаций</b>\n")
             append("Период · ${RuFormat.date(from)}–${RuFormat.date(through)}\n")
+            val watches = snapshot.recommendations.count { it.currentStatus == "OBSERVATION" }
+            if (watches > 0) {
+                appendLine("Наблюдения из ревью · $watches. Бот не выставляет по ним заявки и не учитывает их в доходности.")
+                if (watches == snapshot.recommendations.size && snapshot.execution.orders == 0) {
+                    appendLine("За период нет рекомендаций BUY/SELL для оценки.")
+                    renderRecommendations(snapshot.recommendations)
+                    return@buildString
+                }
+            }
             append("Выпусков BUY/SELL · ${report.total}\n")
             append("Оценено · ${report.ready}\n")
             append("Ожидают горизонта · ${report.pending}\n")
@@ -257,10 +278,36 @@ class RecommendationEvaluationReport(
         }
     }
 
+    private fun StringBuilder.renderObservation(row: RecommendationReport) {
+        appendLine("<b>${escapeHtml(row.code)} · Наблюдение</b> · ${RuFormat.date(row.issuedDate)}")
+        appendLine("Причина · ${escapeHtml(row.thesis)}")
+        appendLine("Контраргумент · ${escapeHtml(row.counterArgument)}")
+        appendLine("Неопределённость · ${escapeHtml(row.uncertainty)}")
+        fun group(title: String, facts: List<RecommendationFactReport>) {
+            if (facts.isEmpty()) return
+            appendLine("<b>$title</b>")
+            for (fact in facts) {
+                val code = fact.instrumentCode?.let { "${escapeHtml(it)} · " }.orEmpty()
+                appendLine("• $code${escapeHtml(fact.label)} · ${escapeHtml(fact.displayValue)} · " +
+                    "${escapeHtml(fact.sourceLabel)} ${RuFormat.date(fact.date)}")
+            }
+        }
+        if (row.supportingFacts.isEmpty()) appendLine("Нет подтверждённых фактов для этого выпуска.")
+        group("По этой бумаге", row.supportingFacts)
+        group("Общие показатели", row.contextFacts)
+        group("Для сравнения", row.comparisonFacts)
+        appendLine()
+    }
+
     private fun StringBuilder.renderRecommendations(rows: List<RecommendationReport>) {
         if (rows.isEmpty()) return
-        append("\n<b>Детализация рекомендаций</b>\n")
+        val title = if (rows.any { it.currentStatus == "OBSERVATION" }) "Карточки за период" else "Детализация рекомендаций"
+        appendLine("\n<b>$title</b>")
         rows.forEach { row ->
+            if (row.currentStatus == "OBSERVATION") {
+                renderObservation(row)
+                return@forEach
+            }
             val status = when (row.currentStatus) {
                 "EXPIRED" -> "Срок истёк"
                 "INVALIDATED" -> "Условие отмены выполнено"
@@ -312,17 +359,26 @@ class RecommendationEvaluationReport(
     ): RecommendationReport {
         val draft = item.draft
         val terms = draft.trade
-        val evidence = if (item.runId > 0) observations?.forRecommendation(item.key)?.facts.orEmpty().take(40)
-            else emptyList()
+        val observation = if (item.runId > 0) observations?.forRecommendation(item.key) else null
+        val evidence = observation?.facts.orEmpty().take(40)
         // The execution account belongs to the sandbox. Source account IDs live in a different scope.
         val executions = if (item.runId > 0 && terms != null) orders.map(::executionReport) else emptyList()
         val status = item.closeReason?.name ?: when {
+            !item.official && draft.isReviewWatch -> "OBSERVATION"
             draft.blocks.isNotEmpty() -> "BLOCKED"
             item.cancelled -> "CANCELLED"
             item.triggered -> "TRIGGERED"
             executions.isNotEmpty() -> executions.map { "SANDBOX_${it.status}" }.distinct().joinToString(",")
             draft.validUntil < through -> "EXPIRED"
             else -> "ACTIVE"
+        }
+        val watch = observation?.takeIf { status == "OBSERVATION" }
+        val cited = (evidence + watch?.contextFacts.orEmpty() + watch?.comparisonFacts.orEmpty().map { it.fact })
+            .associateBy { it.id }
+        fun statement(saved: EvidenceStatement?, fallback: String): String {
+            if (status != "OBSERVATION") return fallback
+            val text = saved ?: EvidenceStatement(fallback, draft.evidence)
+            return boundSingleLine(expandFactText(text) { cited[it]?.let(::formatValue) }, 700)
         }
         return RecommendationReport(
             issuedDate = item.date,
@@ -332,12 +388,14 @@ class RecommendationEvaluationReport(
             code = draft.code,
             action = draft.action,
             stance = draft.thesis.stance,
-            thesis = draft.thesis.businessView,
+            thesis = statement(watch?.entry?.reason, draft.thesis.businessView),
             valuation = draft.thesis.valuationView,
             supportingFacts = evidence.map(::factReport),
             sourceFactIds = draft.evidence,
-            counterArgument = draft.counterArgument,
-            uncertainty = draft.uncertainty,
+            contextFacts = watch?.contextFacts.orEmpty().map(::factReport),
+            comparisonFacts = watch?.comparisonFacts.orEmpty().map { factReport(it.fact).copy(instrumentCode = it.instrumentCode) },
+            counterArgument = statement(watch?.entry?.counterArgument, draft.counterArgument),
+            uncertainty = statement(watch?.entry?.uncertainty, draft.uncertainty),
             horizonDays = draft.thesis.horizonDays,
             validUntil = draft.validUntil,
             entryConditions = terms?.entryConditions().orEmpty(),
@@ -390,7 +448,9 @@ class RecommendationEvaluationReport(
             is FactValue.Decimal -> typed.amount.toPlainString() + (typed.currency?.let { " ${it.code}" } ?: "") to typed.unit.name
             is FactValue.Day -> typed.date.toString() to "DATE"
         }
-        return RecommendationFactReport(fact.id, fact.metric.name, value, unit, fact.date, fact.source.name)
+        return RecommendationFactReport(fact.id, fact.metric.name, value, unit, fact.date, fact.source.name,
+            label = boundSingleLine(observationFactLabel(fact), 96), displayValue = formatValue(fact),
+            sourceLabel = sourceLabel(fact.source))
     }
 
     private fun ShadowOrder.executionQuality() = ShadowExecutionEvaluator.evaluate(this)

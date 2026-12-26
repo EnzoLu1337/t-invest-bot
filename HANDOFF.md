@@ -10,11 +10,86 @@ Node tests. The two live sandbox tests were skipped. In a separate checkout,
 The failing probes are external to this tree. Their fixtures and expected
 outcomes are mapped in the spec. No live incident frequency was established.
 
+## Ratings and WATCH follow-up on `fix/ratings-watch-evidence`
+
+The owner authorized commit, main, push, CI, deployment and bot verification without
+a new paid request. No review, scheduler or lookup for holdings is needed for verification.
+
+A sent WATCH with REVIEW_ACTION and no trade terms is shown as an observation.
+For a saved review, verify the run, draft, account, original commentary and decision,
+including every referenced calculation input. Show only citations, partitioned into
+the target, general evidence and comparisons labelled with the peer code. A legacy
+archive can supply direct evidence only with one account and no conflicting facts.
+Official orders and /why remain isolated. Candidate curve durations are in days.
+Security quotes are in rubles per security, including accrued interest for bonds.
+
+Rating status distinguishes requests, successful searches and current proof.
+An old missing stage stays unknown. The next eligible Moscow date is shown for
+today's failures even after a worker error. The once-per-day gate is unchanged.
+The isolated browser now recognizes a strict single-issue NKR assignment in two
+paragraph layouts. A public sample matched the CBR record on ISIN, date and grade.
+This does not establish a cause for any prior failed lookup.
+
+The old app returned zero fact bundles for four mixed WATCH cards. The saved
+archives have 10 direct citations, two general citations and 23 comparisons.
+Read-only checks of 209 expanded facts found no conflicting account or unknown UID.
+Tests reproduced the original missing evidence, BLOCKED label and incomplete
+rating warning. A second review caught legacy input disclosure, candidate units
+and the worker failure warning. All 35 Mini App tests and 31 ratings tests passed.
+Synthetic browser fixtures passed mixed and watch-only views at 375 and 1366 px.
+The full offline build passed 1,675 tests in 202 suites including the disposable
+PostgreSQL boot smoke. Two live sandbox checks were skipped. Release scripts
+and the tracked Compose contract passed. Verify the pinned image and isolated
+ratings browser on the VM, then read /status, /evaluation and /cost in the owner chat.
+
+## Release fc1f862 and remaining checks
+
+The owner authorized the follow-up release and one fresh model call. Committed
+`fc1f862` on `fix/review-local-instrument-code`, fast-forwarded main and verified
+the remote head. [CI 51926053175](https://github.com/EnzoLu1337/t-invest-bot/actions/runs/51926053175)
+passed all four jobs. The deployed image is
+`ghcr.io/enzolu1337/t-invest-bot@sha256:1dc31c43f4164564d5d9a6cdb3f1c79506de44a445202340f9ca14498e7a8a86`.
+Backup, compatible recovery script and audit record are in
+`/var/backups/invest/release-fc1f862-20261226-090805/`. Both images booted on a
+restored copy with integrations disabled. All seven history projections matched
+on startup, 65 changesets remained unlocked and no migration was needed.
+Application health, readiness, runtime image, schedule and external asset hashes
+passed. Eight private endpoints denied anonymous reads. Market sync saved 31 bars
+with zero warnings. The original PostgreSQL and ratings containers stayed up.
+
+The old FAILED report reloaded after restart. One paid `/review news candidates`
+completed in 43 seconds on the first attempt. REVIEW ledger success and cost
+were saved. The report was SUCCEEDED, market data VERIFIED, both feeds RECENT,
+DRAFT policy, no reported gaps or outside candidates. The owner chat showed two
+headlines, two changes, one watch item and three preliminary WATCH decisions.
+The text of `/review latest` matched. The daily counter stayed at six after reads.
+All 54 references resolved to 34 distinct facts. The three stored drafts have
+matching UID and code, a REVIEW_ACTION block and no trade terms. None exercised
+the withheld-code branch. The first failure's specific cause remains unproven.
+
+The three decisions each cited their own instrument, but 18 of 32 decision
+references also pointed to other instruments in their reasons. No cross-account
+mismatches were detected. A second isolated restore reproduced the owner chat's
+four WATCH observations with zero scored BUY/SELL recommendations. The evaluation
+API withheld all four mixed-instrument bundles. Keep that identity guard. Consider
+separating instrument-specific and comparative evidence in a future change.
+The Telegram BLOCKED label here describes a draft with no execution permission.
+There were no new official issues, pending deliveries or sandbox orders.
+
+Income coverage flagged missing opening evidence, position history and unpriced
+option expiry. Every suggested interval returned a complete total on the same
+account in the isolated API. The only Telegram status warning was ratings.
+Three earlier failed lookups had no recorded stage. Observe the next scheduled
+selection, collection, delivery and rating refresh without forcing them.
+The public Chrome sign-in shell passed at 375 and 1366 pixels. The previously
+open AyuGram window retained obsolete dates. Fresh owner-authenticated Mini App
+navigation remains unverified. Temporary restores and networks were removed.
+
 ## Release 0efa307 and local review follow-up
 
 A1–D7 were committed on `fix/recommendation-integrity`, fast-forwarded to main
 and pushed. [CI 51923674917](https://github.com/EnzoLu1337/t-invest-bot/actions/runs/51923674917)
-passed all four jobs. The VM runs the verified image
+passed all four jobs. The VM initially ran the verified image
 `ghcr.io/enzolu1337/t-invest-bot@sha256:77c7f2bec67623fdbb65f9b1e19ef6387357cea5971feef94e832b02ce906246`.
 Backup and verification record are in `/var/backups/invest/release-0efa307-20261226-084653/`.
 On an isolated restored database, both releases started after migration from 60

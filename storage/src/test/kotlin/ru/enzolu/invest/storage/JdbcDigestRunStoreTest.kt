@@ -839,6 +839,91 @@ class JdbcDigestRunStoreTest @Autowired constructor(
     }
 
     @Test
+    fun `a watch may cite peer facts only inside its own verified review and account`() {
+        val history = JdbcObservationHistory(JdbcClient.create(dataSource))
+        val first = archive().facts
+        val uid = InstrumentUid("local-target")
+        val peer = InstrumentUid("local-peer")
+        val primary = first.facts.single().copy(id = "F2", instrumentRef = "I1", metric = FactMetric.MARKET_VALUE)
+        val other = primary.copy(id = "F3", instrumentRef = "I2")
+        val secondAccount = first.accounts.single().copy(ref = "A2", holdings = emptyList(), factIds = emptyList())
+        val sheet = first.copy(instruments = first.instruments + DigestInstrument("I2", "PEER", "Other"),
+            accounts = first.accounts + secondAccount, facts = first.facts + primary + other)
+        val decision = ReviewDecision(ru.enzolu.invest.domain.review.ReviewAction.WATCH, "A1", "I1",
+            reason = EvidenceStatement("Наблюдаем за бумагой", listOf("F2", "F3")),
+            counterArgument = EvidenceStatement("Сравним с портфелем", listOf("F1")),
+            uncertainty = EvidenceStatement("Ждём отчёт", listOf("F2")))
+        val draft = RecommendationDraft(uid, "SBER", Advice.WATCH,
+            InvestmentThesis(Stance.NEUTRAL, decision.reason.text, null, 30), date.plusDays(30),
+            listOf("F2", "F3", "F1"), decision.reason.text, decision.counterArgument.text, decision.uncertainty.text,
+            setOf("REVIEW_ACTION"))
+        val ids = mapOf("I1" to uid, "I2" to peer)
+        fun checkCase(facts: FactSheet = sheet, bindings: Map<String, InstrumentUid> = ids,
+            rows: List<ReviewDecision> = listOf(decision), wrongRun: Boolean = false,
+            item: RecommendationDraft = draft, official: Boolean = false): List<String>? {
+            val id = requireNotNull(store().tryWithDate(date) { locked ->
+                val run = if (official) locked.start(DigestRunKind.MANUAL, DigestRole.OFFICIAL, now, destination)
+                    else locked.start(DigestRunKind.REVIEW, DigestRole.REVIEW, now, destination)
+                val report = ReviewArchiveState(if (wrongRun) -1 else run.id, now, ReviewRunStatus.SUCCEEDED,
+                    ReviewCoverage.VERIFIED, decisions = rows)
+                val bundle = archive(Commentary.Valid(decision().copy(review = rows))).copy(facts = facts,
+                    recommendations = listOf(item), instrumentUids = bindings, reviewReport = report)
+                if (official) {
+                    locked.rendered(run.id, bundle, listOf("issue"))
+                    locked.beginPart(run.id, 1, now)
+                    locked.confirmPart(run.id, 1, 123, now)
+                } else locked.publishReview(run.id, bundle, now)
+                run.id
+            })
+            return history.forRecommendation(ru.enzolu.invest.domain.port.RecommendationKey(id, uid))?.facts?.map { it.id }
+        }
+        checkCase() shouldBe listOf("F2")
+        val calculated = primary.copy(source = FactSource.CALC, formula = "value", inputs = listOf("F4"))
+        val input = other.copy(id = "F4", metric = FactMetric.INPUT_PRICE)
+        val withInputs = first.facts + calculated + other
+        checkCase(facts = sheet.copy(facts = withInputs + input)) shouldBe listOf("F2")
+        checkCase(facts = sheet.copy(facts = withInputs + input.copy(accountRef = "A2"))) shouldBe null
+        checkCase(facts = sheet.copy(instruments = sheet.instruments + DigestInstrument("I3", "MISSING", "Third"),
+            facts = withInputs + input.copy(instrumentRef = "I3"))) shouldBe null
+        checkCase(facts = sheet.copy(facts = first.facts + primary + other.copy(metric = FactMetric.INPUT_PRICE))) shouldBe null
+        checkCase(facts = sheet.copy(facts = first.facts + primary.copy(instrumentRef = null) + other)) shouldBe null
+        checkCase(bindings = ids - "I2") shouldBe null
+        checkCase(bindings = ids + ("I3" to peer)) shouldBe null
+        checkCase(wrongRun = true) shouldBe null
+        checkCase(rows = listOf(decision, decision)) shouldBe null
+        checkCase(rows = listOf(decision.copy(accountRef = "A2"))) shouldBe null
+        checkCase(rows = listOf(decision.copy(reason = decision.reason.copy(evidence = listOf("F2"))))) shouldBe null
+        checkCase(facts = sheet.copy(facts = first.facts + primary + other.copy(accountRef = "A2"))) shouldBe null
+        checkCase(facts = sheet.copy(facts = first.facts + other)) shouldBe null
+        checkCase(item = draft.copy(action = Advice.HOLD)) shouldBe null
+        checkCase(item = draft.copy(blocks = setOf("POLICY"))) shouldBe null
+        checkCase(official = true) shouldBe null
+    }
+
+    @Test
+    fun `legacy watch needs one verifiable account and exposes no calculation inputs`() {
+        val sheet = archive().facts
+        val uid = InstrumentUid("legacy-target")
+        val draft = RecommendationDraft(uid, "SBER", Advice.WATCH, InvestmentThesis(Stance.NEUTRAL, "Test", null, 30),
+            date.plusDays(2), listOf("F2"), "Thesis", "Risk", "Estimate", setOf("REVIEW_ACTION"))
+        val primary = sheet.facts.single().copy(id = "F2", metric = FactMetric.MARKET_VALUE, instrumentRef = "I1",
+            source = FactSource.CALC, formula = "value", inputs = listOf("F3"))
+        val input = sheet.facts.single().copy(id = "F3", metric = FactMetric.INPUT_PRICE, instrumentRef = "I1")
+        fun read(second: Boolean) = DigestArchiveJson.recommendationEvidence(
+            DigestArchiveJson.encode(archive().copy(
+                instrumentUids = mapOf("I1" to uid), recommendations = listOf(draft),
+                facts = sheet.copy(
+                    accounts = if (second) sheet.accounts + sheet.accounts.single().copy(ref = "A2",
+                        holdings = emptyList(), factIds = emptyList()) else sheet.accounts,
+                    facts = sheet.facts + primary + if (second) input.copy(accountRef = "A2") else input,
+                ),
+            )), date, draft, reviewRunId = 1,
+        )
+        read(true) shouldBe null
+        read(false)?.facts?.map { it.id } shouldBe listOf("F2")
+    }
+
+    @Test
     fun `same-day fill needs a previously delivered recommendation and its own archived candidate facts`() {
         val history = JdbcRecommendationHistory(JdbcClient.create(dataSource))
         val facts = JdbcObservationHistory(JdbcClient.create(dataSource))

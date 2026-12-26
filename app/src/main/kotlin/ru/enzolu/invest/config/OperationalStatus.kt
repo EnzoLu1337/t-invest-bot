@@ -22,7 +22,9 @@ import ru.enzolu.invest.domain.portfolio.AccountKind
 import ru.enzolu.invest.domain.portfolio.BrokerAccountType
 import ru.enzolu.invest.domain.time.MOSCOW
 import ru.enzolu.invest.domain.time.moscowDate
+import ru.enzolu.invest.digest.render.RuFormat
 import ru.enzolu.invest.digest.render.escapeHtml
+import ru.enzolu.invest.digest.render.ratingStageLabel
 import ru.enzolu.invest.digest.review.PortfolioReviewService
 import ru.enzolu.invest.digest.render.ScreenOutcome
 import ru.enzolu.invest.digest.render.ScreenState
@@ -99,28 +101,27 @@ internal fun exchangeStatus(
 internal fun normalizedOperationalWarnings(warnings: Iterable<String>): List<String> =
     warnings.filter { it.isNotBlank() }.distinct().take(8)
 
-private fun RatingStage.label() = when (this) {
-    RatingStage.CONNECTION -> "нет соединения с сервисом"
-    RatingStage.BUSY -> "сервис занят"
-    RatingStage.BROWSER_START -> "браузер не запустился"
-    RatingStage.NAVIGATION -> "страница не открылась"
-    RatingStage.CHALLENGE -> "доступ ограничен"
-    RatingStage.TIMEOUT -> "истекло время ожидания"
-    RatingStage.SEARCH_FAILED -> "ошибка поиска"
-    RatingStage.REGISTRY_ERROR -> "реестр ЦБ вернул ошибку поиска"
-    RatingStage.INVALID_ENVELOPE -> "неполный или неверный ответ"
-    RatingStage.PARSER_REJECTED -> "запись не прошла проверку"
-    RatingStage.AGENCY_UNAVAILABLE -> "агентство недоступно"
-    RatingStage.AGENCY_MISMATCH -> "расхождение с агентством"
-    RatingStage.AGENCY_BUDGET -> "исчерпан лимит запросов к агентству"
-    RatingStage.NO_RATING -> "рейтинг не найден"
-    RatingStage.INFORMATIONAL -> "только для справки"
-    RatingStage.CONFIRMED -> "подтверждено агентством"
+private fun Map<RatingStage, Int>.ratingLabels() = entries.sortedBy { it.key }.joinToString(", ") { (stage, count) ->
+    "${ratingStageLabel(stage)} · $count"
 }
 
-private fun Map<RatingStage, Int>.ratingLabels() = entries.sortedBy { it.key }.joinToString(", ") { (stage, count) ->
-    "${stage.label()} · $count"
-}
+private fun RatingCoverage.outcomes(problemsOnly: Boolean): String = buildList {
+    val selected = if (problemsOnly) stages.filterKeys { it.failed || it == RatingStage.AGENCY_BUDGET } else stages
+    if (selected.isNotEmpty()) add(selected.ratingLabels())
+    if (unknownErrors > 0) add("${ratingStageLabel(null)} · $unknownErrors")
+}.joinToString(", ")
+
+private const val RATING_WORKER_FAILURE = "Не удалось обновить рейтинги"
+
+private fun RatingCoverage.warning(today: LocalDate, workerFailed: Boolean): String = buildList {
+    add(if (workerFailed) RATING_WORKER_FAILURE else "Рейтинги")
+    if (checked < required) add("Сегодня без запроса · ${required - checked}")
+    outcomes(problemsOnly = true).takeIf { it.isNotEmpty() }?.let { add("По последним проверкам · $it") }
+    if (checked > successful) {
+        add("Бот проверяет выпуск не чаще раза в день. После сегодняшнего сбоя повторный поиск возможен " +
+            "с ${RuFormat.date(today.plusDays(1))} МСК. Проверить выпуск по ISIN можно на ratings.cbr.ru.")
+    }
+}.joinToString(" · ")
 
 internal fun ratingStatus(coverage: RatingCoverage, worker: OperationalJobSnapshot, now: Instant): OperationalComponent {
     val state = when {
@@ -134,18 +135,18 @@ internal fun ratingStatus(coverage: RatingCoverage, worker: OperationalJobSnapsh
     val formatter = java.time.format.DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm").withZone(MOSCOW)
     fun stamp(value: Instant?) = value?.let { "${formatter.format(it)} МСК" } ?: "нет данных"
     val detail = buildList {
-        if (worker.state == "FAILED") add("Не удалось обновить рейтинги")
+        if (worker.state == "FAILED") add(RATING_WORKER_FAILURE)
         if (worker.state == "RUNNING") add("Идёт проверка")
         if (coverage.required == 0) {
             add("В портфеле нет выпусков для проверки")
             return@buildList
         }
-        add("Проверено сегодня ${coverage.checked}/${coverage.required}")
-        add("Успешных поисков ${coverage.successful}")
-        add("С действующим подтверждением ${coverage.confirmed}")
-        if (coverage.missing > 0) add("Без попыток ${coverage.missing}")
-        if (coverage.stages.isNotEmpty()) add(coverage.stages.ratingLabels())
-        if (coverage.unknownErrors > 0) add("причина ошибки не сохранена · ${coverage.unknownErrors}")
+        add("Запросы сегодня · ${coverage.checked}/${coverage.required}")
+        add("Успешных поисков в реестре · ${coverage.successful}")
+        if (coverage.checked < coverage.required) add("Сегодня без запроса · ${coverage.required - coverage.checked}")
+        if (coverage.missing > 0) add("Без истории проверок · ${coverage.missing}")
+        add("С действующим подтверждением агентства · ${coverage.confirmed}")
+        coverage.outcomes(problemsOnly = false).takeIf { it.isNotEmpty() }?.let { add("Последние результаты · $it") }
         add("Последняя попытка · ${stamp(coverage.lastAttempt)}")
         add("Последний успешный поиск · ${stamp(coverage.lastSuccess)}")
         coverage.oldestProofAgeSeconds?.let { add("Возраст старейшего подтверждения · ${formatAge(it)}") }
@@ -235,16 +236,23 @@ class OperationalStatusService(
                     detail = "История проверки рейтингов недоступна")
             }
         }
-        val components = listOfNotNull(
+        val components = listOf(
             portfolioStatus(now), marketStatus(now), digestStatus(now), syncStatus(now),
-            researchStatus(now, today), sandboxStatus(), aiStatus(now, today), reviewStatus, ratings,
+            researchStatus(now, today), sandboxStatus(), aiStatus(now, today), reviewStatus,
         )
-        val warnings = normalizedOperationalWarnings(components.flatMap { component ->
+        // Per-series market warnings alone can fill the entire warning list.
+        val ratingWarning = when (ratings.state) {
+            "INCOMPLETE", "FAILED" ->
+                ratings.ratingCoverage?.warning(today, workerFailed = ratings.state == "FAILED") ?: ratings.detail
+            "UNAVAILABLE" -> ratings.detail
+            else -> null
+        }
+        val warnings = normalizedOperationalWarnings(listOfNotNull(ratingWarning) + components.flatMap { component ->
             component.warnings + component.detail.orEmpty().takeIf {
                 component.state in setOf("FAILED", "STALE", "INCOMPLETE", "UNAVAILABLE", "LIMIT", "BLOCKED")
             }.orEmpty()
         } + listOfNotNull(screenWarning))
-        val overall = operationalState(components, screenWarning)
+        val overall = operationalState(components + ratings, screenWarning)
         return OperationalStatus(now, overall, components[0], components[1], components[2], components[3],
             components[4], components[5], components[6], warnings, components[7], weekly, ratings)
     }

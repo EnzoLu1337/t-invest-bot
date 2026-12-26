@@ -11,7 +11,9 @@ import ru.enzolu.invest.domain.instrument.InstrumentUid
 
 data class RecommendationKey(val runId: Long, val uid: InstrumentUid)
 
-/** Local evidence from one published issue. */
+data class ComparisonFact(val instrumentCode: String, val fact: Fact)
+
+/** Local evidence from one published issue. Comparisons never support a trade. */
 data class DigestObservation(
     val date: LocalDate,
     val code: String,
@@ -22,6 +24,8 @@ data class DigestObservation(
     val previousRecommendation: RecommendationDraft? = null,
     val reviewKind: ReviewKind? = null,
     val reviewReason: EvidenceStatement? = null,
+    val contextFacts: List<Fact> = emptyList(),
+    val comparisonFacts: List<ComparisonFact> = emptyList(),
 )
 
 fun interface ObservationHistory {

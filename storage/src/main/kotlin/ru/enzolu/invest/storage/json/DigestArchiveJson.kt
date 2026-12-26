@@ -10,6 +10,7 @@ import ru.enzolu.invest.domain.digest.FactMetric
 import ru.enzolu.invest.domain.digest.FactSource
 import ru.enzolu.invest.domain.digest.FactUnit
 import ru.enzolu.invest.domain.money.CurrencyCode
+import ru.enzolu.invest.domain.port.ComparisonFact
 import ru.enzolu.invest.domain.port.DigestObservation
 import ru.enzolu.invest.domain.price.PriceBasis
 import kotlinx.serialization.json.Json
@@ -134,7 +135,9 @@ internal object DigestArchiveJson {
     }
 
     /** History rows have no ordinal namespace. Resolve only their own archived UID and evidence. */
-    fun recommendationEvidence(json: String, day: LocalDate, draft: RecommendationDraft): DigestObservation? {
+    fun recommendationEvidence(
+        json: String, day: LocalDate, draft: RecommendationDraft, reviewRunId: Long? = null,
+    ): DigestObservation? {
         val root = Json.parseToJsonElement(json).jsonObject
         val sheet = root["factSheet"] as? JsonObject ?: return null
         if (sheet.optional("date") != day.toString()) return null
@@ -156,11 +159,77 @@ internal object DigestArchiveJson {
         val entry = WatchEntry("", EvidenceStatement(draft.reason, draft.evidence),
             EvidenceStatement(draft.counterArgument, draft.evidence), EvidenceStatement(draft.uncertainty, draft.evidence))
         val observation = evidence(sheet, day, draft.code, entry, null) ?: return null
+        if (reviewRunId != null && draft.isReviewWatch) {
+            if (archived != recommendation(draft)) return null
+            return when (root["reviewReport"]) {
+                null, JsonNull -> legacyObservation(root, draft, observation, ref)
+                is JsonObject -> reviewObservation(root, reviewRunId, draft, observation, ref, uids)
+                else -> null
+            }
+        }
         if (observation.facts.any { fact ->
                 (terms != null && fact.accountRef != null && fact.accountRef != terms.accountRef) ||
                     (fact.instrumentRef != null && fact.instrumentRef != ref)
             }) return null
         return observation.copy(recommendation = draft)
+    }
+
+    /** Before saved review reports there was no decision to bind a peer or disambiguate accounts. */
+    private fun legacyObservation(
+        root: JsonObject, draft: RecommendationDraft, observation: DigestObservation, ref: String,
+    ): DigestObservation? {
+        val decision = (root["commentary"] as? JsonObject)?.get("decision") as? JsonObject ?: return null
+        if (decision["review"]?.jsonArray?.isNotEmpty() == true) return null
+        val sheet = root.getValue("factSheet").jsonObject
+        val account = sheet.getValue("accounts").jsonArray.singleOrNull()?.jsonObject?.text("ref") ?: return null
+        if (observation.facts.any { (it.accountRef != null && it.accountRef != account) ||
+                (it.instrumentRef != null && it.instrumentRef != ref) }) return null
+        val direct = observation.facts.filter { it.id in draft.evidence }
+        if (direct.isEmpty() || direct.any { it.instrumentRef != ref || it.metric.localOnly }) return null
+        return observation.copy(facts = direct, recommendation = draft)
+    }
+
+    /** Verify the whole dependency graph, but only expose the facts the review actually cited. */
+    private fun reviewObservation(
+        root: JsonObject, runId: Long, draft: RecommendationDraft, observation: DigestObservation,
+        ref: String, uids: JsonObject,
+    ): DigestObservation? {
+        val report = root.getValue("reviewReport").jsonObject
+        if (report.text("runId") != runId.toString() || report.text("status") != ReviewRunStatus.SUCCEEDED.name) return null
+        val rows = report.getValue("decisions").jsonArray
+        if (rows != root.getValue("commentary").jsonObject.getValue("decision").jsonObject["review"]) return null
+        val decision = rows.singleOrNull { it.jsonObject.text("instrumentRef") == ref }
+            ?.let { reviewDecision(it.jsonObject) } ?: return null
+        if (decision.action != ReviewAction.WATCH || decision.replacementInstrumentRef != null ||
+            decision.reason.text != draft.reason || decision.counterArgument.text != draft.counterArgument ||
+            decision.uncertainty.text != draft.uncertainty) return null
+        val statements = listOf(decision.reason, decision.counterArgument, decision.uncertainty)
+        if (statements.flatMap { it.evidence }.distinct() != draft.evidence) return null
+
+        val sheet = root.getValue("factSheet").jsonObject
+        if (sheet.getValue("accounts").jsonArray.count { it.jsonObject.text("ref") == decision.accountRef } != 1) return null
+        if (observation.facts.any { it.accountRef != null && it.accountRef != decision.accountRef }) return null
+        val instruments = sheet.getValue("instruments").jsonArray.groupBy { it.jsonObject.text("ref") }
+        val uidCounts = uids.values.groupingBy { it.jsonPrimitive.contentOrNull }.eachCount()
+        val codes = observation.facts.mapNotNull { it.instrumentRef }.distinct().associateWith { key ->
+            val uid = uids.optional(key)?.takeIf { it.isNotBlank() } ?: return null
+            if (uidCounts[uid] != 1) return null
+            instruments[key]?.singleOrNull()?.jsonObject?.optional("code")?.takeIf { it.isNotBlank() } ?: return null
+        }
+        val cited = observation.facts.filter { it.id in draft.evidence }
+        if (cited.any { it.metric.localOnly }) return null
+        val direct = cited.filter { it.instrumentRef == ref }
+        if (direct.none { it.id in decision.reason.evidence }) return null
+        return observation.copy(
+            entry = WatchEntry(ref, decision.reason, decision.counterArgument, decision.uncertainty),
+            recommendation = draft,
+            facts = direct,
+            contextFacts = cited.filter { it.instrumentRef == null },
+            comparisonFacts = cited.mapNotNull { fact ->
+                val peer = fact.instrumentRef?.takeUnless { it == ref } ?: return@mapNotNull null
+                ComparisonFact(codes.getValue(peer), fact)
+            },
+        )
     }
 
     fun trade(

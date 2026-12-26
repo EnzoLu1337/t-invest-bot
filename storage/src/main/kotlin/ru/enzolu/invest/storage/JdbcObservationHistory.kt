@@ -27,7 +27,7 @@ import ru.enzolu.invest.storage.json.TradeTermsJson
 class JdbcObservationHistory(private val jdbc: JdbcClient) : ObservationHistory {
     override fun forRecommendation(key: RecommendationKey): DigestObservation? =
         jdbc.sql("""
-            select r.run_date, r.archive, d.*
+            select r.run_date, r.archive, r.role, d.*
             from digest_recommendation d join digest_run r on r.id = d.run_id
             where d.run_id = :run and d.instrument_uid = :uid
               and r.role in ('OFFICIAL', 'REVIEW') and r.status = 'SENT' and r.archive is not null
@@ -36,6 +36,7 @@ class JdbcObservationHistory(private val jdbc: JdbcClient) : ObservationHistory 
             if (draft.evidence.isEmpty()) null else runCatching {
                 DigestArchiveJson.recommendationEvidence(
                     row.getString("archive"), row.getObject("run_date", LocalDate::class.java), draft,
+                    reviewRunId = key.runId.takeIf { row.getString("role") == "REVIEW" },
                 )
             }.getOrNull()
         }.list().singleOrNull()
