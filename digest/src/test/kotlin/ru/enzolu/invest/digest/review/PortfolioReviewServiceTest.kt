@@ -3,6 +3,11 @@ package ru.enzolu.invest.digest.review
 import io.kotest.matchers.shouldBe
 import java.time.Instant
 import java.time.Clock
+import java.time.LocalDate
+import ru.enzolu.invest.domain.digest.DigestArchive
+import ru.enzolu.invest.domain.port.DigestRunStore
+import ru.enzolu.invest.domain.port.LockedDigestDate
+import ru.enzolu.invest.domain.port.RecommendationHistory
 import org.junit.jupiter.api.Test
 import ru.enzolu.invest.digest.run.DigestRunFixture
 import ru.enzolu.invest.domain.digest.Commentary
@@ -143,6 +148,56 @@ class PortfolioReviewServiceTest {
         open().latest() shouldBe attempt
         open().read(attempt.runId)?.transport?.name shouldBe "NOT_REQUESTED"
         attempt.display.summary(1).contains("synthetic") shouldBe false
+    }
+
+    @Test
+    fun `history read failure after a paid answer retains its safe stage without recommending a retry`() {
+        val fixture = DigestRunFixture()
+        var calls = 0
+        fun open() = PortfolioReviewService(fixture.clock, fixture.store, { fixture.modelEligibleInput },
+            DecisionPort {
+                calls++
+                Commentary.Valid(DecisionSet(false, listOf(EvidenceStatement("Данные получены [F1]", listOf("F1"))),
+                    emptyList(), emptyList()))
+            }, fixture.destination, history = RecommendationHistory { _, _ ->
+                error("synthetic private diagnostic")
+            })
+        val result = open().start(ReviewRequest(fixture.now, includeMarketNews = false))
+        result.status shouldBe ReviewRunStatus.FAILED
+        result.transport shouldBe ReviewTransport.RECEIVED
+        result.display.summary(1).contains("историю рекомендаций") shouldBe true
+        result.toString().contains("synthetic private diagnostic") shouldBe false
+        result.display.summary(1).contains("повторите") shouldBe false
+        result.draftPolicy shouldBe true
+        result.decisions shouldBe emptyList()
+        open().latest() shouldBe result
+        open().canRetry(result.runId) shouldBe false
+        calls shouldBe 1
+    }
+
+    @Test
+    fun `a failed preflight publication is distinguishable from a preparation error`() {
+        val fixture = DigestRunFixture()
+        var publications = 0
+        val failing = object : DigestRunStore by fixture.store {
+            override fun <T : Any> tryWithDate(date: LocalDate, block: (LockedDigestDate) -> T): T? =
+                fixture.store.tryWithDate(date) { locked ->
+                    block(object : LockedDigestDate by locked {
+                        override fun publishReview(runId: Long, archive: DigestArchive, finishedAt: Instant) {
+                            if (++publications == 1) error("private storage details")
+                            locked.publishReview(runId, archive, finishedAt)
+                        }
+                    })
+                }
+        }
+        val service = PortfolioReviewService(fixture.clock, failing, { fixture.modelEligibleInput }, null, fixture.destination)
+        val result = service.start(ReviewRequest(fixture.now, includeMarketNews = false))
+        result.status shouldBe ReviewRunStatus.FAILED
+        result.transport shouldBe ReviewTransport.NOT_REQUESTED
+        result.display.summary(1).contains("сохранить результат ревью") shouldBe true
+        result.toString().contains("private storage details") shouldBe false
+        fixture.store.latestReviewReport()?.report shouldBe result
+        fixture.store.runs.size shouldBe 1
     }
 
     @Test

@@ -61,8 +61,18 @@ private fun addReviewDraft(
     validUntil: LocalDate,
 ) {
     val uid = input.instrumentUids[instrumentRef] ?: input.candidateBuyContexts[instrumentRef]?.binding?.uid ?: return
-    val code = request.instrumentCodes[instrumentRef] ?: input.candidateBuyContexts[instrumentRef]?.binding?.code ?: return
     if (decision.accountRef.isBlank()) return
+    val requestedCode = request.instrumentCodes[instrumentRef] ?: input.candidateBuyContexts[instrumentRef]?.binding?.code
+        ?: return
+    // The model sees an empty code for unsupported symbols. Only restore the local display
+    // value for a blocked draft with an unambiguous binding in the original snapshot.
+    val code = requestedCode.ifBlank {
+        if (instrumentRef !in request.heldInstrumentRefs ||
+            input.instrumentUids.entries.singleOrNull { it.value == uid }?.key != instrumentRef) return
+        val account = input.sheet.accounts.singleOrNull { it.ref == decision.accountRef } ?: return
+        if (account.holdings.none { it.instrumentRef == instrumentRef }) return
+        input.sheet.instruments.singleOrNull { it.ref == instrumentRef }?.code?.takeIf { it.isNotBlank() } ?: return
+    }
     val statements = listOf(decision.reason, decision.counterArgument, decision.uncertainty)
     val evidence = statements.flatMap { it.evidence }.distinct()
     val stance = when (action) {

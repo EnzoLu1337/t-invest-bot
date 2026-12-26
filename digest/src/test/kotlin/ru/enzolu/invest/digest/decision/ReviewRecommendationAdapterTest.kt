@@ -62,6 +62,34 @@ class ReviewRecommendationAdapterTest {
     }
 
     @Test
+    fun `a withheld model code needs an exact local holding and a unique instrument identity`() {
+        val input = input()
+        val account = input.sheet.accounts.single()
+        val instrument = input.sheet.instruments.first().copy(code = "TEST@LOCAL")
+        val holding = ru.enzolu.invest.domain.digest.DigestHolding("I1", "TEST", listOf("F1"))
+        val local = input.copy(sheet = input.sheet.copy(
+            accounts = listOf(account.copy(holdings = listOf(holding))), instruments = listOf(instrument)))
+        val request = DecisionRequest(input.sheet.facts, mapOf("I1" to ""),
+            ru.enzolu.invest.domain.digest.PolicyContext(PolicyStatus.DRAFT, emptyMap(), ru.enzolu.invest.domain.money.Ratio.ZERO),
+            heldInstrumentRefs = setOf("I1"))
+        val watch = decision(ReviewAction.WATCH, "I1")
+        fun adapt(source: DigestInput) = source.adaptReviewDecisions(request, listOf(watch))
+        adapt(local).single().draft.code shouldBe instrument.code
+        for (action in listOf(ReviewAction.BUY, ReviewAction.SELL)) {
+            val row = local.adaptReviewDecisions(request, listOf(watch.copy(action = action))).single().draft
+            row.trade shouldBe null
+            row.blocks shouldBe setOf("REVIEW_ACTION")
+        }
+        adapt(input) shouldBe emptyList()
+        adapt(local.copy(sheet = local.sheet.copy(instruments = listOf(instrument.copy(code = " "))))) shouldBe emptyList()
+        adapt(local.copy(instrumentUids = mapOf("I1" to InstrumentUid("one"), "I2" to InstrumentUid("one")))) shouldBe emptyList()
+        local.adaptReviewDecisions(request, listOf(watch.copy(accountRef = "A2"))) shouldBe emptyList()
+        val unheld = request.copy(heldInstrumentRefs = emptySet())
+        local.adaptReviewDecisions(unheld, listOf(watch)) shouldBe emptyList()
+        local.adaptReviewDecisions(unheld.copy(instrumentCodes = emptyMap()), listOf(watch)) shouldBe emptyList()
+    }
+
+    @Test
     fun `matching commentary yields to a single trade while incompatible trades block both orderings`() {
         val input = input()
         val request = DecisionRequest(input.sheet.facts, mapOf("I1" to "SBER"),

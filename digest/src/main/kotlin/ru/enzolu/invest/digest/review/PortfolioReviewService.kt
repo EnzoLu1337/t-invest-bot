@@ -2,6 +2,7 @@ package ru.enzolu.invest.digest.review
 
 import java.time.Clock
 import java.time.Instant
+import ru.enzolu.invest.domain.review.ReviewFailure
 import ru.enzolu.invest.domain.review.ReviewTransport
 import ru.enzolu.invest.domain.digest.NoCommentary
 import ru.enzolu.invest.digest.decision.DecisionValidator
@@ -126,6 +127,8 @@ class PortfolioReviewService(
             }
             val run = locked.start(DigestRunKind.REVIEW, DigestRole.REVIEW, now, destination)
             var transport = ReviewTransport.NOT_REQUESTED
+            var failure = ReviewFailure.REVIEW_FAILED
+            var draftPolicy = false
             var preparedForFailure: DigestInput? = null
             var evidenceForFailure = ReviewResearchBundle(
                 emptyList(), ReviewCoverage.UNAVAILABLE, emptyList(), request.includeMarketNews,
@@ -139,17 +142,16 @@ class PortfolioReviewService(
                 evidenceForFailure = evidence
                 val candidateRows = candidateBuilder?.invoke(request, prepared) ?: candidates.build(request, prepared)
                 candidateRowsForFailure = candidateRows
+                fun blocked(reason: String): PortfolioReviewReport {
+                    failure = ReviewFailure.REVIEW_PUBLICATION_FAILED
+                    return publishBlocked(locked, run.id, prepared, evidence, candidateRows, reason, attempt)
+                }
                 val incomplete = incompleteReason(request, prepared)
-                if (incomplete != null) {
-                    return@tryWithDate publishBlocked(locked, run.id, prepared, evidence, candidateRows, incomplete, attempt)
-                }
+                if (incomplete != null) return@tryWithDate blocked(incomplete)
                 if (request.includeMarketNews && evidence.evidence.isEmpty()) {
-                    return@tryWithDate publishBlocked(locked, run.id, prepared, evidence, candidateRows,
-                        "Проверенные данные рынка и новостей недоступны", attempt)
+                    return@tryWithDate blocked("Проверенные данные рынка и новостей недоступны")
                 }
-                val model = decide ?: return@tryWithDate publishBlocked(
-                    locked, run.id, prepared, evidence, candidateRows, "ИИ-комментарий отключён", attempt,
-                )
+                val model = decide ?: return@tryWithDate blocked("ИИ-комментарий отключён")
                 val admitted = candidateRows.filterNot { it.held }.map { it.accountRef to it.instrumentRef }.toSet()
                 val modelInput = prepared.copy(
                     candidateBuyContexts = prepared.candidateBuyContexts.filterValues {
@@ -158,8 +160,8 @@ class PortfolioReviewService(
                     reviewCandidates = candidateRows.filterNot { it.held },
                 )
                 val modelRequest = modelInput.modelRequest(includeScreenedCandidates = request.includeCandidates)?.copy(portfolioReview = true)
-                    ?: return@tryWithDate publishBlocked(locked, run.id, prepared, evidence, candidateRows,
-                        "Данных или утверждённой политики недостаточно для ревью", attempt)
+                    ?: return@tryWithDate blocked("Данных или утверждённой политики недостаточно для ревью")
+                draftPolicy = modelRequest.policy.status == ru.enzolu.invest.domain.policy.PolicyStatus.DRAFT
                 val raw = try { model.decide(modelRequest) } catch (_: Exception) {
                     Commentary.Absent(ru.enzolu.invest.domain.digest.NoCommentary.PROVIDER_FAILED)
                 }
@@ -174,6 +176,7 @@ class PortfolioReviewService(
                         else -> ReviewTransport.UNAVAILABLE
                     }
                 }
+                failure = ReviewFailure.REVIEW_VALIDATION_FAILED
                 val captured = (model as? DecisionResponseCapture)?.consumeLastResponse()
                 val validation = (raw as? Commentary.Valid)?.let { DecisionValidator.validateDetailed(modelRequest, it.value) }
                 val commentary = when (raw) {
@@ -185,10 +188,14 @@ class PortfolioReviewService(
                 if (captured != null && commentary is Commentary.Absent) {
                     diagnostics?.record(commentary.reason, captured, clock.instant())
                 }
-                val assessed = modelInput.copy(previousRecommendations = history?.let {
+                failure = ReviewFailure.REVIEW_HISTORY_FAILED
+                val previous = history?.let {
                     (it.unsettled(prepared.sheet.date) + it.latest(prepared.instrumentUids.values.toSet(), prepared.sheet.date))
                         .distinctBy { item -> item.draft.uid }
-                } ?: prepared.previousRecommendations).assessTrades(modelRequest, commentary)
+                } ?: prepared.previousRecommendations
+                failure = ReviewFailure.REVIEW_ASSESSMENT_FAILED
+                val assessed = modelInput.copy(previousRecommendations = previous).assessTrades(modelRequest, commentary)
+                failure = ReviewFailure.REVIEW_REPORT_FAILED
                 val decisionRows = (commentary as? Commentary.Valid)?.value?.review.orEmpty()
                 val report = PortfolioReviewReport(
                     run.id, prepared.sheet.capturedAt,
@@ -203,7 +210,7 @@ class PortfolioReviewService(
                     analysis = (commentary as? Commentary.Valid)?.value?.let { ReviewAnalysis(it.headline, it.changes, it.watch) },
                     news = evidence.news, candidatesRequested = request.includeCandidates,
                     transport = transport,
-                    draftPolicy = modelRequest.policy.status == ru.enzolu.invest.domain.policy.PolicyStatus.DRAFT,
+                    draftPolicy = draftPolicy,
                     reminders = assessed.reminders.map {
                         "${it.code} · ${RuFormat.date(it.validUntil)} · ${it.reason} ${it.counterArgument}"
                     },
@@ -221,6 +228,7 @@ class PortfolioReviewService(
                     reviewReport = report.archiveState(),
                 )
                 val display = StoredReview(report, assessed.sheet.facts).forDisplay()
+                failure = ReviewFailure.REVIEW_PUBLICATION_FAILED
                 locked.publishReview(run.id, archive, clock.instant())
                 display
             } catch (_: Exception) {
@@ -231,8 +239,8 @@ class PortfolioReviewService(
                 val failed = PortfolioReviewReport(
                     run.id, sheet.capturedAt, ReviewRunStatus.FAILED,
                     evidenceForFailure.coverage, evidenceForFailure.evidence, candidateRowsForFailure,
-                    gaps = evidenceForFailure.gaps + "Локальная подготовка ревью завершилась ошибкой",
-                    blockedReason = "REVIEW_FAILED", attempt = attempt, marketNewsEnabled = request.includeMarketNews,
+                    gaps = evidenceForFailure.gaps, draftPolicy = draftPolicy,
+                    blockedReason = failure.name, attempt = attempt, marketNewsEnabled = request.includeMarketNews,
                     transport = transport, news = evidenceForFailure.news, candidatesRequested = request.includeCandidates,
                 )
                 locked.publishReview(run.id, DigestArchive(

@@ -10,9 +10,51 @@ Node tests. The two live sandbox tests were skipped. In a separate checkout,
 The failing probes are external to this tree. Their fixtures and expected
 outcomes are mapped in the spec. No live incident frequency was established.
 
+## Release 0efa307 and local review follow-up
+
+A1–D7 were committed on `fix/recommendation-integrity`, fast-forwarded to main
+and pushed. [CI 51923674917](https://github.com/EnzoLu1337/t-invest-bot/actions/runs/51923674917)
+passed all four jobs. The VM runs the verified image
+`ghcr.io/enzolu1337/t-invest-bot@sha256:77c7f2bec67623fdbb65f9b1e19ef6387357cea5971feef94e832b02ce906246`.
+Backup and verification record are in `/var/backups/invest/release-0efa307-20261226-084653/`.
+On an isolated restored database, both releases started after migration from 60
+to 65 applied changesets. Seven historical table projections matched before and
+after migration, including on the VM immediately after rollout. No lock remained.
+The existing database and ratings service stayed running. Health, readiness,
+image pin, collection schedule, eight public assets and eight anonymous 401s passed.
+
+The isolated same-period comparison preserved income amounts. The new incomplete
+report identified the history gap, offered a covered interval and did not report
+a reconciliation difference. No BUY/SELL history or fills qualified for a live
+performance comparison. One old WATCH referenced nine existing facts, five for
+other instruments. Its evidence bundle was withheld. No archive was rewritten.
+
+The owner chat answered `/status`, `/shadow status`, `/evaluation`, `/income`,
+`/review latest` and `/cost` without a new model call. Three daily rating failures
+predate the stage column. Their cause is unknown. The previously open AyuGram
+Mini App showed older warnings. Verify a fresh authenticated window separately.
+
+One authorized `/review news candidates` took 39 seconds. The provider responded
+and the REVIEW ledger recorded one priced success. Both feeds were RECENT and
+market coverage VERIFIED. Local processing then failed with REVIEW_FAILED. No
+validated commentary, trade terms or new sandbox order were recorded. Recovery
+must retain REVIEW ledger support. Do not start the pre-0efa307 worker over this data.
+
+### Follow-up on `fix/review-local-instrument-code`
+
+The failed run contained a held instrument outside the model code allowlist.
+Its original decision and exception were not saved, so causation is unproven.
+A synthetic HOLD with a withheld model code reproduced FAILED in PostgreSQL.
+Restore only the original local display code for a uniquely bound holding and
+blocked draft. Preserve the model allowlist and trade checks. Record a bounded
+local failure stage and the draft policy flag without raw diagnostics or retries.
+After the fix the same test passed with both the original and withheld symbol.
+The full offline build passed 1,667 JVM tests including the disposable boot smoke.
+Two opt-in broker tests were skipped. All 34 Mini App and 27 ratings JS tests passed.
+
 ## Local remediation on `fix/recommendation-integrity`
 
-A1–D7 are integrated locally against `b3f49ca`. No release or runtime changes.
+A1–D7 were implemented against `b3f49ca`.
 The regression cases are now part of the relevant module and browser suites.
 
 | Audit case | Local evidence |
@@ -46,11 +88,9 @@ review checks, 21 dividend revisions, safe text and budget refresh. Authenticati
 retries, denied and partial states were tested separately in synthetic JVM and
 JavaScript fixtures. No real Telegram session or paid model call was used.
 
-Use the [release checklist](docs/release-checklist.md) for 061–064 including 062b.
-Historical reconciliation on owner data, backup restore, deployment, authenticated
-owner-chat and Mini App smoke, weekly selection and scheduled delivery are separate
-open items. Do not equate synthetic results with a live comparison. E1–E3 are
-separately selectable backlog items after those reliability checks.
+Use the [release checklist](docs/release-checklist.md) for the next weekly selection,
+normal collection and scheduled delivery. The live performance comparison still needs
+eligible recommendations and receipts. E1–E3 remain separately selectable backlog items.
 
 ## Scheduled digest follow-up and owner review diagnosis
 

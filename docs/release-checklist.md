@@ -36,9 +36,9 @@ target host.
 - Render the tracked contract without starting services.
 
   ```bash
-  INVEST_IMAGE=ghcr.io/OWNER/REPOSITORY:COMMIT_SHA \
-  DB_USER=invest DB_PASSWORD=placeholder \
-  docker compose -f docker-compose.release.yml config --quiet
+  INVEST_IMAGE=ghcr.io/owner/repository:sha-1234567 INVEST_ENV_FILE=/dev/null \
+  POSTGRES_DB=invest DB_USER=invest DB_PASSWORD=placeholder \
+  docker compose --env-file /dev/null -f docker-compose.release.yml config --quiet
   ```
 
 - Verify a fresh PostgreSQL custom-format backup with
@@ -56,7 +56,9 @@ target host.
   failure. After the next scheduled check verify the stage counts and check time in owner status.
   Never bypass access restrictions or interpret unavailable registry data as agency confirmation.
 
-- Use `docker-compose.release.yml` with the exact image tag or digest from `.env`.
+- Use `docker-compose.release.yml` with the target immutable image. On the ratings VM,
+  include the ratings and deploy overlays in that order. Verify the final image pin,
+  the container's `INVEST_IMAGE` and the running OCI revision before accepting the release.
 - Wait for PostgreSQL and application health checks to become healthy.
 - Verify the running app's collection schedule independently of automatic delivery.
   For the standard VM setup, `docker compose -f docker-compose.release.yml -f docker-compose.ratings.yml -f docker-compose.deploy.yml exec -T app printenv INVEST_SCHEDULE_COLLECTION_CRON`

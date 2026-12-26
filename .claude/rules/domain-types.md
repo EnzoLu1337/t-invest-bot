@@ -18,6 +18,9 @@ paths:
 - Bond prices are `BondPrice` in percent of the current nominal; cash value = `cleanValue(nominal)` + accrued interest.
 - Prices carry `PriceBasis` and `asOf`; code that compares prices must check both.
 - Instrument identity is `InstrumentUid` (T-Invest instrument_uid). Tickers are display data and may be ambiguous.
+  An empty model-facing instrument code can be intentional. For a blocked review draft, use the local
+  display code only with a unique reference, UID and matching account holding in that run. Never widen
+  the model code allowlist, infer a ticker from prose or use the display fallback for trade sizing.
   A fund can have distinct UIDs on `TQTF` and `TQBR` with the same ticker and ISIN. Equal ISIN and matching
   totals can flag a reconciliation candidate, not establish a dated transfer or interchangeable trading venues.
   A historical position also needs evidence of any splits, conversions or transfers, not just net executed trades.

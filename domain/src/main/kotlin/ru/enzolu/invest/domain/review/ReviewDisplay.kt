@@ -3,6 +3,16 @@ package ru.enzolu.invest.domain.review
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
+/** The archive stores only the stable reason code, never exception or provider text. */
+enum class ReviewFailure(val description: String) {
+    REVIEW_FAILED("Не удалось подготовить ревью."),
+    REVIEW_VALIDATION_FAILED("Не удалось завершить локальную проверку ответа ИИ."),
+    REVIEW_HISTORY_FAILED("Не удалось прочитать историю рекомендаций."),
+    REVIEW_ASSESSMENT_FAILED("Не удалось сопоставить решения с портфелем и проверить условия сделок."),
+    REVIEW_REPORT_FAILED("Не удалось сформировать отчёт по ревью."),
+    REVIEW_PUBLICATION_FAILED("Не удалось сохранить результат ревью."),
+}
+
 data class ReviewDisplay(
     val title: String,
     val time: String,
@@ -48,7 +58,7 @@ internal fun PortfolioReviewReport.describeReview() = ReviewDisplay(
     },
     decisions = if (decisions.isEmpty()) "Решений нет" else "Решений — ${decisions.size}",
     policy = if (draftPolicy) "Черновик политики · решения предварительные" else null,
-    reason = when (blockedReason) {
+    reason = ReviewFailure.entries.firstOrNull { it.name == blockedReason }?.description ?: when (blockedReason) {
         null -> null
         "VALIDATION_FAILED" -> "Ответ ИИ не прошёл проверку" + validationFailure?.description().orEmpty() +
             ". Если повтор недоступен, запустите новое ревью."
@@ -61,7 +71,6 @@ internal fun PortfolioReviewReport.describeReview() = ReviewDisplay(
         "REVIEW_INPUT_EXPIRED" -> "Снимок этой попытки недоступен. Запустите новое ревью."
         "REVIEW_ALREADY_SUCCEEDED" -> "Ревью уже завершено."
         "REVIEW_BUSY" -> "Другая проверка уже выполняется."
-        "REVIEW_FAILED" -> "Не удалось подготовить ревью. Проверьте свежесть данных и повторите запуск."
         "Проверенные данные рынка и новостей недоступны" ->
             "Не удалось подтвердить рыночные данные. Обновите рынок и запустите ревью заново."
         "ИИ-комментарий отключён", "DISABLED" -> "ИИ-комментарий отключён."

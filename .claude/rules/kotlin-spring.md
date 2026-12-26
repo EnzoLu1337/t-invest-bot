@@ -6,6 +6,10 @@ paths:
 
 # Kotlin and Spring conventions
 
+- For a local release Compose check, supply placeholder values for all required
+  variables, including `POSTGRES_DB`. Use both `--env-file /dev/null` for interpolation
+  and `INVEST_ENV_FILE=/dev/null` for the app's service file. See the release checklist.
+
 - On the release VM, render the release, ratings and deploy Compose files in that order.
   Check the VM deploy overlay for an explicit app image pin. It takes precedence over
   `INVEST_IMAGE` interpolation in the base file. Keep the image and its container

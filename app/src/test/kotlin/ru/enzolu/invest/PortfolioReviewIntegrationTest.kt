@@ -23,6 +23,8 @@ import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.test.context.DynamicPropertyRegistry
 import org.springframework.test.context.DynamicPropertySource
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import ru.enzolu.invest.digest.facts.DigestInput
 import ru.enzolu.invest.digest.policy.PolicyLoad
 import ru.enzolu.invest.digest.policy.PolicySource
@@ -229,8 +231,9 @@ class PortfolioReviewIntegrationTest @Autowired constructor(
         report.render(3).contains(description) shouldBe true
     }
 
-    @Test
-    fun `validated hold and fresh bond reminder survive a single review publication and reload`() {
+    @ParameterizedTest
+    @ValueSource(strings = ["TEST", "TEST@LOCAL"])
+    fun `validated hold and fresh bond reminder survive a single review publication and reload`(code: String) {
         val day = TEST_DATE.minusDays(30)
         val now = day.atTime(19, 15).atZone(MOSCOW).toInstant()
         val asOf = Clock.fixed(now, MOSCOW)
@@ -239,26 +242,31 @@ class PortfolioReviewIntegrationTest @Autowired constructor(
             FactSource.TINVEST, day, accountRef = "A1")
         val event = Fact("F2", FactMetric.EVENT_DATE, FactValue.Day(day.plusDays(5)), FactSource.MOEX_ISS,
             day, fetchedAt = now.minusSeconds(1), accountRef = "A1", instrumentRef = "I1", dimension = "OFFER")
-        val holding = DigestHolding("I1", "TEST", listOf("F2"))
+        val holding = DigestHolding("I1", code, listOf("F2"))
         val account = DigestAccount("A1", BrokerAccountType.BROKERAGE, day, now, listOf("F1"), listOf(holding), emptySet())
         val policy = (policies.load() as PolicyLoad.Loaded).policy
-        val sheet = FactSheet(day, now, listOf(account), listOf(DigestInstrument("I1", "TEST", "TEST")),
+        val sheet = FactSheet(day, now, listOf(account), listOf(DigestInstrument("I1", code, "TEST")),
             listOf(total, event), emptySet(), emptyList(), policy.status, true)
         val input = DigestInput(sheet, policy, emptyMap(), instrumentUids = mapOf("I1" to uid))
         val statement = EvidenceStatement("Оставляем бумагу до события [F2]", listOf("F2"))
         val hold = ReviewDecision(ReviewAction.HOLD, "A1", "I1", reason = statement,
             counterArgument = statement.copy(text = "Условия могут измениться"),
             uncertainty = statement.copy(text = "Нужно проверить дату"))
-        val service = PortfolioReviewService(asOf, store, { input }, DecisionPort {
+        val jdbc = JdbcClient.create(dataSource)
+        val history = JdbcRecommendationHistory(jdbc)
+        val service = PortfolioReviewService(asOf, store, { input }, DecisionPort { request ->
+            request.instrumentCodes["I1"] shouldBe if (code == "TEST") "TEST" else ""
+            request.heldInstrumentRefs shouldBe setOf("I1")
             Commentary.Valid(DecisionSet(false, listOf(EvidenceStatement("Портфель проверен [F1]", listOf("F1"))),
                 emptyList(), emptyList(), review = listOf(hold)))
-        }, "a".repeat(64))
+        }, "a".repeat(64), history = history)
 
         val result = service.start(ReviewRequest(now, includeMarketNews = false, includeCandidates = false))
 
         result.status shouldBe ReviewRunStatus.SUCCEEDED
-        val jdbc = JdbcClient.create(dataSource)
-        val rows = JdbcRecommendationHistory(jdbc).issuedDetailed(day, day).filter { it.runId == result.runId }
+        val rows = history.issuedDetailed(day, day).filter { it.runId == result.runId }
+        rows.single().draft.code shouldBe code
+        rows.single().draft.blocks shouldBe setOf("REVIEW_ACTION")
         rows.count { it.draft.uid == uid } shouldBe 1
         rows.single().draft.action shouldBe Advice.HOLD
         rows.single().draft.trade shouldBe null
