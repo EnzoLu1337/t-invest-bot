@@ -57,7 +57,7 @@ class ReviewResearchTest {
             .withCandidateBuyContexts(emptyMap())
         val result = ReviewResearch().collect(ReviewRequest(input.sheet.capturedAt), input)
         result.coverage shouldBe ru.enzolu.invest.domain.review.ReviewCoverage.PARTIAL
-        result.gaps.single() shouldBe "Результат исследования не содержит подтверждённого структурированного показателя"
+        result.gaps.single() shouldBe "Есть текст обзора, но нет проверенных рыночных показателей за 23.12.2026"
     }
 
     @Test
@@ -73,7 +73,7 @@ class ReviewResearchTest {
 
         result.evidence.single().coverage shouldBe ru.enzolu.invest.domain.review.ReviewCoverage.PARTIAL
         result.coverage shouldBe ru.enzolu.invest.domain.review.ReviewCoverage.PARTIAL
-        result.gaps shouldBe listOf("Некоторые исследовательские факты устарели")
+        result.gaps shouldBe listOf("Мосбиржа · индекс за 19.12.2026 устарел")
     }
 
     @Test
@@ -85,7 +85,7 @@ class ReviewResearchTest {
         val result = ReviewResearch().collect(DigestInput(sheet, null, emptyMap()))
 
         result.coverage shouldBe ru.enzolu.invest.domain.review.ReviewCoverage.UNAVAILABLE
-        result.gaps shouldBe listOf("Проверенные исследовательские факты отсутствуют")
+        result.gaps shouldBe listOf("Нет проверенных рыночных показателей за 23.12.2026")
     }
 
     @Test

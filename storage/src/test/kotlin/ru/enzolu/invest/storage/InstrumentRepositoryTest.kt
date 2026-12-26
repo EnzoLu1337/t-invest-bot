@@ -37,6 +37,7 @@ class InstrumentRepositoryTest @Autowired constructor(
         uid = InstrumentUid("bond-uid"), figi = "TCS00A0000", ticker = "SU29014RMFS6", classCode = "TQOB",
         isin = "RU000A101N52", type = InstrumentType.BOND, name = "ОФЗ 29014", sector = "government", lot = 1,
         currency = CurrencyCode.RUB, nominal = Money.of("1000", CurrencyCode.RUB),
+        bondTickPoints = "0.01".toBigDecimal(),
         flags = setOf(BondFlag.FLOATING, BondFlag.AMORTIZING), emitterId = "1",
         updatedAt = Instant.parse("2026-10-28T16:00:00Z"),
     )

@@ -17,6 +17,23 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  javascript:
+    name: Verify Mini App and ratings browser
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: ratings-browser/package-lock.json
+      - run: node --test app/src/test/js/*.test.cjs
+      - run: npm --prefix ratings-browser ci --ignore-scripts
+      - run: npm --prefix ratings-browser test
+
   verify:
     name: Verify JVM build
     runs-on: ubuntu-latest
@@ -79,7 +96,7 @@ jobs:
 
   container:
     name: Build and publish container
-    needs: [verify, release-contract]
+    needs: [verify, release-contract, javascript]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:

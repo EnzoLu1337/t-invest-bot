@@ -53,6 +53,7 @@ data class DigestArchive(
     val tradeReviews: List<TradeReview> = emptyList(),
     val researchReplay: ResearchReplay? = null,
     val reviewReport: ReviewArchiveState? = null,
+    val reminders: List<RecommendationDraft> = emptyList(),
 )
 
 sealed interface SendOutcome {

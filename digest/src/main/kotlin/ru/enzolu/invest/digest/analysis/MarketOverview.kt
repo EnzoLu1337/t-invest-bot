@@ -53,7 +53,10 @@ class MarketOverview(private val store: MarketStore, private val clock: Clock) {
     fun snapshot(now: Instant): MarketSnapshot {
         val today = now.moscowDate()
         val indices = MarketDataSync.INDICES.map { series ->
-            val stats = InstrumentStats.of(store.bars.findRange(series.secid, series.board, today.minusDays(INDEX_DAYS), today))
+            val bars = store.bars.findRange(series.secid, series.board, today.minusDays(INDEX_DAYS), today)
+                .filter { it.secid == series.secid && it.board == series.board &&
+                    it.unit == ru.enzolu.invest.domain.market.QuoteUnit.POINTS }
+            val stats = InstrumentStats.of(bars)
             IndexQuote(series, stats, MarketCalendar.freshness(stats?.lastDate, now, bond = false))
         }
         val exchangeStats = InstrumentStats.of(store.bars.findRange(MarketDataSync.CNY_RUB.secid,

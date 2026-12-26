@@ -122,6 +122,19 @@ class DigestArchiveJsonTest {
     }
 
     @Test
+    fun `review reminders are optional and readable without inventing legacy observations`() {
+        val report = ReviewArchiveState(51, now, ReviewRunStatus.SUCCEEDED, ReviewCoverage.VERIFIED)
+        val encoded = DigestArchiveJson.encode(archive.copy(reviewReport = report))
+        val legacy = Json.parseToJsonElement(encoded).jsonObject
+        val review = legacy.getValue("reviewReport").jsonObject
+        val old = kotlinx.serialization.json.JsonObject(legacy + ("reviewReport" to kotlinx.serialization.json.JsonObject(review - "reminders")))
+        DigestArchiveJson.storedReview(old.toString())?.report?.reminders shouldBe emptyList()
+        val annotated = report.copy(reminders = listOf("Оферта через две недели"))
+        val saved = DigestArchiveJson.encode(archive.copy(reviewReport = annotated))
+        DigestArchiveJson.storedReview(saved)?.report shouldBe annotated.report()
+    }
+
+    @Test
     fun `validated commentary is recovered from v5 without inventing actions or exposing failed output`() {
         val report = ReviewArchiveState(51, now, ReviewRunStatus.SUCCEEDED, ReviewCoverage.VERIFIED)
         val point = ru.enzolu.invest.domain.digest.EvidenceStatement("Вывод [F1]", listOf("F1"))

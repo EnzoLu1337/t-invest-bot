@@ -29,4 +29,6 @@ interface IssueRatingRepository {
     fun reserveAgencyQuery(weekStart: LocalDate): Boolean
     fun append(check: RatingCheck)
     fun latest(isins: Set<String>, asOf: Instant): Map<String, RatingCheck>
+    /** A complete registry search may yield no matches or lack agency confirmation. */
+    fun lastSuccessfulAt(isins: Set<String>, asOf: Instant): Map<String, Instant>
 }

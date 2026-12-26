@@ -103,8 +103,8 @@ class InMemoryMarketBreadth : MarketBreadthRepository {
 class InMemoryCommodityFutures : CommodityFutureRepository {
     private val rows = mutableMapOf<Pair<String, LocalDate>, CommodityFuture>()
 
-    override fun saveAll(items: List<CommodityFuture>) {
-        items.forEach { rows[it.kind.name to it.date] = it }
+    override fun saveAll(rows: List<CommodityFuture>) {
+        rows.forEach { this.rows[it.kind.name to it.date] = it }
     }
 
     override fun findRange(kind: CommodityFutureKind, from: LocalDate, to: LocalDate) =

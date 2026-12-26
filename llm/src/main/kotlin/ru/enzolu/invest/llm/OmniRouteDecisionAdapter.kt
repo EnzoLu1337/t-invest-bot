@@ -6,7 +6,7 @@ import java.time.Duration
 import okhttp3.OkHttpClient
 import org.springframework.ai.chat.messages.SystemMessage
 import org.springframework.ai.chat.messages.UserMessage
-import org.springframework.ai.chat.model.ChatModel
+import ru.enzolu.invest.domain.port.LlmTask
 import org.springframework.ai.chat.prompt.Prompt
 import org.springframework.ai.model.tool.DefaultStructuredOutputChatOptions
 import ru.enzolu.invest.domain.digest.Commentary
@@ -39,7 +39,7 @@ class OmniRouteDecisionAdapter internal constructor(
     private val reviewPrompt = promptText.removePrefix("Ты комментируешь уже рассчитанную сводку портфеля. ") +
         "\n" + resourceText("/digest/$REVIEW_PROMPT_VERSION.txt")
     private val schemaText = resourceText("/digest/$DIGEST_PROMPT_VERSION.schema.json")
-    private val chatModel: ChatModel = OmniRouteChatModel(endpointBase, configuredKey, durationMillis, builder, meter = meter)
+    private val chatModel = OmniRouteChatModel(endpointBase, configuredKey, durationMillis, builder, meter = meter)
     @Volatile private var lastResponse: String? = null
 
     override fun consumeLastResponse(): String? = lastResponse.also { lastResponse = null }
@@ -49,7 +49,7 @@ class OmniRouteDecisionAdapter internal constructor(
         val encoded = try {
             DecisionJson.encode(request)
         } catch (_: Exception) {
-            return Commentary.Absent(NoCommentary.INVALID_RESPONSE)
+            return Commentary.Absent(NoCommentary.DATA_OR_POLICY)
         }
         if (encoded.toByteArray(StandardCharsets.UTF_8).size > MAX_REQUEST_BYTES) {
             return Commentary.Absent(NoCommentary.INPUT_TOO_LARGE)
@@ -57,7 +57,10 @@ class OmniRouteDecisionAdapter internal constructor(
 
         return try {
             val options = DigestOptionsBuilder().model(configuredModel).outputSchema(schemaText).build()
-            val response = chatModel.call(Prompt(listOf(SystemMessage(if (request.portfolioReview) reviewPrompt else promptText), UserMessage(encoded)), options))
+            val response = chatModel.call(
+                Prompt(listOf(SystemMessage(if (request.portfolioReview) reviewPrompt else promptText), UserMessage(encoded)), options),
+                if (request.portfolioReview) LlmTask.REVIEW else LlmTask.DIGEST,
+            )
             val content = response.result?.output?.text ?: return Commentary.Absent(NoCommentary.INVALID_ENVELOPE)
             lastResponse = content
             val candidate = try {

@@ -1,6 +1,8 @@
 package ru.enzolu.invest.digest.decision
 
 import java.time.Instant
+import java.time.LocalDate
+import ru.enzolu.invest.domain.digest.BondQuoteBasis
 import ru.enzolu.invest.digest.analysis.Freshness
 import ru.enzolu.invest.digest.analysis.MarketCalendar
 import ru.enzolu.invest.domain.digest.DecisionRequest
@@ -47,7 +49,17 @@ data class CandidateBuyContext(
     val tradeEvidence: Map<String, TradeEvidence>,
     val facts: List<Fact> = emptyList(),
     val attributes: Map<String, String> = emptyMap(),
+    val bondQuote: BondQuoteBasis? = null,
 )
+
+/** The index series board is validated before projecting market facts. A yield never substitutes for an index. */
+internal fun DecisionRequest.tradeBenchmark(bond: Boolean, date: LocalDate): Fact? {
+    val index = facts.singleOrNull { it.metric == FactMetric.INDEX_CLOSE &&
+        it.dimension == (if (bond) "RGBITR" else "MCFTR") && it.date == date } ?: return null
+    val value = index.value as? FactValue.Decimal ?: return null
+    return index.takeIf { it.source == FactSource.MOEX_ISS && it.accountRef == null && it.instrumentRef == null &&
+        value.unit == FactUnit.POINTS && value.amount.signum() > 0 }
+}
 
 /** A quote must describe the same ruble price used by local pro forma. */
 internal fun CandidateBuyContext.hasCurrentQuote(at: Instant): Boolean {
@@ -71,7 +83,7 @@ internal object CandidateBuyAdmission {
     }
 
     fun admit(request: DecisionRequest, binding: CandidateBuyBinding, evidence: CandidatePromotionEvidence,
-        idea: TradeIdea, instrumentType: InstrumentType? = null): Result {
+        idea: TradeIdea, instrumentType: InstrumentType = InstrumentType.SHARE): Result {
         if (request.policy.status != ru.enzolu.invest.domain.policy.PolicyStatus.APPROVED ||
             binding.instrumentRef !in request.candidateInstrumentRefs) return Result.Rejected("buy-not-admitted")
         val guard = CandidatePromotion.admitBuy(binding, evidence)
@@ -111,6 +123,15 @@ internal object CandidateBuyAdmission {
                             it.currency == ru.enzolu.invest.domain.money.CurrencyCode.RUB && it.amount.signum() > 0 } == true
                 }) return Result.Rejected("fund-close-evidence-required")
         }
+        val close = binding.evidenceIds.mapNotNull(facts::get).singleOrNull { it.metric == FactMetric.CLOSE_TO }
+            ?: return Result.Rejected("price-required")
+        val price = close.value as? FactValue.Decimal
+        if (close.source != FactSource.MOEX_ISS || price?.unit != FactUnit.RUB_PER_UNIT ||
+            price.currency != CurrencyCode.RUB || price.amount.signum() <= 0 ||
+            close.instrumentRef != binding.instrumentRef || close.accountRef != binding.accountRef)
+            return Result.Rejected("price-required")
+        if (request.tradeBenchmark(instrumentType == InstrumentType.BOND, close.date) == null)
+            return Result.Rejected("benchmark-required")
         return Result.Accepted(binding, idea)
     }
 }

@@ -30,6 +30,7 @@ class TinvestSandboxTradingTest {
     fun `sandbox adapter posts idempotent limit order and maps receipt`() {
         orders.response = PostOrderResponse.newBuilder()
             .setOrderId("order-1")
+            .setExecutedOrderPrice(ru.tinkoff.piapi.contract.v1.MoneyValue.newBuilder().setCurrency("rub").setUnits(105))
             .setLotsRequested(2)
             .setLotsExecuted(1)
             .setExecutionReportStatus(OrderExecutionReportStatus.EXECUTION_REPORT_STATUS_PARTIALLYFILL)
@@ -41,6 +42,7 @@ class TinvestSandboxTradingTest {
                 SandboxPriceType.CURRENCY, "shadow:42:share-1:7"),
         )
 
+        receipt.executedCurrency shouldBe "rub"
         receipt.orderId shouldBe "order-1"
         receipt.requestedLots shouldBe 2
         receipt.executedLots shouldBe 1
@@ -54,9 +56,30 @@ class TinvestSandboxTradingTest {
     }
 
     @Test
+    fun `bond points use the exact tick without rounding in the wire quotation`() {
+        orders.response = PostOrderResponse.newBuilder().setOrderId("bond-1").setLotsRequested(2)
+            .setExecutionReportStatus(OrderExecutionReportStatus.EXECUTION_REPORT_STATUS_NEW).build()
+        val request = SandboxOrderRequest(Account(7, "sandbox-account", AccountKind.SANDBOX_SHADOW, "Shadow", true),
+            InstrumentUid("bond-1"), TradeSide.BUY, 2, BigDecimal("100.025"),
+            SandboxPriceType.POINT, "shadow:42:bond-1:7", tickPoints = BigDecimal("0.005"))
+        trading.submit(request)
+        orders.request.priceType shouldBe ru.tinkoff.piapi.contract.v1.PriceType.PRICE_TYPE_POINT
+        orders.request.price.units shouldBe 100L
+        orders.request.price.nano shouldBe 25_000_000
+        io.kotest.assertions.throwables.shouldThrow<IllegalArgumentException> {
+            trading.submit(request.copy(limitPrice = BigDecimal("100.001")))
+        }
+        io.kotest.assertions.throwables.shouldThrow<IllegalArgumentException> {
+            trading.submit(request.copy(tickPoints = null))
+        }
+        orders.request.price.nano shouldBe 25_000_000
+    }
+
+    @Test
     fun `sandbox adapter reconciles order state by account and order id`() {
         orders.state = OrderState.newBuilder()
             .setOrderId("shadow-order")
+            .setExecutedOrderPrice(ru.tinkoff.piapi.contract.v1.MoneyValue.newBuilder().setCurrency("pt.").setUnits(100))
             .setLotsRequested(2)
             .setLotsExecuted(1)
             .setExecutionReportStatus(OrderExecutionReportStatus.EXECUTION_REPORT_STATUS_PARTIALLYFILL)
@@ -67,6 +90,7 @@ class TinvestSandboxTradingTest {
             "shadow-order",
         )
 
+        receipt.executedCurrency shouldBe "pt."
         receipt.orderId shouldBe "shadow-order"
         receipt.requestedLots shouldBe 2
         receipt.executedLots shouldBe 1

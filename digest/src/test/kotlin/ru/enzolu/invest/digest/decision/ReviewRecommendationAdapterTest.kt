@@ -7,6 +7,8 @@ import java.time.Instant
 import java.time.LocalDate
 import org.junit.jupiter.api.Test
 import ru.enzolu.invest.digest.facts.DigestInput
+import ru.enzolu.invest.domain.digest.Advice
+import ru.enzolu.invest.domain.digest.TradeTerms
 import ru.enzolu.invest.domain.digest.DecisionRequest
 import ru.enzolu.invest.domain.digest.DigestAccount
 import ru.enzolu.invest.domain.digest.DigestInstrument
@@ -46,15 +48,46 @@ class ReviewRecommendationAdapterTest {
             decision(ReviewAction.REPLACE, "I1", "I2"),
         ))
 
-        drafts.map { it.uid.value to it.action }.shouldContainExactly(
-            ("I1" to ru.enzolu.invest.domain.digest.Advice.SELL),
-            ("I2" to ru.enzolu.invest.domain.digest.Advice.BUY),
+        drafts.map { it.draft.uid.value to it.draft.action }.shouldContainExactly(
+            "I1" to Advice.SELL, "I2" to Advice.BUY, "I1" to Advice.SELL, "I2" to Advice.BUY,
         )
-        drafts.forEach { draft ->
+        drafts.map { it.draft.blocks.single() } shouldBe listOf(
+            "REVIEW_ACTION", "REVIEW_ACTION", "REPLACEMENT_PENDING", "REPLACEMENT_PENDING",
+        )
+        drafts.forEach { (accountRef, draft) ->
+            accountRef shouldBe "A1"
             draft.trade shouldBe null
-            draft.blocks shouldBe setOf("REVIEW_ACTION")
             draft.evidence shouldBe listOf("F1")
         }
+    }
+
+    @Test
+    fun `matching commentary yields to a single trade while incompatible trades block both orderings`() {
+        val input = input()
+        val request = DecisionRequest(input.sheet.facts, mapOf("I1" to "SBER"),
+            ru.enzolu.invest.domain.digest.PolicyContext(PolicyStatus.DRAFT, emptyMap(), ru.enzolu.invest.domain.money.Ratio.ZERO))
+        val commentary = input.adaptReviewDecisions(request, listOf(decision(ReviewAction.BUY, "I1"))).single().draft
+        val terms = TradeTerms(4, 1, "A1", 1, 1, 1, BigDecimal("2000"), BigDecimal("1000"),
+            BigDecimal("5000"), BigDecimal("1000"), now, "MCFTR", BigDecimal("500"),
+            ru.enzolu.invest.domain.policy.Confidence.HIGH, false, false)
+        val buy = commentary.copy(trade = terms, blocks = emptySet())
+        val reminder = commentary.copy(action = Advice.WATCH, blocks = emptySet(), reason = "Проверить срок")
+        for (pair in listOf(listOf(buy, commentary), listOf(commentary, buy))) {
+            val result = resolveRecommendations(pair, listOf(reminder))
+            result.historyRows shouldBe listOf(buy)
+            result.conflicts shouldBe emptySet()
+        }
+        for (other in listOf(buy.copy(action = Advice.SELL), buy.copy(trade = terms.copy(accountId = 2)),
+            buy.copy(trade = terms.copy(accountRef = "A2")), buy.copy(trade = terms.copy(lotSize = 10)))) {
+            for (pair in listOf(listOf(buy, other), listOf(other, buy))) {
+                val result = resolveRecommendations(pair, listOf(reminder))
+                result.historyRows shouldBe emptyList()
+                result.conflicts shouldBe setOf(buy.uid)
+            }
+        }
+        val deferred = commentary.copy(blocks = setOf("PRICE"))
+        resolveRecommendations(listOf(deferred, commentary), listOf(reminder)).historyRows shouldBe listOf(deferred)
+        resolveRecommendations(emptyList(), listOf(reminder)).historyRows shouldBe listOf(reminder)
     }
 
     private fun decision(action: ReviewAction, instrument: String, replacement: String? = null) = ReviewDecision(

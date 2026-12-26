@@ -122,6 +122,9 @@ class PortfolioSync(
             snapshot.operationsSynced && snapshot.cashObserved && snapshot.totalValueObserved
     }
 
+    /** Lightweight membership check for review buttons. No positions or snapshots are read. */
+    fun activeRealAccounts(): List<Account> = accounts.findAllActive().filter { it.active && it.kind == AccountKind.REAL }
+
     /** Latest stored snapshot of every active account, without calling the broker. */
     fun latestStored(): List<AccountSync> = storedAccounts().mapNotNull(StoredAccount::sync)
 

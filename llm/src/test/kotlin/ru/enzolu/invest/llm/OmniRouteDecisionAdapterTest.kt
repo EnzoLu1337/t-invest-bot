@@ -120,7 +120,7 @@ class OmniRouteDecisionAdapterTest {
         listOf(clean.copy(screenedCandidates = listOf(invalid)),
             clean.copy(instrumentCodes = clean.instrumentCodes + ("private-uid" to "TEST")),
             clean.copy(facts = listOf(fact.copy(accountRef = "broker-secret")))).forEach {
-            adapter(server).decide(it) shouldBe Commentary.Absent(NoCommentary.INVALID_RESPONSE)
+            adapter(server).decide(it) shouldBe Commentary.Absent(NoCommentary.DATA_OR_POLICY)
         }
         server.captured.size shouldBe 0
     }

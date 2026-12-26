@@ -1,6 +1,8 @@
 package ru.enzolu.invest.digest.review
 
 import java.time.Instant
+import java.time.format.DateTimeFormatter
+import ru.enzolu.invest.domain.digest.FactMetric
 import java.time.LocalDate
 import ru.enzolu.invest.digest.facts.DigestInput
 import ru.enzolu.invest.digest.facts.reviewFacts
@@ -66,14 +68,15 @@ class ReviewResearch {
                 if (news.exchange in incomplete) add("Ограничена проверка новостей Мосбиржи")
                 if (news.centralBank in incomplete) add("Ограничена проверка новостей ЦБ")
             }
-            if (withheld.any { it.metric != ru.enzolu.invest.domain.digest.FactMetric.FX } ||
-                withheld.isNotEmpty() && input.research.fxGaps.isEmpty())
-                add("Некоторые исследовательские факты не прошли проверку")
-            if (evidence.any { it.coverage == ReviewCoverage.PARTIAL }) add("Некоторые исследовательские факты устарели")
-            if (input.research.lines.isNotEmpty() && verified.isEmpty())
-                add("Результат исследования не содержит подтверждённого структурированного показателя")
-            if (verified.isEmpty() && withheld.isEmpty() && input.research.lines.isEmpty())
-                add("Проверенные исследовательские факты отсутствуют")
+            withheld.filter { it.metric != FactMetric.FX || input.research.fxGaps.isEmpty() }
+                .map { it.marketLabel() + " не подтверждён" }.distinct().take(3).forEach(::add)
+            verified.filter { it.date < input.sheet.date.minusDays(2) }
+                .map { it.marketLabel() + " устарел" }.distinct().take(3).forEach(::add)
+            if (verified.isEmpty()) {
+                val day = input.sheet.date.format(ownerDate)
+                val prefix = if (input.research.lines.isNotEmpty()) "Есть текст обзора, но нет" else "Нет"
+                add("$prefix проверенных рыночных показателей за $day")
+            }
         }
         return ReviewResearchBundle(evidence, coverage, gaps, news = input.research.news,
             candidatesRequested = request.includeCandidates)
@@ -95,4 +98,22 @@ private fun FactSource.reviewSource() = when (this) {
     FactSource.TINVEST, FactSource.CALC -> ReviewEvidenceSource.PORTFOLIO
     FactSource.MOEX_ISS, FactSource.CBR -> ReviewEvidenceSource.MARKET
     FactSource.POLICY -> ReviewEvidenceSource.POLICY
+}
+
+private val ownerDate = DateTimeFormatter.ofPattern("dd.MM.yyyy")
+
+private fun Fact.marketLabel(): String {
+    val sourceLabel = when (source) {
+        FactSource.CBR -> "ЦБ"
+        FactSource.MOEX_ISS -> "Мосбиржа"
+        else -> "Локальные данные"
+    }
+    val metricLabel = when (metric) {
+        FactMetric.INDEX_CLOSE -> "индекс"
+        FactMetric.KEY_RATE -> "показатель ключевой ставки"
+        FactMetric.FX -> "курс валюты"
+        FactMetric.CURVE_YIELD -> "показатель кривой доходности"
+        else -> "рыночный показатель"
+    }
+    return "$sourceLabel · $metricLabel за ${date.format(ownerDate)}"
 }

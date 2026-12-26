@@ -192,7 +192,11 @@ class MarketDataSync(
     private fun repairSessions(
         today: LocalDate, through: LocalDate, attempted: Set<MarketSeries>, warnings: MutableList<String>,
     ) {
-        for (item in history?.unsettled(today).orEmpty()) {
+        val source = history ?: return
+        // A later review may hide the official entry from the combined reporting view.
+        val outstanding = (source.officialUnsettled(today) + source.unsettled(today))
+            .distinctBy { it.createdRunId to it.draft.uid }
+        for (item in outstanding) {
             if (item.draft.trade?.levels == null) continue
             val issued = item.deliveredAt?.moscowDate() ?: continue
             val last = minOf(through, item.draft.validUntil)

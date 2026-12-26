@@ -9,6 +9,16 @@ import org.junit.jupiter.api.Test
 
 class ReleaseContractTest {
     @Test
+    fun `publishing depends on the Mini App and ratings test job`() {
+        val workflow = Path("../.github/workflows/ci.yml").readText()
+        val js = workflow.substringAfter("  javascript:", "").substringBefore("\n  verify:")
+        js shouldContain "node --test app/src/test/js/*.test.cjs"
+        js shouldContain "npm --prefix ratings-browser ci --ignore-scripts"
+        js shouldContain "npm --prefix ratings-browser test"
+        workflow.substringAfter("  container:").substringAfter("needs:").substringBefore("\n") shouldContain "javascript"
+    }
+
+    @Test
     fun `tracked release contract pins image and keeps runtime checks explicit`() {
         val compose = Path("../docker-compose.release.yml")
         val deployCompose = Path("../docker-compose.deploy.yml")

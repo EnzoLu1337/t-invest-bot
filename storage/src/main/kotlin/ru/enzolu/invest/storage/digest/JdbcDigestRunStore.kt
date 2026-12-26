@@ -130,12 +130,13 @@ class JdbcDigestRunStore(
             }
         }
 
-        override fun publishReview(runId: Long, archive: DigestArchive) {
+        override fun publishReview(runId: Long, archive: DigestArchive, finishedAt: Instant) {
             val json = DigestArchiveJson.encode(archive)
             tx {
                 requireUpdated(
-                    jdbc.sql("update digest_run set status = 'SENT', archive = cast(:archive as jsonb), finished_at = now() where id = :id and run_date = :date and role = 'REVIEW' and status = 'RUNNING'")
-                        .param("archive", json).param("id", runId).param("date", date).update(),
+                    jdbc.sql("update digest_run set status = 'SENT', archive = cast(:archive as jsonb), finished_at = :finished where id = :id and run_date = :date and role = 'REVIEW' and status = 'RUNNING'")
+                        .param("archive", json).param("id", runId).param("date", date)
+                        .param("finished", finishedAt.utc()).update(),
                     "publish review",
                 )
                 stageRecommendations(jdbc, runId, archive)

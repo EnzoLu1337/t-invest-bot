@@ -99,7 +99,7 @@ class DailyDigestRenderer {
             lines += "Неопределённость · " + expandStatement(EvidenceStatement(row.uncertainty, row.evidence), facts)
             if (role == DigestRole.OFFICIAL) lines += "Основания · /why ${trade.ordinal} ${RuFormat.date(sheet.date)}"
         }
-        val watches = input.recommendations.filter { it.action == Advice.WATCH && it.blocks.isEmpty() }
+        val watches = input.reminders
         if (watches.isNotEmpty()) {
             lines += "<b>Что проверить по облигациям</b>"
             for (item in watches) {

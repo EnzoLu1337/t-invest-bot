@@ -16,6 +16,37 @@ import ru.enzolu.invest.domain.portfolio.Position
 import ru.enzolu.invest.domain.time.MOSCOW
 
 class FinancialHistoryTest {
+
+    @Test
+    fun `later unchanged observations cannot establish ownership before the first observation`() {
+        val holding = Position(uid, BigDecimal.ONE, m(110), m(110), null, null, null)
+        val now = snapshot.copy(totalValue = m(310), positions = listOf(holding))
+        val previous = now.copy(takenAt = start.minusSeconds(86400), tradingDate = date.minusDays(1))
+        val day = date.minusDays(7)
+        val result = report(listOf(op(INPUT, 200, -864000, id = null)), now,
+            listOf(bar(day.minusDays(1), 100), bar(day, 110)), prior = listOf(previous), from = day, through = day)
+        val row = result.securities.single()
+        row.gap shouldBe ResultGap.HISTORY
+        row.net shouldBe null
+        result.complete shouldBe false
+        result.total(rub) shouldBe null
+    }
+
+    @Test
+    fun `verified bracketing observations support unchanged quantity unless interrupted by an unknown movement`() {
+        val holding = Position(uid, BigDecimal.ONE, m(110), m(110), null, null, null)
+        val now = snapshot.copy(totalValue = m(310), positions = listOf(holding))
+        val previous = now.copy(takenAt = start.minusSeconds(3 * 86400), tradingDate = date.minusDays(3))
+        val day = date.minusDays(1)
+        val deposit = op(INPUT, 200, -864000, id = null)
+        fun calculate(vararg extra: Operation) = report(listOf(deposit) + extra, now,
+            listOf(bar(day.minusDays(1), 100), bar(day, 110)), prior = listOf(previous), from = day, through = day)
+        calculate().securities.single().net shouldBe m(10)
+        calculate(op(OTHER, 0, -150000, id = null)).securities.single().net shouldBe null
+        calculate(op(OTHER, 0, -150000)).securities.single().net shouldBe null
+        calculate(op(BUY, -100, -500000, 1)).securities.single().net shouldBe m(10)
+    }
+
     private val date = LocalDate.of(2026, 6, 3)
     private val start = date.atStartOfDay(MOSCOW).toInstant()
     private val uid = InstrumentUid("alpha")
@@ -352,7 +383,7 @@ class FinancialHistoryTest {
         period.unresolved shouldBe listOf(
             MovementGap("UNIDENTIFIED_TRADE", previous, date, rub, 2),
             MovementGap("UNIDENTIFIED_PRINCIPAL", date, date, rub, 1),
-            MovementGap("OTHER", date, date, rub, 1),
+            MovementGap("OTHER", date, date, rub, 1, uid),
         )
     }
     @Test
@@ -387,8 +418,24 @@ class FinancialHistoryTest {
         val period = FinancialPeriod(emptyMap(), emptyMap(), emptyList(), null, null, setOf(rub), null, null,
             snapshotResult = m(7))
         period.reconciliationMismatch shouldBe true
+        period.total(rub) shouldBe null
         period.complete shouldBe false
     }
+    @Test
+    fun `the latest verified suggestion can precede a later unidentified movement`() {
+        val holding = Position(uid, BigDecimal.ONE, m(100), m(100), null, null, null)
+        val latest = snapshot.copy(totalValue = m(300), positions = listOf(holding))
+        fun previous(days: Long) = latest.copy(tradingDate = date.minusDays(days),
+            takenAt = latest.takenAt.minusSeconds(86400 * days))
+        val operations = listOf(op(BUY, -100, -500000, 1), op(OTHER, 0, 0, id = null))
+        val history = FinancialHistory(latest, listOf(previous(3), previous(2), previous(1)), operations,
+            mapOf(uid to share), InstrumentActions(emptyList()), emptyMap(), emptySet())
+        history.period(date.minusDays(2), date).complete shouldBe false
+        val yesterday = date.minusDays(1)
+        history.latestVerifiedInterval(date.minusDays(2), date) shouldBe VerifiedInterval(yesterday, yesterday)
+        history.latestVerifiedInterval(date, date) shouldBe null
+    }
+
     @Test
     fun `a requested start before the first operation needs an opening observation`() {
         val margin = op(OTHER, 5, 1, raw = "ACCRUING_VARMARGIN")

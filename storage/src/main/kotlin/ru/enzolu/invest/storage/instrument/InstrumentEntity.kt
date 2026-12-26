@@ -43,6 +43,7 @@ class InstrumentEntity(
     @Column(name = "qualified_only", nullable = false) var qualifiedOnly: Boolean,
     @Column(name = "fund_focus") var fundFocus: String?,
     @Column(name = "share_type") var shareType: String?,
+    @Column(name = "bond_tick_points", precision = 24, scale = 9) var bondTickPoints: BigDecimal?,
 ) {
     fun toDomain() = Instrument(
         uid = InstrumentUid(uid),
@@ -62,6 +63,7 @@ class InstrumentEntity(
         qualifiedOnly = qualifiedOnly,
         fundFocus = fundFocus,
         shareType = shareType?.let(ShareType::valueOf),
+        bondTickPoints = bondTickPoints?.stripTrailingZeros(),
     )
 
     companion object {
@@ -86,6 +88,7 @@ class InstrumentEntity(
             qualifiedOnly = instrument.qualifiedOnly,
             fundFocus = instrument.fundFocus,
             shareType = instrument.shareType?.name,
+            bondTickPoints = instrument.bondTickPoints,
         )
     }
 }

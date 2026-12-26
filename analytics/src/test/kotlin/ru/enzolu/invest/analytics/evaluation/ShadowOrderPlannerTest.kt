@@ -39,6 +39,13 @@ class ShadowOrderPlannerTest {
     }
 
     @Test
+    fun `legacy bond reference in rubles is never a point limit`() {
+        val draft = recommendation().draft.copy(trade = terms.copy(bond = true, levels = null, benchmark = "RGBITR"))
+        ShadowOrderPlanner.plan(recommendation().copy(draft = draft), account) shouldBe
+            ShadowOrderPlan.Rejected("BOND_PRICE_UNVERIFIED")
+    }
+
+    @Test
     fun `real account is rejected before planning`() {
         ShadowOrderPlanner.plan(recommendation(), account.copy(kind = AccountKind.REAL)) shouldBe
             ShadowOrderPlan.Rejected("ACCOUNT_KIND")

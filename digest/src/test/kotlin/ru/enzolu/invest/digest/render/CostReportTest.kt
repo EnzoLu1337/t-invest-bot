@@ -1,5 +1,6 @@
 package ru.enzolu.invest.digest.render
 
+import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
 import java.time.LocalDate
@@ -10,6 +11,19 @@ import ru.enzolu.invest.domain.port.LlmUsage
 import ru.enzolu.invest.domain.port.ProviderBudget
 
 class CostReportTest {
+    @Test
+    fun `unknown prices zero prices and reservations are disjoint`() {
+        val unknown = LlmCall(LlmTask.REVIEW, "m", LlmUsage(false))
+        val free = LlmCall(LlmTask.REVIEW, "m", LlmUsage(true, java.math.BigDecimal.ZERO))
+        summarizeCost(listOf(unknown)).knownUsd shouldBe null
+        summarizeCost(listOf(free)).knownUsd shouldBe java.math.BigDecimal.ZERO
+        val mixed = summarizeCost(listOf(unknown, free, free.copy(usage = null)))
+        mixed.unpriced shouldBe 1
+        mixed.pending shouldBe 1
+        mixed.failed shouldBe 1
+        mixed.reviews shouldBe 3
+    }
+
     private val today = LocalDate.parse("2026-12-19")
 
     @Test
@@ -26,7 +40,7 @@ class CostReportTest {
         html shouldContain "Идеи · test&lt;&amp;&gt; · 2"
         html shouldContain "0,001234567 USD"
         html shouldContain "по тарифу"
-        html shouldContain "Без цены · 2"
+        html shouldContain "Без цены · 1"
         html shouldContain "Без результата · 1"
         html shouldContain "Ошибки · 1"
         html shouldContain "вход 30"

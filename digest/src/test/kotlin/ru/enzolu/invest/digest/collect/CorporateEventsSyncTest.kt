@@ -88,7 +88,7 @@ class CorporateEventsSyncTest {
         save(second, now, a to 2)
         save(dfa, now, c to 1)
 
-        sync.refresh()
+        sync.refreshSummary() shouldBe CorporateRefreshSummary(3, 3, interrupted = false)
         starts.map { it.first }.toSet() shouldBe setOf(CorporateKey(a, CorporateKind.DIVIDEND),
             CorporateKey(a, CorporateKind.REPORT), CorporateKey(b, CorporateKind.DIVIDEND))
         starts.zipWithNext().all { (x,y) -> Duration.between(x.second, y.second) >= Duration.ofSeconds(1) } shouldBe true
@@ -285,6 +285,37 @@ class CorporateEventsSyncTest {
     }
 
     @Test
+    fun `fresh covering checks count once per key and a recently failed check still leaves a gap`() {
+        share(a)
+        save(account(), now, a to 1)
+        save(account(), now, a to 2)
+        check(dividend(a), now.minusSeconds(30))
+        check(report(a), now.minusSeconds(30))
+
+        sync.refreshSummary() shouldBe CorporateRefreshSummary(2, 2, interrupted = false)
+        check(dividend(a), now.minusSeconds(10), CorporateFailure.UNAVAILABLE)
+        sync.refreshSummary() shouldBe CorporateRefreshSummary(2, 1, interrupted = false)
+        source.calls shouldBe emptyList()
+        repository.appended shouldBe emptyList()
+    }
+
+    @Test
+    fun `an already interrupted worker returns before reading accounts or calling the source`() {
+        share(a)
+        save(account(), now, a to 1)
+        try {
+            Thread.currentThread().interrupt()
+            val result = sync.refreshSummary()
+            Thread.interrupted() shouldBe true
+            result shouldBe CorporateRefreshSummary(0, 0, interrupted = true)
+            snapshotReads shouldBe emptyList()
+            source.calls shouldBe emptyList()
+        } finally {
+            Thread.interrupted()
+        }
+    }
+
+    @Test
     fun `refreshes at exact six hour and thirty minute boundaries`() {
         val first = account()
         share(a)
@@ -295,7 +326,7 @@ class CorporateEventsSyncTest {
         check(dividend(b), now.minusSeconds(1800).plusMillis(1), CorporateFailure.INVALID)
         check(report(b), now.minusSeconds(1800), CorporateFailure.UNAVAILABLE)
 
-        sync.refresh()
+        sync.refreshSummary() shouldBe CorporateRefreshSummary(4, 3, interrupted = false)
 
         starts.map { it.first } shouldBe listOf(report(a), report(b))
     }
@@ -309,7 +340,7 @@ class CorporateEventsSyncTest {
         check(dividend(a), now)
         check(report(a), now)
 
-        sync.refresh()
+        sync.refreshSummary() shouldBe CorporateRefreshSummary(2, 2, interrupted = false)
 
         source.calls.map { it.window } shouldBe listOf(
             EventWindow(LocalDate.parse("2026-09-15"), LocalDate.parse("2027-03-14")),
@@ -325,7 +356,7 @@ class CorporateEventsSyncTest {
         check(report(holdings[0]), now.minusSeconds(28000))
         save(first, now, *holdings.map { it to 1 }.toTypedArray())
 
-        sync.refresh()
+        sync.refreshSummary() shouldBe CorporateRefreshSummary(62, 60, interrupted = false)
 
         starts.map { it.first } shouldBe holdings.drop(1).map(::dividend) + holdings.drop(1).map(::report)
         starts.last().second shouldBe now.plusSeconds(59)
@@ -361,7 +392,8 @@ class CorporateEventsSyncTest {
         save(first, now, a to 1)
         var waits = 0
 
-        collector { check(++waits <= 10) { "unbounded wait" } }.refresh()
+        val result = collector { check(++waits <= 10) { "unbounded wait" } }.refreshSummary()
+        result shouldBe CorporateRefreshSummary(2, 1, interrupted = false)
 
         starts shouldBe listOf(dividend(a) to now)
     }
@@ -375,7 +407,7 @@ class CorporateEventsSyncTest {
             collector { wait ->
                 if (clock.current == now) clock.current += wait.minusMillis(110)
                 else throw InterruptedException()
-            }.refresh()
+            }.refreshSummary() shouldBe CorporateRefreshSummary(2, 1, interrupted = true)
 
             starts shouldBe listOf(dividend(a) to now)
             Thread.interrupted() shouldBe true
@@ -392,7 +424,7 @@ class CorporateEventsSyncTest {
         val slowPause: (Duration) -> Unit = { clock.current += Duration.ofSeconds(88) }
         source.respond = { call -> if (call.start == now.plusSeconds(176)) clock.current += call.timeout }
 
-        collector(slowPause).refresh()
+        collector(slowPause).refreshSummary() shouldBe CorporateRefreshSummary(36, 3, interrupted = false)
 
         starts.map { it.second } shouldBe listOf(now, now.plusSeconds(88), now.plusSeconds(176))
         source.calls.map { it.timeout } shouldBe listOf(5L, 5L, 4L).map(Duration::ofSeconds)
@@ -405,7 +437,8 @@ class CorporateEventsSyncTest {
         share(a)
         save(first, now, a to 1)
 
-        collector { clock.current = now.plusSeconds(180) }.refresh()
+        val result = collector { clock.current = now.plusSeconds(180) }.refreshSummary()
+        result shouldBe CorporateRefreshSummary(2, 1, interrupted = false)
 
         starts.map { it.first } shouldBe listOf(dividend(a))
     }
@@ -424,7 +457,7 @@ class CorporateEventsSyncTest {
         }
         repository.onAppend = { if (it.key == dividend(c)) error("test storage failure") }
 
-        sync.refresh()
+        sync.refreshSummary() shouldBe CorporateRefreshSummary(6, 3, interrupted = false)
 
         repository.appended.map { it.key to it.failure } shouldBe listOf(
             dividend(a) to CorporateFailure.INVALID, dividend(b) to CorporateFailure.UNAVAILABLE,
@@ -445,7 +478,7 @@ class CorporateEventsSyncTest {
             source.respond = { throw CorporateSourceException(failure) }
             repository.onAppend = { it.failure shouldBe failure; error("test storage failure") }
 
-            sync.refresh()
+            sync.refreshSummary() shouldBe CorporateRefreshSummary(2, 0, interrupted = false)
 
             starts.map { it.first } shouldBe listOf(dividend(a))
             repository.appended shouldBe emptyList()
@@ -458,18 +491,22 @@ class CorporateEventsSyncTest {
         share(a)
         save(first, now, a to 1)
         try {
-            collector { throw InterruptedException() }.refresh()
+            val waiting = collector { throw InterruptedException() }.refreshSummary()
+            val waitingInterrupted = Thread.interrupted()
+            waiting shouldBe CorporateRefreshSummary(2, 1, interrupted = true)
             starts.map { it.first } shouldBe listOf(dividend(a))
-            Thread.interrupted() shouldBe true
+            waitingInterrupted shouldBe true
             source.calls.clear()
             source.respond = {
                 Thread.currentThread().interrupt()
                 throw CorporateSourceException(CorporateFailure.UNAVAILABLE)
             }
-            sync.refresh()
+            val stopped = sync.refreshSummary()
+            val stoppedInterrupted = Thread.interrupted()
+            stopped shouldBe CorporateRefreshSummary(2, 1, interrupted = true)
             starts.map { it.first } shouldBe listOf(report(a))
             repository.appended.map { it.key } shouldBe listOf(dividend(a))
-            Thread.interrupted() shouldBe true
+            stoppedInterrupted shouldBe true
         } finally {
             Thread.interrupted()
         }

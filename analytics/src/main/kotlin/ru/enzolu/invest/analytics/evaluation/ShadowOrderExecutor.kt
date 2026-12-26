@@ -10,6 +10,8 @@ import ru.enzolu.invest.domain.port.ShadowOrder
 import ru.enzolu.invest.domain.port.ShadowOrderRepository
 import ru.enzolu.invest.domain.port.ShadowOrderStatus
 import ru.enzolu.invest.domain.portfolio.Account
+import ru.enzolu.invest.domain.portfolio.AccountKind
+import ru.enzolu.invest.domain.time.moscowDate
 
 /** Explicit opt-in boundary. Disabled by default and never called by recommendation reporting. */
 class ShadowOrderExecutor(
@@ -20,8 +22,17 @@ class ShadowOrderExecutor(
 ) {
     fun submit(account: Account, intent: ShadowOrderIntent): SandboxOrderReceipt {
         check(enabled) { "SANDBOX_EXECUTION_DISABLED" }
+        check(account.kind == AccountKind.SANDBOX_SHADOW && account.active) { "ACCOUNT_KIND" }
         check(account.id == intent.accountId) { "ACCOUNT_MISMATCH" }
         val repository = checkNotNull(orders) { "SHADOW_ORDER_REPOSITORY_REQUIRED" }
+        val limit = if (intent.bond || intent.bondTerms != null || intent.bondCode != null) {
+            checkNotNull(intent.verifiedBondLimit()?.takeIf { intent.issuedDate == clock.instant().moscowDate() }) {
+                "BOND_PRICE_UNVERIFIED"
+            }
+        } else intent.limitPriceRub
+        val request = SandboxOrderRequest(account, intent.instrumentUid, intent.side, intent.quantityLots, limit,
+            if (intent.bond) SandboxPriceType.POINT else SandboxPriceType.CURRENCY,
+            intent.idempotencyKey, intent.bondTerms?.bondQuote?.tickPoints)
         val planned = ShadowOrder(
             idempotencyKey = intent.idempotencyKey,
             recommendationRunId = intent.recommendationRunId,
@@ -35,19 +46,11 @@ class ShadowOrderExecutor(
             referencePrice = intent.referencePriceRub,
             createdAt = clock.instant(),
             bond = intent.bond,
+            submittedLimit = request.limitPrice,
+            submittedPriceType = request.priceType,
         )
         check(repository.insertPlanned(planned)) { "DUPLICATE" }
-        val receipt = trading.submit(
-            SandboxOrderRequest(
-                account = account,
-                instrumentUid = intent.instrumentUid,
-                side = intent.side,
-                quantityLots = intent.quantityLots,
-                limitPrice = intent.limitPriceRub,
-                priceType = if (intent.bond) SandboxPriceType.POINT else SandboxPriceType.CURRENCY,
-                idempotencyKey = intent.idempotencyKey,
-            ),
-        )
+        val receipt = trading.submit(request)
         check(receipt.requestedLots == intent.quantityLots) { "BROKER_QUANTITY_MISMATCH" }
         val status = when (ShadowExecutionEvaluator.evaluate(intent, receipt).status) {
             ShadowFillStatus.FILLED -> ShadowOrderStatus.FILLED
@@ -62,6 +65,7 @@ class ShadowOrderExecutor(
     /** Reconciles locally planned orders using broker state, without submitting a new order. */
     fun reconcile(account: Account, from: LocalDate, through: LocalDate): Int {
         check(enabled) { "SANDBOX_EXECUTION_DISABLED" }
+        check(account.kind == AccountKind.SANDBOX_SHADOW && account.active) { "ACCOUNT_KIND" }
         check(account.id != null) { "ACCOUNT_NOT_PERSISTED" }
         val repository = checkNotNull(orders) { "SHADOW_ORDER_REPOSITORY_REQUIRED" }
         var reconciled = 0

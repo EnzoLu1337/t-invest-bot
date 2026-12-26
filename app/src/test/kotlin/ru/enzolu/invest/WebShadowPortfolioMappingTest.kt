@@ -2,8 +2,14 @@ package ru.enzolu.invest
 
 import io.kotest.matchers.shouldBe
 import java.math.BigDecimal
+import java.time.Clock
 import java.time.Instant
 import java.time.LocalDate
+import java.time.ZoneOffset
+import java.util.Optional
+import ru.enzolu.invest.config.TinvestProperties
+import ru.enzolu.invest.config.WebShadowPnl
+import ru.enzolu.invest.config.shadowStatusSource
 import ru.enzolu.invest.config.toWebSandboxPortfolio
 import ru.enzolu.invest.config.toWebShadowOrder
 import ru.enzolu.invest.config.webPortfolioState
@@ -12,6 +18,13 @@ import ru.enzolu.invest.domain.instrument.InstrumentType
 import ru.enzolu.invest.domain.instrument.InstrumentUid
 import ru.enzolu.invest.domain.money.CurrencyCode
 import ru.enzolu.invest.domain.money.Money
+import ru.enzolu.invest.domain.port.AccountRepository
+import ru.enzolu.invest.domain.port.InstrumentRepository
+import ru.enzolu.invest.domain.port.SandboxOrderReceipt
+import ru.enzolu.invest.domain.port.SandboxPortfolioReader
+import ru.enzolu.invest.domain.port.ShadowOrderRepository
+import ru.enzolu.invest.domain.portfolio.Account
+import ru.enzolu.invest.domain.portfolio.AccountKind
 import ru.enzolu.invest.domain.portfolio.PortfolioSnapshot
 import ru.enzolu.invest.domain.portfolio.Position
 import ru.enzolu.invest.domain.policy.TradeSide
@@ -92,4 +105,73 @@ class WebShadowPortfolioMappingTest {
         webPortfolioState(true, 1, Result.failure(IllegalStateException()), null, now) shouldBe "UNAVAILABLE"
         webPortfolioState(true, 0, null, null, now) shouldBe "NO_ACCOUNT"
     }
+
+    @Test
+    fun `realized pnl follows the single active shadow account even without a portfolio snapshot`() {
+        val status = status(listOf(active, active.copy(id = 9, kind = AccountKind.REAL)))
+
+        status.pnl.realized?.amount?.toBigDecimal() shouldBe BigDecimal("2.000000000")
+        status.pnl.realizedComplete shouldBe true
+        status.pnl.unrealized shouldBe null
+        status.execution.orders shouldBe 4
+    }
+
+    @Test
+    fun `ambiguous or missing shadow account leaves both pnl values unknown`() {
+        for (accounts in listOf(emptyList(), listOf(active, active.copy(id = 8)), listOf(active.copy(id = null)))) {
+            status(accounts).pnl shouldBe WebShadowPnl()
+        }
+    }
+
+    @Test
+    fun `foreign snapshot cannot supply unrealized pnl`() {
+        val foreign = PortfolioSnapshot(
+            accountId = 8, tradingDate = today, takenAt = now, totalValue = Money.zero(CurrencyCode.RUB),
+            cash = Money.zero(CurrencyCode.RUB), positions = emptyList(),
+        )
+        val status = status(listOf(active), SandboxPortfolioReader { foreign })
+
+        status.pnl.unrealized shouldBe null
+        status.pnl.unrealizedComplete shouldBe false
+        status.portfolio shouldBe null
+    }
+
+    private val active = Account(7, "sandbox", AccountKind.SANDBOX_SHADOW, "sandbox", active = true)
+    private val now = Instant.parse("2026-12-21T12:00:00Z")
+    private val today = LocalDate.parse("2026-12-21")
+
+    private fun status(activeAccounts: List<Account>, reader: SandboxPortfolioReader? = null) = shadowStatusSource(
+        accounts = object : AccountRepository {
+            override fun findAllActive() = activeAccounts
+            override fun upsert(account: Account): Account = error("read only")
+            override fun findByBrokerAccountId(brokerAccountId: String): Account? = error("unused")
+        },
+        orders = object : ShadowOrderRepository {
+            override fun find(from: LocalDate, through: LocalDate) = listOf(
+                fill(8, TradeSide.BUY, "1", 4), fill(8, TradeSide.SELL, "5", 3),
+                fill(7, TradeSide.BUY, "10", 2), fill(7, TradeSide.SELL, "12", 1),
+            )
+            override fun insertPlanned(order: ShadowOrder): Boolean = error("read only")
+            override fun recordReceipt(idempotencyKey: String, receipt: SandboxOrderReceipt,
+                status: ShadowOrderStatus): Boolean = error("read only")
+        },
+        properties = TinvestProperties(sandboxEnabled = true),
+        shadow = Optional.empty(),
+        sandboxPortfolio = Optional.ofNullable(reader),
+        instruments = object : InstrumentRepository {
+            override fun findByUids(uids: Collection<InstrumentUid>) = emptyList<Instrument>()
+            override fun findByUid(uid: InstrumentUid): Instrument? = error("unused")
+            override fun upsert(instrument: Instrument): Unit = error("read only")
+        },
+        clock = Clock.fixed(now, ZoneOffset.UTC),
+    ).read()
+
+    private fun fill(accountId: Long, side: TradeSide, price: String, secondsAgo: Long) = ShadowOrder(
+        idempotencyKey = "fill-$secondsAgo", recommendationRunId = 1, issuedDate = today,
+        accountId = accountId, instrumentUid = InstrumentUid("share"), side = side,
+        requestedLots = 1, quantityUnits = BigDecimal.ONE, limitPrice = BigDecimal(price),
+        referencePrice = BigDecimal(price), createdAt = now.minusSeconds(secondsAgo),
+        status = ShadowOrderStatus.FILLED, brokerOrderId = "fill-$secondsAgo", executedLots = 1,
+        executedPrice = BigDecimal(price), executedCurrency = "RUB", receivedAt = now.minusSeconds(secondsAgo),
+    )
 }

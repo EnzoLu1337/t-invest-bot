@@ -51,6 +51,7 @@ class TinvestSandboxTrading(
             executedPrice = response.executedOrderPrice.takeIf { response.hasExecutedOrderPrice() }
                 ?.toDecimal()?.takeIf { it.signum() > 0 },
             receivedAt = Instant.now(),
+            executedCurrency = response.executedOrderPrice.currency.takeIf { it.isNotBlank() },
         )
     }
 
@@ -75,6 +76,7 @@ class TinvestSandboxTrading(
             executedPrice = response.executedOrderPrice.takeIf { response.hasExecutedOrderPrice() }
                 ?.toDecimal()?.takeIf { it.signum() > 0 },
             receivedAt = Instant.now(),
+            executedCurrency = response.executedOrderPrice.currency.takeIf { it.isNotBlank() },
         )
     }
 

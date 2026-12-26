@@ -15,6 +15,7 @@ class TinvestBondsTest {
     @Test fun `base catalogue checks both currencies and excludes blocked or ambiguous issues`() {
         val issue = Bond.newBuilder().setUid("one").setClassCode("TQOB").setLot(1).setTicker("SU26212RMFS9")
             .setIsin("RU000A0JTK38").setSector("government").setBuyAvailableFlag(true).setCurrency("rub")
+            .setMinPriceIncrement(ru.tinkoff.piapi.contract.v1.Quotation.newBuilder().setNano(10_000_000))
             .setNominal(MoneyValue.newBuilder().setCurrency("rub").setUnits(1000)).setForIisFlag(true).build()
         val fake = object : InstrumentsServiceGrpc.InstrumentsServiceImplBase() {
             override fun bonds(request: InstrumentsRequest, observer: StreamObserver<BondsResponse>) {
@@ -34,6 +35,7 @@ class TinvestBondsTest {
         }
         InProcessTinvest(fake).use {
             val result = TinvestBonds(it.channel, Clock.systemUTC()).listings().single()
+            result.instrument.bondTickPoints?.compareTo("0.01".toBigDecimal()) shouldBe 0
             result.instrument.ticker shouldBe issue.ticker
             result.instrument.isin shouldBe issue.isin
             result.forIis shouldBe true

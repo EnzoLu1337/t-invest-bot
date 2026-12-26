@@ -5,6 +5,15 @@ roadmap. Historical implementation plans retain their original checklists and
 are not active task lists. Runtime evidence belongs in
 [`HANDOFF.md`](../../../HANDOFF.md).
 
+## Local audit follow-up for stages 1–7
+
+[Recommendation integrity and reporting](2026-12-26-recommendation-integrity.md)
+tracks the post-baseline audit of `b3f49ca`. A1–D7 cover sandbox eligibility, price
+units, publication, evaluation, income, controls and diagnostics. Local verification
+is recorded in [the handoff](../../../HANDOFF.md). Deployment and read-only
+historical reconciliation remain separate. E1–E3 are optional future increments.
+The items below describe delivered baseline features, not audit clearance.
+
 ## Active follow-up for stages 2–6
 
 [Review, income and data quality](2026-12-26-review-income-and-data-quality.md) is implemented locally.

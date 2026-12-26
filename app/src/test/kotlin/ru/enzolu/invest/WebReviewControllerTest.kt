@@ -1,5 +1,11 @@
 package ru.enzolu.invest
 
+import ru.enzolu.invest.digest.check.CheckRequest
+import ru.enzolu.invest.digest.check.CheckSuggestion
+import ru.enzolu.invest.digest.check.ReviewCheckBinding
+import ru.enzolu.invest.domain.instrument.InstrumentType
+import ru.enzolu.invest.domain.instrument.InstrumentUid
+import ru.enzolu.invest.domain.money.CurrencyCode
 import io.kotest.matchers.shouldBe
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
@@ -61,23 +67,29 @@ class WebReviewControllerTest {
     fun `authenticated review route starts reads retries and checks without submission`() {
         val report = report()
         val source = FakeReviewSource(report)
-        val requests = mutableListOf<ru.enzolu.invest.config.WebCheckRequest>()
+        val requests = mutableListOf<CheckRequest>()
         val wired = WebReviewController(
             auth,
             provider(source),
             WebCheckExecutionSource { request -> requests += request; WebCheckResponse("ACCEPTED", "ok", false) },
             Clock.fixed(now, ZoneOffset.UTC),
-            WebReviewAccountResolver { runId, ref -> if (runId == 7L && ref == "A1") "broker-1" else null },
+            WebReviewAccountResolver { runId, ref, instrument -> if (runId == 7L && ref == "A1") binding("broker-1", instrument) else null },
         )
 
         wired.start(signedInitData(), ru.enzolu.invest.config.WebReviewRequest(accounts = listOf("A1"))).statusCode.value() shouldBe 202
-        wired.read(signedInitData(), 7).body shouldBe report
+        val presentation = wired.read(signedInitData(), 7).body as PortfolioReviewReport
+        presentation.copy(checkOptions = emptyList()) shouldBe report
+        val token = presentation.checkOptions.single().token
         wired.retry(signedInitData(), 7).statusCode.value() shouldBe 409
-        val checked = wired.check(signedInitData(), 7, 0)
+        val checked = wired.check(signedInitData(), 7, 0, token = token)
+        wired.check(signedInitData(), 7, 0, token = token).statusCode.value() shouldBe 409
 
         checked.statusCode.value() shouldBe 200
         (checked.body as WebCheckResponse).submitted shouldBe false
-        requests.single() shouldBe ru.enzolu.invest.config.WebCheckRequest("BUY", "SBER", "3", "123.45", "broker-1")
+        requests.single() shouldBe CheckRequest(
+            ru.enzolu.invest.domain.policy.TradeSide.BUY, "SBER", 3, "123.45".toBigDecimal(),
+            binding("broker-1", "I1").instrument, "broker-1", setOf(1L, 2L),
+        )
     }
 
     @Test
@@ -85,6 +97,22 @@ class WebReviewControllerTest {
         val wired = WebReviewController(auth, provider(FakeReviewSource(report())),
             WebCheckExecutionSource { error("account resolution must fail closed") }, Clock.fixed(now, ZoneOffset.UTC))
         wired.check(signedInitData(), 7, 0).statusCode.value() shouldBe 409
+    }
+
+    @Test
+    fun `ambiguous or malformed proposals do not default to a different quantity or price`() {
+        val proposal = report().candidates.last()
+        for (candidates in listOf(
+            listOf(proposal, proposal),
+            listOf(proposal.copy(attributes = mapOf("proposedLots" to "0"))),
+            listOf(proposal.copy(attributes = mapOf("proposedLots" to "3", "checkPrice" to "-1"))),
+        )) {
+            val wired = WebReviewController(auth, provider(FakeReviewSource(report().copy(candidates = candidates))),
+                WebCheckExecutionSource { error("invalid proposal") }, Clock.fixed(now, ZoneOffset.UTC),
+                WebReviewAccountResolver { _, _, instrument -> binding("smaller", instrument) })
+            (wired.read(signedInitData(), 7).body as PortfolioReviewReport).checkOptions.isEmpty() shouldBe true
+            wired.check(signedInitData(), 7, 0).statusCode.value() shouldBe 409
+        }
     }
 
     private fun absent() = object : ObjectProvider<PortfolioReviewSource> {
@@ -96,6 +124,23 @@ class WebReviewControllerTest {
         override fun iterator(): MutableIterator<PortfolioReviewSource> = mutableListOf<PortfolioReviewSource>().iterator()
         override fun stream(): java.util.stream.Stream<PortfolioReviewSource> = java.util.stream.Stream.empty()
         override fun orderedStream(): java.util.stream.Stream<PortfolioReviewSource> = java.util.stream.Stream.empty()
+    }
+
+    @Test
+    fun `check rejects altered target instrument and account membership before calculation`() {
+        var current = binding("broker-1", "I1")
+        val wired = WebReviewController(auth, provider(FakeReviewSource(report())),
+            WebCheckExecutionSource { error("must not calculate") }, Clock.fixed(now, ZoneOffset.UTC),
+            WebReviewAccountResolver { _, _, _ -> current })
+        fun issue() = (wired.read(signedInitData(), 7).body as PortfolioReviewReport).checkOptions.single().token
+        wired.check(signedInitData(), 7, 1, token = issue()).statusCode.value() shouldBe 409
+        wired.check(signedInitData(), 7, 0, "incoming", issue()).statusCode.value() shouldBe 409
+        val first = issue()
+        current = current.copy(instrument = current.instrument.copy(uid = InstrumentUid("new")))
+        wired.check(signedInitData(), 7, 0, token = first).statusCode.value() shouldBe 409
+        val second = issue()
+        current = current.copy(activeAccounts = setOf(1L))
+        wired.check(signedInitData(), 7, 0, token = second).statusCode.value() shouldBe 409
     }
 
     private fun provider(source: PortfolioReviewSource) = object : ObjectProvider<PortfolioReviewSource> {
@@ -178,4 +223,10 @@ class WebReviewControllerTest {
         body.contains("VALIDATION_FAILED") shouldBe true
         wired.retry(signedInitData(), view.runId).statusCode.value() shouldBe 202
     }
+    private fun binding(account: String, ref: String) = ReviewCheckBinding(
+        account,
+        CheckSuggestion(InstrumentUid(ref), if (ref == "CAND_2") "LKOH" else "SBER", InstrumentType.SHARE, 1, CurrencyCode.RUB),
+        setOf(1L, 2L),
+    )
+
 }

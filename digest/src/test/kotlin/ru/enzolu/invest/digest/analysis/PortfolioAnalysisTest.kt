@@ -59,6 +59,39 @@ import ru.enzolu.invest.domain.portfolio.PortfolioSnapshot
 import ru.enzolu.invest.domain.portfolio.Position
 
 class PortfolioAnalysisTest {
+
+    @Test
+    fun `unpriced foreign deposits suppress annual return without discarding independent TWR`() {
+        operations.saveAll(listOf(
+            operation("rub", "2025-10-30T09:00:00Z", OperationType.INPUT, "1000"),
+            operation("usd", "2025-10-30T09:00:00Z", OperationType.INPUT, "10").copy(amount = usd("10")),
+        ))
+        snapshots.save(balance(1, "2000"))
+        val result = analysis.analyze(sync.copy(snapshot = balance(0, "2000"))).returns
+        result.xirr shouldBe null
+        result.twr?.totalReturn shouldBe Ratio.ofPercent("0")
+    }
+
+    @Test
+    fun `a foreign withdrawal cannot be silently discarded`() {
+        val foreign = operation("withdraw", now.toString(), OperationType.OUTPUT, "-10").copy(amount = usd("-10"))
+        operations.saveAll(listOf(operation("rub", "2025-10-30T09:00:00Z", OperationType.INPUT, "1000"), foreign))
+        analysis.analyze(sync.copy(snapshot = balance(0, "2000"))).returns.xirr shouldBe null
+    }
+
+    @Test
+    fun `canceled zero and post snapshot foreign flows leave a valid XIRR intact`() {
+        val foreign = operation("withdraw", now.toString(), OperationType.OUTPUT, "-10").copy(amount = usd("-10"))
+        operations.saveAll(listOf(
+            operation("rub", "2025-10-30T09:00:00Z", OperationType.INPUT, "1000"),
+            foreign.copy(ts = now.plusNanos(1)),
+            foreign.copy(brokerOpId = "zero", amount = usd("0")),
+            foreign.copy(brokerOpId = "canceled", state = OperationState.CANCELED),
+        ))
+        val result = analysis.analyze(sync.copy(snapshot = balance(0, "2000"))).returns
+        result.xirr shouldBe Ratio.ofPercent("100")
+    }
+
     // Friday 2026-10-30 19:05 MSK.
     private val now = Instant.parse("2026-10-30T16:05:00Z")
     private val store = inMemoryMarketStore()
@@ -433,6 +466,7 @@ class PortfolioAnalysisTest {
             override fun reserveAgencyQuery(weekStart: java.time.LocalDate) = error("unexpected research")
             override fun append(check: ru.enzolu.invest.domain.market.RatingCheck) { checks[check.isin] = check }
             override fun latest(isins: Set<String>, asOf: Instant) = checks.filterKeys { it in isins }
+            override fun lastSuccessfulAt(isins: Set<String>, asOf: Instant) = error("unexpected status read")
         }
         val row = ru.enzolu.invest.domain.market.IssueRating("Agency", "AAA(RU)", date("2026-10-29"), "TBND", "NW")
         val source = ru.enzolu.invest.domain.port.IssueRatingSource { code, _ ->

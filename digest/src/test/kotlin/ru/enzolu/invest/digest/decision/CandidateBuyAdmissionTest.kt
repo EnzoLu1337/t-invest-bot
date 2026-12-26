@@ -55,6 +55,10 @@ class CandidateBuyAdmissionTest {
     @Test
     fun `accepted buy keeps candidate identity and model idea`() {
         CandidateBuyAdmission.admit(request, binding, complete, idea) shouldBe
+            CandidateBuyAdmission.Result.Rejected("benchmark-required")
+        val index = Fact("F3", FactMetric.INDEX_CLOSE, FactValue.Decimal(BigDecimal("600"), FactUnit.POINTS),
+            FactSource.MOEX_ISS, day, dimension = "MCFTR")
+        CandidateBuyAdmission.admit(request.copy(facts = request.facts + index), binding, complete, idea) shouldBe
             CandidateBuyAdmission.Result.Accepted(binding, idea)
     }
 
@@ -90,8 +94,19 @@ class CandidateBuyAdmissionTest {
             counterArgument = EvidenceStatement("Цена подтверждена [F5]", listOf("F5")),
             uncertainty = EvidenceStatement("НКД учтён [F5]", listOf("F5")),
         )
-        CandidateBuyAdmission.admit(bondRequest, bondBinding, complete, bondIdea, InstrumentType.BOND) shouldBe
-            CandidateBuyAdmission.Result.Accepted(bondBinding, bondIdea)
+        fun admit(vararg indices: Fact) = CandidateBuyAdmission.admit(
+            bondRequest.copy(facts = bondRequest.facts + indices), bondBinding, complete, bondIdea, InstrumentType.BOND)
+        val index = Fact("F6", FactMetric.INDEX_CLOSE, FactValue.Decimal(BigDecimal("600"), FactUnit.POINTS),
+            FactSource.MOEX_ISS, day, dimension = "RGBITR")
+        val rejected = CandidateBuyAdmission.Result.Rejected("benchmark-required")
+        admit() shouldBe rejected
+        admit(index.copy(metric = FactMetric.CURVE_YIELD)) shouldBe rejected
+        admit(index.copy(dimension = "MCFTR")) shouldBe rejected
+        admit(index.copy(value = FactValue.Decimal(BigDecimal.TEN, FactUnit.PERCENT))) shouldBe rejected
+        admit(index.copy(source = FactSource.TINVEST)) shouldBe rejected
+        admit(index.copy(date = day.minusDays(1))) shouldBe rejected
+        admit(index, index.copy(id = "F7")) shouldBe rejected
+        admit(index) shouldBe CandidateBuyAdmission.Result.Accepted(bondBinding, bondIdea)
     }
 
     @Test
@@ -116,7 +131,11 @@ class CandidateBuyAdmissionTest {
                 CurrencyCode.RUB), source = FactSource.MOEX_ISS) else it
         })
         CandidateBuyAdmission.admit(fundRequest, fundBinding, complete, fundIdea, InstrumentType.ETF) shouldBe
-            CandidateBuyAdmission.Result.Accepted(fundBinding, fundIdea)
+            CandidateBuyAdmission.Result.Rejected("benchmark-required")
+        val index = Fact("F3", FactMetric.INDEX_CLOSE, FactValue.Decimal(BigDecimal("600"), FactUnit.POINTS),
+            FactSource.MOEX_ISS, day, dimension = "MCFTR")
+        CandidateBuyAdmission.admit(fundRequest.copy(facts = fundRequest.facts + index), fundBinding, complete,
+            fundIdea, InstrumentType.ETF) shouldBe CandidateBuyAdmission.Result.Accepted(fundBinding, fundIdea)
     }
 
     @Test

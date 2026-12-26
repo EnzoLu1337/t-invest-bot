@@ -32,12 +32,25 @@ class WebAssistantCostDigestTest {
 
         val response = WebCostService(ledger, clock, 80).read()
 
-        response.state shouldBe "FRESH"
+        response.state shouldBe "PARTIAL"
         response.requests shouldBe 2
         response.successful shouldBe 1
         response.failed shouldBe 1
         response.remaining shouldBe 78
         response.costUsd shouldBe "0.12"
+    }
+
+    @org.junit.jupiter.api.Test
+    fun `unfinished reservations consume the limit without reporting failure or free usage`() {
+        val ledger = object : LlmLedger {
+            override fun reserve(at: Instant, task: LlmTask, model: String?, limit: Int) = 1L
+            override fun finish(id: Long, result: LlmUsage) = Unit
+            override fun calls(day: LocalDate) = listOf(LlmCall(LlmTask.DIGEST, "model", null))
+        }
+        val response = WebCostService(ledger, clock, 1).read()
+        response.failed shouldBe 0
+        response.remaining shouldBe 0
+        response.costUsd shouldBe null
     }
 
     @org.junit.jupiter.api.Test

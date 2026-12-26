@@ -8,6 +8,7 @@ import ru.enzolu.invest.digest.analysis.MarketCalendar
 import ru.enzolu.invest.digest.facts.DigestInput
 import ru.enzolu.invest.domain.digest.*
 import ru.enzolu.invest.domain.instrument.InstrumentType
+import ru.enzolu.invest.domain.instrument.InstrumentUid
 import ru.enzolu.invest.domain.money.CurrencyCode
 import ru.enzolu.invest.domain.money.Ratio
 import ru.enzolu.invest.domain.operation.OperationState
@@ -19,6 +20,7 @@ import ru.enzolu.invest.domain.time.moscowDate
 private data class Candidate(
     val draft: RecommendationDraft, val proposal: TradeProposal, val local: TradeContext,
     val index: Fact, val ordinal: Int, val reference: BigDecimal, val idea: TradeIdea,
+    val bondQuote: BondQuoteBasis?,
 )
 
 /** Load only the exact board and issue window, including positions since sold out. */
@@ -40,7 +42,20 @@ internal fun DigestInput.loadSessions(bars: ru.enzolu.invest.domain.port.MarketB
 
 /** Evaluate only scoped proposals. An ineligible row must never reserve cash. */
 internal fun DigestInput.assessTrades(request: DecisionRequest?, commentary: Commentary): DigestInput {
-    val ideas = (commentary as? Commentary.Valid)?.value?.trades.orEmpty()
+    val decisions = (commentary as? Commentary.Valid)?.value
+    val ideas = decisions?.trades.orEmpty()
+    val reviewDrafts = if (request?.portfolioReview == true) {
+        adaptReviewDecisions(request, decisions?.review.orEmpty())
+    } else emptyList()
+    val proposed = buildSet {
+        ideas.forEach { add(it.instrumentRef to it.accountRef) }
+        decisions?.review.orEmpty().forEach { decision ->
+            add(decision.instrumentRef to decision.accountRef)
+            decision.replacementInstrumentRef?.let { add(it to decision.accountRef) }
+        }
+    }
+    val ambiguousFacts = ambiguousCandidateFacts(request, proposed)
+    val conflicts = conflictingProposals(ideas, reviewDrafts) + ambiguousFacts
     val previous = previousRecommendations.associateBy { it.draft.uid }
     val notices = mutableListOf<String>()
     val reviews = mutableListOf<TradeReview>()
@@ -141,6 +156,7 @@ internal fun DigestInput.assessTrades(request: DecisionRequest?, commentary: Com
                 notices += "Решение отложено. Не удалось подтвердить инструмент."
                 continue
             }
+            if (uid in conflicts) continue
             if (candidateContext != null) {
                 if (idea.side != TradeSide.BUY) continue
                 when (val admission = CandidateBuyAdmission.admit(request, candidateContext.binding,
@@ -185,6 +201,8 @@ internal fun DigestInput.assessTrades(request: DecisionRequest?, commentary: Com
                     idea.validUntil <= sheet.date || idea.onEvent != null &&
                     (idea.levels?.min != null || idea.onEvent == idea.invalidateOn)) -> "EVENT"
                 account == null || state == null || !account.sync.snapshot.operationsSynced ||
+                    (accountRefsById.isNotEmpty() &&
+                        accountRefsById.entries.singleOrNull { it.value == ref }?.key != account.sync.snapshot.accountId) ||
                     state.totalRub.signum() <= 0 || state.holdings.any { it.pieces.signum() <= 0 || it.valueRub.signum() < 0 } ||
                     sheet.accounts.none { it.ref == ref && it.issues.isEmpty() && it.snapshotDate == sheet.date } -> "ACCOUNT"
                 else -> null
@@ -232,7 +250,7 @@ internal fun DigestInput.assessTrades(request: DecisionRequest?, commentary: Com
                 item.proposal.maxBudgetRub, outcome.amountRub, checked.plan.after.cashRub, item.reference,
                 snapshot.takenAt, requireNotNull(item.index.dimension), (item.index.value as FactValue.Decimal).amount,
                 item.proposal.confidence, policy.status == PolicyStatus.DRAFT, trade.instrumentType == InstrumentType.BOND,
-                item.idea.levels, item.idea.onEvent, item.idea.invalidateOn)
+                item.idea.levels, item.idea.onEvent, item.idea.invalidateOn, item.bondQuote)
             val review = item.idea.review
             if (review != null) {
                 val prior = previous.getValue(item.draft.uid)
@@ -243,9 +261,68 @@ internal fun DigestInput.assessTrades(request: DecisionRequest?, commentary: Com
             rows += item.draft.copy(blocks = emptySet(), trade = terms, evidence = (item.draft.evidence + item.index.id).distinct())
         }
     }
-    val reserved = (rows.map { it.uid } + active.map { it.draft.uid }).toSet()
-    return copy(recommendations = rows.distinctBy { it.uid } + bondWatch().filterNot { it.uid in reserved },
-        tradeNotices = notices, tradeCloses = closes, tradeTriggers = triggers, tradeReviews = reviews)
+    val reminders = bondWatch()
+    val reserved = conflicts + active.map { it.draft.uid }
+    val resolution = resolveRecommendations(
+        rows + reviewDrafts.map { it.draft }.filterNot { it.uid in conflicts },
+        reminders.filterNot { it.uid in reserved },
+    )
+    val warnings = (conflicts + resolution.conflicts).map { uid ->
+        val ref = instrumentUids.entries.singleOrNull { it.value == uid }?.key
+            ?: candidateBuyContexts.entries.singleOrNull { it.value.binding.uid == uid }?.key
+        val code = ref?.let { request?.instrumentCodes?.get(it) } ?: "Бумага"
+        if (uid in ambiguousFacts) "$code · не удалось однозначно связать данные с бумагой. Решение отложено."
+        else "$code · предложения противоречат друг другу по действию, счёту или условиям. Решение отложено."
+    }
+    return copy(recommendations = resolution.historyRows, reminders = reminders, recommendationConflicts = warnings,
+        tradeNotices = notices + warnings, tradeCloses = closes, tradeTriggers = triggers, tradeReviews = reviews)
+        .withIssuedCandidateFacts(request, proposed)
+}
+
+/** Reject an ambiguous citation before sizing. Renumbering it would change the archived model response. */
+private fun DigestInput.ambiguousCandidateFacts(
+    request: DecisionRequest?, proposed: Set<Pair<String, String>>,
+): Set<InstrumentUid> {
+    if (request == null || candidateBuyContexts.isEmpty() || proposed.isEmpty()) return emptySet()
+    val baseIds = sheet.facts.mapTo(mutableSetOf()) { it.id }
+    val counts = request.facts.groupingBy { it.id }.eachCount()
+    val byRef = request.facts.groupBy { it.instrumentRef }
+    return proposed.mapNotNullTo(mutableSetOf()) { (ref, account) ->
+        val row = candidateBuyContexts[ref] ?: return@mapNotNullTo null
+        row.binding.uid.takeIf {
+            row.binding.accountRef != account || sheet.instruments.any { it.ref == ref } ||
+                instrumentUids.any { (key, value) -> key != ref && value == row.binding.uid } ||
+                byRef[ref].orEmpty().any { fact -> fact.id in baseIds || counts[fact.id] != 1 }
+        }
+    }
+}
+
+/** Enrich the immutable publication only after validation. The input portfolio stays unchanged. */
+private fun DigestInput.withIssuedCandidateFacts(
+    request: DecisionRequest?, proposed: Set<Pair<String, String>>,
+): DigestInput {
+    if (request == null || candidateBuyContexts.isEmpty()) return this
+    val scoped = candidateBuyContexts.filter { (ref, context) ->
+        val binding = context.binding
+        (ref to binding.accountRef) in proposed && ref == binding.instrumentRef && request.instrumentCodes[ref] == binding.code &&
+            binding.uid == context.instrument.uid && binding.code == context.instrument.ticker &&
+            sheet.accounts.any { it.ref == binding.accountRef } && ref !in instrumentUids &&
+            recommendations.any { draft ->
+                val terms = draft.trade
+                draft.uid == binding.uid && draft.code == binding.code &&
+                    (terms == null || terms.accountId == binding.accountId && terms.accountRef == binding.accountRef)
+            }
+    }
+    if (scoped.isEmpty()) return this
+    val extra = request.facts.filter { fact ->
+        val row = scoped[fact.instrumentRef] ?: return@filter false
+        fact.accountRef == row.binding.accountRef && fact in row.facts && fact !in research.withheld
+    }
+    val instruments = scoped.map { (ref, row) -> DigestInstrument(ref, row.binding.code, row.binding.code) }
+    return copy(
+        sheet = sheet.copy(instruments = sheet.instruments + instruments, facts = sheet.facts + extra),
+        instrumentUids = instrumentUids + scoped.mapValues { it.value.binding.uid },
+    )
 }
 
 private fun blockedCandidateDraft(uid: ru.enzolu.invest.domain.instrument.InstrumentUid, code: String,
@@ -308,12 +385,7 @@ private fun DigestInput.resolve(
     val bond = instrument.type == InstrumentType.BOND
     val accrued = if (bond) held.accruedInterest?.takeIf { it.currency == CurrencyCode.RUB && it.amount.signum() >= 0 }
         ?.amount?.divide(held.quantity, BigMath.MC) ?: return null else BigDecimal.ZERO
-    val index = request.facts.singleOrNull {
-        it.metric == FactMetric.INDEX_CLOSE && it.source == FactSource.MOEX_ISS &&
-            it.dimension == (if (bond) "RGBITR" else "MCFTR") && it.date == MarketCalendar.expectedCloseDate(sheet.capturedAt)
-    } ?: return null
-    val benchmark = index.value as? FactValue.Decimal ?: return null
-    if (benchmark.unit != FactUnit.POINTS || benchmark.amount.signum() <= 0) return null
+    val index = request.tradeBenchmark(bond, MarketCalendar.expectedCloseDate(sheet.capturedAt)) ?: return null
     val evidence = request.facts.filter {
         (it.date == sheet.date || it.metric in setOf(FactMetric.PE_RATIO, FactMetric.DIVIDEND_YIELD) &&
             it.date in sheet.date.minusDays(7)..sheet.date) &&
@@ -348,7 +420,14 @@ private fun DigestInput.resolve(
     val proposal = TradeProposal(trade, idea.maxBudgetRub, idea.confidence, idea.validUntil,
         (idea.business.evidence + idea.reason.evidence + idea.valuation?.evidence.orEmpty()).toSet(),
         (idea.counterArgument.evidence + idea.uncertainty.evidence).toSet(), valuation)
-    return Candidate(draft, proposal, local, index, 4 + order, reference, idea)
+    val proof = if (bond && instrument.ticker == draft.code && position.series?.board == instrument.classCode &&
+        position.series.secid == draft.code) {
+        val bar = position.recentBars.singleOrNull { it.date == sheet.date }
+        instrument.bondQuote(bar, position.bond?.schedule, sheet.capturedAt, reference)?.takeIf {
+            it.accruedRub.multiply(held.quantity).compareTo(requireNotNull(held.accruedInterest).amount) == 0
+        }
+    } else null
+    return Candidate(draft, proposal, local, index, 4 + order, reference, idea, proof)
 }
 
 private fun DigestInput.resolveCandidate(
@@ -364,13 +443,18 @@ private fun DigestInput.resolveCandidate(
         account.policy?.state == null) return null
     if (idea.side != TradeSide.BUY || candidate.binding.accountRef != idea.accountRef ||
         candidate.binding.accountId != snapshot.accountId) return null
-    val benchmarkDimension = if (candidate.instrument.type == InstrumentType.BOND) "RGBITR" else "MCFTR"
-    val index = candidate.benchmark?.let { expected -> request.facts.singleOrNull { it.id == expected.id } }
-        ?: request.facts.singleOrNull { it.metric == FactMetric.INDEX_CLOSE && it.source == FactSource.MOEX_ISS &&
-            it.dimension == benchmarkDimension && it.date == sheet.date }
-        ?: return null
-    val benchmark = index.value as? FactValue.Decimal ?: return null
-    if (index.date != sheet.date || benchmark.amount.signum() <= 0) return null
+    val bond = candidate.instrument.type == InstrumentType.BOND
+    val index = request.tradeBenchmark(bond, MarketCalendar.expectedCloseDate(sheet.capturedAt)) ?: return null
+    if (candidate.benchmark != null && candidate.benchmark != index) return null
+    val close = candidate.facts.singleOrNull { it.metric == FactMetric.CLOSE_TO } ?: return null
+    if (!candidate.hasCurrentQuote(sheet.capturedAt) || close.date != index.date ||
+        request.facts.singleOrNull { it.id == close.id } != close) return null
+    val proof = candidate.bondQuote?.takeIf {
+        bond && it.board == candidate.instrument.classCode &&
+            it.matches(uid, draft.code, sheet.date, candidate.priceRub) &&
+            it.nominalRub.compareTo(candidate.instrument.nominal?.amount ?: return null) == 0 &&
+            candidate.instrument.nominal?.currency == CurrencyCode.RUB && candidate.instrument.bondTickPoints == it.tickPoints
+    }
     val evidence = candidate.tradeEvidence.filterValues { it.date <= sheet.date }
     // Outside-portfolio candidates have no average purchase price. Zero loss
     // means averaging-down guard is inapplicable to their first lot.
@@ -393,5 +477,5 @@ private fun DigestInput.resolveCandidate(
     val proposal = TradeProposal(trade, idea.maxBudgetRub, idea.confidence, idea.validUntil,
         (idea.business.evidence + idea.reason.evidence + idea.valuation?.evidence.orEmpty()).toSet(),
         (idea.counterArgument.evidence + idea.uncertainty.evidence).toSet(), valuation)
-    return Candidate(draft, proposal, local, index, 4 + order, candidate.priceRub, idea)
+    return Candidate(draft, proposal, local, index, 4 + order, candidate.priceRub, idea, proof)
 }

@@ -19,6 +19,7 @@ data class AutomaticShadowRun(
     val skipped: Int,
     val reconciled: Int,
     val reason: String? = null,
+    val unverifiedBonds: Int = 0,
 )
 
 /** Owner-private sandbox workflow. The bean exists only when sandbox trading is explicitly enabled. */
@@ -57,14 +58,18 @@ class ShadowOrderService(
         val existing = orders.find(today.minusDays(365), today).mapTo(hashSetOf()) { it.idempotencyKey }
         var submitted = 0
         var skipped = 0
-        history.unsettled(today)
+        var unverifiedBonds = 0
+        history.officialUnsettled(today)
             .filter { recommendation ->
                 recommendation.deliveredAt?.atZone(MOSCOW)?.toLocalDate() == today &&
                     recommendation.draft.validUntil >= today
             }
             .forEach { recommendation ->
-                when (val plan = ShadowOrderPlanner.plan(recommendation, account, existing)) {
-                    is ShadowOrderPlan.Rejected -> skipped++
+                when (val plan = ShadowOrderPlanner.plan(recommendation, account, existing, today)) {
+                    is ShadowOrderPlan.Rejected -> {
+                        skipped++
+                        if (plan.reason == "BOND_PRICE_UNVERIFIED") unverifiedBonds++
+                    }
                     is ShadowOrderPlan.Accepted -> try {
                         executor.submit(account, plan.intent)
                         existing += plan.intent.idempotencyKey
@@ -75,7 +80,8 @@ class ShadowOrderService(
                     }
                 }
             }
-        return AutomaticShadowRun(submitted, skipped, reconciled)
+        return AutomaticShadowRun(submitted, skipped, reconciled,
+            "BOND_PRICE_UNVERIFIED".takeIf { unverifiedBonds > 0 }, unverifiedBonds)
     }
 
     private fun importAccounts(): String {
@@ -105,7 +111,18 @@ class ShadowOrderService(
         val counts = ShadowOrderStatus.entries.joinToString(", ") { status ->
             "${status.name.lowercase()}=${rows.count { it.status == status }}"
         }
-        return "<b>Shadow</b>\nЗа последние 30 дней: $counts\nИсполнитель включён явно через TINVEST_SANDBOX_ENABLED."
+        val blocked = unverifiedBonds(today, rows.mapTo(hashSetOf()) { it.idempotencyKey })
+        val warning = if (blocked == 0) "" else
+            "\nЗаблокировано заявок по облигациям: $blocked. Не подтверждена цена в пунктах (BOND_PRICE_UNVERIFIED)."
+        return "<b>Shadow</b>\nЗа последние 30 дней: $counts\nИсполнитель включён явно через TINVEST_SANDBOX_ENABLED.$warning"
+    }
+
+    fun unverifiedBonds(today: LocalDate, existing: Set<String>): Int {
+        val account = accounts.findAllActive().singleOrNull { it.kind == AccountKind.SANDBOX_SHADOW } ?: return 0
+        return history.officialUnsettled(today).count {
+            it.deliveredAt?.atZone(MOSCOW)?.toLocalDate() == today && it.draft.validUntil >= today &&
+                ShadowOrderPlanner.plan(it, account, existing, today) == ShadowOrderPlan.Rejected("BOND_PRICE_UNVERIFIED")
+        }
     }
 
     private fun reconcile(): String {
@@ -122,8 +139,8 @@ class ShadowOrderService(
         if (accountList.size > 1) return "Найдено несколько активных sandbox-счетов. Операция остановлена."
         val account = accountList.single()
         val today = clock.instant().atZone(MOSCOW).toLocalDate()
-        val recommendations = history.unsettled(today)
-            .filter { it.draft.code.equals(code, ignoreCase = true) }
+        val recommendations = history.officialUnsettled(today)
+            .filter { it.draft.code.equals(code, ignoreCase = true) && it.draft.validUntil >= today }
         if (recommendations.size != 1) {
             return if (recommendations.isEmpty()) "Активная рекомендация для ${code.uppercase()} не найдена."
             else "Для ${code.uppercase()} найдено несколько рекомендаций. Операция остановлена."
@@ -133,7 +150,7 @@ class ShadowOrderService(
             return "Рекомендация ${code.uppercase()} привязана к другому счёту. Операция остановлена."
         }
         val existing = orders.find(today.minusDays(365), today).mapTo(hashSetOf()) { it.idempotencyKey }
-        return when (val plan = ShadowOrderPlanner.plan(recommendation, account, existing)) {
+        return when (val plan = ShadowOrderPlanner.plan(recommendation, account, existing, today)) {
             is ShadowOrderPlan.Rejected -> "Sandbox-заявка отклонена: ${plan.reason}."
             is ShadowOrderPlan.Accepted -> {
                 val receipt = executor.submit(account, plan.intent)

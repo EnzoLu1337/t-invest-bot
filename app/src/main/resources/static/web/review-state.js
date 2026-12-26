@@ -5,7 +5,7 @@
     return generation === latest && (!reviewAt || (Number.isFinite(observedAt) && observedAt >= reviewAt));
   }
 
-  function createReviewState(load, renderReport, renderStatus, stale, onAccepted) {
+  function createReviewState(load, renderReport, renderStatus, stale, onAccepted, renderBudget) {
     var generation = 0;
     var current = null;
 
@@ -38,11 +38,13 @@
 
     async function refresh() {
       var id = begin();
-      try {
-        acceptStatus(id, await load("/api/web/status"));
-      } catch (_) {
-        if (isCurrent(id)) stale();
-      }
+      const status = load("/api/web/status").then(value => acceptStatus(id, value))
+        .catch(() => { if (isCurrent(id)) stale(); });
+      if (!renderBudget) return status;
+      const budget = load("/api/web/cost")
+        .then(value => { if (isCurrent(id)) renderBudget(value); })
+        .catch(() => { if (isCurrent(id)) renderBudget({ state: "UNAVAILABLE", message: "Расходы не обновлены" }); });
+      await Promise.all([status, budget]);
     }
 
     function afterReview(report) {

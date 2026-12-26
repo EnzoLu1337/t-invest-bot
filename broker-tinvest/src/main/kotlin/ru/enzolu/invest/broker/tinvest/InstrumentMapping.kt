@@ -75,4 +75,9 @@ internal fun Bond.bondFlags(): Set<BondFlag> = buildSet {
     if (subordinatedFlag) add(BondFlag.SUBORDINATED)
 }
 
+internal fun Bond.tickPoints(): java.math.BigDecimal? =
+    minPriceIncrement.toDecimal().takeIf { it.signum() > 0 && nominal.toMoneyOrNull()?.let { value ->
+        value.currency == CurrencyCode.RUB && value.amount.signum() > 0
+    } == true }?.stripTrailingZeros()
+
 internal fun Bond.currentNominal(): Money = nominal.toMoneyOrNull() ?: initialNominal.toMoney()

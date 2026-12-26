@@ -14,9 +14,28 @@ class ShadowExecutionQualityTest {
         java.time.LocalDate.parse("2026-12-01"))
 
     @Test
+    fun `a legacy bond fill keeps its volume without comparing points and rubles`() {
+        val quality = ShadowExecutionEvaluator.evaluate(intent.copy(bond = true),
+            SandboxOrderReceipt("order", 4, 2, "PARTIAL", BigDecimal("10"), Instant.EPOCH))
+        quality.status shouldBe ShadowFillStatus.PARTIAL
+        quality.fillRatio shouldBe BigDecimal("0.500000000000")
+        quality.adverseSlippage shouldBe null
+    }
+
+    @Test
+    fun `untyped and non-ruble receipts preserve fills but have no comparable slippage`() {
+        for (currency in listOf(null, "pt.", "USD")) {
+            val result = ShadowExecutionEvaluator.evaluate(intent, SandboxOrderReceipt("order", 4, 4,
+                "FILLED", BigDecimal("102"), Instant.EPOCH, currency))
+            result.status shouldBe ShadowFillStatus.FILLED
+            result.adverseSlippage shouldBe null
+        }
+    }
+
+    @Test
     fun `filled buy reports adverse slippage against recommendation reference`() {
         val result = ShadowExecutionEvaluator.evaluate(intent,
-            SandboxOrderReceipt("order", 4, 4, "EXECUTION_REPORT_STATUS_FILL", BigDecimal("102"), Instant.EPOCH))
+            SandboxOrderReceipt("order", 4, 4, "EXECUTION_REPORT_STATUS_FILL", BigDecimal("102"), Instant.EPOCH, "rub"))
 
         result.status shouldBe ShadowFillStatus.FILLED
         result.fillRatio shouldBe BigDecimal("1.000000000000")
@@ -27,7 +46,7 @@ class ShadowExecutionQualityTest {
     fun `partial sell reports lower price as adverse and keeps missing price unknown`() {
         val sell = intent.copy(side = TradeSide.SELL)
         val partial = ShadowExecutionEvaluator.evaluate(sell,
-            SandboxOrderReceipt("order", 4, 2, "PARTIAL", BigDecimal("98"), Instant.EPOCH))
+            SandboxOrderReceipt("order", 4, 2, "PARTIAL", BigDecimal("98"), Instant.EPOCH, "RUB"))
         val unknown = ShadowExecutionEvaluator.evaluate(intent,
             SandboxOrderReceipt("order", 4, 0, "NEW", null, Instant.EPOCH))
 

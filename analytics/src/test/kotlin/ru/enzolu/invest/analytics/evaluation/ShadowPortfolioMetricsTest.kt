@@ -36,6 +36,12 @@ class ShadowPortfolioMetricsTest {
 
         result.unrealized?.amount shouldBe BigDecimal("20.000000000")
         result.realized?.amount shouldBe BigDecimal("8.000000000")
+        for (unverified in listOf(sell.copy(bond = true), sell.copy(executedCurrency = "pt."),
+            sell.copy(executedCurrency = null))) {
+            val incomplete = ShadowPortfolioMetrics.calculate(snapshot, listOf(buy, unverified))
+            incomplete.realizedComplete shouldBe false
+            incomplete.realized shouldBe null
+        }
         result.realizedComplete shouldBe true
         result.unrealizedComplete shouldBe true
     }
@@ -62,6 +68,35 @@ class ShadowPortfolioMetricsTest {
         result.realizedComplete shouldBe false
     }
 
+    @Test
+    fun `a sale cannot draw inventory from a prior account and unmatched sales have no known result`() {
+        val uid = InstrumentUid("share-1")
+        val buy = order(uid, TradeSide.BUY, "1", "10", "1", "2026-12-20T10:00:00Z")
+        val sell = order(uid, TradeSide.SELL, "1", "12", "1", "2026-12-21T10:00:00Z").copy(accountId = 8)
+        for (orders in listOf(listOf(buy, sell), listOf(sell))) {
+            val result = ShadowPortfolioMetrics.calculate(null, orders)
+            result.realized shouldBe null
+            result.realizedComplete shouldBe false
+        }
+    }
+
+    @Test
+    fun `foreign unpriced fills do not hide a proven break-even sale for the snapshot account`() {
+        val uid = InstrumentUid("share-1")
+        val buy = order(uid, TradeSide.BUY, "1", "10", "1", "2026-12-20T10:00:00Z")
+        val sell = order(uid, TradeSide.SELL, "1", "10", "1", "2026-12-21T10:00:00Z")
+        val unknown = buy.copy(accountId = 8, executedCurrency = null)
+        val snapshot = PortfolioSnapshot(
+            accountId = 7, tradingDate = sell.issuedDate, takenAt = sell.createdAt,
+            totalValue = Money.zero(CurrencyCode.RUB), cash = Money.zero(CurrencyCode.RUB), positions = emptyList(),
+        )
+
+        val result = ShadowPortfolioMetrics.calculate(snapshot, listOf(unknown, buy, sell))
+
+        result.realized shouldBe Money.zero(CurrencyCode.RUB)
+        result.realizedComplete shouldBe true
+    }
+
     private fun order(
         uid: InstrumentUid,
         side: TradeSide,
@@ -85,6 +120,7 @@ class ShadowPortfolioMetricsTest {
         brokerOrderId = "broker-${side.name}",
         executedLots = lots.toLong(),
         executedPrice = BigDecimal(price),
+        executedCurrency = "rub",
         receivedAt = Instant.parse(createdAt),
     )
 }

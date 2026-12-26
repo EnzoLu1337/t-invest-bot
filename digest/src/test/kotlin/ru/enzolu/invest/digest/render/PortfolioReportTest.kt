@@ -161,6 +161,14 @@ class PortfolioReportTest {
     private val report = PortfolioReport(PortfolioRenderer())
 
     @Test
+    fun `unavailable foreign cash flow valuation is explained alongside the independent TWR`() {
+        val analysis = fullAnalysis.copy(returns = fullAnalysis.returns.copy(xirr = null, unpricedExternalFlow = true))
+        val text = report.render(listOf(analysis), stale = false)
+        text shouldContain "XIRR с первой операции: нет подтверждённого эквивалента перевода в валюте счёта"
+        text shouldContain "TWR"
+    }
+
+    @Test
     fun `full account report`() {
         report.render(listOf(fullAnalysis), stale = false) shouldBe nb(
             """
@@ -253,6 +261,8 @@ class PortfolioReportTest {
     fun `an empty account is one line without sections`() {
         val empty = PortfolioSnapshot(1, date("2026-10-30"), now, rub("0"), rub("0"), emptyList())
 
+        val unpriced = bareAnalysis(empty).copy(returns = Returns(null, null, null, unpricedExternalFlow = true))
+        report.render(listOf(unpriced), stale = false) shouldContain "нет подтверждённого эквивалента перевода"
         report.render(listOf(bareAnalysis(empty)), stale = false) shouldBe "<b>Портфель</b>\n\n<b>Брокерский счёт</b> · счёт пуст"
     }
 

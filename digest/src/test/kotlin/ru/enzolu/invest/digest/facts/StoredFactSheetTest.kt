@@ -51,9 +51,12 @@ import ru.enzolu.invest.digest.run.RunReply
 import ru.enzolu.invest.domain.digest.Commentary
 import ru.enzolu.invest.digest.decision.assessTrades
 import ru.enzolu.invest.digest.decision.CandidateBuyContext
+import ru.enzolu.invest.digest.decision.bondQuote
 import ru.enzolu.invest.digest.decision.loadSessions
 import ru.enzolu.invest.digest.decision.loadDividendSignals
 import ru.enzolu.invest.domain.digest.TradeIdea
+import ru.enzolu.invest.domain.digest.ReviewDecision
+import ru.enzolu.invest.domain.review.ReviewAction
 import ru.enzolu.invest.domain.digest.DecisionSet
 import ru.enzolu.invest.domain.digest.DigestRole
 import ru.enzolu.invest.domain.digest.EvidenceStatement
@@ -104,6 +107,7 @@ import ru.enzolu.invest.domain.port.FundamentalSample
 import ru.enzolu.invest.domain.port.FundamentalsHistory
 import ru.enzolu.invest.domain.port.SnapshotFlags
 import ru.enzolu.invest.domain.port.Ttm
+import ru.enzolu.invest.domain.policy.TradeSide
 import ru.enzolu.invest.domain.port.CandidateBuyBinding
 import ru.enzolu.invest.domain.port.CandidatePromotionEvidence
 import ru.enzolu.invest.analytics.policy.TradeEvidence
@@ -297,6 +301,26 @@ class StoredFactSheetTest {
         accepted.lots shouldBe 2
         accepted.lotSize shouldBe 2
         accepted.cashAfterRub.compareTo(BigDecimal("849.68")) shouldBe 0
+        val sell = ReviewDecision(ReviewAction.SELL, first.accountRef, first.instrumentRef,
+            reason = first.reason, counterArgument = first.counterArgument, uncertainty = first.uncertainty)
+        fun review(decision: ReviewDecision): DigestInput {
+            val model = DecisionSet(false, listOf(first.reason), emptyList(), emptyList(), listOf(first), listOf(decision))
+            return input.assessTrades(request.copy(portfolioReview = true), Commentary.Valid(model))
+        }
+        review(sell).recommendations.single().trade shouldBe accepted
+        for (conflicting in listOf(sell.copy(action = ReviewAction.BUY), sell.copy(accountRef = "A2"))) {
+            val skipped = review(conflicting)
+            skipped.recommendations shouldBe emptyList()
+            skipped.recommendationConflicts.single() shouldContain "SAME"
+            skipped.tradeReviews shouldBe emptyList()
+        }
+        val replacement = review(sell.copy(action = ReviewAction.REPLACE, replacementInstrumentRef = second.instrumentRef))
+        replacement.recommendations.none { it.trade != null } shouldBe true
+        replacement.recommendationConflicts.single() shouldContain "SAME"
+        check(first, source = input.copy(accountRefsById = mapOf(1L to "A1", 2L to "A1")))
+            .recommendations.single().blocks shouldBe setOf("ACCOUNT")
+        check(first, source = input.copy(accountRefsById = mapOf(2L to "A1")))
+            .recommendations.single().blocks shouldBe setOf("ACCOUNT")
         val levels = ru.enzolu.invest.domain.digest.PriceLevels(BigDecimal("190"), BigDecimal("210"), BigDecimal("180"))
         val ranged = check(first.copy(levels = levels)).recommendations.single()
         val trade = requireNotNull(ranged.trade)
@@ -437,6 +461,22 @@ class StoredFactSheetTest {
     }
 
     @Test
+    fun `a wrong unit cannot be promoted to an index close by the market snapshot`() {
+        val index = DailyBar("RGBITR", "SNDX", today, BigDecimal("600"), QuoteUnit.POINTS, null)
+        val overview = ru.enzolu.invest.digest.analysis.MarketOverview(marketStore, Clock.fixed(now, ZoneOffset.UTC))
+        fun hasIndex(market: MarketSnapshot) = source(listOf(stored(account(1), snapshot(1))), market).build(now)
+            .sheet.facts.any { it.metric == FactMetric.INDEX_CLOSE && it.dimension == "RGBITR" }
+        marketStore.bars.saveAll(listOf(index.copy(unit = QuoteUnit.CURRENCY)))
+        hasIndex(overview.snapshot()) shouldBe false
+        marketStore.bars.saveAll(listOf(index))
+        val correct = overview.snapshot()
+        hasIndex(correct) shouldBe true
+        hasIndex(correct.copy(indices = correct.indices.map {
+            if (it.series.secid == "RGBITR") it.copy(series = it.series.copy(board = "RTSI")) else it
+        })) shouldBe false
+    }
+
+    @Test
     fun `fixed OFZ uses fresh issue yield, a curve and accrued interest per bond`() {
         val bond = instrument(share, "BOND").copy(type = InstrumentType.BOND, classCode = "TQOB",
             nominal = money("200"), sector = "government")
@@ -478,7 +518,32 @@ class StoredFactSheetTest {
         val changed = idea.copy(reason = reason.copy(text = "Новая оценка доходности выпуска"))
         repeat(changed, priorBuy.copy(at = now.minusSeconds(10))).blocks shouldBe setOf("REPEAT")
         repeat(changed, priorBuy).blocks shouldBe emptySet()
-        requireNotNull(result(idea).trade).amountRub.compareTo(BigDecimal("404.1616")) shouldBe 0
+        val terms = requireNotNull(result(idea).trade)
+        terms.amountRub.compareTo(BigDecimal("404.1616")) shouldBe 0
+        terms.referenceRub.compareTo(BigDecimal("202")) shouldBe 0
+        val proof = requireNotNull(terms.bondQuote)
+        proof.nominalRub.compareTo(BigDecimal("200")) shouldBe 0
+        proof.accruedRub.compareTo(BigDecimal("2")) shouldBe 0
+        proof.cleanPoints.compareTo(BigDecimal("100")) shouldBe 0
+        proof.nominalValidThrough shouldBe today.plusYears(1).minusDays(1)
+        proof.matches(share, "BOND", today, terms.referenceRub) shouldBe true
+        fun mismatched(bar: DailyBar) = source.copy(analyses = source.analyses.mapValues { (_, account) ->
+            account.copy(positions = account.positions.map { it.copy(recentBars = listOf(bar)) })
+        }).assessTrades(request, Commentary.Valid(DecisionSet(false, listOf(reason), emptyList(), emptyList(),
+            listOf(idea)))).recommendations.single().trade?.bondQuote
+        val bar = bars(BigDecimal.TEN).first()
+        fun evidence(terms: BondSchedule?) = bond.bondQuote(bar, terms, now, BigDecimal("202"))
+        evidence(null)?.nominalValidThrough shouldBe null
+        evidence(schedule.copy(amortizations = listOf(Amortization(today.plusDays(2), BigDecimal.ZERO, false))))
+            ?.nominalValidThrough shouldBe null
+        evidence(schedule.copy(amortizations = listOf(Amortization(today.plusDays(2), BigDecimal("50"), false),
+            Amortization(today.plusYears(1), BigDecimal("150"), true))))?.nominalValidThrough shouldBe today.plusDays(1)
+        evidence(schedule.copy(amortizations = listOf(Amortization(today.plusDays(2), BigDecimal("150"), true))))
+            ?.nominalValidThrough shouldBe null
+        mismatched(bar.copy(board = "TQCB")) shouldBe null
+        mismatched(bar.copy(accruedInterest = null)) shouldBe null
+        mismatched(bar.copy(close = BigDecimal("101"))) shouldBe null
+        mismatched(bar.copy(date = today.minusDays(1))) shouldBe null
         result(idea.copy(maxBudgetRub = BigDecimal("404"))).blocks shouldBe setOf("BUDGET")
         result(idea.copy(valuation = reason.copy(text = "Доходность", evidence = listOf(yield.id)))).blocks shouldBe setOf("VALUATION")
         val pe = ru.enzolu.invest.domain.digest.Fact(
@@ -1830,7 +1895,7 @@ class StoredFactSheetTest {
 
     @Test
     fun `accepted outside candidate enters local pro forma and official recommendation`() {
-        val base = analytical(snapshot(1, total = money("1050"), cash = money("1050"), positions = emptyList()))
+        val base = analytical(snapshot(1, total = money("105000"), cash = money("105000"), positions = emptyList()))
         val accountRef = base.analyses.keys.single()
         val candidateUid = InstrumentUid("uid-candidate")
         val candidateRef = "I-CANDIDATE"
@@ -1840,12 +1905,12 @@ class StoredFactSheetTest {
             ru.enzolu.invest.domain.market.SecurityInfo("CAND", "EMITTER-CAND", null, null, false, false, now,
                 "common_share", qualifiedOnly = false), null, null, now)
             .copy(averageTradedValue20 = BigDecimal("100000000"))
-        val benchmark = ru.enzolu.invest.domain.digest.Fact("F3", FactMetric.INDEX_CLOSE,
+        val benchmark = ru.enzolu.invest.domain.digest.Fact("F900003", FactMetric.INDEX_CLOSE,
             FactValue.Decimal(BigDecimal("4000"), FactUnit.POINTS), FactSource.MOEX_ISS, today, dimension = "MCFTR")
-        val pe = ru.enzolu.invest.domain.digest.Fact("F1", FactMetric.PE_RATIO,
+        val pe = ru.enzolu.invest.domain.digest.Fact("F900001", FactMetric.PE_RATIO,
             FactValue.Decimal(BigDecimal("8"), FactUnit.RATIO), FactSource.TINVEST, today,
             accountRef = accountRef, instrumentRef = candidateRef)
-        val quote = ru.enzolu.invest.domain.digest.Fact("F2", FactMetric.CLOSE_TO,
+        val quote = ru.enzolu.invest.domain.digest.Fact("F900002", FactMetric.CLOSE_TO,
             FactValue.Decimal(BigDecimal("100"), FactUnit.RUB_PER_UNIT, rub), FactSource.MOEX_ISS, today,
             accountRef = accountRef, instrumentRef = candidateRef)
         val request = ru.enzolu.invest.domain.digest.DecisionRequest(
@@ -1857,15 +1922,15 @@ class StoredFactSheetTest {
         fun statement(text: String, id: String) = EvidenceStatement("$text [$id]", listOf(id))
         val idea = TradeIdea(accountRef, candidateRef, ru.enzolu.invest.domain.policy.TradeSide.BUY, 1,
             BigDecimal("300"), ru.enzolu.invest.domain.policy.Confidence.HIGH, today.plusDays(30), 180,
-            statement("Компания прибыльна", "F1"), statement("Оценка ниже порога", "F1"),
-            statement("Цена подтверждена", "F2"), statement("Цена может снизиться", "F2"),
-            statement("Отчётность требует обновления", "F1"))
+            statement("Компания прибыльна", "F900001"), statement("Оценка ниже порога", "F900001"),
+            statement("Цена подтверждена", "F900002"), statement("Цена может снизиться", "F900002"),
+            statement("Отчётность требует обновления", "F900001"))
         val context = CandidateBuyContext(
-            CandidateBuyBinding(candidateUid, 1, accountRef, "CAND", setOf("F1", "F2"), candidateRef),
+            CandidateBuyBinding(candidateUid, 1, accountRef, "CAND", setOf("F900001", "F900002"), candidateRef),
             CandidatePromotionEvidence(true, true, true, true, true, false), candidateInstrument, candidateProfile,
             BigDecimal("50"), benchmark, mapOf(
-                "F1" to TradeEvidence(today, valuation = true), "F2" to TradeEvidence(today),
-                "F3" to TradeEvidence(today),
+                "F900001" to TradeEvidence(today, valuation = true), "F900002" to TradeEvidence(today),
+                "F900003" to TradeEvidence(today),
             ),
         )
         val full = context.copy(priceRub = BigDecimal("100.00"), facts = listOf(pe, quote))
@@ -1906,14 +1971,165 @@ class StoredFactSheetTest {
             "CAND_2" to full.copy(binding = full.binding.copy(instrumentRef = "CAND_2"))))
             .candidateBuyContexts.isEmpty() shouldBe true
 
-        val result = base.copy(
+        fun assess(row: CandidateBuyContext, projected: ru.enzolu.invest.domain.digest.DecisionRequest) = base.copy(
             instrumentUids = base.instrumentUids + (candidateRef to candidateUid),
-            candidateBuyContexts = mapOf(candidateRef to context),
-        ).assessTrades(request, Commentary.Valid(DecisionSet(false, emptyList(), emptyList(), emptyList(), listOf(idea))))
+            candidateBuyContexts = mapOf(candidateRef to row),
+        ).assessTrades(projected, Commentary.Valid(DecisionSet(false, emptyList(), emptyList(), emptyList(), listOf(idea))))
+            .recommendations.single()
+        assess(context, request).blocks shouldBe setOf("PRICE")
+        assess(full.copy(priceRub = BigDecimal("50")), request).blocks shouldBe setOf("PRICE")
+        val verified = quote.copy(value = FactValue.Decimal(BigDecimal("50"), FactUnit.RUB_PER_UNIT, rub))
+        val result = assess(context.copy(facts = listOf(pe, verified)), request.copy(facts = listOf(pe, verified, benchmark)))
+        result.blocks shouldBe emptySet()
+        result.action shouldBe ru.enzolu.invest.domain.digest.Advice.BUY
+        result.trade?.referenceRub shouldBe BigDecimal("50")
 
-        result.recommendations.single().blocks shouldBe emptySet()
-        result.recommendations.single().action shouldBe ru.enzolu.invest.domain.digest.Advice.BUY
-        result.recommendations.single().trade?.referenceRub shouldBe BigDecimal("50")
+        val source = base.copy(sheet = base.sheet.copy(
+            accounts = base.sheet.accounts.map { it.copy(factIds = emptyList()) },
+            facts = listOf(benchmark), instruments = emptyList(),
+        )).withCandidateBuyContexts(mapOf(candidateRef to context.copy(facts = listOf(pe, verified))))
+        val projection = request.copy(facts = listOf(pe, verified, benchmark))
+        val assessed = source.assessTrades(projection,
+            Commentary.Valid(DecisionSet(false, emptyList(), emptyList(), emptyList(), listOf(idea))))
+        assessed.recommendations.single().blocks shouldBe emptySet()
+        assessed.sheet.facts.map { it.id }.toSet() shouldBe setOf("F900001", "F900002", "F900003")
+        assessed.instrumentUids[candidateRef] shouldBe candidateUid
+        assessed.sheet.instruments.single { it.ref == candidateRef }.code shouldBe "CAND"
+        source.sheet.facts shouldBe listOf(benchmark)
+        // The same security can be screened for both accounts while only one proposal is issued.
+        val otherRef = "I-SECOND"
+        val otherPe = pe.copy(id = "F900007", accountRef = "A2", instrumentRef = otherRef)
+        val second = context.copy(
+            binding = context.binding.copy(accountId = 2L, accountRef = "A2", instrumentRef = otherRef,
+                evidenceIds = setOf(otherPe.id)), facts = listOf(otherPe),
+        )
+        val both = source.copy(
+            accountRefsById = source.accountRefsById + (2L to "A2"),
+            sheet = source.sheet.copy(accounts = source.sheet.accounts + source.sheet.accounts.single().copy(ref = "A2")),
+        ).withCandidateBuyContexts(source.candidateBuyContexts + (otherRef to second))
+        val scoped = both.assessTrades(projection.copy(facts = projection.facts + otherPe,
+            instrumentCodes = projection.instrumentCodes + (otherRef to "CAND")),
+            Commentary.Valid(DecisionSet(false, emptyList(), emptyList(), emptyList(), listOf(idea))))
+        scoped.instrumentUids shouldBe assessed.instrumentUids
+        scoped.sheet.facts shouldBe assessed.sheet.facts
+        val alias = source.copy(instrumentUids = mapOf("HELD" to candidateUid))
+            .assessTrades(projection, Commentary.Valid(DecisionSet(false, emptyList(), emptyList(), emptyList(), listOf(idea))))
+        alias.instrumentUids shouldBe mapOf("HELD" to candidateUid)
+        alias.recommendations shouldBe emptyList()
+        val otherFact = benchmark.copy(id = verified.id, dimension = "RGBITR")
+        val conflicting = source.copy(sheet = source.sheet.copy(facts = source.sheet.facts + otherFact))
+        val refused = conflicting.assessTrades(projection,
+            Commentary.Valid(DecisionSet(false, emptyList(), emptyList(), emptyList(), listOf(idea))))
+        refused.sheet shouldBe conflicting.sheet
+        refused.recommendations shouldBe emptyList()
+        refused.instrumentUids[candidateRef] shouldBe null
+        refused.recommendationConflicts.single().contains("CAND") shouldBe true
+        val duplicate = source.assessTrades(projection.copy(facts = projection.facts + verified),
+            Commentary.Valid(DecisionSet(false, emptyList(), emptyList(), emptyList(), listOf(idea))))
+        duplicate.sheet shouldBe source.sheet
+        duplicate.recommendations shouldBe emptyList()
+        val candidate = ru.enzolu.invest.digest.review.ReviewCandidateBuilder().build(
+            ru.enzolu.invest.domain.review.ReviewRequest(now), source,
+        ).single().copy(attributes = mapOf("proposedLots" to "1", "checkPrice" to "99"))
+        val larger = source.assessTrades(projection, Commentary.Valid(DecisionSet(false, emptyList(), emptyList(),
+            emptyList(), listOf(idea.copy(lots = 3)))))
+        val terms = requireNotNull(larger.recommendations.single().trade)
+        terms.lots shouldBe 3
+        val sized = larger.forCheck(candidate, TradeSide.BUY)
+        sized.attributes["proposedLots"] shouldBe "3"
+        sized.attributes["checkPrice"] shouldBe "50"
+        larger.forCheck(candidate, TradeSide.SELL).attributes["proposedLots"] shouldBe null
+        val buy = ReviewDecision(ReviewAction.BUY, accountRef, candidateRef, reason = idea.reason,
+            counterArgument = idea.counterArgument, uncertainty = idea.uncertainty)
+        larger.forCheck(candidate, listOf(buy)) shouldBe sized
+        larger.forCheck(candidate, listOf(buy, buy)).attributes["proposedLots"] shouldBe null
+        larger.forCheck(candidate, listOf(buy.copy(accountRef = "A2"))).attributes["proposedLots"] shouldBe null
+        larger.copy(accountRefsById = mapOf(1L to accountRef, 2L to accountRef))
+            .forCheck(candidate, TradeSide.BUY).attributes["proposedLots"] shouldBe null
+        val draft = larger.recommendations.single()
+        fun withDraft(proposal: ru.enzolu.invest.domain.digest.RecommendationDraft) =
+            larger.copy(recommendations = listOf(proposal)).forCheck(candidate, TradeSide.BUY)
+        val informational = draft.copy(trade = null, blocks = setOf("REVIEW_ACTION"))
+        val preview = withDraft(informational)
+        preview.attributes["proposedLots"] shouldBe null
+        preview.attributes["exampleLots"] shouldBe "1"
+        for (kind in listOf(ru.enzolu.invest.domain.digest.ReviewKind.UNCHANGED,
+            ru.enzolu.invest.domain.digest.ReviewKind.CANCELLED)) {
+            val review = ru.enzolu.invest.domain.digest.TradeReview(7L, candidateUid, kind, "prior", listOf(pe.id))
+            val unavailable = larger.copy(recommendations = listOf(informational), tradeReviews = listOf(review))
+                .forCheck(candidate, TradeSide.BUY).attributes
+            unavailable["proposedLots"] shouldBe null
+            unavailable["exampleLots"] shouldBe null
+        }
+        withDraft(draft.copy(trade = terms.copy(accountId = 2L))).attributes["proposedLots"] shouldBe null
+        withDraft(draft.copy(trade = null, blocks = setOf("POLICY"))).attributes["proposedLots"] shouldBe null
+        withDraft(draft.copy(trade = terms.copy(levels =
+            ru.enzolu.invest.domain.digest.PriceLevels(BigDecimal("48"), BigDecimal("52")))))
+            .attributes["checkPrice"] shouldBe "52"
+    }
+
+    @Test
+    fun `verified outside bond uses issue yield for valuation and RGBITR for benchmark`() {
+        val base = analytical(snapshot(1, total = money("105000"), cash = money("105000"), positions = emptyList()))
+        val ref = "CAND_1"
+        val uid = InstrumentUid("screened-bond")
+        val bond = instrument(uid, "BOND").copy(type = InstrumentType.BOND, classCode = "TQOB",
+            nominal = money("1000"), sector = "government", bondTickPoints = BigDecimal("0.01"))
+        val profile = ProfileBuilder.build(bond, ru.enzolu.invest.domain.market.SecurityInfo(
+            "BOND", "1228", null, null, false, false, now, "ofz_bond", qualifiedOnly = false),
+            null, null, now).copy(averageTradedValue20 = BigDecimal("100000000"))
+        fun fact(id: String, metric: FactMetric, value: FactValue.Decimal) = ru.enzolu.invest.domain.digest.Fact(
+            id, metric, value, FactSource.MOEX_ISS, today, accountRef = "A1", instrumentRef = ref)
+        val yield = fact("F900001", FactMetric.BOND_YIELD, FactValue.Decimal(BigDecimal("15"), FactUnit.PERCENT))
+        val curve = fact("F900002", FactMetric.CURVE_YIELD, FactValue.Decimal(BigDecimal("12"), FactUnit.PERCENT))
+            .copy(dimension = "730")
+        val close = fact("F900003", FactMetric.CLOSE_TO, FactValue.Decimal(BigDecimal("1015"), FactUnit.RUB_PER_UNIT, rub))
+        val index = ru.enzolu.invest.domain.digest.Fact("F900004", FactMetric.INDEX_CLOSE,
+            FactValue.Decimal(BigDecimal("600"), FactUnit.POINTS), FactSource.MOEX_ISS, today, dimension = "RGBITR")
+        val facts = listOf(yield, curve, close)
+        val proof = ru.enzolu.invest.domain.digest.BondQuoteBasis(uid, bond.ticker, bond.classCode, today,
+            BigDecimal("100"), BigDecimal("1000"), BigDecimal("15"), bond.bondTickPoints)
+        val context = CandidateBuyContext(
+            CandidateBuyBinding(uid, 1, "A1", bond.ticker, setOf("F900001", "F900002", "F900003"), ref),
+            CandidatePromotionEvidence(true, true, true, true, true, false), bond, profile, BigDecimal("1015"), null,
+            facts.associate { it.id to TradeEvidence(today, valuation = it.id != "F900003") }, facts, bondQuote = proof)
+        val request = ru.enzolu.invest.domain.digest.DecisionRequest(facts + index, mapOf(ref to bond.ticker),
+            ru.enzolu.invest.domain.digest.PolicyContext(loadedPolicy.status, loadedPolicy.strategic.allocation,
+                loadedPolicy.strategic.maxDrawdownAlert), candidateInstrumentRefs = setOf(ref))
+        val reason = EvidenceStatement("Доходность выпуска [F900001] выше кривой [F900002]", listOf("F900001", "F900002"))
+        val idea = TradeIdea("A1", ref, ru.enzolu.invest.domain.policy.TradeSide.BUY, 2, BigDecimal("2050"),
+            ru.enzolu.invest.domain.policy.Confidence.HIGH, today.plusDays(2), 90, reason, reason, reason,
+            EvidenceStatement("Цена может снизиться [F900003]", listOf("F900003")), reason.copy(text = "Есть риск"))
+        val original = base.copy(sheet = base.sheet.copy(facts = base.sheet.facts + index))
+        fun assess(row: CandidateBuyContext) = original.copy(candidateBuyContexts = mapOf(ref to row))
+            .assessTrades(request, Commentary.Valid(DecisionSet(false, emptyList(), emptyList(), emptyList(), listOf(idea))))
+            .recommendations.single()
+        val accepted = assess(context)
+        accepted.blocks shouldBe emptySet()
+        val terms = requireNotNull(accepted.trade)
+        terms.referenceRub.compareTo(BigDecimal("1015")) shouldBe 0
+        terms.bondQuote shouldBe proof
+        val input = original.withCandidateBuyContexts(mapOf(ref to context))
+        val issued = input.assessTrades(request, Commentary.Valid(
+            DecisionSet(false, emptyList(), emptyList(), emptyList(), listOf(idea))))
+        issued.sheet.facts shouldBe original.sheet.facts + facts
+        issued.instrumentUids[ref] shouldBe uid
+        issued.recommendations.single().evidence.all { id -> issued.sheet.facts.count { it.id == id } == 1 } shouldBe true
+        val row = ru.enzolu.invest.digest.review.ReviewCandidateBuilder().build(
+            ru.enzolu.invest.domain.review.ReviewRequest(now), input,
+        ).single().copy(attributes = mapOf("proposedLots" to "1", "checkPrice" to "1015"))
+        fun preview(quote: ru.enzolu.invest.domain.digest.BondQuoteBasis?) =
+            input.copy(recommendations = listOf(accepted.copy(trade = terms.copy(bondQuote = quote))))
+                .forCheck(row, TradeSide.BUY).attributes
+        preview(proof)["checkPrice"] shouldBe "100"
+        preview(null)["proposedLots"] shouldBe null
+        preview(proof.copy(date = today.minusDays(1)))["proposedLots"] shouldBe null
+        preview(proof.copy(board = "TQCB"))["proposedLots"] shouldBe null
+        preview(proof.copy(nominalRub = BigDecimal("500"), cleanPoints = BigDecimal("200")))["proposedLots"] shouldBe null
+        terms.benchmark shouldBe "RGBITR"
+        terms.benchmarkValue.compareTo(BigDecimal("600")) shouldBe 0
+        assess(context.copy(benchmark = curve)).trade shouldBe null
+        assess(context.copy(bondQuote = proof.copy(board = "TQCB"))).trade?.bondQuote shouldBe null
     }
 
     @Test
@@ -1928,9 +2144,9 @@ class StoredFactSheetTest {
         val candidateProfile = ProfileBuilder.build(candidateInstrument,
             ru.enzolu.invest.domain.market.SecurityInfo("FUND", "EMITTER-FUND", null, null, false, false, now,
                 "exchange_ppif", qualifiedOnly = false), null, null, now).copy(averageTradedValue20 = BigDecimal("100000000"))
-        val benchmark = ru.enzolu.invest.domain.digest.Fact("F2", FactMetric.INDEX_CLOSE,
+        val benchmark = ru.enzolu.invest.domain.digest.Fact("F900002", FactMetric.INDEX_CLOSE,
             FactValue.Decimal(BigDecimal("4000"), FactUnit.POINTS), FactSource.MOEX_ISS, today, dimension = "MCFTR")
-        val close = ru.enzolu.invest.domain.digest.Fact("F1", FactMetric.CLOSE_TO,
+        val close = ru.enzolu.invest.domain.digest.Fact("F900001", FactMetric.CLOSE_TO,
             FactValue.Decimal(BigDecimal("50"), FactUnit.RUB_PER_UNIT, rub), FactSource.MOEX_ISS, today,
             accountRef = accountRef, instrumentRef = candidateRef)
         val request = ru.enzolu.invest.domain.digest.DecisionRequest(
@@ -1939,15 +2155,15 @@ class StoredFactSheetTest {
                 loadedPolicy.strategic.maxDrawdownAlert),
             candidateInstrumentRefs = setOf(candidateRef),
         )
-        fun statement(text: String) = EvidenceStatement("$text [F1]", listOf("F1"))
+        fun statement(text: String) = EvidenceStatement("$text [F900001]", listOf("F900001"))
         val idea = TradeIdea(accountRef, candidateRef, ru.enzolu.invest.domain.policy.TradeSide.BUY, 1,
             BigDecimal("300"), ru.enzolu.invest.domain.policy.Confidence.HIGH, today.plusDays(30), 180,
             statement("Фонд соответствует цели"), statement("Цена подтверждена"), statement("Ликвидность подтверждена"),
             statement("Цена может снизиться"), statement("Данные ограничены"))
         val context = CandidateBuyContext(
-            CandidateBuyBinding(candidateUid, 1, accountRef, "FUND", setOf("F1"), candidateRef),
+            CandidateBuyBinding(candidateUid, 1, accountRef, "FUND", setOf("F900001"), candidateRef),
             CandidatePromotionEvidence(true, true, true, true, true, false), candidateInstrument, candidateProfile,
-            BigDecimal("50"), benchmark, mapOf("F1" to TradeEvidence(today, valuation = true)), listOf(close),
+            BigDecimal("50"), benchmark, mapOf("F900001" to TradeEvidence(today, valuation = true)), listOf(close),
         )
 
         val result = base.copy(
@@ -1957,5 +2173,11 @@ class StoredFactSheetTest {
 
         result.recommendations.single().blocks shouldBe emptySet()
         result.recommendations.single().action shouldBe ru.enzolu.invest.domain.digest.Advice.BUY
+        val curve = benchmark.copy(metric = FactMetric.CURVE_YIELD, dimension = "1",
+            value = FactValue.Decimal(BigDecimal("15"), FactUnit.PERCENT))
+        val bad = base.copy(candidateBuyContexts = mapOf(candidateRef to context.copy(benchmark = curve)))
+            .assessTrades(request.copy(facts = listOf(close, curve)), Commentary.Valid(
+                DecisionSet(false, emptyList(), emptyList(), emptyList(), listOf(idea))))
+        bad.recommendations.single().trade shouldBe null
     }
 }

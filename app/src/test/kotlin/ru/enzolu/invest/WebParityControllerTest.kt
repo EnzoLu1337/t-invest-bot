@@ -28,7 +28,13 @@ class WebParityControllerTest {
         val signed = signedInitData()
         calendar.calendar(signed, "2026-12-21", "2026-12-20").statusCode.value() shouldBe 400
         dividends.dividends(signed, null, null, "unknown").statusCode.value() shouldBe 400
-        dividends.dividends(signed, null, null, "details").statusCode.value() shouldBe 200
+        for ((view, expected) in mapOf("summary" to CalendarPage.DIVIDENDS, "days" to CalendarPage.DIVIDENDS,
+            "months" to CalendarPage.DIVIDENDS, "details" to CalendarPage.DIVIDEND_DETAILS,
+            "history" to CalendarPage.DIVIDEND_HISTORY)) {
+            val result = dividends.dividends(signed, null, null, view)
+            result.statusCode.value() shouldBe 200
+            (result.body as WebCalendarResponse).warnings.single() shouldBe "${expected.name}:null:null"
+        }
         (dividends.dividends(signed, "2026-12-20", "2026-12-21", "details").body as WebCalendarResponse)
             .warnings.single() shouldBe "DIVIDEND_DETAILS:2026-12-20:2026-12-21"
     }

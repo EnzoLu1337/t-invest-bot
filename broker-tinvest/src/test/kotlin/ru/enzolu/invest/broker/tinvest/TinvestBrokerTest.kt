@@ -165,6 +165,11 @@ class TinvestBrokerTest {
         )
         instruments.bonds = mapOf(
             "bond-uid" to Bond.newBuilder()
+                .setUid("bond-uid")
+                .setTicker(instruments.instruments.getValue("bond-uid").ticker)
+                .setClassCode(instruments.instruments.getValue("bond-uid").classCode)
+                .setLot(instruments.instruments.getValue("bond-uid").lot)
+                .setMinPriceIncrement(ru.tinkoff.piapi.contract.v1.Quotation.newBuilder().setNano(10_000_000))
                 .setSector("government")
                 .setAmortizationFlag(true)
                 .setNominal(moneyValue("1000"))
@@ -173,6 +178,13 @@ class TinvestBrokerTest {
         val instrument = broker.instrument(InstrumentUid("bond-uid"))!!
         instrument.nominal shouldBe Money.of("1000", CurrencyCode.RUB)
         instrument.flags shouldBe setOf(BondFlag.AMORTIZING)
+        instrument.bondTickPoints?.compareTo("0.01".toBigDecimal()) shouldBe 0
+        val original = instruments.bonds.getValue("bond-uid")
+        for (invalid in listOf(original.toBuilder().setClassCode("OTHER").build(),
+            original.toBuilder().clearNominal().setInitialNominal(original.nominal).build())) {
+            instruments.bonds = mapOf("bond-uid" to invalid)
+            broker.instrument(InstrumentUid("bond-uid"))!!.bondTickPoints shouldBe null
+        }
     }
     @Test fun `unknown uids and unmodelled kinds give null`() {
         instruments.instruments = mapOf(

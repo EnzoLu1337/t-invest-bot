@@ -104,21 +104,45 @@ class PortfolioReviewServiceTest {
     @Test
     fun `blocked review is persisted as a separate sent review run`() {
         val fixture = DigestRunFixture()
+        var calls = 0
         val service = PortfolioReviewService(
             clock = fixture.clock,
             store = fixture.store,
-            build = { fixture.input },
-            decide = null,
+            build = { fixture.input.copy(research = ru.enzolu.invest.digest.facts.DigestResearch(news = ru.enzolu.invest.domain.review.ReviewNews(
+                ru.enzolu.invest.domain.review.FeedState.RECENT, ru.enzolu.invest.domain.review.FeedState.EMPTY))) },
+            decide = DecisionPort { calls++; error("no market facts") },
             destination = fixture.destination,
         )
 
         val result = service.start(ReviewRequest(fixture.now))
 
+        calls shouldBe 0
+        result.display.summary(1).contains("Запрос к ИИ не отправлялся") shouldBe true
         result.status shouldBe ReviewRunStatus.BLOCKED
         result.coverage shouldBe ReviewCoverage.UNAVAILABLE
         fixture.store.runs.single().role shouldBe ru.enzolu.invest.domain.digest.DigestRole.REVIEW
         fixture.store.runs.single().kind shouldBe ru.enzolu.invest.domain.digest.DigestRunKind.REVIEW
         fixture.store.runs.single().status shouldBe ru.enzolu.invest.domain.digest.DigestRunStatus.SENT
+    }
+
+    @Test
+    fun `a local preparation exception is visible after reopening and never implies a paid transport`() {
+        val fixture = DigestRunFixture()
+        var failed = false
+        fun open() = PortfolioReviewService(
+            clock = fixture.clock,
+            store = fixture.store,
+            build = { if (failed) error("synthetic private diagnostic") else fixture.input },
+            decide = null, destination = fixture.destination,
+        )
+        val previous = open().start(ReviewRequest(fixture.now))
+        failed = true
+        val attempt = open().start(ReviewRequest(fixture.now))
+        attempt.status shouldBe ReviewRunStatus.FAILED
+        (attempt.runId > previous.runId) shouldBe true
+        open().latest() shouldBe attempt
+        open().read(attempt.runId)?.transport?.name shouldBe "NOT_REQUESTED"
+        attempt.display.summary(1).contains("synthetic") shouldBe false
     }
 
     @Test
@@ -167,6 +191,7 @@ class PortfolioReviewServiceTest {
 
         val first = service.start(ReviewRequest(fixture.now, includeMarketNews = false, includeCandidates = false))
         first.blockedReason shouldBe "VALIDATION_FAILED"
+        first.display.summary(1).contains("Ответ ИИ получен") shouldBe true
         service.canRetry(first.runId) shouldBe true
 
         val second = service.retry(first.runId)

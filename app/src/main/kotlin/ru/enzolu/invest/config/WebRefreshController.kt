@@ -34,14 +34,31 @@ data class WebRefreshJob(
     val warnings: List<String> = emptyList(),
 )
 
-class WebRefreshService(
-    private val portfolio: PortfolioSync,
-    private val market: MarketDataSync,
-    private val corporate: CorporateEventsSync?,
+internal data class RefreshResult(val detail: String, val warnings: List<String> = emptyList(),
+    val state: String = if (warnings.isEmpty()) "SUCCESS" else "PARTIAL")
+
+internal fun calendarRefreshResult(summary: ru.enzolu.invest.digest.collect.CorporateRefreshSummary): RefreshResult {
+    val detail = "Проверено источников календаря · ${summary.successful} из ${summary.required}"
+    if (!summary.interrupted && summary.successful == summary.required) return RefreshResult(detail)
+    val warning = if (summary.interrupted) "Проверка прервана" else "Часть данных календаря недоступна"
+    return RefreshResult(detail, listOf(warning), if (summary.successful == 0) "FAILED" else "PARTIAL")
+}
+
+class WebRefreshService internal constructor(
     private val clock: Clock,
-    private val executor: ExecutorService = Executors.newVirtualThreadPerTaskExecutor(),
+    private val executor: ExecutorService,
+    private val work: Map<WebRefreshKind, () -> RefreshResult>,
     private val cooldown: Duration = Duration.ofSeconds(30),
 ) : DisposableBean {
+    constructor(portfolio: PortfolioSync, market: MarketDataSync, corporate: CorporateEventsSync?, clock: Clock) :
+        this(clock, Executors.newVirtualThreadPerTaskExecutor(), buildMap {
+            put(WebRefreshKind.PORTFOLIO) { RefreshResult("Синхронизировано счетов · ${portfolio.syncAll().size}") }
+            put(WebRefreshKind.MARKET) { market.sync().let { RefreshResult("Сохранено баров · ${it.savedBars}", it.warnings) } }
+            if (corporate != null) put(WebRefreshKind.CALENDAR) {
+                calendarRefreshResult(corporate.refreshSummary())
+            }
+        })
+
     private val busy = AtomicBoolean(false)
     @Volatile private var current: WebRefreshJob? = null
     @Volatile private var lastStarted: Instant? = null
@@ -52,19 +69,29 @@ class WebRefreshService(
             ?: return WebRefreshJob("none", kind, "FAILED", clock.instant().toString(), detail = "Неизвестный тип обновления")
         val now = clock.instant()
         val existing = current
-        if (busy.get() && existing != null) return existing
+        if (busy.get() && existing != null) {
+            if (existing.kind == parsed.name.lowercase()) return existing
+            return WebRefreshJob("busy", parsed.name.lowercase(), "BUSY", now.toString(),
+                detail = "Выполняется другое обновление")
+        }
         val last = lastStarted
         if (last != null && now.isBefore(last.plus(cooldown))) {
             return WebRefreshJob("cooldown", parsed.name.lowercase(), "FAILED", last.toString(), completedAt = now.toString(), detail = "Повторное обновление временно ограничено")
         }
-        if (parsed == WebRefreshKind.CALENDAR && corporate == null) {
+        if (parsed !in work) {
             return WebRefreshJob("disabled", parsed.name.lowercase(), "UNAVAILABLE", now.toString(), completedAt = now.toString(), detail = "Контур корпоративных событий выключен")
         }
         val job = WebRefreshJob(UUID.randomUUID().toString(), parsed.name.lowercase(), "QUEUED", now.toString())
         current = job
         lastStarted = now
         busy.set(true)
-        executor.submit { run(parsed, job) }
+        try {
+            executor.submit { run(parsed, job) }
+        } catch (_: java.util.concurrent.RejectedExecutionException) {
+            busy.set(false)
+            return job.copy(state = "FAILED", completedAt = now.toString(), detail = "Не удалось запустить обновление")
+                .also { current = it }
+        }
         return job
     }
 
@@ -73,13 +100,11 @@ class WebRefreshService(
     private fun run(kind: WebRefreshKind, job: WebRefreshJob) {
         current = job.copy(state = "RUNNING")
         try {
-            when (kind) {
-                WebRefreshKind.PORTFOLIO -> current = job.copy(state = "SUCCESS", completedAt = clock.instant().toString(), detail = "Синхронизировано счетов: ${portfolio.syncAll().size}")
-                WebRefreshKind.MARKET -> market.sync().let { result -> current = job.copy(state = if (result.warnings.isEmpty()) "SUCCESS" else "PARTIAL", completedAt = clock.instant().toString(), detail = "Сохранено баров: ${result.savedBars}", warnings = result.warnings) }
-                WebRefreshKind.CALENDAR -> corporate!!.refresh().also { current = job.copy(state = "SUCCESS", completedAt = clock.instant().toString(), detail = "Проверка корпоративного календаря завершена") }
-            }
-        } catch (e: Exception) {
-            current = job.copy(state = "FAILED", completedAt = clock.instant().toString(), detail = e.javaClass.simpleName)
+            val result = work.getValue(kind).invoke()
+            current = job.copy(state = result.state, completedAt = clock.instant().toString(),
+                detail = result.detail, warnings = result.warnings)
+        } catch (_: Exception) {
+            current = job.copy(state = "FAILED", completedAt = clock.instant().toString(), detail = "Обновление не удалось")
         } finally {
             busy.set(false)
         }

@@ -41,6 +41,7 @@ import ru.enzolu.invest.digest.policy.OverridesSource
 import ru.enzolu.invest.digest.policy.PolicyLoad
 import ru.enzolu.invest.domain.instrument.InstrumentType
 import ru.enzolu.invest.digest.decision.allowsCandidate
+import ru.enzolu.invest.digest.decision.bondQuote
 import ru.enzolu.invest.domain.instrument.InstrumentUid
 import ru.enzolu.invest.domain.instrument.Instrument
 import ru.enzolu.invest.domain.money.CurrencyCode
@@ -644,8 +645,9 @@ class ShareIdeas(
                 put(reference, CandidateBuyContext(binding,
                     CandidatePromotionEvidence(true, true, true,
                         profile.issuerKnown && profile.rating != null || profile.governmentBond,
-                        proFormaAccepted, false), instrument, profile, dirtyPrice, curve, evidence,
-                    listOf(yield, curve, price), attributes = mapOf(
+                        proFormaAccepted, false), instrument, profile, dirtyPrice, null, evidence,
+                    listOf(yield, curve, price), bondQuote = instrument.bondQuote(bar, schedule, now, dirtyPrice),
+                    attributes = mapOf(
                         "assetClass" to "BOND",
                         "sector" to item.sector,
                         "issuer" to item.issuer,

@@ -22,7 +22,7 @@ object ShadowPortfolioMetrics {
     fun calculate(snapshot: PortfolioSnapshot?, orders: List<ShadowOrder>): ShadowPortfolioPnl {
         val unrealizedResult = snapshot?.let(::unrealized)
             ?: PnlValue(null, complete = false)
-        val realizedResult = realized(orders)
+        val realizedResult = realized(snapshot?.accountId, orders)
         return ShadowPortfolioPnl(
             realized = realizedResult.value,
             unrealized = unrealizedResult.value,
@@ -44,33 +44,38 @@ object ShadowPortfolioMetrics {
         return PnlValue(Money(amount, currency), complete = true)
     }
 
-    private fun realized(orders: List<ShadowOrder>): PnlValue {
-        if (orders.isEmpty()) return PnlValue(null, complete = false)
-        val inventory = linkedMapOf<InstrumentUid, ArrayDeque<CostLot>>()
+    private fun realized(snapshotAccountId: Long?, orders: List<ShadowOrder>): PnlValue {
+        val accountId = snapshotAccountId ?: orders.mapTo(hashSetOf()) { it.accountId }.singleOrNull()
+            ?: return PnlValue(null, complete = false)
+        val inventory = linkedMapOf<Pair<Long, InstrumentUid>, ArrayDeque<CostLot>>()
         var amount = BigDecimal.ZERO
         var complete = true
-        var hasSell = false
+        var hasMatch = false
+        // An unknown fill also invalidates later FIFO matches for the same instrument and account.
+        val unpriced = orders.filter { it.executedLots > 0 &&
+            (it.bond || it.executedPrice == null || !it.executedCurrency.equals("RUB", ignoreCase = true))
+        }.mapTo(hashSetOf()) { it.accountId to it.instrumentUid }
         orders.sortedBy { it.receivedAt ?: it.createdAt }.forEach { order ->
-            if (order.executedLots <= 0) return@forEach
+            if (order.accountId != accountId || order.executedLots <= 0) return@forEach
+            val key = order.accountId to order.instrumentUid
             val executionPrice = order.executedPrice
-            if (executionPrice == null) {
+            if (executionPrice == null || key in unpriced) {
                 complete = false
                 return@forEach
             }
             val units = order.quantityUnits.multiply(order.executedLots.toBigDecimal())
                 .divide(order.requestedLots.toBigDecimal(), SCALE, RoundingMode.HALF_EVEN)
             if (units.signum() <= 0) return@forEach
-            val lots = inventory.getOrPut(order.instrumentUid) { ArrayDeque() }
+            val lots = inventory.getOrPut(key) { ArrayDeque() }
             when (order.side) {
-                TradeSide.BUY -> lots.addLast(CostLot(units, executionPrice, order.bond))
+                TradeSide.BUY -> lots.addLast(CostLot(units, executionPrice))
                 TradeSide.SELL -> {
-                    hasSell = true
                     var remaining = units
                     while (remaining.signum() > 0 && lots.isNotEmpty()) {
+                        hasMatch = true
                         val purchase = lots.first()
                         val matched = remaining.min(purchase.units)
-                        amount += cashValue(executionPrice, matched, order.bond) -
-                            cashValue(purchase.price, matched, purchase.bond)
+                        amount += (executionPrice - purchase.price) * matched
                         remaining -= matched
                         purchase.units -= matched
                         if (purchase.units.signum() == 0) lots.removeFirst()
@@ -79,16 +84,12 @@ object ShadowPortfolioMetrics {
                 }
             }
         }
-        if (!hasSell) return PnlValue(null, complete = false)
+        if (!hasMatch) return PnlValue(null, complete = false)
         return PnlValue(Money(amount, CurrencyCode.RUB), complete)
     }
 
-    private fun cashValue(price: BigDecimal, units: BigDecimal, bond: Boolean): BigDecimal =
-        price.multiply(units).divide(if (bond) HUNDRED else BigDecimal.ONE, SCALE, RoundingMode.HALF_EVEN)
-
-    private data class CostLot(var units: BigDecimal, val price: BigDecimal, val bond: Boolean)
+    private data class CostLot(var units: BigDecimal, val price: BigDecimal)
     private data class PnlValue(val value: Money?, val complete: Boolean)
 
     private const val SCALE = 12
-    private val HUNDRED = BigDecimal("100")
 }

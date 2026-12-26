@@ -181,7 +181,12 @@ Facts verified against the live services on 2026-11-01. Re-verify before relying
 - The isolated browser returns HTTP 503 with an allowlisted failure code. Do not propagate arbitrary response
   text or turn incomplete pagination, a challenge, or failed transport into an empty registry observation.
   The public form can return HTTP 200 with status error and a generic error array. Treat that
-  as REGISTRY_ERROR, with challenge detection taking precedence. Keep scheduled status aggregated by stage. Agency mismatch preserves unconfirmed registry rows.
+  as REGISTRY_ERROR, with challenge detection taking precedence. Agency mismatch preserves unconfirmed registry rows.
+  Persist only allowlisted RatingStage values. A null stage on old failures means the reason is unknown.
+  Rebuild coverage from latest checks for current held issues, even when the daily queue is empty.
+  A non-null observations array proves a completed registry search, including an empty result.
+  Keep last successful search across all retained checks separate from current agency proof and its age.
+  Never call a source or spend an agency reservation when reading status.
 
 - Separate opt-in `docker-compose.ratings.yml`; use no credentials, shared app volumes or published ports for the
   browser. Under Colima the default container profile failed with `No usable sandbox`; sandboxed Chromium launched

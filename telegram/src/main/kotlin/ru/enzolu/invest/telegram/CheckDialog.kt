@@ -117,7 +117,7 @@ internal class CheckDialog(
         clear()
         val result = command.evaluate(request)
         if (result !is CheckResult.Done) return Reply(command.render(result), checkStep = true)
-        val expected = with(result.instrument) { CheckSuggestion(uid, ticker.uppercase(), type, lot, currency) }
+        val expected = CheckSuggestion.from(result.instrument)
         return report(Report(request.copy(expected = expected, expectedAccount = result.account.brokerAccountId), result))
     }
 

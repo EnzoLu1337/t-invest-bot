@@ -3,6 +3,7 @@ package ru.enzolu.invest.domain.market
 import java.time.Instant
 import java.time.LocalDate
 import ru.enzolu.invest.domain.policy.CreditRating
+import ru.enzolu.invest.domain.port.RatingStage
 import ru.enzolu.invest.domain.time.moscowDate
 
 /** CBR observation with optional evidence from a separate agency lookup. */
@@ -26,7 +27,13 @@ data class IssueRating(
 private val NKR_RELEASE = Regex("""https://ratings\.ru/ratings/press-releases/([A-Za-z0-9-]{1,100})/""")
 
 /** Null means lookup failed; an empty list means a complete search returned no rows. */
-data class RatingCheck(val isin: String, val checkedAt: Instant, val rows: List<IssueRating>?) {
+data class RatingCheck(
+    val isin: String,
+    val checkedAt: Instant,
+    val rows: List<IssueRating>?,
+    /** Legacy observations did not retain the lookup or agency outcome. */
+    val stage: RatingStage? = null,
+) {
     /** Never fall back past a later withdrawal, ambiguous publication or unsupported scale. */
     fun latestAssignment(): IssueRating? {
         val date = rows?.maxOfOrNull { it.published } ?: return null

@@ -102,7 +102,9 @@ class TinvestBroker(
                     qualifiedOnly = it.forQualInvestorFlag, fundFocus = it.focusType) }
             InstrumentType.BOND -> callOrNull("BondBy") { instruments.deadline().bondBy(request) }?.instrument
                 ?.let { base.toDomain(type, it.sector, it.currentNominal(), it.bondFlags(), updated,
-                    qualifiedOnly = it.forQualInvestorFlag) }
+                    qualifiedOnly = it.forQualInvestorFlag).copy(bondTickPoints = it.tickPoints().takeIf { _ ->
+                        it.uid == uid.value && it.classCode == base.classCode && it.ticker == base.ticker && it.lot == base.lot
+                    }) }
             InstrumentType.CURRENCY -> base.toDomain(type, null, null, emptySet(), updated)
         }
     }

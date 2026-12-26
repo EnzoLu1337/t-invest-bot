@@ -19,8 +19,18 @@ target host.
   slots remain absent. Check income intervals, currency, excluded operations and the separate
   account result on synthetic fixtures before rollout. Keep unknown totals absent.
 
-- Confirm the intended commit is on `main` and the CI JVM verification and
-  container publication jobs are green.
+- Before applying 061–064, include 062b in the migration rehearsal and test the backup
+  restore separately. After 061 records EXPIRED or INVALIDATED, 042 cannot accept the
+  data. Rolling back 062, 062b or 063 drops stored evidence. The 064 rollback keeps old
+  REVIEW calls under a NOT VALID check, but an older reader may still reject their task.
+  Prefer a compatible fallback on the upgraded schema. Do not remove or reclassify rows.
+  Keep new sandbox submissions stopped on any fallback lacking the OFFICIAL and bond
+  guards. Check existing orders separately, since stopping the automatic worker also
+  stops its reconciliation schedule.
+- Confirm the intended commit is on `main` and CI passed the JVM, JavaScript,
+  release contract and container publication jobs.
+- Run `node --test app/src/test/js/*.test.cjs`, `npm --prefix ratings-browser ci --ignore-scripts`
+  and `npm --prefix ratings-browser test` with the Node version from CI.
 - Run `./gradlew build` with the repository's Colima/Testcontainers settings.
 - Run `bash -n scripts/release-smoke.sh scripts/verify-postgres-backup.sh`.
 - Render the tracked contract without starting services.

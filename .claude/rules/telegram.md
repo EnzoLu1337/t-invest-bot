@@ -26,6 +26,14 @@ Reference checked 2026-12-14 at https://core.telegram.org/bots/api (documentatio
   In validated text, distinguish a sentence-ending period after a cited code from a symbol suffix.
 - Review check buttons are single use. Revalidate the run-bound alias and active account membership
   on click, including when the account was valid at button creation. Keep local IDs out of callback data.
+  Both clients must resolve a unique account/instrument pair. Do not generate a generic one-lot
+  command from a decision. A saved review cannot refresh the lifetime of a stale check.
+  Bind the one-use action to the run, decision and replacement leg. Keep the final lot count,
+  original UID, instrument terms and active account IDs on the server. Recheck them after sync.
+  The Mini App passes only the opaque token in `X-Review-Check` and the selected route.
+- Use the exact sent run and instrument for evaluation evidence and receipts. A sandbox account
+  is distinct from the original account in the trade terms. Never look up a review by official
+  ordinal. Only a verified official card may open the dated /why selector in the digest panel.
 - `/income` period and report navigation is owner-only. Callback data carries opaque bounded in-memory tokens, never
   financial values. Resolve without reading; acknowledge the callback before rendering. View/page buttons reuse the
   same report snapshot until expiry. Like other commands, `/income` clears the previous `/check` draft. Callbacks

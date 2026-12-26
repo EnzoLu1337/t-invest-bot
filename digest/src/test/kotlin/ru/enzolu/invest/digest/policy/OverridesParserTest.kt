@@ -18,9 +18,10 @@ class OverridesParserTest {
         override.key shouldBe "RU0009029540"
         override.issuerGroup shouldBe "484"
         override.tags shouldBe setOf(FactorTag.BANKS, FactorTag.RATE_SENSITIVE)
-        override.rating!!.rating.grade shouldBe "A-"
-        override.rating!!.agency shouldBe "АКРА"
-        override.rating!!.date shouldBe LocalDate.parse("2026-11-09")
+        val rating = requireNotNull(override.rating)
+        rating.rating.grade shouldBe "A-"
+        rating.agency shouldBe "АКРА"
+        rating.date shouldBe LocalDate.parse("2026-11-09")
         override.bondFeatures shouldBe setOf(BondFeature.STRUCTURED)
     }
 

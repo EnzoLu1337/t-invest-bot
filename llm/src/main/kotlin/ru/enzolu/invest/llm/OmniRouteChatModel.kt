@@ -77,7 +77,9 @@ internal class OmniRouteChatModel(
         }
         .build()
 
-    override fun call(prompt: Prompt): ChatResponse {
+    override fun call(prompt: Prompt): ChatResponse = call(prompt, task)
+
+    internal fun call(prompt: Prompt, task: LlmTask): ChatResponse {
         try {
             val options = prompt.options as? StructuredOutputChatOptions ?: throw OmniRouteCallException()
             val schemaText = options.outputSchema ?: throw OmniRouteCallException()

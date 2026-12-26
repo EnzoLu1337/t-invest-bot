@@ -5,6 +5,8 @@ import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
 import java.util.concurrent.ConcurrentHashMap
+import ru.enzolu.invest.digest.collect.IssueRatingSync
+import ru.enzolu.invest.digest.collect.RatingCoverage
 import ru.enzolu.invest.digest.collect.MarketStore
 import ru.enzolu.invest.digest.collect.MarketDataSync
 import ru.enzolu.invest.digest.collect.CloseObservation
@@ -33,6 +35,7 @@ data class OperationalComponent(
     val warnings: List<String> = emptyList(),
     val runId: Long? = null,
     val title: String? = null,
+    val ratingCoverage: RatingCoverage? = null,
 )
 
 data class OperationalStatus(
@@ -96,7 +99,6 @@ internal fun exchangeStatus(
 internal fun normalizedOperationalWarnings(warnings: Iterable<String>): List<String> =
     warnings.filter { it.isNotBlank() }.distinct().take(8)
 
-/** Small in-process state registry used to expose the last scheduler and collection outcome. */
 private fun RatingStage.label() = when (this) {
     RatingStage.CONNECTION -> "нет соединения с сервисом"
     RatingStage.BUSY -> "сервис занят"
@@ -116,13 +118,55 @@ private fun RatingStage.label() = when (this) {
     RatingStage.CONFIRMED -> "подтверждено агентством"
 }
 
+private fun Map<RatingStage, Int>.ratingLabels() = entries.sortedBy { it.key }.joinToString(", ") { (stage, count) ->
+    "${stage.label()} · $count"
+}
+
+internal fun ratingStatus(coverage: RatingCoverage, worker: OperationalJobSnapshot, now: Instant): OperationalComponent {
+    val state = when {
+        worker.state == "FAILED" -> "FAILED"
+        coverage.required == 0 -> "IDLE"
+        coverage.successful < coverage.required || coverage.unknownErrors > 0 ||
+            coverage.stages.keys.any { it.failed || it == RatingStage.AGENCY_BUDGET } -> "INCOMPLETE"
+        worker.state == "RUNNING" -> "RUNNING"
+        else -> "SUCCESS"
+    }
+    val formatter = java.time.format.DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm").withZone(MOSCOW)
+    fun stamp(value: Instant?) = value?.let { "${formatter.format(it)} МСК" } ?: "нет данных"
+    val detail = buildList {
+        if (worker.state == "FAILED") add("Не удалось обновить рейтинги")
+        if (worker.state == "RUNNING") add("Идёт проверка")
+        if (coverage.required == 0) {
+            add("В портфеле нет выпусков для проверки")
+            return@buildList
+        }
+        add("Проверено сегодня ${coverage.checked}/${coverage.required}")
+        add("Успешных поисков ${coverage.successful}")
+        add("С действующим подтверждением ${coverage.confirmed}")
+        if (coverage.missing > 0) add("Без попыток ${coverage.missing}")
+        if (coverage.stages.isNotEmpty()) add(coverage.stages.ratingLabels())
+        if (coverage.unknownErrors > 0) add("причина ошибки не сохранена · ${coverage.unknownErrors}")
+        add("Последняя попытка · ${stamp(coverage.lastAttempt)}")
+        add("Последний успешный поиск · ${stamp(coverage.lastSuccess)}")
+        coverage.oldestProofAgeSeconds?.let { add("Возраст старейшего подтверждения · ${formatAge(it)}") }
+    }.joinToString(" · ")
+    return OperationalComponent(state, coverage.lastAttempt, coverage.lastAttempt?.let { Duration.between(it, now).seconds },
+        detail, ratingCoverage = coverage)
+}
+
+internal fun operationalState(components: List<OperationalComponent>, screenWarning: String?): String = when {
+    components.any { it.state == "FAILED" } -> "FAILED"
+    screenWarning != null -> "WARNING"
+    components.any { it.state in setOf("STALE", "INCOMPLETE", "UNAVAILABLE", "LIMIT", "BLOCKED") || it.warnings.isNotEmpty() } -> "WARNING"
+    else -> "OK"
+}
+
+/** Small in-process state registry used to expose the last scheduler and collection outcome. */
 class OperationalStatusRegistry(private val clock: Clock) {
     private val states = ConcurrentHashMap<String, OperationalJobSnapshot>()
 
     fun recordRatings(counts: Map<RatingStage, Int>) {
-        val detail = counts.entries.sortedBy { it.key }.joinToString(", ") { (stage, count) ->
-            "${stage.label()} · $count"
-        }
+        val detail = counts.ratingLabels()
         val state = if (counts.keys.any { it.failed || it == RatingStage.AGENCY_BUDGET }) "INCOMPLETE" else "SUCCESS"
         states["ratings"] = OperationalJobSnapshot(state, completedAt = clock.instant(), detail = detail)
     }
@@ -170,6 +214,7 @@ class OperationalStatusService(
     private val collectionScheduled: Boolean,
     private val review: () -> PortfolioReviewService? = { null },
     private val selection: () -> ScreenOutcome? = { null },
+    private val ratingSync: IssueRatingSync? = null,
 ) {
     fun read(): OperationalStatus {
         val now = clock.instant()
@@ -179,10 +224,16 @@ class OperationalStatusService(
         val screenWarning = weekly?.takeIf {
             it.state in setOf(ScreenState.PARTIAL, ScreenState.SOURCE_FAILED, ScreenState.INPUT_INCOMPLETE)
         }?.let { "Недельный отбор · ${it.detail}" }
-        val report = registry.snapshot("ratings")
-        val ratings = report.completedAt?.let { checked ->
-            val stamp = java.time.format.DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm").withZone(MOSCOW).format(checked)
-            OperationalComponent(report.state, checked, age(checked, now), "Рейтинги на $stamp МСК · ${report.detail}")
+        val ratings = if (ratingSync == null) {
+            OperationalComponent("DISABLED", detail = "Проверка рейтингов отключена")
+        } else {
+            val worker = registry.snapshot("ratings")
+            try {
+                ratingStatus(ratingSync.coverage(portfolio.latestStored(), now), worker, now)
+            } catch (_: RuntimeException) {
+                OperationalComponent(if (worker.state == "FAILED") "FAILED" else "UNAVAILABLE",
+                    detail = "История проверки рейтингов недоступна")
+            }
         }
         val components = listOfNotNull(
             portfolioStatus(now), marketStatus(now), digestStatus(now), syncStatus(now),
@@ -193,12 +244,7 @@ class OperationalStatusService(
                 component.state in setOf("FAILED", "STALE", "INCOMPLETE", "UNAVAILABLE", "LIMIT", "BLOCKED")
             }.orEmpty()
         } + listOfNotNull(screenWarning))
-        val overall = when {
-            components.any { it.state == "FAILED" } -> "FAILED"
-            screenWarning != null -> "WARNING"
-            components.any { it.state in setOf("STALE", "INCOMPLETE", "UNAVAILABLE", "LIMIT", "BLOCKED") || it.warnings.isNotEmpty() } -> "WARNING"
-            else -> "OK"
-        }
+        val overall = operationalState(components, screenWarning)
         return OperationalStatus(now, overall, components[0], components[1], components[2], components[3],
             components[4], components[5], components[6], warnings, components[7], weekly, ratings)
     }
@@ -336,7 +382,7 @@ fun OperationalStatus.renderTelegram(): String = buildString {
         component.detail?.let { append(" · ${escapeHtml(it)}") }
         append("\n")
     }
-    ratings?.detail?.let { append(escapeHtml(it)).append("\n") }
+    ratings?.let { append("Рейтинги · ${escapeHtml(it.state)} · ${escapeHtml(it.detail.orEmpty())}\n") }
     weeklySelection?.let { append("Недельный отбор · ${escapeHtml(it.detail)}\n") }
     if (warnings.isNotEmpty()) {
         append("\n<b>Предупреждения</b>\n")

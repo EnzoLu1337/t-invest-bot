@@ -41,6 +41,8 @@ data class Instrument(
     val fundFocus: String? = null,
     /** Explicit class from the instrument catalogue; null when unknown or not a share. */
     val shareType: ShareType? = null,
+    /** Broker minimum increment in percent of nominal, only with an explicit current nominal. */
+    val bondTickPoints: java.math.BigDecimal? = null,
 ) {
     init {
         require(lot > 0) { "Lot must be positive: $lot" }

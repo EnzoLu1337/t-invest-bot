@@ -23,7 +23,13 @@
     state.through = through;
   }
 
-  var api = { incomeQuery: incomeQuery, setPreset: setPreset };
+  function setVerifiedRange(state, range) {
+    state.from = range.from;
+    state.through = range.through;
+    state.page = 1;
+  }
+
+  var api = { incomeQuery, setPreset, setVerifiedRange };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.IncomeRange = api;
 })(globalThis);

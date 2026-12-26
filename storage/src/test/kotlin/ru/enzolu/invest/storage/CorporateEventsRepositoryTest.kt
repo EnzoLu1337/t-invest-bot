@@ -2,6 +2,8 @@ package ru.enzolu.invest.storage
 
 import io.kotest.assertions.throwables.shouldThrow
 import io.kotest.matchers.shouldBe
+import java.sql.Connection
+import java.sql.SQLException
 import java.time.Instant
 import java.time.LocalDate
 import java.util.concurrent.Callable
@@ -13,6 +15,7 @@ import liquibase.LabelExpression
 import liquibase.Liquibase
 import liquibase.database.DatabaseFactory
 import liquibase.database.jvm.JdbcConnection
+import liquibase.exception.CommandExecutionException
 import liquibase.resource.ClassLoaderResourceAccessor
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
@@ -341,6 +344,31 @@ class CorporateEventsRepositoryTest @Autowired constructor(
                         and exists (select 1 from pg_attribute a where a.attrelid = t.oid and a.attnum = any(c.conkey) and a.attname = 'role')
                         and position('''REVIEW''' in pg_get_constraintdef(c.oid)) > 0
                     """.trimIndent()).query(Int::class.java).single()
+                    fun acceptsReviewCalls() = schemaJdbc.sql("""
+                        select count(*) from pg_constraint where conrelid = 'llm_call'::regclass
+                            and conname = 'llm_call_task_check' and position('''REVIEW''' in pg_get_constraintdef(oid)) > 0
+                    """.trimIndent()).query(Int::class.java).single()
+                    acceptsReviewCalls() shouldBe 1
+                    liquibase.rollback(1, Contexts(), LabelExpression()) // 064
+                    acceptsReviewCalls() shouldBe 0
+                    fun checkStage() = schemaJdbc.sql("""
+                        select count(*) from information_schema.columns where table_schema = :schema
+                        and table_name = 'issue_rating_check' and column_name = 'check_stage'
+                    """.trimIndent()).param("schema", schema).query(Long::class.java).single()
+                    checkStage() shouldBe 1L
+                    liquibase.rollback(1, Contexts(), LabelExpression())
+                    checkStage() shouldBe 0L
+                    fun quoteColumns() = schemaJdbc.sql("""
+                        select count(*) from information_schema.columns where table_schema = current_schema()
+                        and ((table_name = 'shadow_order' and column_name in
+                            ('submitted_limit', 'submitted_price_type', 'executed_currency'))
+                            or (table_name = 'instrument' and column_name = 'bond_tick_points'))
+                    """.trimIndent()).query(Int::class.java).single()
+                    quoteColumns() shouldBe 4
+                    liquibase.rollback(1, Contexts(), LabelExpression())
+                    quoteColumns() shouldBe 3
+                    liquibase.rollback(1, Contexts(), LabelExpression())
+                    quoteColumns() shouldBe 0
                     dialogues() shouldBe true
                     candidateLifecycle() shouldBe true
                     candidateLifecycleFingerprint() shouldBe 1
@@ -348,6 +376,9 @@ class CorporateEventsRepositoryTest @Autowired constructor(
                     consensusColumn() shouldBe 1
                     reviewKindConstraint() shouldBe 1
                     reviewRoleConstraint() shouldBe 1
+                    liquibase.rollback(1, Contexts(), LabelExpression())
+                    schemaJdbc.sql("select count(*) from databasechangelog where id = '061-trade-close-nullability'")
+                        .query(Int::class.java).single() shouldBe 0
                     liquibase.rollback(1, Contexts(), LabelExpression())
                     reviewRoleConstraint() shouldBe 0
                     liquibase.rollback(1, Contexts(), LabelExpression())
@@ -476,7 +507,21 @@ class CorporateEventsRepositoryTest @Autowired constructor(
                         insert into instrument (uid, figi, ticker, class_code, type, name, lot, currency, updated_at)
                         values ('migration-legacy', 'legacy-figi', 'LEGACY', 'TQBR', 'SHARE', 'Legacy', 1, 'RUB', now())
                     """.trimIndent()).update() shouldBe 1
+                    connection.commit()
+                    // Stop just before 061. Exercise both rollback boundaries before applying any newer changes.
+                    val applied = schemaJdbc.sql("select count(*) from databasechangelog").query(Int::class.java).single()
+                    liquibase.update(60 - applied, Contexts(), LabelExpression())
+                    verifyTradeCloseMigration(liquibase, schemaJdbc, connection)
+                    schemaJdbc.sql("""
+                        insert into issue_rating_check (isin, checked_at, observations) values ('RU0000000011', now(), null)
+                    """.trimIndent()).update() shouldBe 1
+                    connection.commit()
                     liquibase.update(Contexts(), LabelExpression())
+                    checkStage() shouldBe 1L
+                    schemaJdbc.sql("select check_stage is null from issue_rating_check where isin = 'RU0000000011'")
+                        .query(Boolean::class.java).single() shouldBe true
+                    quoteColumns() shouldBe 4
+                    acceptsReviewCalls() shouldBe 1
                     migrationState(schemaJdbc, schema) shouldBe listOf(true, true, true, true)
                     evidenceColumns() shouldBe 4L
                     calendar() shouldBe true
@@ -501,6 +546,57 @@ class CorporateEventsRepositoryTest @Autowired constructor(
                 connection.createStatement().use { it.executeUpdate("drop schema $schema cascade") }
             }
         }
+    }
+
+    private fun verifyTradeCloseMigration(liquibase: Liquibase, jdbc: JdbcClient, connection: Connection) {
+        val runs = jdbc.sql("""
+            insert into digest_run (run_date, kind, role, status, started_at, finished_at, destination, archive)
+            select day, 'MANUAL', 'OFFICIAL', 'SENT', now(), now(), repeat('a', 64), '{}'::jsonb
+            from (values (date '2026-12-01'), (date '2026-12-02')) days(day)
+            returning id
+        """.trimIndent()).query { rs, _ -> rs.getLong(1) }.list().sorted()
+        jdbc.sql("""
+            insert into digest_recommendation (run_id, instrument_uid, code, action, stance, business_view,
+                horizon_days, valid_until, evidence, reason, counter_argument, uncertainty, blocks, trade_terms)
+            select :id, uid, 'TEST', 'BUY', 'POSITIVE', 'View', 5, date '2026-12-02', '["F1"]'::jsonb,
+                'Reason', 'Risk', 'Unknown', '[]'::jsonb, '{}'::jsonb
+            from (values ('filled'), ('expired'), ('invalidated')) identities(uid)
+        """.trimIndent()).param("id", runs.first()).update() shouldBe 3
+        fun close(uid: String, reason: String, quantity: Int?, average: Int?) = jdbc.sql("""
+            insert into digest_trade_close (run_id, issued_run_id, instrument_uid, closed_at, quantity, average_rub, reason)
+            values (:run, :issued, :uid, now(), :quantity, :average, :reason)
+        """.trimIndent()).param("run", runs.last()).param("issued", runs.first()).param("uid", uid)
+            .param("quantity", quantity, java.sql.Types.NUMERIC).param("average", average, java.sql.Types.NUMERIC)
+            .param("reason", reason).update()
+        fun reasons() = jdbc.sql("select reason from digest_trade_close order by reason").query(String::class.java).list()
+        fun rejected(reason: String, quantity: Int?, average: Int?) {
+            val savepoint = connection.setSavepoint()
+            val error = shouldThrow<DataIntegrityViolationException> { close("expired", reason, quantity, average) }
+            connection.rollback(savepoint)
+            (error.mostSpecificCause as SQLException).sqlState shouldBe "23514"
+        }
+
+        close("filled", "EXECUTED", 1, null) shouldBe 1
+        rejected("EXPIRED", null, null)
+        connection.commit()
+        liquibase.update(1, Contexts(), LabelExpression())
+        liquibase.rollback(1, Contexts(), LabelExpression())
+        reasons() shouldBe listOf("EXECUTED")
+        rejected("INVALIDATED", null, null)
+        liquibase.update(1, Contexts(), LabelExpression())
+        rejected("EXECUTED", 1, 0)
+        rejected("EXECUTED", 1, -1)
+        rejected("EXECUTED", 0, null)
+        rejected("EXECUTED", null, 2)
+        rejected("INVALIDATED", 1, null)
+        close("expired", "EXPIRED", null, null) shouldBe 1
+        close("invalidated", "INVALIDATED", null, null) shouldBe 1
+        connection.commit()
+        val failure = shouldThrow<CommandExecutionException> { liquibase.rollback(1, Contexts(), LabelExpression()) }
+        generateSequence<Throwable>(failure) { it.cause }.filterIsInstance<SQLException>().first().sqlState shouldBe "23514"
+        reasons() shouldBe listOf("EXECUTED", "EXPIRED", "INVALIDATED")
+        jdbc.sql("select count(*) from databasechangelog where id = '061-trade-close-nullability'")
+            .query(Int::class.java).single() shouldBe 1
     }
 
     private fun migrationState(jdbc: JdbcClient, schema: String): List<Boolean> = jdbc.sql("""

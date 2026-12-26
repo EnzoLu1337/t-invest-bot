@@ -35,7 +35,7 @@ class IncomeCash(val currency: CurrencyCode, val rows: List<Operation>) {
 private fun List<Operation>.cashByCurrency() = groupBy { it.amount.currency }.mapValues { (c, rows) -> IncomeCash(c, rows) }
 
 enum class ResultGap {
-    HISTORY, QUOTE, QUOTE_MISSING, QUOTE_STALE, SNAPSHOT, INSTRUMENT, CURRENCY, ACTIONS, MOVEMENT,
+    HISTORY, QUOTE, QUOTE_MISSING, QUOTE_STALE, SNAPSHOT, OPERATIONS, CASH_MISMATCH, INSTRUMENT, CURRENCY, ACTIONS, MOVEMENT,
 }
 
 data class SecurityResult(
@@ -66,9 +66,11 @@ class FinancialPeriod(
     val variationMargin: Map<CurrencyCode, Money> = emptyMap(),
     val unresolved: List<MovementGap> = emptyList(),
     val snapshotResult: Money? = null,
+    val verifiedOpening: Boolean = false,
+    val verifiedClosing: Boolean = false,
 ) {
     val reconciliationMismatch: Boolean = snapshotResult?.let { result ->
-        total(result.currency)?.let { it != result }
+        componentTotal(result.currency)?.let { it != result }
     } == true
 
     val complete: Boolean = !reconciliationMismatch && gap == null && currencies.isNotEmpty() &&
@@ -80,14 +82,18 @@ class FinancialPeriod(
         return known.takeIf { it.isNotEmpty() }?.sum(currency)
     }
 
-    fun total(currency: CurrencyCode): Money? {
+    fun total(currency: CurrencyCode): Money? = if (reconciliationMismatch) null else componentTotal(currency)
+
+    private fun componentTotal(currency: CurrencyCode): Money? {
         if (gap != null || currency !in currencies) return null
         val rows = securities.filter { it.currency == currency }
-        if (rows.any { it.net == null }) return null
+        if (rows.any { it.net == null || it.gap != null }) return null
         return rows.mapNotNull { it.net }.sum(currency) + (unassigned[currency]?.net ?: Money.zero(currency)) +
             (variationMargin[currency] ?: Money.zero(currency))
     }
 }
+
+data class VerifiedInterval(val from: LocalDate, val through: LocalDate)
 
 /** Build once per account. Every slice uses the same operation cutoff, action set and quote history. */
 class FinancialHistory(
@@ -109,7 +115,8 @@ class FinancialHistory(
     private val terminal = mutableMapOf<InstrumentUid, InstrumentUid>()
     private fun end(uid: InstrumentUid) = terminal[uid] ?: uid
     private val snapshotGap = when {
-        !latest.operationsSynced || latest.takenAt.moscowDate() != latest.tradingDate -> ResultGap.SNAPSHOT
+        !latest.operationsSynced -> ResultGap.OPERATIONS
+        latest.takenAt.moscowDate() != latest.tradingDate -> ResultGap.SNAPSHOT
         actions == null -> ResultGap.ACTIONS
         else -> null
     }
@@ -121,7 +128,7 @@ class FinancialHistory(
     private val unknown = classified.filter { it.gap != null }
     private val cashRows: Map<InstrumentUid?, List<Operation>>
     private val marks: Map<LocalDate, PortfolioSnapshot>
-    private val checkedDays: Set<LocalDate>
+    private val verified: java.util.NavigableMap<LocalDate, PortfolioSnapshot>
 
     init {
         val changes = actions?.ordered.orEmpty().filter { it.effectiveAt <= latest.takenAt }
@@ -146,13 +153,14 @@ class FinancialHistory(
             .groupingBy { it.tradingDate }.eachCount().filterValues { it != 1 }.keys
         val late = operations.filter { it.accountId == latest.accountId && it.state == OperationState.EXECUTED &&
             it.ts > latest.takenAt }.map { it.ts.moscowDate() }.toSet()
-        checkedDays = checkpoints.map { it.tradingDate }.toSet() - ambiguous - late
+        val checkedDays = checkpoints.map { it.tradingDate }.toSet() - ambiguous - late
         val instruments = checkpoints.flatMap { it.positions }.map { end(it.instrumentUid) }
         val dates = java.util.TreeSet(sessions)
-        val lastUnknown = unknown.filter { it.operation.instrumentUid == null }.maxOfOrNull { it.day }
+        val unknownDays = unknown.filter { it.operation.instrumentUid == null }.mapTo(java.util.TreeSet()) { it.day }
+        verified = java.util.TreeMap(marks.filterKeys { it in checkedDays })
         series = (movements.keys + instruments + cashRows.keys.filterNotNull()).map { uid ->
             SecurityHistory(uid, changes.filter { end(it.from) == uid }, movements[uid].orEmpty(), checkpoints,
-                known, bars, dates, snapshotGap, checked, lastUnknown, marks)
+                known, bars, dates, snapshotGap, checked, unknownDays, marks, verified)
         }
     }
 
@@ -167,6 +175,18 @@ class FinancialHistory(
             }
             else -> null
         }
+    }
+
+    /** Prefer the latest adjacent observations. A failed cash check cannot be bypassed by spanning it. */
+    fun latestVerifiedInterval(from: LocalDate, through: LocalDate): VerifiedInterval? {
+        if (!checked || snapshotGap != null || from > minOf(through, latest.tradingDate)) return null
+        val days = verified.subMap(from.minusDays(1), true, minOf(through, latest.tradingDate), true)
+        for ((end, opening) in days.descendingKeySet().asSequence().zipWithNext()) {
+            val start = opening.plusDays(1)
+            val candidate = period(start, end)
+            if (candidate.complete && candidate.snapshotResult != null) return VerifiedInterval(start, end)
+        }
+        return null
     }
 
     fun period(from: LocalDate, through: LocalDate): FinancialPeriod {
@@ -188,7 +208,7 @@ class FinancialHistory(
         val cashMismatch = opening != null && closing != null && (opening.cash.currency != base || closing.cash.currency != base ||
             flows.any { it.amount.currency != base } || opening.cash + flows.map { it.amount }.sum(base) != closing.cash)
         val gap = snapshotGap ?: when {
-            cashMismatch -> ResultGap.SNAPSHOT
+            cashMismatch -> ResultGap.CASH_MISMATCH
             from < firstDay && opening == null -> ResultGap.HISTORY
             unresolved.isNotEmpty() -> ResultGap.MOVEMENT
             !checked -> ResultGap.SNAPSHOT
@@ -206,8 +226,10 @@ class FinancialHistory(
             }
         }
         // The two observed cutoffs must delimit the whole slice. Recovered marks only value holdings.
+        val verifiedOpening = from.minusDays(1) in verified
+        val verifiedClosing = through in verified && (through != latest.tradingDate || checked && latest.operationsSynced)
         val measured = if (checked && latest.operationsSynced && !cashMismatch && opening != null && closing != null &&
-            opening.tradingDate in checkedDays && closing.tradingDate in checkedDays &&
+            verifiedOpening && verifiedClosing &&
             slice.all { it.kind != MovementKind.UNKNOWN && it.kind != MovementKind.TRANSFER &&
                 it.operation.ts > opening.takenAt && it.operation.ts <= closing.takenAt }) {
             val transfers = slice.filter { it.kind == MovementKind.EXTERNAL }.map { it.operation.amount }.sum(base)
@@ -215,7 +237,7 @@ class FinancialHistory(
         } else null
         val currencies = cash.keys + rows.map { it.currency } + margin.keys + unresolved.map { it.currency } + base
         return FinancialPeriod(cash, unassigned, rows, value, gap, currencies,
-            opening?.takenAt, closing?.takenAt, margin, unresolved, measured)
+            opening?.takenAt, closing?.takenAt, margin, unresolved, measured, verifiedOpening, verifiedClosing)
     }
 
     private companion object {

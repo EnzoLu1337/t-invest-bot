@@ -38,6 +38,9 @@ paths:
 - For dividends, changes to `close` and `createdAt` alone are not payout revisions. Treat conflicting closes
   within one check as ambiguous. `CorporateCoverage.AMBIGUOUS` counts as a completed full-window check,
   not as reliable terms; keep the diagnostic visible.
+  Mini App payout dates come from `EventHistory.active`. Reference rows can include former or cancelled
+  terms. In revision history keep missing, cancelled and conflicting observations distinct, and show
+  unknown terms as unknown rather than substituting the history key or detection date.
 - Historical dividend estimates and quantity replay require `PortfolioConsistency.check` to return both
   `ok` and `totalChecked` for their snapshot evidence. `ok` alone also accepts mixed-currency snapshots
   whose totals could not be checked. Never take an absent position in such a snapshot as proof of zero units.
@@ -63,6 +66,12 @@ paths:
   account. Compare Moscow dates inclusively; prefer checked boundary marks only without later same-day activity.
   Never mix unsupported venues, stale units or incomplete bond accruals into a complete return. Unavailable
   opening quotes need not suppress verified realized trades or cash. Reconstructed marks stay out of TWR and LLM.
+  For an unchanged balance without FIFO history require checked observations on both sides
+  of the requested period, equal quantities throughout and no unresolved intervening movement.
+  Suppress XIRR when a reflected nonzero external payment lacks a base-currency equivalent.
+  Keep TWR independent. Select accounts by exact local reference before paging. A legacy name
+  must be unique. Check row, period and account completeness independently. An alternative
+  interval needs two checked boundaries and a fresh complete calculation over those dates.
   The Mini App defaults to the full retained operation history. Compare the selected dates
   with the digest snapshot interval before investigating differences. `FinancialPeriod.total`
   requires both a gap-free period and a net result for every row in that currency.

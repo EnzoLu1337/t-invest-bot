@@ -7,6 +7,7 @@ import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 import org.springframework.scheduling.annotation.Scheduled
 import ru.enzolu.invest.digest.collect.MarketStore
+import ru.enzolu.invest.digest.collect.IssueRatingSync
 import ru.enzolu.invest.digest.collect.PortfolioSync
 import ru.enzolu.invest.domain.port.LastIssue
 import ru.enzolu.invest.domain.port.LlmLedger
@@ -33,8 +34,9 @@ class OperationalConfig {
         tinvest: TinvestProperties,
         review: ObjectProvider<PortfolioReviewService>,
         ideas: ObjectProvider<ru.enzolu.invest.digest.render.ShareIdeas>,
+        ratingSync: IssueRatingSync?,
         @Value("\${invest.schedule.collection-cron:}") collectionCron: String,
     ) = OperationalStatusService(portfolio, market, { research.getIfAvailable() }, issue, ledger, registry, clock,
         telegram.enabled && digest.automaticEnabled, route, tinvest, collectionCron != Scheduled.CRON_DISABLED,
-        { review.getIfAvailable() }, { ideas.getIfAvailable()?.lastScreen() })
+        { review.getIfAvailable() }, { ideas.getIfAvailable()?.lastScreen() }, ratingSync)
 }

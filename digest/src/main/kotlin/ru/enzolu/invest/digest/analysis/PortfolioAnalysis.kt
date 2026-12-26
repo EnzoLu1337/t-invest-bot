@@ -85,7 +85,12 @@ data class PositionView(
 )
 
 /** XIRR since the first operation, TWR over the latest usable snapshot chain, MCFTR over the TWR window. */
-data class Returns(val xirr: Ratio?, val twr: TwrResult?, val mcftr: Ratio?)
+data class Returns(
+    val xirr: Ratio?,
+    val twr: TwrResult?,
+    val mcftr: Ratio?,
+    val unpricedExternalFlow: Boolean = false,
+)
 
 data class PolicyView(
     val load: PolicyLoad,
@@ -208,11 +213,11 @@ class PortfolioAnalysis(
         val flags = if (history.any { !it.totalValueObserved || !it.operationsSynced }) snapshots.snapshotFlags()
             else SnapshotFlags()
         val comparison = SnapshotComparison.of(snapshot, history, ops, store, loadedPolicy, flags)
-        val xirr = if (digest || !snapshot.totalValueObserved || !snapshot.operationsSynced) null else {
-            val reflected = ops.filter { it.ts <= snapshot.takenAt }
-            Xirr.of(OperationLedger.xirrFlows(reflected, snapshot.totalValue, date))
-        }
-        val accountReturns = Returns(xirr, comparison?.twr, comparison?.mcftr?.change)
+        val reflected = ops.filter { it.accountId == snapshot.accountId && it.ts <= snapshot.takenAt }
+        val unpriced = !digest && OperationLedger.hasUnpricedExternalFlow(reflected, base)
+        val xirr = if (digest || unpriced || !snapshot.totalValueObserved || !snapshot.operationsSynced) null
+            else Xirr.of(OperationLedger.xirrFlows(reflected, snapshot.totalValue, date))
+        val accountReturns = Returns(xirr, comparison?.twr, comparison?.mcftr?.change, unpriced)
         val heldUids = snapshot.positions.map { it.instrumentUid }.toSet()
         val profileInstruments = sync.instruments.filterKeys { it in heldUids }
         val overrides = (overridesLoad as? OverridesLoad.Loaded)?.overrides.orEmpty()

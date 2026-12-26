@@ -1,7 +1,9 @@
 package ru.enzolu.invest.config
 
 import java.time.Clock
-import java.time.Duration
+import ru.enzolu.invest.digest.check.checkableAt
+import ru.enzolu.invest.digest.check.ReviewCheckBinding
+import ru.enzolu.invest.digest.check.ReviewCheckRegistry
 import org.springframework.beans.factory.ObjectProvider
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.http.HttpStatus
@@ -26,10 +28,12 @@ class WebReviewController(
     private val review: ObjectProvider<PortfolioReviewSource>,
     private val check: WebCheckExecutionSource,
     private val clock: Clock,
-    private val accountResolver: WebReviewAccountResolver = WebReviewAccountResolver { _, _ -> null },
+    accountResolver: WebReviewAccountResolver = WebReviewAccountResolver { _, _, _ -> null },
 ) {
+    private val checks = ReviewCheckRegistry(clock, accountResolver::resolve)
+
     private fun PortfolioReviewSource.present(report: ru.enzolu.invest.domain.review.PortfolioReviewReport) =
-        report.copy(retryAvailable = canRetry(report.runId))
+        report.copy(retryAvailable = canRetry(report.runId), checkOptions = checks.issue(report))
 
     @GetMapping("/review/latest")
     fun latest(@RequestHeader("X-Telegram-Init-Data", required = false) initData: String?): ResponseEntity<Any> {
@@ -80,6 +84,7 @@ class WebReviewController(
         @PathVariable runId: Long,
         @PathVariable decisionId: Int,
         @RequestParam(required = false) leg: String? = null,
+        @RequestHeader("X-Review-Check", required = false) token: String? = null,
     ): ResponseEntity<Any> {
         if (initData == null || auth.authenticate(initData) == null) return ResponseEntity.status(HttpStatus.UNAUTHORIZED).build()
         if (runId <= 0 || decisionId < 0) return ResponseEntity.badRequest().build()
@@ -88,36 +93,13 @@ class WebReviewController(
         if (report.status != ru.enzolu.invest.domain.review.ReviewRunStatus.SUCCEEDED) {
             return ResponseEntity.status(HttpStatus.CONFLICT).body(WebUnavailableResponse(message = "Ревью не содержит проверяемых решений"))
         }
-        if (Duration.between(report.capturedAt, clock.instant()) > Duration.ofHours(6)) {
+        if (!report.checkableAt(clock.instant())) {
             return ResponseEntity.status(HttpStatus.GONE).body(WebUnavailableResponse(message = "Проверка ревью устарела"))
         }
-        val decision = report.decisions.getOrNull(decisionId) ?: return ResponseEntity.badRequest().build()
-        val target = when (decision.action) {
-            ru.enzolu.invest.domain.review.ReviewAction.BUY -> "BUY" to decision.instrumentRef
-            ru.enzolu.invest.domain.review.ReviewAction.SELL -> "SELL" to decision.instrumentRef
-            ru.enzolu.invest.domain.review.ReviewAction.REPLACE -> when (leg) {
-                "outgoing" -> "SELL" to decision.instrumentRef
-                "incoming" -> "BUY" to (decision.replacementInstrumentRef
-                    ?: return ResponseEntity.badRequest().body(WebUnavailableResponse(message = "У замены нет новой бумаги")))
-                else -> return ResponseEntity.badRequest().body(WebUnavailableResponse(message = "Укажите часть замены для проверки"))
-            }
-            else -> return ResponseEntity.badRequest().body(WebUnavailableResponse(message = "Для этого решения нет проверки сделки"))
-        }
-        val side = target.first
-        val candidate = report.candidates.firstOrNull {
-            it.instrumentRef == target.second && it.accountRef == decision.accountRef
-        }
-        val code = candidate?.code
-            ?: return ResponseEntity.status(HttpStatus.CONFLICT).body(WebUnavailableResponse(message = "Инструмент решения не подтверждён локально"))
-        val account = accountResolver.resolve(runId, decision.accountRef)
+        val request = checks.take(token.orEmpty(), runId, decisionId, leg)
             ?: return ResponseEntity.status(HttpStatus.CONFLICT)
-                .body(WebUnavailableResponse(message = "Привязка счёта устарела. Запустите новое ревью."))
-        val lots = candidate.attributes["proposedLots"]?.toIntOrNull()
-            ?.takeIf { it in 1..1_000_000 } ?: 1
-        val price = candidate.attributes["checkPrice"]?.toBigDecimalOrNull()
-            ?.takeIf { it.signum() > 0 && it.scale() <= 9 }
-            ?.toPlainString()
-        return ResponseEntity.ok(check.check(WebCheckRequest(side, code, lots.toString(), price, account)))
+                .body(WebUnavailableResponse(message = "Кнопка проверки устарела. Снова откройте ревью."))
+        return ResponseEntity.ok(check.check(request))
     }
 }
 
@@ -130,5 +112,5 @@ data class WebReviewRequest(
 )
 
 fun interface WebReviewAccountResolver {
-    fun resolve(runId: Long, reviewAccountRef: String): String?
+    fun resolve(runId: Long, reviewAccountRef: String, instrumentRef: String): ReviewCheckBinding?
 }

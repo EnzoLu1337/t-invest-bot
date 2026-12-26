@@ -72,6 +72,8 @@ internal object DigestArchiveJson {
             capturedAt = Instant.parse(row.text("capturedAt")),
             status = status,
             analysis = if (status == ReviewRunStatus.SUCCEEDED) readAnalysis(root) else null,
+            transport = ru.enzolu.invest.domain.review.ReviewTransport.entries
+                .firstOrNull { it.name == row.optional("transport") } ?: ru.enzolu.invest.domain.review.ReviewTransport.UNKNOWN,
             candidatesRequested = row.optional("candidatesRequested")?.toBooleanStrictOrNull(),
             news = (row["news"] as? JsonObject)?.let { sources ->
                 runCatching { ReviewNews(FeedState.valueOf(sources.text("exchange")),
@@ -82,6 +84,7 @@ internal object DigestArchiveJson {
             candidates = row["candidates"]?.jsonArray?.map { reviewCandidate(it.jsonObject) }.orEmpty(),
             decisions = row["decisions"]?.jsonArray?.map { reviewDecision(it.jsonObject) }.orEmpty(),
             gaps = row["gaps"]?.jsonArray?.map { it.jsonPrimitive.content }.orEmpty(),
+            reminders = row["reminders"]?.jsonArray?.map { it.jsonPrimitive.content }.orEmpty(),
             blockedReason = row.optional("blockedReason"),
             attempt = row["attempt"]?.jsonPrimitive?.content?.toInt() ?: 1,
             draftPolicy = row.optional("draftPolicy")?.toBooleanStrictOrNull() ?: false,
@@ -128,6 +131,36 @@ internal object DigestArchiveJson {
         }
         val entry = WatchEntry(ref, statement("reason"), statement("counterArgument"), statement("uncertainty"))
         return evidence(sheet, day, code, entry, previous)
+    }
+
+    /** History rows have no ordinal namespace. Resolve only their own archived UID and evidence. */
+    fun recommendationEvidence(json: String, day: LocalDate, draft: RecommendationDraft): DigestObservation? {
+        val root = Json.parseToJsonElement(json).jsonObject
+        val sheet = root["factSheet"] as? JsonObject ?: return null
+        if (sheet.optional("date") != day.toString()) return null
+        val state = root["runState"] as? JsonObject ?: return null
+        val uids = state["instrumentUids"] as? JsonObject ?: return null
+        val ref = uids.entries.singleOrNull { it.value.jsonPrimitive.contentOrNull == draft.uid.value }?.key ?: return null
+        val archived = state["recommendations"]?.jsonArray?.map { it.jsonObject }
+            ?.singleOrNull { it.optional("uid") == draft.uid.value } ?: return null
+        if (archived.optional("code") != draft.code || archived.optional("action") != draft.action.name ||
+            archived.ids("evidence") != draft.evidence) return null
+        val terms = draft.trade
+        val trade = archived["trade"] as? JsonObject
+        if (trade?.optional("accountRef") != terms?.accountRef ||
+            trade?.optional("accountId") != terms?.accountId?.toString()) return null
+        val instruments = sheet.getValue("instruments").jsonArray.map { it.jsonObject }
+        if (instruments.singleOrNull { it.optional("ref") == ref }?.optional("code") != draft.code) return null
+        val ids = sheet.getValue("facts").jsonArray.map { it.jsonObject.text("id") }
+        if (ids.distinct().size != ids.size) return null
+        val entry = WatchEntry("", EvidenceStatement(draft.reason, draft.evidence),
+            EvidenceStatement(draft.counterArgument, draft.evidence), EvidenceStatement(draft.uncertainty, draft.evidence))
+        val observation = evidence(sheet, day, draft.code, entry, null) ?: return null
+        if (observation.facts.any { fact ->
+                (terms != null && fact.accountRef != null && fact.accountRef != terms.accountRef) ||
+                    (fact.instrumentRef != null && fact.instrumentRef != ref)
+            }) return null
+        return observation.copy(recommendation = draft)
     }
 
     fun trade(
@@ -204,12 +237,13 @@ internal object DigestArchiveJson {
     )
 
     private fun DigestArchive.hasStructuredState() = recommendations.isNotEmpty() || tradeCloses.isNotEmpty() ||
-        tradeTriggers.isNotEmpty() || tradeReviews.isNotEmpty()
+        tradeTriggers.isNotEmpty() || tradeReviews.isNotEmpty() || reminders.isNotEmpty()
 
     private fun runState(value: DigestArchive): JsonObject = buildJsonObject {
         put("reviewed", strings(value.reviewed.map(InstrumentUid::value).sorted()))
         put("instrumentUids", JsonObject(value.instrumentUids.toSortedMap().mapValues { JsonPrimitive(it.value.value) }))
         put("recommendations", JsonArray(value.recommendations.map(::recommendation)))
+        put("reminders", JsonArray(value.reminders.map(::recommendation)))
         put("tradeCloses", JsonArray(value.tradeCloses.map(::tradeClose)))
         put("tradeTriggers", JsonArray(value.tradeTriggers.map(::tradeTrigger)))
         put("tradeReviews", JsonArray(value.tradeReviews.map(::tradeReview)))
@@ -274,10 +308,12 @@ internal object DigestArchiveJson {
         put("candidates", JsonArray(value.candidates.map(::reviewCandidate)))
         put("decisions", JsonArray(value.decisions.map(::reviewDecision)))
         put("gaps", strings(value.gaps))
+        put("reminders", strings(value.reminders))
         put("blockedReason", value.blockedReason.jsonOrNull())
         put("attempt", value.attempt)
         put("marketNewsEnabled", value.marketNewsEnabled)
         put("draftPolicy", value.draftPolicy)
+        put("transport", value.transport.name)
         value.candidatesRequested?.let { put("candidatesRequested", it) }
         value.news?.let { sources ->
             put("news", buildJsonObject {

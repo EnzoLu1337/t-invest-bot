@@ -21,17 +21,11 @@ import ru.enzolu.invest.domain.time.moscowDate
 /** A page never reloads inputs. Navigation can only select a slice of this report. */
 class IncomeReport(private val view: IncomeView) {
     private class Account(val source: IncomeAccount, from: LocalDate, through: LocalDate) {
-        val name = safeText(source.name).ifBlank { "Счёт" }
-        val end = source.takenAt?.moscowDate()?.let { minOf(it, through) }
-        val result = end?.takeIf { it >= from }?.let { source.history?.period(from, it) }
-        val warning = when {
-            end == null -> "нет снимка"
-            end < from -> "снимок раньше начала периода"
-            end < through -> listOfNotNull("снимок устарел, учтено по ${RuFormat.date(end)}",
-                result?.incomeWarning()).joinToString(" · ")
-            result == null -> "история недоступна"
-            else -> result.incomeWarning()
-        }
+        val name = safeText(source.label).ifBlank { "Счёт" }
+        val coverage = source.coverage(from, through, suggest = true)
+        val end = coverage.end
+        val result = coverage.period
+        val warning = coverage.warning
         fun recovered(period: FinancialPeriod) = period.openingAt in source.recovered || period.closingAt in source.recovered
 
         fun label(row: SecurityResult): String {
@@ -51,6 +45,7 @@ class IncomeReport(private val view: IncomeView) {
         if (accounts.isEmpty()) return IncomeText("<b>Доходы</b> · $title\nНет активных счетов в охвате отчёта.")
         val heading = when (page) {
             IncomePage.SUMMARY -> "Финансовый отчёт"
+            IncomePage.GAPS -> "Пробелы в данных"
             IncomePage.SECURITIES -> "По бумагам"
             IncomePage.WINNERS -> "Прибыльные бумаги"
             IncomePage.LOSERS -> "Убыточные бумаги"
@@ -68,6 +63,7 @@ class IncomeReport(private val view: IncomeView) {
         val details = mutableListOf<IncomeDetailButton>()
         val pages = when (page) {
             IncomePage.SUMMARY -> { lines += summary(); 1 }
+            IncomePage.GAPS -> gaps(lines, index)
             IncomePage.TAXES, IncomePage.FEES, IncomePage.EXPENSES -> { lines += expenses(page); 1 }
             IncomePage.DIVIDENDS, IncomePage.COUPONS -> payouts(page, lines, index)
             IncomePage.MONTHS, IncomePage.DAYS -> dates(page, lines, index)
@@ -76,10 +72,25 @@ class IncomeReport(private val view: IncomeView) {
         return IncomeText(lines.joinToString("\n"), pages, details)
     }
 
+    private fun gaps(lines: MutableList<String>, index: Int): Int {
+        val rows = accounts.flatMap { account -> account.coverage.gaps.map { account to it } }
+        if (rows.isEmpty()) lines += "Пробелов в расчёте за этот период нет."
+        for ((account, gap) in rows.slicePage(index, 5)) {
+            val dates = RuFormat.date(gap.date) + (gap.through?.let { " – ${RuFormat.date(it)}" } ?: "")
+            val label = listOfNotNull(account.name, dates, gap.instrument?.let(::safeText)).joinToString(" · ")
+            lines += "\n<b>$label</b>"
+            lines += "${gap.measure} · ${gap.reason}. ${gap.action}."
+        }
+        return pages(rows.size, 5)
+    }
+
     private fun summary() = buildList {
         for (account in accounts) {
             add("\n<b>${account.name}</b>")
-            account.warning?.let { add("⚠ $it.") }
+            account.warning?.let { add("⚠ $it. Подробнее в разделе «Пробелы в данных».") }
+            account.coverage.suggested?.let {
+                add("Проверенный период для этого счёта · /income ${RuFormat.date(it.from)} ${RuFormat.date(it.through)}")
+            }
             val result = account.result ?: continue
             if (account.recovered(result))
                 add("Сравнение восстановлено по старым снимкам и операциям.")
@@ -111,9 +122,7 @@ class IncomeReport(private val view: IncomeView) {
                         add("Не рассчитано: ${missing.size} из ${group.size}. Причины: «По бумагам».")
                     }
                 }
-                addAll(result.incomeResults(currency))
-                if (result.total(currency) == null && result.snapshotResult?.currency != currency)
-                    add("Для другого периода выберите даты с проверенными снимками.")
+                addAll(result.incomeResults(currency, account.end == view.through))
             }
         }
         if (accounts.size > 1) {
@@ -195,9 +204,10 @@ class IncomeReport(private val view: IncomeView) {
 
     private fun positions(page: IncomePage, lines: MutableList<String>, index: Int, details: MutableList<IncomeDetailButton>): Int {
         val rows = when (page) {
-            IncomePage.WINNERS -> securities.filter { (it.second.net?.amount?.signum() ?: 0) > 0 }
+            IncomePage.WINNERS -> securities.filter { it.first.end == view.through && it.second.gap == null &&
+                (it.second.net?.amount?.signum() ?: 0) > 0 }
                 .sortedWith(compareBy({ it.second.currency.code }, { -it.second.net!!.amount }))
-            IncomePage.LOSERS -> securities.filter { it.second.net?.isNegative() == true }
+            IncomePage.LOSERS -> securities.filter { it.first.end == view.through && it.second.gap == null && it.second.net?.isNegative() == true }
                 .sortedWith(compareBy({ it.second.currency.code }, { it.second.net!!.amount }))
             else -> securities
         }
@@ -206,7 +216,8 @@ class IncomeReport(private val view: IncomeView) {
         for ((account, row) in rows.slicePage(index, size)) {
             val instrument = account.source.instruments[row.uid]
             val header = "<b>${account.label(row)}</b> · ${account.name}"
-            val total = row.net?.let(::signed) ?: "нет оценки: ${row.gap?.explain()}"
+            val total = if (account.end != view.through) "нет оценки за весь период"
+                else row.net?.let(::signed) ?: "нет оценки: ${row.gap?.explain()}"
             if (page != IncomePage.DETAILS) {
                 val number = details.size + 1
                 val ticker = instrument?.ticker?.takeIf { it.length in 1..32 && it.none { c ->
@@ -231,7 +242,7 @@ class IncomeReport(private val view: IncomeView) {
             lines += "Закрытые сделки (FIFO): ${row.realized?.let(::signed) ?: "нет данных"}"
             lines += "Изменение переоценки: ${row.unrealizedChange?.let(::signed) ?: "нет данных"}"
             lines += "<b>Итог: $total</b>"
-            val net = row.net
+            val net = row.net.takeIf { account.end == view.through }
             val basis = row.basis
             if (net != null && basis != null && basis.amount.signum() > 0) {
                 lines += "К стоимости на начало и покупкам: ${RuFormat.performance(Ratio.of(net, basis))}"
@@ -272,7 +283,7 @@ class IncomeReport(private val view: IncomeView) {
                     val cash = slice.cash[c]
                     if (cash != null) lines += "Выплаты ${signed(cash.payouts)} · расходы ${signed(cash.net - cash.payouts)}"
                     slice.variationMargin[c]?.let { lines += "Вариационная маржа · ${signed(it)}" }
-                    lines += slice.incomeResults(c)
+                    lines += slice.incomeResults(c, account.end >= day)
                 }
             }
         }
@@ -282,8 +293,8 @@ class IncomeReport(private val view: IncomeView) {
 
     private fun <T> List<T>.slicePage(index: Int, size: Int) = drop(index * size).take(size)
     private fun pages(count: Int, size: Int) = maxOf(1, (count + size - 1) / size)
-    private fun FinancialPeriod.incomeResults(currency: CurrencyCode) = buildList {
-        val total = total(currency)
+    private fun FinancialPeriod.incomeResults(currency: CurrencyCode, wholeRange: Boolean) = buildList {
+        val total = total(currency).takeIf { wholeRange }
         if (total != null) add("<b>Итог по операциям: ${signed(total)}</b>")
         else {
             add("По операциям нет полной оценки (${currency.code})")
@@ -308,12 +319,7 @@ fun FinancialPeriod.incomeWarning(): String? = when {
 
 fun FinancialPeriod.movementWarnings(currency: CurrencyCode): List<String> =
     unresolved.filter { it.currency == currency }.map { item ->
-        val label = when (item.category) {
-            "OPTION_EXPIRATION" -> "Экспирация опционов без подтверждённой стоимости открытия"
-            "UNIDENTIFIED_TRADE" -> "Сделки без идентификатора бумаги"
-            "UNIDENTIFIED_PRINCIPAL" -> "Погашения без идентификатора бумаги"
-            else -> "Операции неизвестного типа"
-        }
+        val label = item.label()
         val period = if (item.from == item.through) RuFormat.date(item.from)
             else "${RuFormat.date(item.from)} – ${RuFormat.date(item.through)}"
         "$label · ${item.count} · $period · ${currency.code}"
@@ -324,7 +330,9 @@ fun ResultGap.explain() = when (this) {
     ResultGap.QUOTE -> "нет цены, номинала или НКД на границе периода"
     ResultGap.QUOTE_MISSING -> "нет котировки, номинала или НКД на границе периода"
     ResultGap.QUOTE_STALE -> "последняя котировка старше допустимого окна"
-    ResultGap.SNAPSHOT -> "сверка снимка или операций не подтверждена"
+    ResultGap.SNAPSHOT -> "сверка снимка не подтверждена"
+    ResultGap.OPERATIONS -> "синхронизация операций не подтверждена"
+    ResultGap.CASH_MISMATCH -> "остаток денег не сходится с операциями"
     ResultGap.INSTRUMENT -> "нет надёжных данных об инструменте"
     ResultGap.CURRENCY -> "разные валюты"
     ResultGap.ACTIONS -> "недоступны данные о преобразованиях"

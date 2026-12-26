@@ -1,6 +1,7 @@
 package ru.enzolu.invest.domain.port
 
 import java.time.LocalDate
+import ru.enzolu.invest.domain.digest.CloseReason
 import ru.enzolu.invest.domain.digest.Recommendation
 import ru.enzolu.invest.domain.digest.RecommendationDraft
 import ru.enzolu.invest.domain.instrument.InstrumentUid
@@ -10,13 +11,22 @@ data class IssuedRecommendation(
     val runId: Long,
     val draft: RecommendationDraft,
     val triggered: Boolean = false,
-    val closed: Boolean = false,
+    val closeReason: CloseReason? = null,
     val cancelled: Boolean = false,
     val version: Int = 1,
     val previousRunId: Long? = null,
-)
+    val official: Boolean = false,
+) {
+    val closed: Boolean get() = closeReason != null
+}
 
 fun interface RecommendationHistory {
+    /** Only OFFICIAL/SENT issues and OFFICIAL/SENT lifecycle events may authorize sandbox work. */
+    fun officialUnsettled(through: LocalDate): List<Recommendation> = emptyList()
+    fun officialLatest(uids: Set<InstrumentUid>, through: LocalDate): List<Recommendation> = emptyList()
+    fun officialExecutedBuys(uids: Set<InstrumentUid>, through: LocalDate): List<ru.enzolu.invest.domain.digest.ExecutedBuy> =
+        emptyList()
+
     /** Includes sold-out instruments and expired trades awaiting a final operation check. */
     fun unsettled(through: LocalDate): List<Recommendation> = emptyList()
     fun executedBuys(uids: Set<InstrumentUid>, through: LocalDate): List<ru.enzolu.invest.domain.digest.ExecutedBuy> = emptyList()

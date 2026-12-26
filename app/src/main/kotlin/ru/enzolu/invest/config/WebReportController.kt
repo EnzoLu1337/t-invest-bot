@@ -10,6 +10,9 @@ import org.springframework.web.bind.annotation.RequestHeader
 import org.springframework.web.bind.annotation.RequestMapping
 import org.springframework.web.bind.annotation.RequestParam
 import org.springframework.web.bind.annotation.RestController
+import ru.enzolu.invest.analytics.portfolio.VerifiedInterval
+import ru.enzolu.invest.digest.render.IncomeGap
+import ru.enzolu.invest.digest.collect.RatingCoverage
 import ru.enzolu.invest.telegram.web.TelegramWebAppAuth
 import ru.enzolu.invest.domain.time.MOSCOW
 
@@ -39,7 +42,9 @@ class WebReportController(
         val parsed = parseRange(from, through) ?: return ResponseEntity.badRequest().build()
         val index = page.toIntOrNull()?.takeIf { it >= 1 } ?: return ResponseEntity.badRequest().build()
         if (view !in INCOME_VIEWS) return ResponseEntity.badRequest().build()
-        return safely { income.read(parsed.first, parsed.second).filtered(account, instrument, assetClass, status).withView(view, index) }
+        return safely {
+            income.read(parsed.first, parsed.second).filtered(account, instrument, assetClass, status, view).withView(view, index)
+        }
     }
 
     @GetMapping("/evaluation")
@@ -63,7 +68,8 @@ class WebReportController(
     private fun parseRange(from: String?, through: String?): Pair<LocalDate?, LocalDate>? = try {
         val end = through?.let(LocalDate::parse) ?: clock.instant().atZone(MOSCOW).toLocalDate()
         val start = from?.let(LocalDate::parse)
-        if (start != null && start > end) null else start to end
+        if (end > clock.instant().atZone(MOSCOW).toLocalDate() || end < LocalDate.EPOCH ||
+            start != null && (start < LocalDate.EPOCH || start > end)) null else start to end
     } catch (_: RuntimeException) {
         null
     }
@@ -78,8 +84,8 @@ class WebReportController(
         val allRows = accounts.flatMap { it.securities }
         fun nonZero(value: String?) = (value?.toBigDecimalOrNull()?.signum() ?: 0) != 0
         val rows = when (view) {
-            "winners" -> allRows.filter { it.total?.toBigDecimalOrNull()?.signum() ?: 0 > 0 }
-            "losers" -> allRows.filter { it.total?.toBigDecimalOrNull()?.signum() ?: 0 < 0 }
+            "winners" -> allRows.filter { it.gap == null && (it.total?.toBigDecimalOrNull()?.signum() ?: 0) > 0 }
+            "losers" -> allRows.filter { it.gap == null && (it.total?.toBigDecimalOrNull()?.signum() ?: 0) < 0 }
             "dividends" -> allRows.filter { nonZero(it.dividends) }
             "coupons" -> allRows.filter { nonZero(it.coupons) }
             "taxes" -> allRows.filter { nonZero(it.taxes) }
@@ -144,6 +150,7 @@ data class WebOperationalComponent(
     val warnings: List<String>,
     val runId: Long? = null,
     val title: String? = null,
+    val ratingCoverage: RatingCoverage? = null,
 )
 
 data class WebIncomeResponse(
@@ -155,27 +162,48 @@ data class WebIncomeResponse(
     val pages: Int = 1,
     val rows: List<WebIncomeSecurity> = emptyList(),
     val periods: List<WebIncomePeriod> = emptyList(),
+    val accountChoices: List<WebIncomeChoice> = emptyList(),
 )
 
-internal fun WebIncomeResponse.filtered(account: String?, instrument: String?, assetClass: String?, status: String?): WebIncomeResponse {
-    fun matches(value: String?, expected: String?) = expected.isNullOrBlank() || expected == "all" ||
-        value.orEmpty().contains(expected, ignoreCase = true)
-    val filteredAccounts = accounts.filter { item -> matches(item.name, account) }.map { item ->
-        item.copy(securities = item.securities.filter { row ->
-            matches(row.ticker ?: row.name, instrument) && matches(row.assetClass, assetClass) &&
-                (status.isNullOrBlank() || status == "all" || (status.equals("complete", true) && item.complete) ||
-                    (status.equals("incomplete", true) && !item.complete) || matches(row.gap, status))
-        })
+data class WebIncomeChoice(val ref: String, val label: String)
+
+internal fun WebIncomeResponse.filtered(
+    account: String?,
+    instrument: String?,
+    assetClass: String?,
+    status: String?,
+    view: String = this.view,
+): WebIncomeResponse {
+    val choices = accounts.mapNotNull { item -> item.accountRef?.let { WebIncomeChoice(it, item.label) } }
+    val all = account == null || account == "all"
+    val selected = when {
+        all -> null
+        account.isNullOrBlank() -> null
+        account.startsWith("inc-") -> accounts.singleOrNull { it.accountRef == account }
+        else -> accounts.singleOrNull { it.name == account || it.accountRef == account }
     }
-    return copy(accounts = filteredAccounts, rows = rows.filter { row ->
-        matches(row.ticker ?: row.name, instrument) && matches(row.assetClass, assetClass) &&
-            (status.isNullOrBlank() || status == "all" || matches(row.gap, status))
-    }, periods = periods.filter { period ->
-        matches(period.account, account) &&
-            (status.isNullOrBlank() || status == "all" ||
-                (status.equals("complete", true) && period.complete) ||
-                (status.equals("incomplete", true) && !period.complete) || matches(period.warning, status))
-    })
+    fun statusMatches(complete: Boolean): Boolean = when (status?.lowercase()) {
+        null, "", "all" -> true
+        "complete" -> complete
+        "incomplete" -> !complete
+        else -> false
+    }
+    fun WebIncomeSecurity.matches(): Boolean =
+        (instrument.isNullOrBlank() || instrument == "all" || (ticker ?: name).orEmpty().contains(instrument, true)) &&
+            (assetClass.isNullOrBlank() || assetClass == "all" || assetClass.equals(this.assetClass, true)) &&
+            statusMatches(gap == null && total != null)
+    val filtered = accounts.filter { (all || it === selected) && (view != "summary" || statusMatches(it.complete)) }
+        .map { item -> item.copy(securities = item.securities.filter { it.matches() }) }
+    val periods = periods.filter { period ->
+        val belongs = when {
+            all -> true
+            selected == null -> false
+            selected.accountRef != null -> period.accountRef == selected.accountRef
+            else -> period.accountRef == null && period.account == selected.name
+        }
+        belongs && statusMatches(period.complete)
+    }
+    return copy(accounts = filtered, rows = emptyList(), periods = periods, accountChoices = choices)
 }
 
 data class WebIncomeAccount(
@@ -186,14 +214,18 @@ data class WebIncomeAccount(
     val currencies: List<WebIncomeCurrency>,
     val warning: String? = null,
     val securities: List<WebIncomeSecurity> = emptyList(),
+    val accountRef: String? = null,
+    val label: String = name,
+    val gaps: List<IncomeGap> = emptyList(),
+    val suggested: VerifiedInterval? = null,
 )
 
 data class WebIncomeCurrency(
     val currency: String,
-    val dividends: String,
-    val coupons: String,
-    val taxes: String,
-    val fees: String,
+    val dividends: String?,
+    val coupons: String?,
+    val taxes: String?,
+    val fees: String?,
     val realized: String?,
     val unrealized: String?,
     val total: String?,
@@ -224,6 +256,7 @@ data class WebIncomeSecurity(
     val taxes: String? = null,
     val fees: String? = null,
     val account: String? = null,
+    val accountRef: String? = null,
 )
 
 data class WebIncomePeriod(
@@ -234,6 +267,8 @@ data class WebIncomePeriod(
     val complete: Boolean,
     val warning: String?,
     val currencies: List<WebIncomeCurrency>,
+    val accountRef: String? = null,
+    val gaps: List<IncomeGap> = emptyList(),
 )
 
 data class WebEvaluationResponse(
@@ -255,6 +290,7 @@ data class WebEvaluationResponse(
     val hitRate: String? = null,
     val hits: Int = 0,
     val hitSamples: Int = 0,
+    val priceOnly: Int = 0,
     val averageDrawdown: String? = null,
     val byAction: List<WebEvaluationSlice> = emptyList(),
     val byAssetClass: List<WebEvaluationSlice> = emptyList(),
@@ -315,6 +351,8 @@ data class WebRecommendationReport(
     val maxDrawdown: String?,
     val evaluationStatus: String?,
     val history: List<WebRecommendationVersion>,
+    val priceOnly: Boolean = false,
+    val officialOrdinal: Int? = null,
 )
 
 data class WebRecommendationVersion(

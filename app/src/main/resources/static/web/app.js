@@ -23,7 +23,6 @@
   var tabs = Object.keys(panels);
   var portfolioView = { data: null, account: "all", instrument: "all", assetClass: "all", status: "all" };
   var ideasView = { category: "all", status: "all" };
-  var calendarView = { from: "", through: "", view: "calendar", account: "all", instrument: "", assetClass: "all", status: "all" };
   var incomeView = { from: "", through: "", view: "summary", page: 1, account: "all", instrument: "", assetClass: "all", status: "all" };
   var evaluationView = { issueDate: "", instrument: "all", action: "all", status: "all" };
   var shadowView = { instrument: "all", status: "all" };
@@ -91,9 +90,16 @@
     if (tone) status.classList.add("is-" + tone);
   }
 
-  function setBusy(busy) {
-    refresh.disabled = busy;
-    refresh.classList.toggle("is-loading", busy);
+  var busy = false;
+  var trackingRefresh = false;
+  function updateReloadButton() {
+    refresh.disabled = busy || trackingRefresh;
+    refresh.classList.toggle("is-loading", refresh.disabled);
+  }
+
+  function setBusy(value) {
+    busy = value;
+    updateReloadButton();
   }
 
   function activateTab(tab, updateHash) {
@@ -106,7 +112,7 @@
       });
     });
     if (updateHash && window.location.hash !== "#" + tab) {
-      window.history.replaceState(null, "", "#" + tab);
+      window.history.replaceState(window.history.state, "", "#" + tab);
     }
   }
 
@@ -515,47 +521,90 @@
     panel.appendChild(notice);
   }
 
+  var refreshGeneration = 0;
+  var pendingRefresh = Object.create(null);
+
   function manualRefreshControl(container, kind, label) {
+    var tracker = window.InvestRefresh;
     var bar = document.createElement("div"); bar.className = "filter-bar";
-    var button = document.createElement("button"); button.type = "button"; button.className = "action-button secondary compact-button"; button.textContent = "Обновить " + label;
+    var button = document.createElement("button"); button.type = "button"; button.className = "action-button secondary compact-button";
     var state = document.createElement("span"); state.className = "muted";
-    button.addEventListener("click", function () {
-      if (!window.confirm("Запустить обновление: " + label + "?")) return;
-      button.disabled = true; state.replaceChildren(); text(state, "span", "Запуск…");
-      fetch("/api/web/refresh/" + kind, { method: "POST", headers: { "X-Telegram-Init-Data": telegram.initData }, credentials: "same-origin" })
-        .then(function (response) { if (!response.ok) throw new Error("refresh failed"); return response.json(); })
-        .then(function (job) {
-          var attempts = 0;
-          function poll() {
-            return fetch("/api/web/refresh", { headers: { "X-Telegram-Init-Data": telegram.initData }, credentials: "same-origin" }).then(function (response) { return response.json(); }).then(function (latest) {
-              state.replaceChildren(); text(state, "span", (latest.kind || job.kind) + " · " + (latest.state || job.state) + (latest.detail ? " · " + latest.detail : ""));
-              if (["QUEUED", "RUNNING"].indexOf(latest.state) >= 0 && attempts++ < 30) return new Promise(function (resolve) { window.setTimeout(function () { resolve(poll()); }, 1000); });
-              return latest;
-            });
-          }
-          return poll();
-        })
-        .then(function (job) { setStatus(label + ": " + job.state, job.state === "FAILED" || job.state === "UNAVAILABLE" ? "error" : "success"); loadAll(); })
-        .catch(function () { state.replaceChildren(); text(state, "span", "Обновление не запущено"); setStatus("Обновление не запущено", "error"); })
-        .finally(function () { button.disabled = false; });
+    state.setAttribute("role", "status");
+    function resetLabel() {
+      button.textContent = pendingRefresh[kind] ? "Проверить обновление · " + label : "Обновить " + label;
+    }
+    resetLabel();
+    button.addEventListener("click", async function () {
+      var pending = pendingRefresh[kind];
+      if (!pending && !window.confirm("Запустить обновление: " + label + "?")) return;
+      var generation = ++refreshGeneration;
+      trackingRefresh = true;
+      updateReloadButton();
+      function current() { return generation === refreshGeneration; }
+      async function start() {
+        if (pending) return pending;
+        var response = await fetch("/api/web/refresh/" + kind, { method: "POST",
+          headers: { "X-Telegram-Init-Data": telegram.initData }, credentials: "same-origin" });
+        if (!response.ok) throw new Error("refresh failed");
+        var job = await response.json();
+        if (current() && job.kind === kind && tracker.pending(job)) pendingRefresh[kind] = job;
+        return job;
+      }
+      button.disabled = true;
+      state.textContent = pending ? "Проверка…" : "Запуск…";
+      try {
+        var job = await tracker.trackRefresh(kind, start, function () { return load("/api/web/refresh"); },
+          function () { return new Promise(function (resolve) { window.setTimeout(resolve, 1000); }); }, current);
+        if (!current()) { state.textContent = "Проверьте статус задачи"; return; }
+        if (tracker.pending(job)) pendingRefresh[kind] = job;
+        else delete pendingRefresh[kind];
+        var message = tracker.describe(job);
+        state.textContent = message;
+        if (job.state === "SUCCESS" || job.state === "PARTIAL") {
+          var loaded = await loadAll();
+          if (!current()) return;
+          if (!loaded) { setStatus(message + ". Снимок загружен не полностью", "error"); return; }
+        }
+        setStatus(label + " · " + message, job.state === "SUCCESS" ? "success" : tracker.pending(job) ? null : "error");
+      } catch (_) {
+        state.textContent = "Не удалось проверить обновление";
+        if (current()) setStatus(state.textContent, "error");
+      } finally {
+        if (current()) {
+          trackingRefresh = false;
+          updateReloadButton();
+        }
+        resetLabel();
+        button.disabled = false;
+      }
     });
     bar.appendChild(button); bar.appendChild(state); container.appendChild(bar);
   }
 
+  function renderBudget(data) {
+    var panel = panels.assistant.querySelector(".assistant-budget");
+    if (!panel) return;
+    panel.replaceChildren();
+    sectionHeading(panel, "ЗАПРОСЫ ИИ", "Помощник и расходы", "Лимит на сегодня по московскому времени.", data.state || "UNAVAILABLE");
+    metricGrid(panel, [
+      { label: "Запросов", value: data.requests == null ? "—" : data.requests, note: "в том числе ревью · " + (data.reviewRequests || 0) },
+      { label: "Осталось", value: data.remaining == null ? "—" : data.remaining, note: "дневной лимит" },
+      { label: "Известная стоимость", value: data.costUsd == null ? "Нет данных" : data.costUsd + " USD",
+        note: data.estimated ? "По тарифу · " + data.estimated : null },
+      { label: "Без цены", value: data.unpriced == null ? "—" : data.unpriced, note: "без результата · " + (data.pending || 0) },
+    ]);
+    if (data.message) text(panel, "p", data.message, "notice is-warning");
+  }
+
   function renderAssistantCost(data) {
     var panel = panels.assistant;
+    if (panel.querySelector(".assistant-budget")) { renderBudget(data); return; }
     panel.replaceChildren();
-    sectionHeading(panel, "AI-КОНТУР", "Assistant и расходы", "Вопросы отправляются только после явного действия пользователя.", data.state || "UNAVAILABLE");
-    metricGrid(panel, [
-      { label: "Состояние", value: data.state || "UNAVAILABLE" },
-      { label: "Запросов", value: data.requests == null ? "—" : data.requests, note: "за сегодня" },
-      { label: "Осталось", value: data.remaining == null ? "—" : data.remaining, note: "дневной лимит" },
-      { label: "Стоимость", value: data.costUsd == null ? "—" : data.costUsd + " USD" },
-    ]);
-    if (data.message) { var notice = document.createElement("div"); notice.className = "notice is-warning"; text(notice, "span", data.message); panel.appendChild(notice); }
+    var budget = document.createElement("div"); budget.className = "assistant-budget"; panel.appendChild(budget);
+    renderBudget(data);
     var card = document.createElement("article"); card.className = "card";
     text(card, "h3", "Задать вопрос", "card-title");
-    text(card, "p", "Assistant использует bounded-контекст сохранённых данных. Ответ может быть недоступен при выключенном маршруте.", "card-subtitle");
+    text(card, "p", "Помощник отвечает по сохранённым данным. Вопрос отправляется только по кнопке «Спросить».", "card-subtitle");
     var form = document.createElement("form"); form.className = "filter-bar";
     var input = document.createElement("textarea"); input.className = "filter-select"; input.rows = 3; input.maxLength = 1000; input.placeholder = "Например: что происходит с портфелем?"; input.setAttribute("aria-label", "Вопрос Assistant");
     var deepLabel = document.createElement("label"); deepLabel.className = "filter-field"; var deep = document.createElement("input"); deep.type = "checkbox"; deep.setAttribute("aria-label", "Пояснение ИИ"); deep.title = "Добавить отдельное пояснение ответа моделью"; text(deepLabel, "span", "Пояснение ИИ", "filter-label"); text(deepLabel, "small", "Дополнительное объяснение ответа моделью", "assistant-deep-help"); deepLabel.appendChild(deep);
@@ -569,7 +618,7 @@
         .then(function (response) { if (!response.ok) throw new Error("request failed"); return response.json(); })
         .then(function (result) { answer.replaceChildren(); var box = document.createElement("div"); box.className = result.state === "FRESH" ? "notice is-success" : "notice is-warning"; text(box, "strong", result.state || "UNAVAILABLE"); text(box, "div", result.answer || result.message || "Ответ отсутствует"); answer.appendChild(box); })
         .catch(function () { answer.replaceChildren(); text(answer, "p", "Assistant недоступен.", "muted"); })
-        .finally(function () { button.disabled = false; });
+        .finally(function () { button.disabled = false; return reviewState.refresh(); });
     });
   }
 
@@ -584,6 +633,7 @@
       { label: "Создан", value: data.generatedAt ? dateLabel(data.generatedAt) : "—" },
     ]);
     if (data.message) { var notice = document.createElement("div"); notice.className = "notice is-warning"; text(notice, "span", data.message); panel.appendChild(notice); }
+    evaluation.renderWhyControl(panel, data.date);
     var parts = Array.isArray(data.parts) ? data.parts : [];
     if (!parts.length) { emptyState(panel, "≋", "Сводка недоступна", "Сохранённые части digest пока отсутствуют."); return; }
     parts.forEach(function (part) {
@@ -607,7 +657,7 @@
   var reviewState = window.ReviewState.createReviewState(load, renderReview, renderStatus, staleStatus, function (result) {
     var title = result.display && result.display.title || result.message || "Ревью недоступно";
     setStatus(title, result.status === "SUCCEEDED" ? "success" : "error");
-  });
+  }, renderBudget);
 
   function reviewReceived(result) {
     if (!result.runId) {
@@ -668,6 +718,7 @@
         }).map(function (c) { return c.code; })).size },
         { label: "Решения", value: display.decisions || "Решений нет" },
       ]);
+      if (display.transport) text(panel, "p", display.transport, "card-copy");
       if (display.news) text(panel, "p", display.news, "card-copy");
       if (display.selection) text(panel, "p", display.selection, "card-copy");
       if (display.policy) text(panel, "p", display.policy, "notice is-warning");
@@ -685,6 +736,10 @@
           .catch(function () { setStatus("Повтор недоступен. Запустите новое ревью.", "error"); });
       });
       panel.appendChild(retry);
+    }
+    if (data.reminders && data.reminders.length) {
+      text(panel, "h3", "Что проверить по облигациям", "card-title");
+      data.reminders.forEach(function (item) { text(panel, "p", item, "card-copy"); });
     }
     if (data.status === "SUCCEEDED" && data.analysis) {
       var analysis = data.analysis;
@@ -720,7 +775,7 @@
     }
     (data.decisions || []).forEach(function (decision, decisionIndex) {
       var card = document.createElement("article"); card.className = "card";
-      text(card, "h3", decision.action + " · " + reviewCode(decision.accountRef, decision.instrumentRef), "card-title");
+      text(card, "h3", window.InvestEvaluation.actionLabel(decision.action) + " · " + reviewCode(decision.accountRef, decision.instrumentRef), "card-title");
       if (decision.accountRef) text(card, "p", "Счёт: " + decision.accountRef, "card-subtitle");
       if (decision.reason && decision.reason.text) text(card, "p", "Причина: " + decision.reason.text, "card-copy");
       if (decision.counterArgument && decision.counterArgument.text) text(card, "p", "Контраргумент: " + decision.counterArgument.text, "card-copy");
@@ -732,18 +787,26 @@
       ));
       if (decision.replacementInstrumentRef) text(card, "p", "Замена на " + reviewCode(decision.accountRef, decision.replacementInstrumentRef), "card-subtitle");
       if ((decision.action === "BUY" || decision.action === "SELL" || decision.action === "REPLACE") && data.runId) {
-        var legs = decision.action === "REPLACE" ? [{ label: "Проверить продажу", value: "outgoing" }, { label: "Проверить покупку", value: "incoming" }] : [{ label: "Проверить", value: null }];
-        legs.forEach(function (leg) {
-          var check = document.createElement("button"); check.type = "button"; check.className = "action-button compact-button"; check.textContent = leg.label;
+        var options = (data.checkOptions || []).filter(function (option) {
+          if (option.decisionId !== decisionIndex || !option.token || !option.label) return false;
+          return decision.action === "REPLACE"
+            ? option.leg === "outgoing" || option.leg === "incoming"
+            : option.leg == null;
+        });
+        if (options.length < (decision.action === "REPLACE" ? 2 : 1)) {
+          text(card, "p", "Не все параметры подтверждены. Для новой проверки откройте свежее ревью.", "muted");
+        }
+        options.forEach(function (option) {
+          var check = document.createElement("button"); check.type = "button"; check.className = "action-button compact-button";
+          check.textContent = option.label;
           var result = document.createElement("div"); result.className = "review-check-result";
           check.addEventListener("click", function () {
             check.disabled = true;
-            var suffix = leg.value ? "?leg=" + encodeURIComponent(leg.value) : "";
-            fetch("/api/web/review/" + encodeURIComponent(data.runId) + "/check/" + decisionIndex + suffix, { method: "POST", headers: { "X-Telegram-Init-Data": telegram.initData }, credentials: "same-origin" })
+            var suffix = option.leg ? "?leg=" + encodeURIComponent(option.leg) : "";
+            fetch("/api/web/review/" + encodeURIComponent(data.runId) + "/check/" + decisionIndex + suffix, { method: "POST", headers: { "X-Telegram-Init-Data": telegram.initData, "X-Review-Check": option.token }, credentials: "same-origin" })
               .then(function (response) { return response.json().then(function (body) { if (!response.ok) throw new Error(body.message || "check failed"); return body; }); })
               .then(function (body) { result.replaceChildren(); text(result, "p", (body.state || "—") + " · " + (body.message || "Проверка завершена"), "card-copy"); if (body.submitted === false) text(result, "p", "Заявка не отправлялась.", "muted"); })
-              .catch(function (error) { result.replaceChildren(); text(result, "p", error.message || "Проверка недоступна.", "muted"); })
-              .finally(function () { check.disabled = false; });
+              .catch(function (error) { result.replaceChildren(); text(result, "p", error.message || "Проверка недоступна.", "muted"); });
           });
           card.appendChild(check); card.appendChild(result);
         });
@@ -756,7 +819,10 @@
         candidate.buyAdmitted ? " · допущен к оценке покупки" : " · только наблюдение"), "card-title");
       text(card, "p", "Счёт: " + (candidate.accountRef || "—") + " · Доказательства: " + (candidate.coverage || "UNAVAILABLE"), "card-subtitle");
       if (candidate.attributes && typeof candidate.attributes === "object") {
-        var attributes = Object.keys(candidate.attributes).map(function (key) { return key + " = " + candidate.attributes[key]; });
+        var attributes = Object.keys(candidate.attributes).map(function (key) {
+          var label = { proposedLots: "Лотов в расчёте", exampleLots: "Лотов в примере", checkPrice: "Цена для проверки" }[key];
+          return (label || key) + " = " + candidate.attributes[key];
+        });
         if (attributes.length) text(card, "p", attributes.join(" · "), "card-copy");
       }
       appendReviewEvidence(card, (candidate.evidence || []).map(function (item) { return item.id; }));
@@ -832,560 +898,37 @@
     panel.appendChild(watchCard);
   }
 
-  function calendarMoney(value) {
-    if (!value) return "сумма неизвестна";
-    return formatAmount(value.amount) + " " + (value.currency || "");
-  }
+  var calendar = window.WebCalendar.createCalendar({
+    panel: panels.calendar, document: document, history: window.history,
+    text: text, dateLabel: dateLabel, formatAmount: formatAmount, setBusy: setBusy,
+    sectionHeading: sectionHeading, manualRefreshControl: manualRefreshControl, metricGrid: metricGrid,
+    emptyState: emptyState, errorState: errorState, load: load,
+  });
 
-  function renderCalendar(data) {
-    var panel = panels.calendar;
-    panel.replaceChildren();
-    var accounts = Array.isArray(data.accounts) ? data.accounts : [];
-    sectionHeading(panel, "СОХРАНЁННЫЕ ДАННЫЕ", "Календарь и дивиденды",
-      "События, выплаты и зачисления из последнего сохранённого состояния.", dateLabel(data.asOf));
-    manualRefreshControl(panel, "calendar", "календарь");
-    var controls = document.createElement("div"); controls.className = "filter-bar";
-    text(controls, "div", "Параметры календаря", "filter-title");
-    function dateControl(label, value, key) {
-      var field = document.createElement("label"); field.className = "filter-field"; text(field, "span", label, "filter-label");
-      var input = document.createElement("input"); input.type = "date"; input.className = "filter-select"; input.value = value || ""; input.addEventListener("change", function () { calendarView[key] = input.value; });
-      field.appendChild(input); controls.appendChild(field);
-    }
-    dateControl("С", calendarView.from, "from"); dateControl("По", calendarView.through, "through");
-    var viewField = document.createElement("label"); viewField.className = "filter-field"; text(viewField, "span", "Раздел", "filter-label");
-    var viewSelect = document.createElement("select"); viewSelect.className = "filter-select";
-    [{ value: "calendar", label: "События" }, { value: "summary", label: "Дивиденды" }, { value: "details", label: "Детали выплат" }, { value: "history", label: "История изменений" }].forEach(function (item) { var option = document.createElement("option"); option.value = item.value; option.textContent = item.label; option.selected = calendarView.view === item.value; viewSelect.appendChild(option); });
-    viewSelect.addEventListener("change", function () { calendarView.view = viewSelect.value; }); viewField.appendChild(viewSelect); controls.appendChild(viewField);
-    var accountField = document.createElement("label"); accountField.className = "filter-field"; text(accountField, "span", "Счёт", "filter-label");
-    var accountSelect = document.createElement("select"); accountSelect.className = "filter-select"; [{ value: "all", label: "Все" }].concat(accounts.map(function (item) { return { value: item.ref, label: item.name || item.ref }; })).forEach(function (item) { var option = document.createElement("option"); option.value = item.value; option.textContent = item.label; option.selected = calendarView.account === item.value; accountSelect.appendChild(option); });
-    accountSelect.addEventListener("change", function () { calendarView.account = accountSelect.value; }); accountField.appendChild(accountSelect); controls.appendChild(accountField);
-    var instrumentInput = document.createElement("input"); instrumentInput.className = "filter-select"; instrumentInput.placeholder = "Инструмент"; instrumentInput.value = calendarView.instrument; instrumentInput.addEventListener("change", function () { calendarView.instrument = instrumentInput.value; }); controls.appendChild(instrumentInput);
-    var apply = document.createElement("button"); apply.type = "button"; apply.className = "action-button compact-button"; apply.textContent = "Применить"; apply.addEventListener("click", function () {
-      var query = new URLSearchParams(); if (calendarView.from) query.set("from", calendarView.from); if (calendarView.through) query.set("through", calendarView.through); if (calendarView.account !== "all") query.set("account", calendarView.account); if (calendarView.instrument) query.set("instrument", calendarView.instrument);
-      var endpoint = calendarView.view === "calendar" ? "/api/web/calendar" : "/api/web/dividends"; if (calendarView.view !== "calendar") query.set("view", calendarView.view);
-      setBusy(true); load(endpoint + "?" + query.toString()).then(renderCalendar).catch(function () { errorState(panel, "Не удалось загрузить календарь"); }).finally(function () { setBusy(false); });
-    }); controls.appendChild(apply); panel.appendChild(controls);
-    metricGrid(panel, [
-      { label: "Состояние", value: data.state || "UNAVAILABLE", note: "без нового запроса к брокеру" },
-      { label: "Счетов", value: accounts.length },
-      { label: "Событий", value: accounts.reduce(function (total, account) { return total + (account.timeline || []).length; }, 0) },
-      { label: "Дивидендов", value: accounts.reduce(function (total, account) { return total + (account.dividends || []).length; }, 0) },
-    ]);
-    if (data.warnings && data.warnings.length) {
-      var notice = document.createElement("details"); notice.className = "notice is-warning calendar-warning-details";
-      var summary = document.createElement("summary"); summary.textContent = (data.state || "Данные неполные") + " · предупреждений: " + data.warnings.length; notice.appendChild(summary);
-      var warningList = document.createElement("div"); warningList.className = "calendar-warning-list";
-      data.warnings.forEach(function (item) { text(warningList, "div", item); });
-      notice.appendChild(warningList); panel.appendChild(notice);
-    }
-    if (accounts.length === 0) {
-      emptyState(panel, "▣", "Календарь недоступен", "События появятся после сохранения корпоративных расписаний.");
-      return;
-    }
-    accounts.forEach(function (account) {
-      var card = document.createElement("article"); card.className = "card";
-      var header = document.createElement("div"); header.className = "card-header-row";
-      text(header, "h3", account.name || account.ref || "Счёт", "card-title");
-      text(header, "span", account.snapshotAt ? "Снимок: " + dateLabel(account.snapshotAt) : "Снимок отсутствует", account.snapshotAt ? "badge" : "badge is-warning");
-      card.appendChild(header);
-      var timeline = account.timeline || [];
-      if (timeline.length) {
-        text(card, "h4", "Ближайшие события", "positions-title");
-        timeline.slice(0, 20).forEach(function (item) {
-          var row = document.createElement("div"); row.className = "income-security-row";
-          text(row, "strong", (item.date || "Дата неизвестна") + " · " + (item.label || "Инструмент"), "position-ticker");
-          text(row, "span", (item.role || "Событие") + " · " + calendarMoney(item.amount || item.estimate), "income-security-values");
-          card.appendChild(row);
-        });
-      }
-      if ((account.coverage || []).length) {
-        text(card, "h4", "Покрытие источников", "positions-title");
-        account.coverage.forEach(function (item) { text(card, "div", item.key + " · " + item.state, item.state === "FRESH" ? "muted" : "notice is-warning"); });
-      }
-      if ((account.revisions || []).length) {
-        text(card, "h4", "Изменения расписания", "positions-title");
-        account.revisions.forEach(function (item) { text(card, "div", item.date + " · " + item.kind + " · обнаружено " + dateLabel(item.detectedAt), "income-security-values"); });
-      }
-      if ((account.booked || []).length) {
-        text(card, "h4", "Зачисления", "positions-title");
-        account.booked.slice(0, 20).forEach(function (item) { text(card, "div", item.date + " · " + item.type + " · " + item.label + " · " + calendarMoney(item.amount), "income-security-values"); });
-      }
-      var dividends = account.dividends || [];
-      if (dividends.length) {
-        text(card, "h4", "Дивиденды", "positions-title");
-        dividends.slice(0, 20).forEach(function (item) {
-          var row = document.createElement("div"); row.className = "income-security-row";
-          text(row, "strong", (item.date || "Дата неизвестна") + " · " + (item.label || "Инструмент"), "position-ticker");
-          var details = "Размер: " + calendarMoney(item.amount) + " · оценка: " + calendarMoney(item.estimate) + " · " + (item.estimateBasis || "UNKNOWN");
-          if (item.paymentDate) details += " · выплата: " + item.paymentDate;
-          if (item.match) details += " · связь: " + item.match;
-          text(row, "span", details, "income-security-values");
-          card.appendChild(row);
-        });
-      }
-      if (!timeline.length && !dividends.length) text(card, "p", "За выбранный период событий нет.", "muted");
-      panel.appendChild(card);
-    });
-  }
-
-  function loadIncome() {
-    var query = window.IncomeRange.incomeQuery(incomeView);
+  function loadIncome(filters) {
+    var query = window.IncomeRange.incomeQuery(filters);
     return load("/api/web/income" + (query ? "?" + query : ""));
   }
 
-  function incomeInterval(currency) {
-    if (!currency.openingAt || !currency.closingAt) return "";
-    var formatter = new Intl.DateTimeFormat("ru-RU", {
-      timeZone: "Europe/Moscow", dateStyle: "short", timeStyle: "short"
-    });
-    return formatter.format(new Date(currency.openingAt)) + " — " + formatter.format(new Date(currency.closingAt)) + " МСК";
-  }
+  var incomeUi = {
+    container: panels.income, state: incomeView, loadIncome, sectionHeading, text, metricGrid,
+    filterOptions, setBusy, setStatus, emptyState, errorState, formatAmount
+  };
 
-  function renderIncome(data) {
-    var container = panels.income;
-    container.replaceChildren();
-    var accounts = Array.isArray(data.accounts) ? data.accounts : [];
-    sectionHeading(container, "ФИНАНСОВЫЙ РЕЗУЛЬТАТ", "Доходы", "Выплаты, сделки и переоценка по сохранённым данным.", (!incomeView.from && !incomeView.through ? "За всю историю · " : "") + data.from + " — " + data.through + " МСК");
-    var rangeBar = document.createElement("div");
-    rangeBar.className = "income-range-bar";
-    text(rangeBar, "span", "Период доходов", "filter-title");
-    [
-      ["За всю историю", "all"], ["30 дней", 30], ["90 дней", 90], ["С начала года", "year"],
-    ].forEach(function (range) {
-      var button = document.createElement("button");
-      button.className = "action-button secondary compact-button";
-      button.type = "button";
-      button.textContent = range[0];
-      button.addEventListener("click", function () {
-        var today = new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Moscow" }).format(new Date());
-        window.IncomeRange.setPreset(incomeView, range[1], today);
-        incomeView.view = viewSelect.value;
-        incomeView.instrument = instrumentInput.value;
-        setBusy(true);
-        setStatus("Загрузка доходов за выбранный период…");
-        loadIncome()
-          .then(renderIncome)
-          .then(function () { setStatus("Доходы обновлены: " + new Date().toLocaleString("ru-RU"), "success"); })
-          .catch(function () { errorState(container, "Не удалось загрузить доходы за период"); })
-          .finally(function () { setBusy(false); });
-      });
-      rangeBar.appendChild(button);
-    });
-    container.appendChild(rangeBar);
-    var controls = document.createElement("div"); controls.className = "filter-bar"; text(controls, "div", "Срез отчёта", "filter-title");
-    function dateField(label, value, key) { var field = document.createElement("label"); field.className = "filter-field"; text(field, "span", label, "filter-label"); var input = document.createElement("input"); input.type = "date"; input.className = "filter-select"; input.value = value || ""; input.addEventListener("change", function () { incomeView[key] = input.value; }); field.appendChild(input); controls.appendChild(field); }
-    dateField("С", incomeView.from || data.from, "from"); dateField("По", incomeView.through || data.through, "through");
-    var viewField = document.createElement("label"); viewField.className = "filter-field"; text(viewField, "span", "Категория", "filter-label");
-    var viewSelect = document.createElement("select"); viewSelect.className = "filter-select";
-    [{ value: "summary", label: "Итоги" }, { value: "securities", label: "По бумагам" }, { value: "winners", label: "Прибыльные" }, { value: "losers", label: "Убыточные" }, { value: "dividends", label: "Дивиденды" }, { value: "coupons", label: "Купоны" }, { value: "expenses", label: "Расходы" }, { value: "taxes", label: "Налоги" }, { value: "fees", label: "Комиссии" }, { value: "details", label: "Детализация" }, { value: "days", label: "По дням" }, { value: "months", label: "По месяцам" }].forEach(function (item) { var option = document.createElement("option"); option.value = item.value; option.textContent = item.label; option.selected = data.view === item.value; viewSelect.appendChild(option); });
-    viewField.appendChild(viewSelect); controls.appendChild(viewField);
-    function selectControl(label, value, options, key) { var field = document.createElement("label"); field.className = "filter-field"; text(field, "span", label, "filter-label"); var select = document.createElement("select"); select.className = "filter-select"; options.forEach(function (item) { var option = document.createElement("option"); option.value = item.value; option.textContent = item.label; option.selected = value === item.value; select.appendChild(option); }); select.addEventListener("change", function () { incomeView[key] = select.value; }); field.appendChild(select); controls.appendChild(field); }
-    selectControl("Счёт", incomeView.account, [{ value: "all", label: "Все" }].concat(accounts.map(function (item) { return { value: item.name, label: item.name }; })), "account");
-    selectControl("Класс", incomeView.assetClass, filterOptions(accounts.flatMap(function (item) { return (item.securities || []).map(function (row) { return row.assetClass; }); }), "Неизвестно"), "assetClass");
-    selectControl("Статус", incomeView.status, [{ value: "all", label: "Все" }, { value: "complete", label: "Полные" }, { value: "incomplete", label: "Неполные" }], "status");
-    var instrumentInput = document.createElement("input"); instrumentInput.className = "filter-select"; instrumentInput.placeholder = "Инструмент"; instrumentInput.value = incomeView.instrument; controls.appendChild(instrumentInput);
-    var apply = document.createElement("button"); apply.type = "button"; apply.className = "action-button compact-button"; apply.textContent = "Применить"; apply.addEventListener("click", function () {
-      incomeView.view = viewSelect.value; incomeView.instrument = instrumentInput.value; incomeView.page = 1;
-      setBusy(true); loadIncome().then(renderIncome).catch(function () { errorState(container, "Не удалось загрузить срез доходов"); }).finally(function () { setBusy(false); });
-    }); controls.appendChild(apply);
-    if ((data.pages || 1) > 1) {
-      var previous = document.createElement("button"); previous.type = "button"; previous.className = "action-button secondary compact-button"; previous.textContent = "←"; previous.disabled = data.page <= 1; previous.addEventListener("click", function () { incomeView.page = data.page - 1; loadIncome().then(renderIncome).catch(function () { setStatus("Не удалось загрузить страницу доходов", "error"); }); }); controls.appendChild(previous);
-      text(controls, "span", "Страница " + data.page + " из " + data.pages, "muted");
-      var next = document.createElement("button"); next.type = "button"; next.className = "action-button secondary compact-button"; next.textContent = "→"; next.disabled = data.page >= data.pages; next.addEventListener("click", function () { incomeView.page = data.page + 1; loadIncome().then(renderIncome).catch(function () { setStatus("Не удалось загрузить страницу доходов", "error"); }); }); controls.appendChild(next);
-    }
-    container.appendChild(controls);
-    metricGrid(container, [
-      { label: "Счетов", value: accounts.length, note: "за выбранный период" },
-      { label: "Период с", value: data.from || "—", note: "дата начала" },
-      { label: "Период по", value: data.through || "—", note: "дата окончания" },
-      { label: "Источник", value: "Снимки", note: "без нового запроса к брокеру" },
-    ]);
-    if (accounts.length === 0) {
-      emptyState(container, "↗", "Доходных данных нет", "Сохранённые доходные строки появятся после завершения соответствующего периода.");
-      return;
-    }
-    if (data.view && data.view !== "summary" && Array.isArray(data.rows) && data.rows.length) {
-      var rowsCard = document.createElement("article"); rowsCard.className = "card"; text(rowsCard, "h3", "Строки: " + data.view, "card-title");
-      data.rows.forEach(function (security) {
-        var details = [];
-        if (security.dividends && Number(security.dividends) !== 0) details.push("дивиденды " + formatAmount(security.dividends));
-        if (security.coupons && Number(security.coupons) !== 0) details.push("купоны " + formatAmount(security.coupons));
-        if (security.taxes && Number(security.taxes) !== 0) details.push("налоги " + formatAmount(security.taxes));
-        if (security.fees && Number(security.fees) !== 0) details.push("комиссии " + formatAmount(security.fees));
-        text(rowsCard, "div", (security.account || "Счёт") + " · " + security.currency + " · " + (security.ticker || security.name || "Инструмент") + " · итог " + (security.total == null ? "—" : formatAmount(security.total)) + (details.length ? " · " + details.join(" · ") : "") + (security.gap ? " · неполно: " + security.gap : ""), "income-security-values");
-      });
-      container.appendChild(rowsCard);
-    }
-    if ((data.view === "days" || data.view === "months") && Array.isArray(data.periods) && data.periods.length) {
-      var periodsCard = document.createElement("article"); periodsCard.className = "card";
-      text(periodsCard, "h3", data.view === "days" ? "Доходность по дням" : "Доходность по месяцам", "card-title");
-      data.periods.forEach(function (period) {
-        var values = (period.currencies || []).map(function (currency) {
-          var parts = [currency.currency];
-          if (currency.variationMargin != null) parts.push("Вариационная маржа " + formatAmount(currency.variationMargin));
-          if (currency.total != null) parts.push("Итог по операциям " + formatAmount(currency.total));
-          else parts.push(currency.knownSubtotal != null ? "Известная часть " + formatAmount(currency.knownSubtotal) : "Нет полной оценки");
-          if (currency.snapshotResult != null) parts.push("Результат по снимкам " + formatAmount(currency.snapshotResult), incomeInterval(currency));
-          return parts.concat(currency.unresolved || []).join(" · ");
-        });
-        text(periodsCard, "div", (period.account || "Счёт") + " · " + period.from + (period.through !== period.from ? " — " + period.through : "") + " · " + (values.length ? values.join(" · ") : "нет данных") + (period.warning ? " · неполно: " + period.warning : ""), "income-security-values");
-      });
-      container.appendChild(periodsCard);
-    }
-    accounts.forEach(function (account) {
-      var card = document.createElement("article");
-      card.className = "card";
-      var accountHeader = document.createElement("div");
-      accountHeader.className = "card-header-row";
-      text(accountHeader, "h3", account.name || "Счёт", "card-title");
-      text(accountHeader, "span", account.complete ? "Полный период" : "Неполный период", account.complete ? "badge" : "badge is-warning");
-      card.appendChild(accountHeader);
-      text(card, "p", data.from + " — " + (account.availableThrough || data.through) + " МСК · весь счёт", "card-subtitle");
-      if (!account.complete) {
-        var warning = document.createElement("div");
-        warning.className = "notice is-warning";
-        text(warning, "strong", "Данные частичные");
-        text(warning, "span", " " + (account.warning || "Часть доходных данных отсутствует.") + ".");
-        card.appendChild(warning);
-      }
-      var currencies = account.currencies || [];
-      if (currencies.length === 0) {
-        text(card, "p", "Нет строк по валютам.", "muted");
-      } else {
-        var grid = document.createElement("div");
-        grid.className = "currency-grid";
-        currencies.forEach(function (currency) {
-          var row = document.createElement("div");
-          row.className = "currency-row income-currency";
-          text(row, "div", currency.currency || "Валюта", "currency-name");
-          var fields = [
-            ["Дивиденды", currency.dividends], ["Купоны", currency.coupons],
-            [currency.realizedPartial ? "Сделки (частично)" : "Сделки", currency.realized],
-            [currency.unrealizedPartial ? "Переоценка (частично)" : "Переоценка", currency.unrealized],
-            ["Налоги", currency.taxes], ["Комиссии", currency.fees],
-          ];
-          if (currency.variationMargin != null) fields.push(["Вариационная маржа", currency.variationMargin]);
-          if (currency.total != null) fields.push(["Итог по операциям", currency.total]);
-          else if (currency.knownSubtotal != null) fields.push(["Известная часть", currency.knownSubtotal]);
-          if (currency.snapshotResult != null) fields.push(["Результат по снимкам", currency.snapshotResult]);
-          var fieldGrid = document.createElement("div");
-          fieldGrid.className = "income-fields";
-          fields.forEach(function (field) {
-            var item = document.createElement("div");
-            item.className = "income-field";
-            text(item, "span", field[0], "income-field-label");
-            text(item, "strong", field[1] == null ? "—" : formatAmount(field[1]), "income-field-value");
-            fieldGrid.appendChild(item);
-          });
-          row.appendChild(fieldGrid);
-          if (currency.snapshotResult != null) text(row, "p", incomeInterval(currency), "card-subtitle");
-          (currency.unresolved || []).forEach(function (gap) { text(row, "p", gap, "card-copy"); });
-          if (currency.total == null && currency.snapshotResult == null) {
-            text(row, "p", "Полной оценки нет. Можно выбрать период с проверенными снимками в начале и конце.", "card-subtitle");
-          }
-          grid.appendChild(row);
-        });
-        card.appendChild(grid);
-      }
-      var securities = Array.isArray(account.securities) ? account.securities : [];
-      var incompleteSecurities = securities.filter(function (security) { return Boolean(security.gap); }).length;
-      if (incompleteSecurities > 0) {
-        text(card, "p", "Без полного расчёта по инструментам: " + incompleteSecurities + ". Операционные выплаты и доступные части результата показаны отдельно.", "card-subtitle");
-      }
-      if (securities.length > 0) {
-        var details = document.createElement("details");
-        details.className = "income-securities";
-        var summary = document.createElement("summary");
-        summary.className = "positions-title";
-        summary.textContent = "По инструментам · " + securities.length;
-        details.appendChild(summary);
-        securities.forEach(function (security) {
-          var row = document.createElement("div");
-          row.className = "income-security-row";
-          var label = (security.ticker || security.name || "Инструмент") + " · " + (security.currency || "—");
-          text(row, "strong", label, "position-ticker");
-          text(row, "span", "Количество: " + (security.quantity || "—") +
-            " · сделки: " + (security.realized == null ? "—" : formatAmount(security.realized)) +
-            " · переоценка: " + (security.unrealized == null ? "—" : formatAmount(security.unrealized)) +
-            " · итог: " + (security.total == null ? "—" : formatAmount(security.total)), "income-security-values");
-          if (security.gap) text(row, "span", "Недостаточно данных: " + security.gap, "card-subtitle");
-          details.appendChild(row);
-        });
-        card.appendChild(details);
-      }
-      container.appendChild(card);
-    });
-  }
-
-  function renderEvaluation(data) {
-    var container = panels.evaluation;
-    container.replaceChildren();
-    sectionHeading(container, "КОНТРОЛЬ РЕКОМЕНДАЦИЙ", "Качество рекомендаций", "Что уже можно оценить по историческим выпускам.", data.from + " — " + data.through);
-    renderWhyControl(container);
-    var allRecommendations = Array.isArray(data.recommendations) ? data.recommendations : [];
-    filterBar(container, "Фильтры рекомендаций", [
-      { id: "evaluation-instrument-filter", label: "Инструмент", value: evaluationView.instrument, options: filterOptions(allRecommendations.map(function (item) { return item.code || "Неизвестно"; })), change: function (value) { evaluationView.instrument = value; renderEvaluation(data); } },
-      { id: "evaluation-action-filter", label: "Действие", value: evaluationView.action, options: filterOptions(allRecommendations.map(function (item) { return item.action || "Неизвестно"; })), change: function (value) { evaluationView.action = value; renderEvaluation(data); } },
-      { id: "evaluation-status-filter", label: "Статус", value: evaluationView.status, options: filterOptions(allRecommendations.map(function (item) { return item.currentStatus || "Неизвестно"; })), change: function (value) { evaluationView.status = value; renderEvaluation(data); } },
-    ]);
-    var recommendations = allRecommendations.filter(function (recommendation) {
-      return (evaluationView.instrument === "all" || (recommendation.code || "Неизвестно") === evaluationView.instrument) &&
-        (evaluationView.action === "all" || (recommendation.action || "Неизвестно") === evaluationView.action) &&
-        (evaluationView.status === "all" || (recommendation.currentStatus || "Неизвестно") === evaluationView.status);
-    });
-    metricGrid(container, [
-      { label: "Выпусков", value: recommendations.length || data.total || 0, note: "после фильтров" },
-      { label: "Оценено", value: data.ready || 0, note: "есть горизонт" },
-      { label: "Ожидают", value: data.pending || 0, note: "горизонт ещё не наступил" },
-      { label: "Триггер", value: data.triggered || 0, note: "достигнут сценарий" },
-    ], "evaluation-grid");
-    var quality = document.createElement("article");
-    quality.className = "card";
-    text(quality, "h3", "Качество результата", "card-title");
-    var qualityFields = [
-      ["Доходность рекомендации", formatPercent(data.forecastReturn)],
-      ["Доходность бенчмарка", formatPercent(data.benchmarkReturn)],
-      ["Среднее превышение", formatPercent(data.forecastExcess)],
-      ["Hit rate", data.hitRate == null ? "—" : formatPercent(data.hitRate) + " (" + (data.hits || 0) + "/" + (data.hitSamples || 0) + ")"],
-      ["Средняя просадка", formatPercent(data.averageDrawdown)],
-    ];
-    var qualityGrid = document.createElement("div");
-    qualityGrid.className = "currency-grid";
-    qualityFields.forEach(function (field) {
-      var fieldCard = document.createElement("div");
-      fieldCard.className = "currency-row";
-      text(fieldCard, "div", field[0], "currency-name");
-      text(fieldCard, "div", field[1], "currency-line");
-      qualityGrid.appendChild(fieldCard);
-    });
-    quality.appendChild(qualityGrid);
-    [
-      ["Срез BUY/SELL", data.byAction],
-      ["Срез по классам", data.byAssetClass],
-    ].forEach(function (group) {
-      if (!Array.isArray(group[1]) || group[1].length === 0) return;
-      text(quality, "h4", group[0], "card-title");
-      group[1].forEach(function (slice) {
-        text(quality, "p", (slice.key || "—") + " · оценено " + (slice.ready || 0) + "/" + (slice.total || 0) +
-          " · доходность " + formatPercent(slice.averageReturn) + " · excess " + formatPercent(slice.averageExcess) +
-          " · hit " + formatPercent(slice.hitRate) + " · просадка " + formatPercent(slice.averageDrawdown), "card-subtitle");
-      });
-    });
-    container.appendChild(quality);
-    var card = document.createElement("article");
-    card.className = "card";
-    text(card, "h3", "Покрытие оценки", "card-title");
-    text(card, "p", "Недостаточно данных: " + (data.insufficientData || 0), "card-subtitle");
-    var total = Number(data.total || 0);
-    var ready = Number(data.ready || 0);
-    var progress = document.createElement("div");
-    progress.className = "progress";
-    var bar = document.createElement("div");
-    bar.className = "progress-bar";
-    bar.style.width = (total > 0 ? Math.min(100, Math.round(ready / total * 100)) : 0) + "%";
-    progress.appendChild(bar);
-    card.appendChild(progress);
-    if (data.shadowOrders && data.shadowOrders.orders > 0) {
-      text(card, "p", "Sandbox shadow orders: " + data.shadowOrders.orders + " · filled: " + data.shadowOrders.filled + " · partial: " + data.shadowOrders.partial, "card-subtitle");
-    }
-    container.appendChild(card);
-
-    if (recommendations.length === 0) {
-      emptyState(container, "◔", "Детализация пока пуста", "Подробные карточки появятся после сохранения официальных рекомендаций.");
-      return;
-    }
-    sectionHeading(container, "ОФИЦИАЛЬНЫЕ ВЫПУСКИ", "Рекомендации", "Тезис, доказательства, условия, ограничения и результат Sandbox.", recommendations.length + " рекомендаций");
-    var list = document.createElement("div");
-    list.className = "recommendation-list";
-    recommendations.forEach(function (recommendation) {
-      var item = document.createElement("article");
-      item.className = "recommendation-card";
-      var head = document.createElement("div");
-      head.className = "recommendation-head";
-      var title = document.createElement("div");
-      text(title, "h3", (recommendation.code || "Инструмент") + " · " + (recommendation.action || "—"), "recommendation-title");
-      text(title, "div", "Выпуск " + (recommendation.issuedDate || "—") + " · версия " + (recommendation.version || 1) +
-        " · до " + (recommendation.validUntil || "—") + " · " + (recommendation.horizonDays || "—") + " дн.", "recommendation-meta");
-      head.appendChild(title);
-      text(head, "span", recommendation.currentStatus || "—", recommendation.currentStatus === "ACTIVE" ? "badge" : "badge is-warning");
-      item.appendChild(head);
-
-      var body = document.createElement("div");
-      body.className = "recommendation-body";
-      function field(label, value) {
-        if (value == null || value === "") return;
-        var row = document.createElement("div");
-        row.className = "recommendation-field";
-        text(row, "div", label, "recommendation-field-label");
-        text(row, "div", value, "recommendation-field-value");
-        body.appendChild(row);
-      }
-      field("Тезис", recommendation.thesis);
-      field("Оценка", recommendation.valuation);
-      field("Контраргумент", recommendation.counterArgument);
-      field("Неопределённость", recommendation.uncertainty);
-      field("Доходность / бенчмарк", (recommendation.forecastReturn == null ? "—" : formatPercent(recommendation.forecastReturn)) +
-        " / " + (recommendation.benchmarkReturn == null ? "—" : formatPercent(recommendation.benchmarkReturn)) +
-        " · excess " + (recommendation.forecastExcess == null ? "—" : formatPercent(recommendation.forecastExcess)));
-      field("Hit / просадка", (recommendation.hit == null ? "—" : (recommendation.hit ? "да" : "нет")) +
-        " / " + formatPercent(recommendation.maxDrawdown));
-      field("Условия входа", (recommendation.entryConditions || []).join(" · "));
-      field("Условия отмены", (recommendation.cancellationConditions || []).join(" · "));
-      if (recommendation.positionLots != null) {
-        field("Размер позиции", recommendation.positionLots + " лот." + (recommendation.lotSize ? " по " + recommendation.lotSize + " шт." : "") +
-          (recommendation.requestedLots != null ? " · запрос " + recommendation.requestedLots : ""));
-      }
-      if (recommendation.amountRub != null || recommendation.maxBudgetRub != null) {
-        field("Бюджет", "Сумма " + (recommendation.amountRub == null ? "—" : formatAmount(recommendation.amountRub) + " RUB") +
-          " · максимум " + (recommendation.maxBudgetRub == null ? "—" : formatAmount(recommendation.maxBudgetRub) + " RUB"));
-      }
-      if (recommendation.policyBlocks && recommendation.policyBlocks.length > 0) {
-        field("Ограничения политики", recommendation.policyBlocks.join(" · "));
-      }
-      if (recommendation.policyConstraints && recommendation.policyConstraints.length > 0) {
-        field("Параметры политики", recommendation.policyConstraints.join(" · "));
-      }
-      if (Array.isArray(recommendation.history) && recommendation.history.length > 1) {
-        var history = document.createElement("details");
-        history.className = "recommendation-field recommendation-history";
-        var summary = document.createElement("summary");
-        summary.className = "recommendation-field-label";
-        summary.textContent = "История рекомендации · " + recommendation.history.length + " версий";
-        history.appendChild(summary);
-        var historyList = document.createElement("div");
-        historyList.className = "recommendation-history-list";
-        recommendation.history.forEach(function (version) {
-          var versionRow = document.createElement("div");
-          versionRow.className = "recommendation-history-row";
-          text(versionRow, "strong", "v" + version.version + " · " + (version.action || "—"));
-          text(versionRow, "span", (version.issuedDate || "—") + " · " + (version.thesis || "—"), "recommendation-meta");
-          historyList.appendChild(versionRow);
-        });
-        history.appendChild(historyList);
-        body.appendChild(history);
-      }
-      var facts = Array.isArray(recommendation.supportingFacts) ? recommendation.supportingFacts : [];
-      if (facts.length > 0) {
-        var factsRow = document.createElement("div");
-        factsRow.className = "recommendation-field";
-        text(factsRow, "div", "Подтверждающие факты", "recommendation-field-label");
-        var factsList = document.createElement("div");
-        factsList.className = "recommendation-facts";
-        facts.forEach(function (fact) {
-          var factRow = document.createElement("div");
-          factRow.className = "recommendation-fact";
-          text(factRow, "span", (fact.id || "Факт") + " · " + (fact.metric || "—"));
-          text(factRow, "strong", (fact.value || "—") + (fact.unit ? " · " + fact.unit : ""));
-          factsList.appendChild(factRow);
-        });
-        factsRow.appendChild(factsList);
-        body.appendChild(factsRow);
-      } else {
-        field("Источники", (recommendation.sourceFactIds || []).join(" · ") || "Нет подтверждённых фактов");
-      }
-      var executions = Array.isArray(recommendation.sandboxExecutions) ? recommendation.sandboxExecutions : [];
-      var executionValue = document.createElement("div");
-      executionValue.className = "recommendation-field";
-      text(executionValue, "div", "Результат Sandbox", "recommendation-field-label");
-      if (executions.length === 0) {
-        text(executionValue, "div", "Исполнение не зафиксировано", "recommendation-field-value");
-      } else {
-        var executionList = document.createElement("div");
-        executionList.className = "recommendation-execution";
-        executions.forEach(function (execution) {
-          var executionRow = document.createElement("div");
-          executionRow.className = "recommendation-execution-row";
-          text(executionRow, "span", execution.status || "—");
-          text(executionRow, "strong", "Лоты " + (execution.executedLots || 0) + "/" + (execution.requestedLots || 0) +
-            " · fill " + formatPercent(execution.fillRatio) +
-            (execution.adverseSlippage == null ? "" : " · slippage " + formatPercent(execution.adverseSlippage)));
-          executionList.appendChild(executionRow);
-        });
-        executionValue.appendChild(executionList);
-      }
-      body.appendChild(executionValue);
-      item.appendChild(body);
-      list.appendChild(item);
-    });
-    container.appendChild(list);
-  }
-
-  function renderWhyControl(container) {
-    var controls = document.createElement("div"); controls.className = "filter-bar";
-    text(controls, "div", "Разбор официальной сводки", "filter-title");
-    var date = document.createElement("input");
-    date.type = "date"; date.value = evaluationView.issueDate; date.className = "filter-select";
-    date.setAttribute("aria-label", "Дата официальной сводки"); controls.appendChild(date);
-    var number = document.createElement("select");
-    number.className = "filter-select"; number.setAttribute("aria-label", "Номер разбора"); controls.appendChild(number);
-    var button = document.createElement("button");
-    button.type = "button"; button.className = "action-button compact-button";
-    button.textContent = "Показать разбор"; controls.appendChild(button);
-    var note = document.createElement("span"); note.className = "muted";
-    note.setAttribute("role", "status"); controls.appendChild(note);
-    var result = document.createElement("article"); result.className = "card"; result.hidden = true;
-    var generation = 0;
-    var issueDay = "";
-
-    function available() {
-      var request = ++generation;
-      evaluationView.issueDate = date.value;
-      issueDay = "";
-      result.hidden = true;
-      number.replaceChildren(); number.disabled = true; button.disabled = true;
-      note.textContent = "Загружаем разборы…";
-      load("/api/web/why/available" + (date.value ? "?date=" + encodeURIComponent(date.value) : ""))
-        .then(function (options) {
-          if (request !== generation) return;
-          if (!options.length) { note.textContent = "В этой сводке нет разборов"; return; }
-          issueDay = options[0].date;
-          note.textContent = date.value ? "" : "Последняя сводка · " + issueDay;
-          options.forEach(function (item) {
-            var option = document.createElement("option");
-            option.value = String(item.number);
-            option.textContent = "№" + item.number + " · " +
-              (item.kind === "WATCH" ? "На что смотреть" : "Рекомендации") + " · " + item.code;
-            number.appendChild(option);
-          });
-          number.disabled = false; button.disabled = false;
-        }).catch(function () {
-          if (request === generation) note.textContent = "Не удалось загрузить список разборов.";
-        });
-    }
-    date.addEventListener("change", available);
-    number.addEventListener("change", function () { generation++; result.hidden = true; button.disabled = !number.value; });
-    button.addEventListener("click", function () {
-      if (!number.value || !issueDay) return;
-      var request = ++generation;
-      button.disabled = true;
-      var query = new URLSearchParams({ number: number.value, date: issueDay });
-      load("/api/web/why?" + query.toString()).then(function (data) {
-        if (request !== generation) return;
-        result.replaceChildren(); result.hidden = false;
-        text(result, "h3", (data.code || "Разбор") + " · " + (data.action || "—"), "card-title");
-        text(result, "p", (data.date || "—") + (data.validUntil ? " · действует до " + data.validUntil : ""), "card-subtitle");
-        [["Тезис", data.thesis], ["Оценка", data.valuation], ["Причина", data.reason], ["Контраргумент", data.counterArgument], ["Неопределённость", data.uncertainty], ["Ограничения политики", (data.policyBlocks || []).join(" · ")]].forEach(function (field) {
-          if (!field[1]) return;
-          var row = document.createElement("div"); row.className = "recommendation-field"; text(row, "div", field[0], "recommendation-field-label"); text(row, "div", field[1], "recommendation-field-value"); result.appendChild(row);
-        });
-        (data.supportingFacts || []).forEach(function (fact) { text(result, "p", (fact.id || "Факт") + " · " + (fact.metric || "—") + " · " + (fact.value || "—") + " · " + (fact.date || "—"), "card-subtitle"); });
-        if (data.state === "UNAVAILABLE") text(result, "p", "Разбор не найден в сохранённой официальной сводке.", "muted");
-      }).catch(function () {
-        if (request !== generation) return;
-        result.replaceChildren(); result.hidden = false;
-        text(result, "p", "Не удалось загрузить разбор.", "notice is-error");
-      }).finally(function () { if (request === generation) button.disabled = false; });
-    });
-    container.appendChild(controls); container.appendChild(result);
-    available();
-  }
+  var evaluation = window.InvestEvaluation.create({
+    panels, evaluationView, activateTab, text, filterBar, filterOptions, formatAmount, formatPercent,
+    metricGrid, sectionHeading, emptyState, load,
+  });
+  var renderEvaluation = evaluation.renderEvaluation;
 
   function renderStatus(data) {
     var container = panels.status;
     container.replaceChildren();
     sectionHeading(container, "ОПЕРАЦИОННЫЙ КОНТУР", "Состояние системы", "Свежесть данных, синхронизация, лимиты и предупреждения.", dateLabel(data.generatedAt));
     var refreshCard = document.createElement("article"); refreshCard.className = "card"; text(refreshCard, "h3", "Ручное обновление", "card-title"); text(refreshCard, "p", "Запускается только после явного нажатия. Производственный брокер остаётся read-only.", "card-subtitle");
-    [{ kind: "portfolio", label: "Портфель" }, { kind: "market", label: "Рынок" }, { kind: "calendar", label: "Календарь" }].forEach(function (item) { var button = document.createElement("button"); button.type = "button"; button.className = "action-button secondary compact-button"; button.textContent = item.label; button.addEventListener("click", function () { if (!window.confirm("Запустить обновление: " + item.label + "?")) return; button.disabled = true; fetch("/api/web/refresh/" + item.kind, { method: "POST", headers: { "X-Telegram-Init-Data": telegram.initData }, credentials: "same-origin" }).then(function (response) { if (!response.ok) throw new Error("refresh failed"); return response.json(); }).then(function (job) { setStatus(item.label + ": " + job.state, job.state === "FAILED" || job.state === "UNAVAILABLE" ? "error" : "success"); return reviewState.refresh(); }).catch(function () { setStatus("Обновление не запущено", "error"); }).finally(function () { button.disabled = false; }); }); refreshCard.appendChild(button); });
+    manualRefreshControl(refreshCard, "portfolio", "портфель");
+    manualRefreshControl(refreshCard, "market", "рынок");
+    manualRefreshControl(refreshCard, "calendar", "календарь");
     var job = document.createElement("div"); job.className = "card-subtitle"; fetch("/api/web/refresh", { headers: { "X-Telegram-Init-Data": telegram.initData }, credentials: "same-origin" }).then(function (response) { return response.ok ? response.json() : null; }).then(function (latest) { if (latest && latest.state && latest.state !== "IDLE") text(job, "span", "Последняя задача: " + latest.kind + " · " + latest.state + (latest.detail ? " · " + latest.detail : "")); }).catch(function () {}); refreshCard.appendChild(job); container.appendChild(refreshCard);
     metricGrid(container, [
       { label: "Общий статус", value: data.overall || "—", note: "операционный контур" },
@@ -1424,7 +967,6 @@
     var freshness = document.createElement("article");
     freshness.className = "card source-freshness";
     text(freshness, "h3", "Источники и свежесть", "card-title");
-    if (data.ratings) components.push(["Рейтинги", data.ratings]);
     components.forEach(function (entry) {
       var component = entry[1] || {};
       var row = document.createElement("div");
@@ -1432,6 +974,11 @@
       text(row, "span", entry[0], "meta-label");
       var value = (component.observedAt ? dateLabel(component.observedAt) : "Наблюдение отсутствует") +
         (component.ageSeconds == null ? "" : " · " + formatAge(component.ageSeconds));
+      if (component.ratingCoverage) {
+        const coverage = component.ratingCoverage;
+        value = "Попытка · " + (coverage.lastAttempt ? dateLabel(coverage.lastAttempt) : "нет данных") +
+          " · Успешный поиск · " + (coverage.lastSuccess ? dateLabel(coverage.lastSuccess) : "нет данных");
+      }
       text(row, "strong", value, "meta-value");
       freshness.appendChild(row);
       if (Array.isArray(component.warnings)) component.warnings.forEach(function (warning) {
@@ -1543,6 +1090,8 @@
   function renderShadow(data) {
     var container = panels.shadow;
     container.replaceChildren();
+    if (data.unverifiedBonds > 0) text(container, "p", "Заблокировано заявок по облигациям · " +
+      data.unverifiedBonds + ". Цена в пунктах не подтверждена.", "notice is-warning");
     var execution = data.execution || {};
     var allHistory = Array.isArray(data.history) ? data.history : [];
     var history = allHistory.filter(function (order) {
@@ -1743,16 +1292,36 @@
     });
   }
 
+  function snapshotError(panel) {
+    if (!panel.querySelector(".section-heading")) {
+      panel.replaceChildren();
+      errorState(panel, "Раздел временно недоступен");
+      return;
+    }
+    if (panel.querySelector(".snapshot-stale")) return;
+    var notice = document.createElement("p");
+    notice.className = "notice is-warning snapshot-stale";
+    notice.textContent = "Не удалось обновить раздел. Показан предыдущий снимок. Данные могли устареть.";
+    panel.prepend(notice);
+  }
+
+  var snapshotGeneration = 0;
   function loadAll() {
+    var snapshotId = ++snapshotGeneration;
+    var activeRefresh = refreshGeneration;
     var generation = reviewState.begin();
     setBusy(true);
     setStatus("Обновление сохранённого снимка…");
-    var requests = [load("/api/web/portfolio"), load("/api/web/market"), load("/api/web/calendar"), load("/api/web/ideas"), load("/api/web/review/latest"), load("/api/web/cost"), load("/api/web/digest/latest"), loadIncome(), load("/api/web/evaluation"), load("/api/web/research"), load("/api/web/shadow"), load("/api/web/status")];
-    Promise.allSettled(requests).then(function (results) {
-      var renderers = [renderPortfolio, renderMarket, renderCalendar, renderIdeas, renderReview, renderAssistantCost, renderDigest, renderIncome, renderEvaluation, renderResearch, renderShadow, renderStatus];
+    var incomeRequest = window.IncomeView.load(incomeUi);
+    var requests = [load("/api/web/portfolio"), load("/api/web/market"), calendar.load(), load("/api/web/ideas"), load("/api/web/review/latest"), load("/api/web/cost"), load("/api/web/digest/latest"), incomeRequest.promise, load("/api/web/evaluation"), load("/api/web/research"), load("/api/web/shadow"), load("/api/web/status")];
+    return Promise.allSettled(requests).then(function (results) {
+      if (snapshotId !== snapshotGeneration) return false;
+      var renderers = [renderPortfolio, renderMarket, calendar.render, renderIdeas, renderReview, renderAssistantCost, renderDigest, incomeRequest.render, renderEvaluation, renderResearch, renderShadow, renderStatus];
       var failures = 0;
       results.forEach(function (result, index) {
         var renderer = renderers[index];
+        if (renderer === incomeRequest.render && !incomeRequest.current()) return;
+        if (!reviewState.isCurrent(generation) && renderer === renderAssistantCost) return;
         if (renderer === renderStatus) {
           if (result.status !== "fulfilled") failures += 1;
           reviewState.acceptStatus(generation, result.value);
@@ -1766,21 +1335,28 @@
         if (result.status === "fulfilled") renderer(result.value);
         else {
           failures += 1;
-          panels[tabs[index]].replaceChildren();
-          errorState(panels[tabs[index]], "Раздел временно недоступен");
+          if (renderer === renderAssistantCost && panels.assistant.querySelector(".assistant-budget")) {
+            renderBudget({ state: "UNAVAILABLE", message: "Расходы не обновлены" }); return;
+          }
+          snapshotError(panels[tabs[index]]);
         }
       });
-      if (!reviewState.isCurrent(generation)) return;
+      if (!reviewState.isCurrent(generation) || activeRefresh !== refreshGeneration) return false;
+      if (!incomeRequest.current()) return failures === 0;
       if (failures === 0) setStatus("Снимок обновлён: " + new Date().toLocaleString("ru-RU"), "success");
       else setStatus("Снимок обновлён частично: недоступно разделов — " + failures, "error");
+      return failures === 0;
     }).catch(function () {
-      setStatus("Не удалось загрузить сохранённый снимок.", "error");
+      if (activeRefresh === refreshGeneration && snapshotId === snapshotGeneration && incomeRequest.current())
+        setStatus("Не удалось загрузить сохранённый снимок.", "error");
     }).finally(function () {
-      setBusy(false);
+      if (snapshotId === snapshotGeneration) setBusy(false);
     });
   }
 
-  refresh.addEventListener("click", loadAll);
+  refresh.addEventListener("click", function () {
+    if (!trackingRefresh) return loadAll();
+  });
   loadingState();
   if (!telegram || !telegram.initData) {
     setStatus("Откройте приложение из Telegram для авторизации.", "error");

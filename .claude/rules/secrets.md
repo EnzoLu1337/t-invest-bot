@@ -17,6 +17,9 @@
   Store only task, configured model, time, transport status, token counts, price and its
   origin in llm_call. Never persist payloads, response headers, exception details, account
   references or credentials there. /cost reads the local ledger in the private owner chat only.
+  Meter each REVIEW transport once against the shared Moscow-day limit. Leave historical DIGEST
+  labels intact. A validation rejection can follow a successful transport. An unfinished reservation
+  consumes one slot, but neither a failure nor a price is known until completion.
   Keep unknown prices distinct from explicit zero and use exact model names for estimated rates.
 - OmniRoute settings are optional and default off; never log their key, URL, model, request, response, or exception details.
   Enabling the adapter transfers compact portfolio facts to the configured provider. Keep its activation independent from automatic scheduling.

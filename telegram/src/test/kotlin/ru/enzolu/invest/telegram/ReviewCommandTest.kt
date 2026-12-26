@@ -1,5 +1,10 @@
 package ru.enzolu.invest.telegram
 
+import ru.enzolu.invest.digest.check.CheckSuggestion
+import ru.enzolu.invest.digest.check.ReviewCheckBinding
+import ru.enzolu.invest.domain.instrument.InstrumentType
+import ru.enzolu.invest.domain.instrument.InstrumentUid
+import ru.enzolu.invest.domain.money.CurrencyCode
 import io.kotest.matchers.string.shouldContain
 import io.kotest.matchers.string.shouldNotContain
 import io.kotest.matchers.shouldBe
@@ -21,10 +26,13 @@ class ReviewCommandTest {
         val point = EvidenceStatement("Риск <выше> [F1]", listOf("F1"))
         val observation = ru.enzolu.invest.domain.digest.WatchEntry("I1", point, point, point)
         val report = PortfolioReviewReport(11, now, ReviewRunStatus.SUCCEEDED, ReviewCoverage.VERIFIED,
+            reminders = listOf("Оферта <TEST>"),
             analysis = ru.enzolu.invest.domain.review.ReviewAnalysis(listOf(point), listOf(point), listOf(observation)))
         val command = ReviewCommand({ error("paid call") }, Clock.fixed(now, java.time.ZoneOffset.UTC), { report })
         val reply = command.reply("latest")
         reply.html shouldContain "Выводы"
+        reply.html shouldContain "Что проверить по облигациям"
+        reply.html shouldContain "Оферта &lt;TEST&gt;"
         reply.html shouldContain "Изменения"
         reply.html shouldContain "На что смотреть"
         reply.html shouldContain "Риск &lt;выше&gt;"
@@ -84,6 +92,7 @@ class ReviewCommandTest {
                 evidenceId, ru.enzolu.invest.domain.review.ReviewEvidenceSource.PORTFOLIO,
                 now.atZone(java.time.ZoneOffset.UTC).toLocalDate(), accountRef = account, instrumentRef = "I1", metric = "MARKET_VALUE",
             )), ReviewCoverage.VERIFIED,
+            attributes = mapOf("proposedLots" to if (account == "A1") "3" else "1", "checkPrice" to "101.25"),
         )
         fun decision(account: String, evidenceId: String) = ReviewDecision(
             ReviewAction.SELL, account, "I1",
@@ -99,12 +108,15 @@ class ReviewCommandTest {
         val command = ReviewCommand(
             start = { report },
             clock = Clock.fixed(now, java.time.ZoneOffset.UTC),
-            accountResolver = { _, ref -> "broker-${ref.removePrefix("A")}" },
+            accountResolver = { _, ref, instrument -> binding("broker-${ref.removePrefix("A")}", instrument) },
         )
 
         val buttons = ((command.reply("news").markup as Markup.Inline).rows.flatten())
         buttons.size shouldBe 2
-        buttons.mapNotNull { command.checkRequest(it.data)?.expectedAccount } shouldBe listOf("broker-1", "broker-2")
+        val requests = buttons.map { command.checkRequest(it.data)!! }
+        requests.map { it.expectedAccount } shouldBe listOf("broker-1", "broker-2")
+        requests.map { it.lots } shouldBe listOf(3, 1)
+        requests.first().price?.toPlainString() shouldBe "101.25"
     }
 
     @Test
@@ -139,7 +151,7 @@ class ReviewCommandTest {
         result shouldContain "Контраргумент: Риск [F1]"
         result shouldContain "Неопределённость: Проверить [F1]"
         result shouldContain "Доказательства: частичные"
-        result shouldContain "/check buy SBER 1"
+        result shouldNotContain "/check buy SBER 1"
         result shouldNotContain "заявка отправлена"
     }
 
@@ -218,17 +230,28 @@ class ReviewCommandTest {
         val command = ReviewCommand(
             start = { report },
             clock = testClock,
-            accountResolver = { run, ref -> if (run == report.runId && ref == "A1") active else null },
+            latest = { report },
+            accountResolver = { run, ref, instrument ->
+                if (run == report.runId && ref == "A1") active?.let { binding(it, instrument) } else null
+            },
         )
 
         val reply = command.reply("news")
         val button = ((reply.markup as Markup.Inline).rows.flatten()).single()
         val request = command.checkRequest(button.data)
 
+        button.text shouldContain "A1"
+        button.text shouldContain "SBER"
+        button.text shouldContain "2 лот"
+        command.checkRequest(button.data) shouldBe null
+        val saved = (command.reply("latest").markup as Markup.Inline).rows.flatten().single()
+        command.checkRequest(saved.data) shouldBe request
         request?.ticker shouldBe "SBER"
         request?.lots shouldBe 2
         request?.price?.toPlainString() shouldBe "101.25"
         request?.expectedAccount shouldBe "broker-1"
+        request?.expected?.uid shouldBe InstrumentUid("CAND_1")
+        request?.expectedAccounts shouldBe setOf(1L, 2L)
 
         for (changed in listOf(null, "broker-2")) {
             val stale = (command.reply("news").markup as Markup.Inline).rows.flatten().single()
@@ -237,21 +260,44 @@ class ReviewCommandTest {
             active = "broker-1"
         }
 
+        val preview = report.copy(candidates = listOf(report.candidates.single().copy(
+            attributes = mapOf("exampleLots" to "1", "checkPrice" to "101.25"),
+        )))
+        val examples = ReviewCommand({ preview }, testClock, accountResolver = { _, _, ref -> binding("broker-1", ref) })
+        val example = (examples.reply("news").markup as Markup.Inline).rows.flatten().single()
+        example.text shouldContain "Пример покупки"
+        examples.checkRequest(example.data)?.lots shouldBe 1
         val expiredReply = command.reply("news")
         val expiredButton = ((expiredReply.markup as Markup.Inline).rows.flatten()).single()
-        testClock.current = now.plusSeconds(601)
+        testClock.current = now.plusSeconds(600)
         command.checkRequest(expiredButton.data) shouldBe null
 
+        val replacement = report.copy(
+            candidates = report.candidates + report.candidates.single().copy(
+                instrumentRef = "CAND_2", code = "LKOH",
+                evidence = report.candidates.single().evidence.map { it.copy(instrumentRef = "CAND_2") },
+                attributes = mapOf("proposedLots" to "3", "checkPrice" to "102"),
+            ),
+            decisions = listOf(report.decisions.single().copy(action = ReviewAction.REPLACE, replacementInstrumentRef = "CAND_2")),
+        )
+        val stored = ReviewCommand({ error("read only") }, testClock, { replacement }) { _, _, instrument -> binding("smaller", instrument) }
+        val legs = (stored.reply("latest").markup as Markup.Inline).rows.flatten().map { stored.checkRequest(it.data)!! }
+        legs.map { it.side.name } shouldBe listOf("SELL", "BUY")
+        legs.map { it.lots } shouldBe listOf(2, 3)
+        legs.last().expectedAccount shouldBe "smaller"
+        legs.last().price?.toPlainString() shouldBe "102"
+        testClock.current = now.plusSeconds(21601)
+        stored.reply("latest").markup shouldBe null
         val crossAccount = report.copy(decisions = listOf(report.decisions.single().copy(accountRef = "A2")))
         ReviewCommand(
             start = { crossAccount },
             clock = Clock.fixed(now, java.time.ZoneOffset.UTC),
-            accountResolver = { _, _ -> "broker-2" },
+            accountResolver = { _, _, instrument -> binding("broker-2", instrument) },
         ).reply("news").markup shouldBe null
         ReviewCommand(
             start = { report.copy(status = ReviewRunStatus.BLOCKED) },
             clock = Clock.fixed(now, java.time.ZoneOffset.UTC),
-            accountResolver = { _, _ -> "broker-1" },
+            accountResolver = { _, _, instrument -> binding("broker-1", instrument) },
         ).reply("news").markup shouldBe null
     }
 
@@ -260,4 +306,10 @@ class ReviewCommandTest {
         override fun withZone(zone: java.time.ZoneId) = this
         override fun instant() = current
     }
+    private fun binding(account: String, ref: String) = ReviewCheckBinding(
+        account,
+        CheckSuggestion(InstrumentUid(ref), if (ref == "CAND_2") "LKOH" else "SBER", InstrumentType.SHARE, 1, CurrencyCode.RUB),
+        setOf(1L, 2L),
+    )
+
 }

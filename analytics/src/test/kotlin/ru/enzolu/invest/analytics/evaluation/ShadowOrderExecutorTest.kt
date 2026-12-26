@@ -59,7 +59,7 @@ class ShadowOrderExecutorTest {
         var savedStatus: ShadowOrderStatus? = null
         val repository = object : ShadowOrderRepository {
             override fun insertPlanned(order: ShadowOrder): Boolean { saved = order; return true }
-            override fun recordReceipt(key: String, receipt: SandboxOrderReceipt, status: ShadowOrderStatus): Boolean {
+            override fun recordReceipt(idempotencyKey: String, receipt: SandboxOrderReceipt, status: ShadowOrderStatus): Boolean {
                 savedStatus = status
                 return true
             }
@@ -83,12 +83,12 @@ class ShadowOrderExecutorTest {
     }
 
     @Test
-    fun `enabled executor preserves bond price type in persisted intent`() {
+    fun `direct unverified bond intent is blocked before persistence or broker call`() {
         var seen: SandboxOrderRequest? = null
         var saved: ShadowOrder? = null
         val repository = object : ShadowOrderRepository {
             override fun insertPlanned(order: ShadowOrder): Boolean { saved = order; return true }
-            override fun recordReceipt(key: String, receipt: SandboxOrderReceipt, status: ShadowOrderStatus) = true
+            override fun recordReceipt(idempotencyKey: String, receipt: SandboxOrderReceipt, status: ShadowOrderStatus) = true
             override fun find(from: LocalDate, through: LocalDate): List<ShadowOrder> = emptyList()
         }
         val port = object : SandboxTradingPort {
@@ -100,10 +100,11 @@ class ShadowOrderExecutorTest {
         val intent = (ShadowOrderPlanner.plan(recommendation, account) as ShadowOrderPlan.Accepted)
             .intent.copy(bond = true)
 
-        ShadowOrderExecutor(port, enabled = true, orders = repository).submit(account, intent)
-
-        seen!!.priceType shouldBe SandboxPriceType.POINT
-        saved!!.bond shouldBe true
+        shouldThrow<IllegalStateException> {
+            ShadowOrderExecutor(port, enabled = true, orders = repository).submit(account, intent)
+        }.message shouldBe "BOND_PRICE_UNVERIFIED"
+        seen shouldBe null
+        saved shouldBe null
     }
 
     @Test
@@ -118,7 +119,7 @@ class ShadowOrderExecutorTest {
         var reconciled: ShadowOrderStatus? = null
         val repository = object : ShadowOrderRepository {
             override fun insertPlanned(order: ShadowOrder) = false
-            override fun recordReceipt(key: String, receipt: SandboxOrderReceipt, status: ShadowOrderStatus): Boolean {
+            override fun recordReceipt(idempotencyKey: String, receipt: SandboxOrderReceipt, status: ShadowOrderStatus): Boolean {
                 reconciled = status
                 return true
             }

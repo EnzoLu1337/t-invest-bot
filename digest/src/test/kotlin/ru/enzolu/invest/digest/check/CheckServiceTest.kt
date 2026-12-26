@@ -151,6 +151,8 @@ class CheckServiceTest {
     fun `stale suggested lot or changed identity cannot silently change quantity`() {
         val service = service()
         val hint = CheckSuggestion(SBER, "SBER", InstrumentType.SHARE, 1, CurrencyCode.RUB)
+        service.check(buy.copy(expectedAccounts = setOf(-1L))).shouldBeInstanceOf<CheckResult.Rejected>()
+            .reason shouldContain "Список счетов изменился"
         for (old in listOf(hint.copy(lot = 10), hint.copy(uid = InstrumentUid("other")), hint.copy(type = InstrumentType.ETF))) {
             service.check(buy.copy(expected = old)).shouldBeInstanceOf<CheckResult.Rejected>().reason shouldContain "изменились"
         }
@@ -253,6 +255,7 @@ class CheckServiceTest {
             override fun reserveAgencyQuery(weekStart: LocalDate) = false
             override fun append(check: RatingCheck) = Unit
             override fun latest(isins: Set<String>, asOf: Instant) = emptyMap<String, RatingCheck>()
+            override fun lastSuccessfulAt(isins: Set<String>, asOf: Instant) = error("unexpected status read")
         }
         val ratings = IssueRatingSync(IssueRatingSource { _, _ -> lookups++; emptyList() }, history, clock)
         service(ratings = ratings).check(request) shouldBe CheckResult.Rejected("нет НКД")
@@ -279,6 +282,7 @@ class CheckServiceTest {
             override fun reserveAgencyQuery(weekStart: LocalDate) = error("read only")
             override fun append(check: RatingCheck) = error("read only")
             override fun latest(isins: Set<String>, asOf: Instant) = mapOf(check.isin to check).filterKeys { it in isins }
+            override fun lastSuccessfulAt(isins: Set<String>, asOf: Instant) = error("unexpected status read")
         }
         val service = service(history = history)
         fun reason(): HardRule {
@@ -352,7 +356,12 @@ class CheckServiceTest {
             override fun lastPrice(uid: InstrumentUid): LastPrice? = error("manual price must bypass quote")
         }
 
-        val done = service(broker).check(sellBond).shouldBeInstanceOf<CheckResult.Done>()
+        val check = service(broker)
+        for (prior in listOf(bond.copy(nominal = rub("500")), bond.copy(classCode = "TQCB"))) {
+            check.check(sellBond.copy(expected = CheckSuggestion.from(prior)))
+                .shouldBeInstanceOf<CheckResult.Rejected>().reason shouldContain "изменились"
+        }
+        val done = check.check(sellBond.copy(expected = CheckSuggestion.from(bond))).shouldBeInstanceOf<CheckResult.Done>()
 
         val html = CheckRenderer().render(done)
         html.replace(' ', ' ') shouldContain "Номинал за бумагу: 1 000,00 ₽"

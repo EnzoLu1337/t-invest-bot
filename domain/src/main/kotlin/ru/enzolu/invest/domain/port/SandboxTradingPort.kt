@@ -7,6 +7,10 @@ import ru.enzolu.invest.domain.policy.TradeSide
 import ru.enzolu.invest.domain.portfolio.Account
 import ru.enzolu.invest.domain.portfolio.AccountKind
 
+/** The gRPC Quotation carries a signed 64-bit whole part and nine fractional digits. */
+fun BigDecimal.isExactSandboxPrice(): Boolean =
+    signum() > 0 && stripTrailingZeros().scale() <= 9 && this < Long.MAX_VALUE.toBigDecimal() + BigDecimal.ONE
+
 enum class SandboxPriceType { CURRENCY, POINT }
 
 data class SandboxOrderRequest(
@@ -17,6 +21,7 @@ data class SandboxOrderRequest(
     val limitPrice: BigDecimal,
     val priceType: SandboxPriceType,
     val idempotencyKey: String,
+    val tickPoints: BigDecimal? = null,
 ) {
     init {
         require(account.kind == AccountKind.SANDBOX_SHADOW)
@@ -24,7 +29,10 @@ data class SandboxOrderRequest(
         require(account.id != null)
         require(account.brokerAccountId.isNotBlank())
         require(quantityLots > 0)
-        require(limitPrice.signum() > 0)
+        require(limitPrice.isExactSandboxPrice())
+        if (priceType == SandboxPriceType.POINT) {
+            require(tickPoints != null && tickPoints.isExactSandboxPrice() && limitPrice.remainder(tickPoints).signum() == 0)
+        }
         require(idempotencyKey.isNotBlank())
     }
 }
@@ -36,6 +44,8 @@ data class SandboxOrderReceipt(
     val status: String,
     val executedPrice: BigDecimal? = null,
     val receivedAt: Instant = Instant.now(),
+    /** Original MoneyValue currency, including non-currency units such as pt. */
+    val executedCurrency: String? = null,
 ) {
     init {
         require(orderId.isNotBlank())

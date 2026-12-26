@@ -26,6 +26,10 @@ data class ShadowOrder(
     val executedPrice: BigDecimal? = null,
     val receivedAt: Instant? = null,
     val bond: Boolean = false,
+    /** Native submitted limit, separate from the archived RUB reference and RUB limit. */
+    val submittedLimit: BigDecimal? = null,
+    val submittedPriceType: SandboxPriceType? = null,
+    val executedCurrency: String? = null,
 ) {
     init {
         require(idempotencyKey.isNotBlank())
@@ -33,6 +37,8 @@ data class ShadowOrder(
         require(accountId > 0)
         require(requestedLots > 0)
         require(quantityUnits.signum() > 0 && limitPrice.signum() > 0 && referencePrice.signum() > 0)
+        require((submittedLimit == null) == (submittedPriceType == null))
+        require(submittedLimit == null || submittedLimit.isExactSandboxPrice())
         require(executedLots in 0..requestedLots)
         require(executedPrice == null || executedPrice.signum() > 0)
         require((status == ShadowOrderStatus.PLANNED) == (brokerOrderId == null && receivedAt == null))

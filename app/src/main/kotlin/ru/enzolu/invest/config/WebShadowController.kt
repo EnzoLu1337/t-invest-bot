@@ -19,9 +19,7 @@ import ru.enzolu.invest.domain.port.InstrumentRepository
 import ru.enzolu.invest.domain.port.ShadowOrderRepository
 import ru.enzolu.invest.domain.port.ShadowOrderStatus
 import ru.enzolu.invest.domain.port.SandboxPortfolioReader
-import ru.enzolu.invest.domain.port.SandboxOrderReceipt
 import ru.enzolu.invest.analytics.evaluation.ShadowExecutionEvaluator
-import ru.enzolu.invest.analytics.evaluation.ShadowOrderIntent
 import ru.enzolu.invest.analytics.evaluation.ShadowPortfolioMetrics
 import ru.enzolu.invest.domain.portfolio.AccountKind
 import ru.enzolu.invest.telegram.web.TelegramWebAppAuth
@@ -84,6 +82,7 @@ data class WebShadowStatusResponse(
     val portfolioAgeSeconds: Long? = null,
     val history: List<WebShadowOrder> = emptyList(),
     val pnl: WebShadowPnl = WebShadowPnl(),
+    val unverifiedBonds: Int = 0,
 )
 
 data class WebSandboxPortfolio(
@@ -139,11 +138,16 @@ fun shadowStatusSource(
     val through = clock.instant().atZone(MOSCOW).toLocalDate()
     val from = through.minusDays(29)
     val rows = orders.find(from, through)
-    val pnlRows = orders.find(through.minusDays(365), through)
     val enabled = properties.sandboxEnabled && shadow.isPresent
     val active = accounts.findAllActive().filter { it.kind == AccountKind.SANDBOX_SHADOW }
-    val portfolioResult = if (active.size == 1 && sandboxPortfolio.isPresent) {
-        runCatching { sandboxPortfolio.get().portfolio(active.single()) }
+    val account = active.singleOrNull()?.takeIf { it.id != null }
+    val pnlRows = account?.let { selected ->
+        orders.find(through.minusDays(365), through).filter { it.accountId == selected.id }
+    }.orEmpty()
+    val portfolioResult = if (account != null && sandboxPortfolio.isPresent) {
+        runCatching {
+            sandboxPortfolio.get().portfolio(account).also { check(it.accountId == account.id) }
+        }
     } else null
     val portfolio = portfolioResult?.getOrNull()
     val instrumentByUid = portfolio?.positions.orEmpty().let { positions ->
@@ -160,6 +164,7 @@ fun shadowStatusSource(
     WebShadowStatusResponse(
         enabled = enabled,
         automaticEnabled = enabled && properties.sandboxAutomaticEnabled,
+        unverifiedBonds = shadow.orElse(null)?.unverifiedBonds(through, rows.mapTo(hashSetOf()) { it.idempotencyKey }) ?: 0,
         activeAccounts = active.size,
         from = from.toString(),
         through = through.toString(),
@@ -188,29 +193,7 @@ fun shadowStatusSource(
 }
 
 private fun ru.enzolu.invest.domain.port.ShadowOrder.quality() =
-    ShadowExecutionEvaluator.evaluate(
-        ShadowOrderIntent(
-            idempotencyKey = idempotencyKey,
-            recommendationRunId = recommendationRunId,
-            accountId = accountId,
-            instrumentUid = instrumentUid,
-            side = side,
-            quantityLots = requestedLots,
-            quantityUnits = quantityUnits,
-            limitPriceRub = limitPrice,
-            bond = bond,
-            referencePriceRub = referencePrice,
-            issuedDate = issuedDate,
-        ),
-        SandboxOrderReceipt(
-            orderId = brokerOrderId ?: idempotencyKey,
-            requestedLots = requestedLots,
-            executedLots = executedLots,
-            status = status.name,
-            executedPrice = executedPrice,
-            receivedAt = receivedAt ?: createdAt,
-        ),
-    )
+    ShadowExecutionEvaluator.evaluate(this)
 
 internal fun ru.enzolu.invest.domain.port.ShadowOrder.toWebShadowOrder(
     instruments: Map<ru.enzolu.invest.domain.instrument.InstrumentUid, ru.enzolu.invest.domain.instrument.Instrument>,

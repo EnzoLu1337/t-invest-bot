@@ -1,6 +1,9 @@
 package ru.enzolu.invest.storage.json
 
 import java.time.Instant
+import java.time.LocalDate
+import ru.enzolu.invest.domain.digest.BondQuoteBasis
+import ru.enzolu.invest.domain.instrument.InstrumentUid
 import kotlinx.serialization.json.*
 import ru.enzolu.invest.domain.digest.TradeTerms
 
@@ -23,6 +26,19 @@ internal object TradeTermsJson {
             put("confidence", confidence.name)
             put("draft", draft)
             put("bond", bond)
+            bondQuote?.let { quote ->
+                putJsonObject("bondQuote") {
+                    put("uid", quote.uid.value)
+                    put("code", quote.code)
+                    put("board", quote.board)
+                    put("date", quote.date.toString())
+                    put("cleanPoints", quote.cleanPoints.toPlainString())
+                    put("nominalRub", quote.nominalRub.toPlainString())
+                    put("accruedRub", quote.accruedRub.toPlainString())
+                    quote.tickPoints?.let { put("tickPoints", it.toPlainString()) }
+                    quote.nominalValidThrough?.let { put("nominalValidThrough", it.toString()) }
+                }
+            }
             onEvent?.let { put("onEvent", it.name) }
             invalidateOn?.let { put("invalidateOn", it.name) }
             levels?.let { prices ->
@@ -48,6 +64,17 @@ internal object TradeTermsJson {
                 fun price(key: String) = levels[key]?.jsonPrimitive?.content?.toBigDecimal()
                 ru.enzolu.invest.domain.digest.PriceLevels(price("min"), price("max"), price("below"), price("above"))
             }, fields["onEvent"]?.jsonPrimitive?.content?.let(ru.enzolu.invest.domain.digest.DividendSignal::valueOf),
-            fields["invalidateOn"]?.jsonPrimitive?.content?.let(ru.enzolu.invest.domain.digest.DividendSignal::valueOf))
+            fields["invalidateOn"]?.jsonPrimitive?.content?.let(ru.enzolu.invest.domain.digest.DividendSignal::valueOf),
+            fields["bondQuote"]?.let { raw ->
+                // Corrupt local proof must not invalidate a historical receipt or authorize a new order.
+                runCatching {
+                    val quote = raw.jsonObject
+                    fun field(key: String) = quote.getValue(key).jsonPrimitive.content
+                    BondQuoteBasis(InstrumentUid(field("uid")), field("code"), field("board"), LocalDate.parse(field("date")),
+                        field("cleanPoints").toBigDecimal(), field("nominalRub").toBigDecimal(),
+                        field("accruedRub").toBigDecimal(), quote["tickPoints"]?.jsonPrimitive?.content?.toBigDecimal(),
+                        quote["nominalValidThrough"]?.jsonPrimitive?.content?.let(LocalDate::parse))
+                }.getOrNull()
+            })
     }
 }

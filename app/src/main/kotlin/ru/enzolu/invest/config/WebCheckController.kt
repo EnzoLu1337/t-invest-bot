@@ -45,7 +45,7 @@ class WebCheckController(
             it.toBigDecimalOrNull()?.takeIf { value -> value.signum() > 0 && value.scale() <= 9 }
         }
         if (request.price != null && price == null) return ResponseEntity.badRequest().build()
-        return ResponseEntity.ok(checkSource.check(WebCheckRequest(side.name, ticker, lots.toString(), price?.toPlainString(), account)))
+        return ResponseEntity.ok(checkSource.check(CheckRequest(side, ticker, lots, price, expectedAccount = account)))
     }
 
     private fun authenticated(initData: String?) = initData != null && auth.authenticate(initData) != null
@@ -55,7 +55,7 @@ fun interface WebCheckSuggestionsSource {
     fun suggestions(): List<WebCheckSuggestion>
 }
 
-fun interface WebCheckExecutionSource { fun check(request: WebCheckRequest): WebCheckResponse }
+fun interface WebCheckExecutionSource { fun check(request: CheckRequest): WebCheckResponse }
 
 data class WebCheckRequest(
     val side: String,
@@ -90,42 +90,32 @@ fun checkWebSuggestionsSource(service: CheckService): WebCheckSuggestionsSource 
 }
 
 fun checkWebExecutionSource(service: CheckService): WebCheckExecutionSource = WebCheckExecutionSource { request ->
-        val side = request.side.toTradeSide()
-        if (side == null) WebCheckResponse("REJECTED", "Неизвестное действие", false) else {
-            val result = service.check(CheckRequest(
-                side = side,
-                ticker = request.ticker,
-                lots = request.lots.toInt(),
-                price = request.price?.toBigDecimalOrNull(),
-                expectedAccount = request.account,
-            ))
-            when (result) {
-            is CheckResult.Rejected -> WebCheckResponse("REJECTED", result.reason, false)
-            is CheckResult.Done -> {
-                val outcome = result.result.outcomes.single()
-                WebCheckResponse(
-                    state = outcome.status.name,
-                    message = when (outcome.status.name) {
-                        "ACCEPTED" -> "План допустим по проверенным правилам политики"
-                        "REDUCED" -> "Политика допускает меньший объём"
-                        else -> "План заблокирован политикой"
-                    },
-                    submitted = false,
-                    ticker = result.instrument.ticker,
-                    side = outcome.trade.side.name,
-                    requestedLots = outcome.trade.lots,
-                    allowedLots = outcome.lots,
-                    price = result.priceUsed.toPlainString(),
-                    amountRub = outcome.amountRub.toPlainString(),
-                    policyStatus = result.policyStatus.name,
-                    constraints = result.context?.inspection?.requested.orEmpty().filter { it.breached }.map { it.key?.name ?: it.rule?.name ?: "LIMIT" },
-                    notes = outcome.notes.map { it::class.simpleName ?: "POLICY_NOTE" },
-                    account = result.account.name,
-                )
-            }
+    when (val result = service.check(request)) {
+        is CheckResult.Rejected -> WebCheckResponse("REJECTED", result.reason, false)
+        is CheckResult.Done -> {
+            val outcome = result.result.outcomes.single()
+            WebCheckResponse(
+                state = outcome.status.name,
+                message = when (outcome.status.name) {
+                    "ACCEPTED" -> "План допустим по проверенным правилам политики"
+                    "REDUCED" -> "Политика допускает меньший объём"
+                    else -> "План заблокирован политикой"
+                },
+                submitted = false,
+                ticker = result.instrument.ticker,
+                side = outcome.trade.side.name,
+                requestedLots = outcome.trade.lots,
+                allowedLots = outcome.lots,
+                price = result.priceUsed.toPlainString(),
+                amountRub = outcome.amountRub.toPlainString(),
+                policyStatus = result.policyStatus.name,
+                constraints = result.context?.inspection?.requested.orEmpty().filter { it.breached }.map { it.key?.name ?: it.rule?.name ?: "LIMIT" },
+                notes = outcome.notes.map { it::class.simpleName ?: "POLICY_NOTE" },
+                account = result.account.name,
+            )
         }
     }
-    }
+}
 
 private fun String.toTradeSide(): TradeSide? = when (trim().uppercase()) {
     "BUY", "КУПИТЬ", "ПОКУПКА" -> TradeSide.BUY

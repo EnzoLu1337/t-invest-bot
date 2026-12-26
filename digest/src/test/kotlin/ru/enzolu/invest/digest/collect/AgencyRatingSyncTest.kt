@@ -30,6 +30,7 @@ class AgencyRatingSyncTest : IssueRatingRepository, IssueRatingSource {
     private var week: LocalDate? = null
     override fun append(check: RatingCheck) { last = check }
     override fun latest(isins: Set<String>, asOf: Instant) = last?.let { mapOf(it.isin to it) }.orEmpty()
+    override fun lastSuccessfulAt(isins: Set<String>, asOf: Instant) = error("unexpected status read")
     override fun reserveAgencyQuery(weekStart: LocalDate): Boolean {
         week = weekStart
         return remaining-- > 0
@@ -110,14 +111,17 @@ class AgencyRatingSyncTest : IssueRatingRepository, IssueRatingSource {
         val sync = IssueRatingSync(this, this, Clock.fixed(now, MOSCOW))
         match = false
         sync.refreshOne(isin, today) shouldBe RatingStage.AGENCY_MISMATCH
+        last!!.stage shouldBe RatingStage.AGENCY_MISMATCH
         last!!.rows shouldBe rows
         last!!.confirmedAssignment(now) shouldBe null
         sync.refreshOne(isin, today) shouldBe null
         last = null
         sync.refreshOne(isin, today) shouldBe RatingStage.AGENCY_BUDGET
+        last!!.stage shouldBe RatingStage.AGENCY_BUDGET
         last = null
         rows = emptyList()
         sync.refreshOne(isin, today) shouldBe RatingStage.NO_RATING
+        last!!.stage shouldBe RatingStage.NO_RATING
         last!!.rows shouldBe emptyList()
         calls shouldBe 1
     }

@@ -2,6 +2,7 @@ package ru.enzolu.invest.analytics.portfolio
 
 import java.time.LocalDate
 import ru.enzolu.invest.analytics.corporate.DIVIDEND_TRANSFER
+import ru.enzolu.invest.domain.instrument.InstrumentUid
 import ru.enzolu.invest.domain.money.CurrencyCode
 import ru.enzolu.invest.domain.money.Money
 import ru.enzolu.invest.domain.operation.Operation
@@ -14,6 +15,7 @@ data class MovementGap(
     val through: LocalDate,
     val currency: CurrencyCode,
     val count: Int,
+    val uid: InstrumentUid? = null,
 )
 
 internal const val MARGIN = "OPERATION_TYPE_MARGIN_FEE"
@@ -50,8 +52,8 @@ internal class PeriodMovement(val operation: Operation) {
 }
 
 internal fun List<PeriodMovement>.gaps(): List<MovementGap> = filter { it.gap != null }
-    .groupBy { requireNotNull(it.gap) to it.operation.amount.currency }
-    .map { (key, rows) -> MovementGap(key.first, rows.minOf { it.day }, rows.maxOf { it.day }, key.second, rows.size) }
+    .groupBy { Triple(requireNotNull(it.gap), it.operation.amount.currency, it.operation.instrumentUid) }
+    .map { (key, rows) -> MovementGap(key.first, rows.minOf { it.day }, rows.maxOf { it.day }, key.second, rows.size, key.third) }
 
 internal fun snapshotResult(open: Money?, close: Money?, flow: Money?): Money? {
     if (open == null || close == null || flow == null) return null

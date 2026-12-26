@@ -22,7 +22,10 @@ paths:
   The Mini App refreshes status after review and retry. Preserve the review run ID in
   the web DTO because retries share a snapshot timestamp. Admission requires the latest
   cached validation failure on the same Moscow date under the date lock. For a REVIEW run, `digest_run.status=SENT`
-  means the archive was published. Read `reviewReport.status`, `coverage` and
+  means the archive was published. Pass the application clock's completion instant to
+  `publishReview` and use the exclusive next Moscow midnight for as-of history. The
+  captured time can predate publication, particularly on a manual retry.
+  For a published review, read `reviewReport.status`, `coverage` and
   `blockedReason` for the outcome. A successful `llm_call` only confirms transport.
   A valid review may have no decisions. Compare `commentary.decision` headlines,
   changes and watch entries separately from `reviewReport.decisions`. VERIFIED

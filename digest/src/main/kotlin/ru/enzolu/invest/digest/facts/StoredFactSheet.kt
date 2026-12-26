@@ -377,7 +377,8 @@ class StoredFactSheet internal constructor(
         val gaps = mutableListOf<MarketGap>()
         val mandatoryIndices = listOf("IMOEX", "RGBI", "RGBITR", "MCFTR")
         mandatoryIndices.forEach { secid ->
-            val quote = snapshot.indices.firstOrNull { it.series.secid == secid }
+            val expected = MarketDataSync.INDICES.single { it.secid == secid }
+            val quote = snapshot.indices.singleOrNull { it.series == expected }
             val stats = quote?.stats
             when {
                 stats == null -> gaps += MarketGap(FactMetric.INDEX_CLOSE, secid, InputIssue.NO_MARKET_OBSERVATION)

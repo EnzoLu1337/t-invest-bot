@@ -48,7 +48,7 @@ class OmniRouteBudgetClient(
             root.get(name)?.takeIf { it.isNumber || it.isString }?.asString()?.toBigDecimalOrNull()
         }.firstOrNull()?.takeIf { it.signum() >= 0 }
         val rejection = sequenceOf("rejection", "rejected", "error", "message").mapNotNull { name ->
-            root.get(name)?.takeIf { it.isTextual }?.asString()?.trim()?.takeIf { it.isNotEmpty() && it.length <= 300 }
+            root.get(name)?.takeIf { it.isString }?.asString()?.trim()?.takeIf { it.isNotEmpty() && it.length <= 300 }
         }.firstOrNull()
         return ProviderBudget(
             usedUsd = decimal("usedUsd", "used", "spend", "totalSpent"),

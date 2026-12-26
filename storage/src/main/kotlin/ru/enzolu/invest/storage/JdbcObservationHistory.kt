@@ -1,6 +1,7 @@
 package ru.enzolu.invest.storage
 
 import java.sql.Types
+import ru.enzolu.invest.domain.port.RecommendationKey
 import java.time.LocalDate
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonNull
@@ -24,6 +25,21 @@ import ru.enzolu.invest.storage.json.TradeTermsJson
 
 @Repository
 class JdbcObservationHistory(private val jdbc: JdbcClient) : ObservationHistory {
+    override fun forRecommendation(key: RecommendationKey): DigestObservation? =
+        jdbc.sql("""
+            select r.run_date, r.archive, d.*
+            from digest_recommendation d join digest_run r on r.id = d.run_id
+            where d.run_id = :run and d.instrument_uid = :uid
+              and r.role in ('OFFICIAL', 'REVIEW') and r.status = 'SENT' and r.archive is not null
+        """.trimIndent()).param("run", key.runId).param("uid", key.uid.value).query { row, _ ->
+            val draft = readRecommendation(row)
+            if (draft.evidence.isEmpty()) null else runCatching {
+                DigestArchiveJson.recommendationEvidence(
+                    row.getString("archive"), row.getObject("run_date", LocalDate::class.java), draft,
+                )
+            }.getOrNull()
+        }.list().singleOrNull()
+
     override fun find(number: Int, date: LocalDate?): DigestObservation? {
         if (number !in 1..6) return null
         if (number >= 4) return jdbc.sql("""

@@ -39,5 +39,6 @@ internal fun DigestInput.bondWatch(): List<RecommendationDraft> {
         RecommendationDraft(uid, code, Advice.WATCH,
             InvestmentThesis(Stance.NEUTRAL, reason, null, 14), day, listOf(fact.id), reason, risk,
             "График биржи не подтверждает зачисление денег.")
-    }.sortedWith(compareBy({ it.validUntil }, { it.code }, { it.uid.value })).distinctBy { it.uid }
+    }.sortedWith(compareBy({ it.validUntil }, { it.code }, { it.uid.value }, { it.reason }, { it.evidence.single() }))
+        .distinctBy { it.uid }
 }

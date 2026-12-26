@@ -45,7 +45,8 @@ class SandboxTradingConfig {
     fun shadowOrderExecutor(
         trading: SandboxTradingPort,
         orders: ShadowOrderRepository,
-    ) = ShadowOrderExecutor(trading, enabled = true, orders = orders)
+        clock: Clock,
+    ) = ShadowOrderExecutor(trading, enabled = true, orders = orders, clock = clock)
 
     @Bean
     fun shadowOrderService(

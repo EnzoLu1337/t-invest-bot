@@ -3,6 +3,8 @@ package ru.enzolu.invest.analytics.evaluation
 import java.math.BigDecimal
 import ru.enzolu.invest.domain.digest.Advice
 import ru.enzolu.invest.domain.digest.Recommendation
+import ru.enzolu.invest.domain.digest.TradeTerms
+import ru.enzolu.invest.domain.port.isExactSandboxPrice
 import ru.enzolu.invest.domain.instrument.InstrumentUid
 import ru.enzolu.invest.domain.policy.TradeSide
 import ru.enzolu.invest.domain.portfolio.Account
@@ -21,7 +23,27 @@ data class ShadowOrderIntent(
     val bond: Boolean,
     val referencePriceRub: BigDecimal,
     val issuedDate: java.time.LocalDate,
-)
+    val bondTerms: TradeTerms? = null,
+    val bondCode: String? = null,
+) {
+    /** Recheck even direct or copied intents. A sell's stored proceeds are net of commission. */
+    internal fun verifiedBondLimit(): BigDecimal? {
+        val terms = bondTerms ?: return null
+        val quote = terms.bondQuote ?: return null
+        val tick = quote.tickPoints ?: return null
+        if (!bond || !terms.bond || terms.benchmark != "RGBITR" || terms.referenceAt.moscowDate() != issuedDate ||
+            !quote.matches(instrumentUid, bondCode ?: return null, issuedDate, referencePriceRub) ||
+            terms.referenceRub.compareTo(referencePriceRub) != 0 || limitPriceRub.compareTo(referencePriceRub) != 0 ||
+            terms.lots.toLong() != quantityLots || quantityLots < 1 ||
+            quantityUnits.compareTo(quantityLots.toBigDecimal() * terms.lotSize.toBigDecimal()) != 0 ||
+            !quote.cleanPoints.isExactSandboxPrice() || !tick.isExactSandboxPrice() ||
+            quote.cleanPoints.remainder(tick).signum() != 0) return null
+        val gross = quote.dirtyRub * quantityUnits
+        val fee = if (side == TradeSide.BUY) terms.amountRub - gross else gross - terms.amountRub
+        if (fee.signum() < 0 || terms.amountRub.signum() <= 0 || gross + fee > terms.maxBudgetRub) return null
+        return quote.cleanPoints
+    }
+}
 
 sealed interface ShadowOrderPlan {
     data class Accepted(val intent: ShadowOrderIntent) : ShadowOrderPlan
@@ -34,8 +56,9 @@ object ShadowOrderPlanner {
         recommendation: Recommendation,
         account: Account,
         existingKeys: Set<String> = emptySet(),
+        today: java.time.LocalDate? = null,
     ): ShadowOrderPlan {
-        if (account.kind != AccountKind.SANDBOX_SHADOW) return ShadowOrderPlan.Rejected("ACCOUNT_KIND")
+        if (account.kind != AccountKind.SANDBOX_SHADOW || !account.active) return ShadowOrderPlan.Rejected("ACCOUNT_KIND")
         val draft = recommendation.draft
         val terms = draft.trade ?: return ShadowOrderPlan.Rejected("NO_TRADE_TERMS")
         if (draft.blocks.isNotEmpty()) return ShadowOrderPlan.Rejected("BLOCKED")
@@ -59,8 +82,18 @@ object ShadowOrderPlanner {
         if (price.signum() <= 0) return ShadowOrderPlan.Rejected("INVALID_LIMIT_PRICE")
         val quantityLots = terms.lots.toLong()
         val quantity = quantityLots.toBigDecimal() * terms.lotSize.toBigDecimal()
-        return ShadowOrderPlan.Accepted(ShadowOrderIntent(key, recommendation.createdRunId, accountId,
-            draft.uid, side, quantityLots, quantity, price, terms.bond, terms.referenceRub,
-            terms.referenceAt.moscowDate()))
+        val intent = ShadowOrderIntent(key, recommendation.createdRunId, accountId, draft.uid, side,
+            quantityLots, quantity, price, terms.bond, terms.referenceRub, terms.referenceAt.moscowDate(),
+            terms.takeIf { it.bond }, draft.code.takeIf { terms.bond })
+        if (terms.bond) {
+            if (intent.verifiedBondLimit() == null || today != null && today != intent.issuedDate ||
+                recommendation.deliveredAt?.moscowDate()?.let { it != intent.issuedDate } == true)
+                return ShadowOrderPlan.Rejected("BOND_PRICE_UNVERIFIED")
+        } else if (terms.bondQuote != null || terms.benchmark == "RGBITR") {
+            return ShadowOrderPlan.Rejected("BOND_PRICE_UNVERIFIED")
+        } else if (!price.isExactSandboxPrice()) {
+            return ShadowOrderPlan.Rejected("INVALID_LIMIT_PRICE")
+        }
+        return ShadowOrderPlan.Accepted(intent)
     }
 }

@@ -42,6 +42,61 @@ class IncomeReportTest {
         analysis.read(accounts.toList(), now, day.minusDays(days), day))
 
     @Test
+    fun `a verified alternative requires two checked endpoints and a clean recomputed interval`() {
+        val account = stored(1)
+        val yesterday = now.minusSeconds(86400)
+        val prior = stored(1, yesterday).sync!!.snapshot
+        snapshots.save(prior)
+        ops.saveAll(listOf(row(OTHER, "0", -100000, "UNKNOWN")))
+        val html = report(account, days = 2).render(IncomePage.SUMMARY, 0).html
+        html shouldContain "29.09.2026 – 01.10.2026"
+        html shouldContain "/income 01.10.2026 01.10.2026"
+        snapshots.save(prior.copy(operationsSynced = false))
+        report(account, days = 2).render(IncomePage.SUMMARY, 0).html shouldNotContain "/income "
+        snapshots.save(prior.copy(cash = rub("249"), totalValue = rub("249")))
+        report(account, days = 2).render(IncomePage.SUMMARY, 0).html shouldNotContain "/income "
+    }
+
+    @Test
+    fun `operations coverage and cash reconciliation are separate from missing quotes`() {
+        val unsynced = report(stored(1, synced = false)).render(IncomePage.SUMMARY, 0).html
+        unsynced shouldContain "синхронизация операций не подтверждена"
+        val prior = stored(1, now.minusSeconds(86400)).sync!!.snapshot
+        snapshots.save(prior.copy(totalValue = rub("240"), cash = rub("240")))
+        val mismatch = report(stored(1)).render(IncomePage.SUMMARY, 0).html
+        mismatch shouldContain "остаток денег не сходится с операциями"
+        mismatch shouldNotContain "<b>Итог по операциям:"
+    }
+
+    @Test
+    fun `detailed gaps include the missing mark date safe ticker affected measure and next action`() {
+        ops.saveAll(listOf(row(BUY, "-100", -86400), row(SELL, "155", 0)))
+        val view = report(stored(1))
+        val gaps = view.render(IncomePage.GAPS, 0).html
+        gaps shouldContain "30.09.2026"
+        gaps shouldContain "A&lt;B"
+        gaps shouldContain "Переоценка"
+        gaps shouldContain "нет котировки"
+        gaps shouldContain "Обновите рыночные данные"
+        gaps shouldNotContain "never-print"
+        view.render(IncomePage.SUMMARY, 0).html shouldContain "Известная часть · +55,00 ₽"
+        view.render(IncomePage.WINNERS, 0).details shouldBe emptyList()
+        view.render(IncomePage.LOSERS, 0).details shouldBe emptyList()
+    }
+
+    @Test
+    fun `duplicate names keep distinct stable local references across membership changes`() {
+        val first = stored(1)
+        val second = stored(2).let { it.copy(account = it.account.copy(name = first.account.name)) }
+        val both = analysis.read(listOf(second, first), now, day, day).accounts
+        val onlySecond = analysis.read(listOf(second.copy(sync = null)), now, day, day).accounts.single()
+        both.map { it.label }.distinct().size shouldBe 2
+        both.map { it.accountRef }.distinct().size shouldBe 2
+        onlySecond.accountRef shouldBe both.last().accountRef
+        requireNotNull(onlySecond.accountRef) shouldNotContain "private"
+    }
+
+    @Test
     fun `closed stock stays visible and parent-linked commission is deducted once while account fee remains separate`() {
         val sale = row(SELL, "170", -10)
         ops.saveAll(listOf(row(BUY, "-100", -100), sale, row(DIVIDEND, "8", -4),

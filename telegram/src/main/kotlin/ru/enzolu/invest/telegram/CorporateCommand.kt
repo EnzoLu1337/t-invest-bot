@@ -138,6 +138,7 @@ private class IncomeNavigation(
                     IncomePage.MONTHS to "По месяцам",
                     IncomePage.DAYS to "По дням",
                     IncomePage.EXPENSES to "Расходы",
+                    IncomePage.GAPS to "Пробелы в данных",
                 )
                 IncomePage.EXPENSES -> listOf(IncomePage.TAXES to "Налоги", IncomePage.FEES to "Комиссии")
                 IncomePage.DETAILS -> listOf(IncomePage.SECURITIES to "По бумагам")

@@ -41,7 +41,15 @@ class WebCheckControllerTest {
         val controller = WebCheckController(
             auth,
             WebCheckSuggestionsSource { listOf(WebCheckSuggestion("SBER", "SHARE", 10, "RUB")) },
-            WebCheckExecutionSource { result },
+            WebCheckExecutionSource { request ->
+                request.side.name shouldBe "BUY"
+                request.ticker shouldBe "SBER"
+                request.lots shouldBe 1
+                request.price?.toPlainString() shouldBe "100"
+                request.expected shouldBe null
+                request.expectedAccounts shouldBe null
+                result
+            },
         )
 
         val suggestions = controller.suggestions(signedInitData())

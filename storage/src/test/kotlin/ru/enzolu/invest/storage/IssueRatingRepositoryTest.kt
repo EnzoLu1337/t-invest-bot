@@ -12,6 +12,7 @@ import ru.enzolu.invest.domain.market.IssueRating
 import ru.enzolu.invest.domain.market.RatingCheck
 import ru.enzolu.invest.domain.port.IssueRatingRepository
 import ru.enzolu.invest.domain.port.IssueRatingHistory
+import ru.enzolu.invest.domain.port.RatingStage
 
 @SpringBootTest(classes = [StorageTestApplication::class])
 @Import(PostgresTestcontainer::class)
@@ -20,6 +21,25 @@ class IssueRatingRepositoryTest @Autowired constructor(
     private val repository: IssueRatingRepository,
     private val history: IssueRatingHistory,
 ) {
+    @Test
+    fun `stage round trips and last completed search looks past four failures without looking ahead`() {
+        val now = Instant.parse("2026-10-30T16:00:00Z")
+        val isin = "RU0000000011"
+        val earlier = now.minusSeconds(30)
+        repository.append(RatingCheck(isin, earlier, emptyList(), RatingStage.NO_RATING))
+        repeat(5) { offset ->
+            repository.append(RatingCheck(isin, now.minusSeconds(offset.toLong()), null, RatingStage.REGISTRY_ERROR))
+        }
+        repository.append(RatingCheck(isin, now.plusSeconds(5), emptyList(), RatingStage.NO_RATING))
+        val failed = "RU0000000029"
+        repository.append(RatingCheck(failed, now, null))
+        repository.latest(setOf(isin), now).getValue(isin).stage shouldBe RatingStage.REGISTRY_ERROR
+        history.recent(setOf(isin), now).getValue(isin).map { it.stage } shouldBe List(4) { RatingStage.REGISTRY_ERROR }
+        repository.lastSuccessfulAt(setOf(isin, failed), now) shouldBe mapOf(isin to earlier)
+        repository.lastSuccessfulAt(setOf(isin), earlier.minusNanos(1)) shouldBe emptyMap()
+        repository.lastSuccessfulAt(emptySet(), now) shouldBe emptyMap()
+    }
+
     @Test
     fun `recent checks are bounded per issue as of snapshot and retain failures`() {
         val now = Instant.parse("2026-10-30T16:00:00Z")

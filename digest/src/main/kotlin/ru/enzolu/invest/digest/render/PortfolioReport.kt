@@ -103,6 +103,7 @@ class PortfolioReport(private val portfolio: PortfolioRenderer) {
         portfolio.compactLine(analysis.sync)?.let { label ->
             return buildList {
                 add(label)
+                if (analysis.returns.unpricedExternalFlow) add(xirrLine(analysis))
                 if (analysis.returns.twr != null) addAll(performanceLines(analysis))
                 val realized = analysis.realized
                 if (analysis.sync.snapshot.totalValueObserved && analysis.sync.snapshot.cashObserved &&
@@ -178,8 +179,14 @@ class PortfolioReport(private val portfolio: PortfolioRenderer) {
 
     private fun returns(analysis: AccountAnalysis): List<String> = listOf(
         "<b>Доходность</b>",
-        "XIRR с первой операции: " + (analysis.returns.xirr?.let { "${RuFormat.percent(it)} годовых" } ?: NO_DATA),
+        xirrLine(analysis),
     ) + performanceLines(analysis)
+
+    private fun xirrLine(analysis: AccountAnalysis) =
+        "XIRR с первой операции: " + when {
+            analysis.returns.unpricedExternalFlow -> "нет подтверждённого эквивалента перевода в валюте счёта"
+            else -> analysis.returns.xirr?.let { "${RuFormat.percent(it)} годовых" } ?: NO_DATA
+        }
 
     private fun income(analysis: AccountAnalysis): List<String> {
         val lines = mutableListOf(

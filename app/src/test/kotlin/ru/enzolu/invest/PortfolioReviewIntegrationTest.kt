@@ -23,10 +23,17 @@ import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.test.context.DynamicPropertyRegistry
 import org.springframework.test.context.DynamicPropertySource
 import org.junit.jupiter.api.Test
+import ru.enzolu.invest.digest.facts.DigestInput
+import ru.enzolu.invest.digest.policy.PolicyLoad
+import ru.enzolu.invest.digest.policy.PolicySource
 import ru.enzolu.invest.digest.review.PortfolioReviewService
+import ru.enzolu.invest.domain.review.ReviewAction
 import ru.enzolu.invest.digest.run.DigestRunner
 import ru.enzolu.invest.digest.run.RunReply
-import ru.enzolu.invest.domain.digest.DigestRunKind
+import ru.enzolu.invest.digest.evaluation.RecommendationEvaluationReport
+import ru.enzolu.invest.domain.digest.*
+import ru.enzolu.invest.domain.policy.Confidence
+import ru.enzolu.invest.storage.JdbcRecommendationHistory
 import ru.enzolu.invest.domain.port.CbrEvents
 import ru.enzolu.invest.domain.port.DigestRunStore
 import ru.enzolu.invest.domain.port.FetchedPage
@@ -42,8 +49,6 @@ import ru.enzolu.invest.domain.review.ReviewCoverage
 import ru.enzolu.invest.llm.CallMeter
 import ru.enzolu.invest.llm.OmniRouteDecisionAdapter
 import tools.jackson.databind.json.JsonMapper
-import ru.enzolu.invest.domain.digest.MarketSession
-import ru.enzolu.invest.domain.digest.SendOutcome
 import ru.enzolu.invest.domain.instrument.Instrument
 import ru.enzolu.invest.domain.instrument.InstrumentType
 import ru.enzolu.invest.domain.instrument.InstrumentUid
@@ -96,6 +101,7 @@ import ru.enzolu.invest.storage.PostgresTestcontainer
 @Import(PostgresTestcontainer::class, PortfolioReviewIntegrationTest.Fakes::class)
 class PortfolioReviewIntegrationTest @Autowired constructor(
     private val review: PortfolioReviewService,
+    private val policies: PolicySource,
     private val accounts: AccountRepository,
     private val instruments: InstrumentRepository,
     private val snapshots: PortfolioSnapshotRepository,
@@ -130,7 +136,7 @@ class PortfolioReviewIntegrationTest @Autowired constructor(
         }.single() shouldBe Triple("REVIEW", "REVIEW", "SENT")
 
         feed.reads shouldBe 0
-        ledger.calls(TEST_DATE).size shouldBe 1
+        ledger.calls(TEST_DATE).single().task.name shouldBe "REVIEW"
         endpoint.rejectNext = true
         val rejected = review.start(ReviewRequest(TEST_NOW, includeCandidates = false))
         rejected.coverage shouldBe ReviewCoverage.PARTIAL
@@ -140,6 +146,8 @@ class PortfolioReviewIntegrationTest @Autowired constructor(
         rejected.status shouldBe ReviewRunStatus.BLOCKED
         rejected.blockedReason shouldBe "VALIDATION_FAILED"
         rejected.validationFailure?.code shouldBe "HEADLINE_COUNT"
+        review.read(rejected.runId)?.transport?.name shouldBe "RECEIVED"
+        review.read(rejected.runId)?.validationFailure shouldBe rejected.validationFailure
         rejected.decisions.size shouldBe 0
         review.canRetry(rejected.runId) shouldBe true
         ledger.calls(TEST_DATE).size shouldBe 2
@@ -171,6 +179,96 @@ class PortfolioReviewIntegrationTest @Autowired constructor(
         ledger.calls(TEST_DATE).size shouldBe 4
         endpoint.requests.size shouldBe 4
         broker.calls.get() shouldBe 0
+    }
+
+    @Test
+    fun `expiry without a fill survives review publication and both evaluation views`() {
+        checkClosedReview(CloseReason.EXPIRED, 20, "EXPIRED", "Срок истёк")
+    }
+
+    @Test
+    fun `invalidation without a fill survives review publication and both evaluation views`() {
+        checkClosedReview(CloseReason.INVALIDATED, 10, "INVALIDATED", "Условие отмены выполнено")
+    }
+
+    private fun checkClosedReview(reason: CloseReason, daysAgo: Long, status: String, description: String) {
+        val day = TEST_DATE.minusDays(daysAgo)
+        val now = day.atTime(19, 15).atZone(MOSCOW).toInstant()
+        val previous = day.minusDays(2)
+        val issued = previous.atTime(19, 15).atZone(MOSCOW).toInstant()
+        val uid = InstrumentUid("test-${reason.name}")
+        val terms = TradeTerms(4, 1, "A1", 1, 1, 1, BigDecimal("2000"), BigDecimal("1000"),
+            BigDecimal("5000"), BigDecimal("1000"), issued, "MCFTR", BigDecimal("500"), Confidence.HIGH, false, false)
+        val validUntil = if (reason == CloseReason.EXPIRED) day.minusDays(1) else day.plusDays(2)
+        val draft = RecommendationDraft(uid, "SYNTH", Advice.BUY, InvestmentThesis(Stance.POSITIVE, "Рост", null, 30),
+            validUntil, listOf("F1"), "Оценка", "Риск", "Данные ограничены", trade = terms)
+        val fact = Fact("F1", FactMetric.TOTAL, FactValue.Decimal(BigDecimal("1000"), FactUnit.MONEY, CurrencyCode.RUB),
+            FactSource.TINVEST, previous, observedAt = issued)
+        val sheet = FactSheet(previous, issued, emptyList(), emptyList(), listOf(fact), emptySet(), emptyList(), null, false)
+        val archive = DigestArchive(sheet, null, Commentary.Absent(NoCommentary.DISABLED))
+        val id = requireNotNull(store.tryWithDate(previous) { locked ->
+            val run = locked.start(DigestRunKind.REVIEW, DigestRole.REVIEW, issued, "a".repeat(64))
+            locked.publishReview(run.id, archive.copy(recommendations = listOf(draft)), issued)
+            run.id
+        })
+        requireNotNull(store.tryWithDate(day) { locked ->
+            val run = locked.start(DigestRunKind.REVIEW, DigestRole.REVIEW, now, "a".repeat(64))
+            locked.publishReview(run.id, archive.copy(facts = sheet.copy(date = day, capturedAt = now),
+                tradeCloses = listOf(TradeClose(id, uid, now, null, null, reason))), now)
+        })
+
+        val history = JdbcRecommendationHistory(JdbcClient.create(dataSource))
+        history.issuedDetailed(previous, day.minusDays(1)).single { it.runId == id }.closed shouldBe false
+        history.issuedDetailed(previous, day).single { it.runId == id }.closed shouldBe true
+        history.executedBuys(setOf(uid), day) shouldBe emptyList()
+        val asOf = Clock.fixed(now, MOSCOW)
+        val report = RecommendationEvaluationReport(history, instruments, bars, asOf)
+        report.snapshot(previous, day).recommendations.single { it.runId == id }.currentStatus shouldBe status
+        val web = ru.enzolu.invest.config.WebAppConfig().webEvaluationSource(report, asOf).read(3)
+        web.recommendations.single { it.code == "SYNTH" }.currentStatus shouldBe status
+        report.render(3).contains(description) shouldBe true
+    }
+
+    @Test
+    fun `validated hold and fresh bond reminder survive a single review publication and reload`() {
+        val day = TEST_DATE.minusDays(30)
+        val now = day.atTime(19, 15).atZone(MOSCOW).toInstant()
+        val asOf = Clock.fixed(now, MOSCOW)
+        val uid = InstrumentUid("test-review-bond")
+        val total = Fact("F1", FactMetric.TOTAL, FactValue.Decimal(BigDecimal("1000"), FactUnit.MONEY, CurrencyCode.RUB),
+            FactSource.TINVEST, day, accountRef = "A1")
+        val event = Fact("F2", FactMetric.EVENT_DATE, FactValue.Day(day.plusDays(5)), FactSource.MOEX_ISS,
+            day, fetchedAt = now.minusSeconds(1), accountRef = "A1", instrumentRef = "I1", dimension = "OFFER")
+        val holding = DigestHolding("I1", "TEST", listOf("F2"))
+        val account = DigestAccount("A1", BrokerAccountType.BROKERAGE, day, now, listOf("F1"), listOf(holding), emptySet())
+        val policy = (policies.load() as PolicyLoad.Loaded).policy
+        val sheet = FactSheet(day, now, listOf(account), listOf(DigestInstrument("I1", "TEST", "TEST")),
+            listOf(total, event), emptySet(), emptyList(), policy.status, true)
+        val input = DigestInput(sheet, policy, emptyMap(), instrumentUids = mapOf("I1" to uid))
+        val statement = EvidenceStatement("Оставляем бумагу до события [F2]", listOf("F2"))
+        val hold = ReviewDecision(ReviewAction.HOLD, "A1", "I1", reason = statement,
+            counterArgument = statement.copy(text = "Условия могут измениться"),
+            uncertainty = statement.copy(text = "Нужно проверить дату"))
+        val service = PortfolioReviewService(asOf, store, { input }, DecisionPort {
+            Commentary.Valid(DecisionSet(false, listOf(EvidenceStatement("Портфель проверен [F1]", listOf("F1"))),
+                emptyList(), emptyList(), review = listOf(hold)))
+        }, "a".repeat(64))
+
+        val result = service.start(ReviewRequest(now, includeMarketNews = false, includeCandidates = false))
+
+        result.status shouldBe ReviewRunStatus.SUCCEEDED
+        val jdbc = JdbcClient.create(dataSource)
+        val rows = JdbcRecommendationHistory(jdbc).issuedDetailed(day, day).filter { it.runId == result.runId }
+        rows.count { it.draft.uid == uid } shouldBe 1
+        rows.single().draft.action shouldBe Advice.HOLD
+        rows.single().draft.trade shouldBe null
+        val reopened = PortfolioReviewService(asOf, store, { error("unexpected rebuild") }, null, "a".repeat(64))
+        val saved = requireNotNull(reopened.read(result.runId))
+        saved shouldBe result
+        saved.decisions.single().reason.text.contains("Оставляем бумагу") shouldBe true
+        saved.reminders.single().contains("Условия оферты") shouldBe true
+        jdbc.sql("select archive #>> '{runState,reminders,0,reason}' from digest_run where id = :id")
+            .param("id", result.runId).query(String::class.java).single().contains("Условия оферты") shouldBe true
     }
 
     private fun seedPortfolio() {

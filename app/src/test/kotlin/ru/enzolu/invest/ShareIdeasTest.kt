@@ -141,10 +141,13 @@ class ShareIdeasTest {
         }
     }
     private var grade: String? = "A-.ru"
+    private var verifiedBond = false
     private fun screener(corporate: Boolean): BondScreener {
         val listing = if (corporate) issue.copy(classCode = "TQCB", ticker = "RU0000000011",
             isin = "RU0000000011", sector = "energy") else issue
-        return BondScreener({ listOf(BondListing(listing, true)) }, { board, date ->
+        val quoted = if (verifiedBond) listing.copy(nominal = Money.of("1000", CurrencyCode.RUB),
+            updatedAt = now.minusSeconds(86400), bondTickPoints = "0.01".toBigDecimal()) else listing
+        return BondScreener({ listOf(BondListing(quoted, true)) }, { board, date ->
             board shouldBe listing.classCode
             boards++
             listOf(BondClose(listing.ticker, date.plusYears(3), 15.toBigDecimal(), 730, 5000000.toBigDecimal()))
@@ -152,7 +155,7 @@ class ShareIdeasTest {
             { SecurityInfo(it.ticker, "1228", null, null, false, false, now, if (corporate) "exchange_bond" else "ofz_bond", qualifiedOnly = false) },
             { item, _, end -> generateSequence(end, ru.enzolu.invest.digest.analysis.MarketCalendar::previousTradingDay)
                 .take(20).map { DailyBar(item.ticker, item.classCode, it, 100.toBigDecimal(), QuoteUnit.PERCENT_OF_NOMINAL,
-                    5000000.toBigDecimal(), null, 15.toBigDecimal(), 730) }.toList()
+                    5000000.toBigDecimal(), if (verifiedBond) 15.toBigDecimal() else null, 15.toBigDecimal(), 730) }.toList()
             }, if (corporate) { _ -> Unit } else null, { isin ->
                 grade?.let { RatingCheck(isin, now, listOf(IssueRating("НКР", it, snapshot.tradingDate, "TBND", "NW",
                     "https://ratings.ru/ratings/press-releases/issue/", now))) }
@@ -941,6 +944,28 @@ class ShareIdeasTest {
         service.reviewCandidates(now, aliases).any { it.code == issue.ticker } shouldBe false
         service.candidateBuyContexts(now, aliases).values.any { it.instrument.uid == issue.uid } shouldBe false
         jobs.size shouldBe 1
+    }
+
+    @Test fun `screened bond stores exact dated quote and only uses its curve for valuation`() {
+        verifiedBond = true
+        view = view.copy(state = PortfolioState(emptyList(), 100000.toBigDecimal()))
+        val selected = service(screener(false))
+        selected.report(true)
+        jobs.single().run()
+        val index = reviews.indexOfFirst { it.uid == issue.uid }
+        check(index >= 0)
+        reviews[index] = reviews[index].copy(quote = reviews[index].quote.copy(price = 100.toBigDecimal()))
+        val screen = requireNotNull(bonds)
+        bonds = screen.copy(candidates = screen.candidates.map { it.copy(liquid = true) })
+        val context = selected.candidateBuyContexts(now, mapOf(1L to "A1")).values.single { it.instrument.uid == issue.uid }
+        context.priceRub.compareTo(1015.toBigDecimal()) shouldBe 0
+        context.benchmark shouldBe null
+        context.facts.any { it.metric == ru.enzolu.invest.domain.digest.FactMetric.CURVE_YIELD } shouldBe true
+        val proof = requireNotNull(context.bondQuote)
+        proof.date shouldBe shareDay
+        proof.cleanPoints.compareTo(100.toBigDecimal()) shouldBe 0
+        proof.accruedRub.compareTo(15.toBigDecimal()) shouldBe 0
+        proof.tickPoints shouldBe "0.01".toBigDecimal()
     }
 
     @Test fun `watched fund candidate binds exact close and local pro forma`() {

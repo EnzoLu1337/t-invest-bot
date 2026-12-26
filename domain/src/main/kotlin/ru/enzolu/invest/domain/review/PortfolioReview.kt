@@ -129,7 +129,18 @@ enum class FeedState(val label: String) {
     STALE("нет свежих заголовков"), INVALID("некорректные данные"), UNAVAILABLE("недоступна"),
 }
 
+enum class ReviewTransport(val label: String) {
+    NOT_REQUESTED("Запрос к ИИ не отправлялся"),
+    RECEIVED("Ответ ИИ получен"),
+    INVALID_RESPONSE("Ответ ИИ получен в неподходящем формате"),
+    UNAVAILABLE("Не удалось получить ответ ИИ"),
+    UNKNOWN("Нет сведений о запросе к ИИ"),
+}
+
 data class ReviewNews(val exchange: FeedState, val centralBank: FeedState)
+
+/** Ephemeral UI actions contain no broker identifiers or user-supplied trade terms. */
+data class ReviewCheckOption(val token: String, val decisionId: Int, val leg: String?, val label: String)
 
 data class PortfolioReviewReport(
     val runId: Long,
@@ -150,6 +161,9 @@ data class PortfolioReviewReport(
     val candidatesRequested: Boolean? = null,
     /** Recomputed per HTTP request. Never persisted as a promise of availability. */
     val retryAvailable: Boolean = false,
+    val transport: ReviewTransport = ReviewTransport.UNKNOWN,
+    val reminders: List<String> = emptyList(),
+    val checkOptions: List<ReviewCheckOption> = emptyList(),
 ) {
     val display: ReviewDisplay get() = describeReview()
 }
@@ -172,12 +186,14 @@ data class ReviewArchiveState(
     val analysis: ReviewAnalysis? = null,
     val news: ReviewNews? = null,
     val candidatesRequested: Boolean? = null,
+    val transport: ReviewTransport = ReviewTransport.UNKNOWN,
+    val reminders: List<String> = emptyList(),
 ) {
     fun report() = PortfolioReviewReport(
-        runId, capturedAt, status, coverage, evidence, candidates, decisions, gaps, blockedReason, attempt, validationFailure, marketNewsEnabled, draftPolicy, analysis, news, candidatesRequested,
+        runId, capturedAt, status, coverage, evidence, candidates, decisions, gaps, blockedReason, attempt, validationFailure, marketNewsEnabled, draftPolicy, analysis, news, candidatesRequested, transport = transport, reminders = reminders,
     )
 }
 
 fun PortfolioReviewReport.archiveState() = ReviewArchiveState(
-    runId, capturedAt, status, coverage, evidence, candidates, decisions, gaps, blockedReason, attempt, validationFailure, marketNewsEnabled, draftPolicy, analysis, news, candidatesRequested,
+    runId, capturedAt, status, coverage, evidence, candidates, decisions, gaps, blockedReason, attempt, validationFailure, marketNewsEnabled, draftPolicy, analysis, news, candidatesRequested, transport = transport, reminders = reminders,
 )

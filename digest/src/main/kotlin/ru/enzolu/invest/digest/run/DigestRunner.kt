@@ -190,8 +190,8 @@ class DigestRunner(
         try {
             val prepared = prepare(build(now), role, test, fresh, date)
             val previous = if (history == null) prepared.previousRecommendations else {
-                val trades = history.unsettled(prepared.sheet.date)
-                val held = history.latest(prepared.instrumentUids.values.toSet(), prepared.sheet.date)
+                val trades = history.officialUnsettled(prepared.sheet.date)
+                val held = history.officialLatest(prepared.instrumentUids.values.toSet(), prepared.sheet.date)
                 (held + trades).distinctBy { it.draft.uid }
             }
             val model = decide.takeUnless { test }
@@ -225,8 +225,9 @@ class DigestRunner(
             }
             val buyUids = (commentary as? Commentary.Valid)?.value?.trades.orEmpty()
                 .filter { it.side == ru.enzolu.invest.domain.policy.TradeSide.BUY }
-                .mapNotNull { prepared.instrumentUids[it.instrumentRef] }.toSet()
-            val buys = history?.executedBuys(buyUids, prepared.sheet.date) ?: prepared.executedBuys
+                .mapNotNull { prepared.instrumentUids[it.instrumentRef] ?: prepared.candidateBuyContexts[it.instrumentRef]?.binding?.uid }
+                .toSet()
+            val buys = history?.officialExecutedBuys(buyUids, prepared.sheet.date) ?: prepared.executedBuys
             input = prepared.copy(previousRecommendations = previous, executedBuys = buys).loadSessions(bars)
                 .loadDividendSignals(events, commentary).assessTrades(request, commentary)
             parts = render(input, role, commentary)
@@ -237,7 +238,8 @@ class DigestRunner(
                 if (role == DigestRole.OFFICIAL) input.tradeCloses else emptyList(),
                 if (role == DigestRole.OFFICIAL) input.tradeTriggers else emptyList(),
                 if (role == DigestRole.OFFICIAL) input.tradeReviews else emptyList(),
-                input.researchReplay(role, research != null))
+                input.researchReplay(role, research != null),
+                reminders = if (role == DigestRole.OFFICIAL) input.reminders else emptyList())
         } catch (_: Exception) {
             try {
                 date.failBeforeRender(run.id, clock.instant())

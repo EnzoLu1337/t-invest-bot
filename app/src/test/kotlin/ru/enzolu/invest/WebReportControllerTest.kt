@@ -43,6 +43,135 @@ class WebReportControllerTest {
         Clock.fixed(now, ZoneOffset.UTC),
     )
 
+    private fun sampleIncome(account: String?, status: String?): WebIncomeResponse {
+        val full = WebIncomeSecurity("ASSET1", "First", "SHARE", "RUB", "1", "1", "2", "0", "1", "1", null)
+        val partial = full.copy(ticker = "ASSET2", total = null, gap = "HISTORY")
+        val item = WebIncomeAccount("Main", null, null, false, emptyList(), securities = listOf(full, partial))
+        val data = WebIncomeResponse("2026-01-01", "2026-12-20", listOf(item, item.copy(name = "Main 2")))
+        val reports = WebReportController(auth, WebIncomeSource { _, _ -> data }, WebEvaluationSource { error("unused") },
+            Clock.fixed(now, ZoneOffset.UTC))
+        return reports.income(signedInitData(), null, null, view = "securities", account = account, status = status).body as WebIncomeResponse
+    }
+
+    @Test
+    fun `account selection uses exact names before pagination`() {
+        val names = sampleIncome("Main", null).accounts.map { it.name }
+        names shouldBe listOf("Main")
+    }
+
+    @Test
+    fun `complete rows can belong to a partial account`() {
+        val selected = sampleIncome("Main 2", "complete").rows.map { it.ticker }
+        selected shouldBe listOf("ASSET1")
+    }
+
+    @Test
+    fun `legacy duplicate labels and removed accounts do not select even one row or day`() {
+        val account = WebIncomeAccount("Main", null, null, false, emptyList())
+        val day = WebIncomePeriod("Main", "2026-04-04", "2026-04-04", "day", true, null, emptyList())
+        val reports = WebReportController(auth, WebIncomeSource { _, _ ->
+            WebIncomeResponse(day.from, day.through, listOf(account, account), periods = listOf(day))
+        }, WebEvaluationSource { error("unused") }, Clock.fixed(now, ZoneOffset.UTC))
+        for (requested in listOf("Main", "Removed")) {
+            val result = reports.income(signedInitData(), null, null, view = "days", account = requested).body as WebIncomeResponse
+            result.accounts shouldBe emptyList()
+            result.periods shouldBe emptyList()
+        }
+    }
+
+    @Test
+    fun `unconfirmed totals are never promoted to a full selected range`() {
+        val day = LocalDate.parse("2026-12-19")
+        val at = Instant.parse("2026-12-19T13:00:00Z")
+        val cash = Money.of("100", CurrencyCode.RUB)
+        val snapshot = PortfolioSnapshot(1, day, at, cash, cash, emptyList(), operationsSynced = true)
+        val margin = Operation("synthetic", 1, null, at, OperationType.OTHER, "OPERATION_TYPE_ACCRUING_VARMARGIN",
+            OperationState.EXECUTED, null, null, null, cash)
+        val history = FinancialHistory(snapshot, emptyList(), listOf(margin), emptyMap(), InstrumentActions(emptyList()),
+            emptyMap(), emptySet())
+        val view = IncomeView(day, day.plusDays(1), listOf(IncomeAccount("A", at, history, emptyMap()))).toWeb()
+        val account = view.accounts.single()
+        account.complete shouldBe false
+        account.currencies.single().total shouldBe null
+        account.currencies.single().knownSubtotal shouldBe cash.amount.toPlainString()
+        view.periods.single { it.granularity == "month" }.complete shouldBe false
+        view.periods.single { it.granularity == "day" && it.from == day.toString() }.complete shouldBe true
+    }
+
+    @Test
+    fun `opaque account selection preserves choices and filters rows and periods independently before paging`() {
+        val row = WebIncomeSecurity("ABC", "Stock", "SHARE", "RUB", "1", "3", "4", "0", "1", "1", null)
+        val rows = (1..26).map { row.copy(ticker = "ABC$it", accountRef = "inc-B") } +
+            listOf(row.copy(ticker = "GAP", total = null, accountRef = "inc-B"),
+                row.copy(ticker = "UNRELIABLE", gap = "HISTORY", accountRef = "inc-B"))
+        val a = WebIncomeAccount("Main", null, null, true, emptyList(), securities = listOf(row), accountRef = "inc-A")
+        val b = a.copy(complete = false, securities = rows, accountRef = "inc-B")
+        val day = WebIncomePeriod("Main", "2026-04-04", "2026-04-04", "day", true, null, emptyList(), accountRef = "inc-B")
+        val reports = WebReportController(auth, WebIncomeSource { _, _ ->
+            WebIncomeResponse(day.from, day.through, listOf(a, b), periods = listOf(day, day.copy(complete = false),
+                day.copy(accountRef = "inc-A")))
+        }, WebEvaluationSource { error("unused") }, Clock.fixed(now, ZoneOffset.UTC))
+        fun select(view: String, status: String, page: String = "1", ref: String = "inc-B") =
+            reports.income(signedInitData(), null, null, view, page, ref, status = status).body as WebIncomeResponse
+        val noBonds = reports.income(signedInitData(), null, null, view = "securities",
+            account = "inc-B", assetClass = "BOND").body as WebIncomeResponse
+        noBonds.rows shouldBe emptyList()
+        val second = select("securities", "complete", "2")
+        second.accountChoices.map { it.ref } shouldBe listOf("inc-A", "inc-B")
+        second.accounts.single().complete shouldBe false
+        second.pages shouldBe 2
+        second.rows.single().ticker shouldBe "ABC26"
+        select("securities", "incomplete").rows.map { it.ticker } shouldBe listOf("GAP", "UNRELIABLE")
+        select("winners", "incomplete").rows shouldBe emptyList()
+        select("days", "complete").periods shouldBe listOf(day)
+        select("summary", "complete").accounts shouldBe emptyList()
+        val missing = select("days", "all", ref = "inc-GONE")
+        missing.accountChoices.size shouldBe 2
+        missing.periods shouldBe emptyList()
+    }
+
+    @Test
+    fun `web exposes verified alternatives and safe movement details without changing requested dates`() {
+        val day = LocalDate.parse("2026-12-19")
+        val at = Instant.parse("2026-12-19T13:00:00Z")
+        val cash = Money.of("100", CurrencyCode.RUB)
+        val snapshot = PortfolioSnapshot(1, day, at, cash, cash, emptyList(), operationsSynced = true)
+        val prior = snapshot.copy(tradingDate = day.minusDays(1), takenAt = at.minusSeconds(86400))
+        val unknown = Operation("synthetic", 1, null, at.minusSeconds(100000), OperationType.OTHER,
+            "PRIVATE_RAW", OperationState.EXECUTED, null, null, null, Money.zero(CurrencyCode.RUB))
+        val history = FinancialHistory(snapshot, listOf(prior), listOf(unknown), emptyMap(), InstrumentActions(emptyList()),
+            emptyMap(), emptySet())
+        val view = IncomeView(day.minusDays(2), day,
+            listOf(IncomeAccount("A", at, history, emptyMap(), accountRef = "inc-A"))).toWeb()
+        val account = view.accounts.single()
+        view.from shouldBe day.minusDays(2).toString()
+        account.complete shouldBe false
+        account.suggested?.from shouldBe day
+        account.suggested?.through shouldBe day
+        val gap = account.gaps.single { "неизвестного типа" in it.reason }
+        gap.date shouldBe day.minusDays(1)
+        gap.measure.isNotBlank() shouldBe true
+        gap.action.isNotBlank() shouldBe true
+        view.toString().contains("PRIVATE_RAW") shouldBe false
+        view.periods.all { it.accountRef == account.accountRef } shouldBe true
+    }
+
+    @Test
+    fun `an unsynced empty ledger does not report observed zero payments`() {
+        val day = LocalDate.parse("2026-12-19")
+        val at = Instant.parse("2026-12-19T13:00:00Z")
+        val cash = Money.of("100", CurrencyCode.RUB)
+        val snapshot = PortfolioSnapshot(1, day, at, cash, cash, emptyList(), operationsSynced = false)
+        val history = FinancialHistory(snapshot, emptyList(), emptyList(), emptyMap(), InstrumentActions(emptyList()),
+            emptyMap(), emptySet())
+        val account = IncomeView(day, day, listOf(IncomeAccount("A", at, history, emptyMap()))).toWeb().accounts.single()
+        val currency = account.currencies.single()
+        currency.total shouldBe null
+        currency.knownSubtotal shouldBe null
+        listOf(currency.dividends, currency.coupons, currency.taxes, currency.fees).filterNotNull() shouldBe emptyList()
+        account.suggested shouldBe null
+    }
+
     @Test
     fun `web reports reject requests without valid Telegram init data`() {
         controller.income(null, null, null).statusCode.value() shouldBe 401
@@ -52,6 +181,8 @@ class WebReportControllerTest {
 
     @Test
     fun `web income accepts bounded ISO date range and returns sanitized contract`() {
+        controller.income(signedInitData(), "2026-01-01", "2026-12-21").statusCode.value() shouldBe 400
+        controller.income(signedInitData(), "1969-12-31", "2026-12-20").statusCode.value() shouldBe 400
         val response = controller.income(signedInitData(), "2026-01-01", "2026-12-20")
         response.statusCode.value() shouldBe 200
         response.body shouldBe WebIncomeResponse("2026-01-01", "2026-12-20", emptyList())

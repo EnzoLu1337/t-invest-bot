@@ -14,6 +14,7 @@ import ru.enzolu.invest.domain.market.IssueRating
 import ru.enzolu.invest.domain.market.RatingCheck
 import ru.enzolu.invest.domain.port.IssueRatingRepository
 import ru.enzolu.invest.domain.port.IssueRatingHistory
+import ru.enzolu.invest.domain.port.RatingStage
 
 @Repository
 class JdbcIssueRatingRepository(private val jdbc: JdbcClient) : IssueRatingRepository, IssueRatingHistory {
@@ -27,7 +28,10 @@ class JdbcIssueRatingRepository(private val jdbc: JdbcClient) : IssueRatingRepos
         val payload = check.rows?.map {
             Row(it.agency, it.grade, it.published.toString(), it.objectType, it.action, it.releaseUrl, it.confirmedAt?.truncatedTo(MICROS)?.toString())
         }
-        jdbc.sql("insert into issue_rating_check (isin, checked_at, observations) values (:isin, :at, cast(:rows as jsonb))")
+        jdbc.sql("""
+            insert into issue_rating_check (isin, checked_at, observations, check_stage)
+            values (:isin, :at, cast(:rows as jsonb), :stage)
+        """.trimIndent()).param("stage", check.stage?.name, Types.VARCHAR)
             .param("isin", check.isin).param("at", check.checkedAt.truncatedTo(MICROS).atOffset(UTC))
             .param("rows", payload?.let { Json.encodeToString(it) }, Types.VARCHAR).update()
     }
@@ -35,14 +39,26 @@ class JdbcIssueRatingRepository(private val jdbc: JdbcClient) : IssueRatingRepos
     override fun latest(isins: Set<String>, asOf: Instant) =
         observations(isins, asOf, 1).associateBy { it.isin }
 
+    override fun lastSuccessfulAt(isins: Set<String>, asOf: Instant): Map<String, Instant> {
+        if (isins.isEmpty()) return emptyMap()
+        return jdbc.sql("""
+            select isin, max(checked_at) as latest_success
+            from issue_rating_check
+            where isin in (:isins) and checked_at <= :at and observations is not null
+            group by isin
+        """.trimIndent()).param("isins", isins).param("at", asOf.truncatedTo(MICROS).atOffset(UTC))
+            .query { rs, _ -> rs.getString("isin") to rs.getObject("latest_success", OffsetDateTime::class.java).toInstant() }
+            .list().toMap()
+    }
+
     override fun recent(isins: Set<String>, asOf: Instant) =
         observations(isins, asOf, 4).groupBy { it.isin }
 
     private fun observations(isins: Set<String>, asOf: Instant, limit: Int): List<RatingCheck> {
         if (isins.isEmpty()) return emptyList()
         return jdbc.sql("""
-            select isin, checked_at, observations from (
-                select isin, checked_at, observations,
+            select isin, checked_at, observations, check_stage from (
+                select isin, checked_at, observations, check_stage,
                        row_number() over (partition by isin order by checked_at desc) as position
                 from issue_rating_check where isin in (:isins) and checked_at <= :at
             ) ranked where position <= :limit order by isin, checked_at desc
@@ -53,7 +69,7 @@ class JdbcIssueRatingRepository(private val jdbc: JdbcClient) : IssueRatingRepos
                     rows?.map {
                         IssueRating(it.agency, it.grade, LocalDate.parse(it.published), it.objectType, it.action,
                             it.releaseUrl, it.confirmedAt?.let(Instant::parse))
-                    })
+                    }, rs.getString("check_stage")?.let(RatingStage::valueOf))
             }.list()
     }
 

@@ -29,6 +29,8 @@
   This filtering does not change `/portfolio` or `/check`.
 - `/check` is read-only what-if calculation. Never add a broker order/write method. Unknown corporate-bond rating,
   unknown bond features, insufficient liquidity, and qualified-investor restrictions remain hard blocks.
+  Recheck a suggested bond's nominal, currency and board after sync before converting clean points.
+  Cancellation and unchanged follow-up decisions cannot authorize fresh screening defaults.
 - For a single `/check`, `TradeOutcome.amountRub` already includes commission (gross plus fee for a buy,
   gross minus fee for a sale). Use the allowed `outcome.lots`, not requested `trade.lots`, for cash flows.
   `ProForma` checks held whole lots for a sale and skips buy-only gates. `PolicyCheck.issuerGroups` excludes
@@ -42,8 +44,13 @@
   Keep unclassified financial holdings visible. Do not infer indirect exposure via funds or holdings.
   Verify new IDs using MOEX ISS securities description and record the security and date in the mapping.
 - Digest recommendations use the immutable facts of the issuing run. Stage journal rows
-  together with the archive under the date lock. Only fully delivered OFFICIAL runs contribute
-  to history. Blocked rows retain prior state. Never join evidence across runs by fact id.
+  together with the archive under the date lock. Reports include published REVIEW and OFFICIAL
+  history. For official decisions and sandbox eligibility apply OFFICIAL/SENT to the issue and
+  every trigger, review and close before folding by UID. Blocked rows retain prior state.
+  Never join evidence across runs by fact id. Keep a bond's dirty RUB reference distinct from
+  clean POINT limits. Check the exact instrument, board, date, current nominal, accrued interest,
+  tick and budget before persisting a new sandbox intent. Never infer units for an old receipt.
+  A legacy false shadow_order.bond flag needs an issuance check by run and UID (migration 058).
   DigestTrades uses a current reconciled RUB holding and the expected MOEX close.
   Use TQBR RUB-per-piece levels only. Keep the snapshot price separate from
   BUY at the upper and SELL at the lower bound. Replay complete subsequent
@@ -60,9 +67,13 @@
   A sale needs instrument-specific LIMIT_EXCESS. A purchase needs same-day fixed
   BOND_YIELD and CURVE_YIELD evidence. Apply per-piece accrued interest exactly once.
   Match operations strictly after the official run finished_at, including sold-out UIDs.
-  A close becomes visible only after its own official delivery. Never record bond points
-  as a RUB execution price. Block competing proposals while the original is pending.
-  BondWatch is a dated non-trading reminder and must not change user watches or imply exercise.
+  Preserve the close reason from its own SENT run. EXPIRED and INVALIDATED have no
+  quantity or price. EXECUTED needs positive quantity but may lack a RUB price. Never
+  record bond points as a RUB execution price. Block competing proposals while the original is pending.
+  Archive dated BondWatch reminders separately from decisions. Only a standalone reminder
+  may become a WATCH row. Keep all review explanations, reject conflicting actions or accounts
+  before sizing, and stage at most one lifecycle row per UID per run. A reminder never changes
+  a user watch or implies exercise.
 - Combined plans require one decision per UID. The long-only concentration search and
   lowest-priority cash trimming assume independent sale proceeds. Never accept overrides
   directly from a proposed trade. TradePlan needs filtered local evidence and a reconciled

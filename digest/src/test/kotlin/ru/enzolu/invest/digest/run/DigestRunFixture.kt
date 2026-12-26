@@ -189,7 +189,7 @@ internal class FakeDigestRunStore : DigestRunStore {
             this.parts[runId] = parts.mapIndexed { index, value -> DigestPart(index, value, PartStatus.PENDING, null, null) }.toMutableList()
             update(runId) { it.copy(status = DigestRunStatus.RENDERED) }
         }
-        override fun publishReview(runId: Long, archive: DigestArchive) {
+        override fun publishReview(runId: Long, archive: DigestArchive, finishedAt: Instant) {
             this.archive = archive
             this.archives[runId] = archive
             update(runId) { it.copy(status = DigestRunStatus.SENT) }

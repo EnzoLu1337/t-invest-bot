@@ -21,6 +21,24 @@ import ru.enzolu.invest.config.supportedInstrumentSeries
 
 class OperationalStatusTest {
     @Test
+    fun `persisted rating failures alone degrade a healthy status and worker failure remains visible`() {
+        val now = Instant.parse("2026-10-30T16:15:00Z")
+        val registry = OperationalStatusRegistry(Clock.fixed(now, ZoneOffset.UTC))
+        val failed = ru.enzolu.invest.digest.collect.RatingCoverage(
+            required = 1, checked = 1, successful = 0, missing = 0, confirmed = 0,
+            lastAttempt = now, lastSuccess = now.minusSeconds(86400), oldestProofAgeSeconds = null,
+            stages = mapOf(ru.enzolu.invest.domain.port.RatingStage.REGISTRY_ERROR to 1), unknownErrors = 0,
+        )
+        val ratings = ru.enzolu.invest.config.ratingStatus(failed, registry.snapshot("ratings"), now)
+        ru.enzolu.invest.config.operationalState(listOf(OperationalComponent("FRESH"), ratings), null) shouldBe "WARNING"
+        registry.failure("ratings", "Не удалось обновить рейтинги")
+        val failedWorker = ru.enzolu.invest.config.ratingStatus(failed, registry.snapshot("ratings"), now)
+        failedWorker.state shouldBe "FAILED"
+        failedWorker.detail!! shouldContain "Не удалось обновить рейтинги"
+        failedWorker.detail shouldContain "реестр ЦБ вернул ошибку поиска"
+    }
+
+    @Test
     fun `rating repository application errors are visible without server details`() {
         val registry = OperationalStatusRegistry(Clock.systemUTC())
         registry.recordRatings(mapOf(ru.enzolu.invest.domain.port.RatingStage.REGISTRY_ERROR to 2))

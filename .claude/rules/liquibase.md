@@ -18,3 +18,6 @@ paths:
   Preserve the 024 corporate_check foreign key dependency on 023 corporate_batch.
 - Money columns `numeric(24, 9)` with a separate `<name>_currency text` column; times `timestamptz`; dates `date`.
 - Enums are `text` with a `check (... in (...))` constraint that lists every Kotlin enum value.
+- Rollback of 061 is compatible only with executed closes. The old 042 average check rejects
+  every non-fill. If EXPIRED or INVALIDATED has been recorded, keep the newer schema
+  and use a compatible application. Never remove valid closures to force a downgrade.

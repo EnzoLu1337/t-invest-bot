@@ -43,8 +43,14 @@ class IssueRatingJob(
     private val load: () -> Map<RatingStage, Int>,
 ) : DisposableBean {
     internal fun refreshStored(): Int {
-        val counts = load()
-        if (counts.isNotEmpty()) registry.recordRatings(counts)
+        registry.start("ratings")
+        val counts = try {
+            load()
+        } catch (e: Exception) {
+            registry.failure("ratings", "Не удалось обновить рейтинги")
+            throw e
+        }
+        if (counts.isEmpty()) registry.success("ratings") else registry.recordRatings(counts)
         return counts.filterKeys { it.failed }.values.sum()
     }
 
@@ -60,7 +66,6 @@ class IssueRatingJob(
             try {
                 log.info("Issue rating update: {} failed lookups", refreshStored())
             } catch (_: Exception) {
-                registry.failure("ratings", "Не удалось обновить рейтинги")
                 log.warn("Issue rating update failed")
             } finally {
                 running.set(false)

@@ -5,24 +5,19 @@ import ru.enzolu.invest.domain.review.ReviewAction
 import ru.enzolu.invest.domain.review.ReviewRequest
 import ru.enzolu.invest.domain.review.ReviewRunStatus
 import ru.enzolu.invest.digest.check.CheckRequest
-import ru.enzolu.invest.domain.policy.TradeSide
+import ru.enzolu.invest.digest.check.ReviewCheckRegistry
+import ru.enzolu.invest.digest.check.ReviewCheckBinding
 import ru.enzolu.invest.telegram.api.Button
 import ru.enzolu.invest.telegram.api.Markup
 import java.time.Clock
-import java.time.Duration
-import java.time.Instant
-import java.util.UUID
 
 class ReviewCommand(
     private val start: (ReviewRequest) -> PortfolioReviewReport,
     private val clock: Clock,
     private val latest: () -> PortfolioReviewReport? = { null },
-    private val accountResolver: (Long, String) -> String? = { _, _ -> null },
+    accountResolver: (Long, String, String) -> ReviewCheckBinding? = { _, _, _ -> null },
 ) {
-    private data class PendingCheck(
-        val request: CheckRequest, val expiresAt: Instant, val runId: Long, val accountRef: String,
-    )
-    private val checks = linkedMapOf<String, PendingCheck>()
+    private val checks = ReviewCheckRegistry(clock, accountResolver)
 
     private fun saved(): String = latest()?.let(::render) ?: "Ревью ещё не запускалось."
 
@@ -34,20 +29,30 @@ class ReviewCommand(
     }
 
     fun reply(args: String): Reply {
-        if (args.trim() == "latest") return Reply(saved())
-        val request = parse(args) ?: return Reply(USAGE)
-        val report = latest()?.takeIf { it.status == ReviewRunStatus.RUNNING } ?: start(request)
-        val buttons = buildCheckButtons(report)
-        return Reply(render(report), buttons.takeIf { it.isNotEmpty() }?.let { Markup.Inline(it.chunked(2)) })
+        val report = if (args.trim() == "latest") {
+            latest() ?: return Reply("Ревью ещё не запускалось.")
+        } else {
+            val request = parse(args) ?: return Reply(USAGE)
+            latest()?.takeIf { it.status == ReviewRunStatus.RUNNING } ?: start(request)
+        }
+        val buttons = checks.issue(report).map { Button(it.label, "review:check:${it.token}") }
+        val expected = report.decisions.sumOf { decision ->
+            when (decision.action) {
+                ReviewAction.REPLACE -> 2L
+                ReviewAction.BUY, ReviewAction.SELL -> 1L
+                else -> 0L
+            }
+        }
+        val hint = if (buttons.size < expected) {
+            "\nПроверка части решений недоступна. Откройте свежее ревью через /review."
+        } else ""
+        return Reply(render(report) + hint, buttons.takeIf { it.isNotEmpty() }?.let { Markup.Inline(it.chunked(1)) })
     }
 
     /** Resolves a short-lived local check target issued from the current review card. */
     fun checkRequest(data: String): CheckRequest? {
         if (!data.startsWith("review:check:")) return null
-        val pending = synchronized(checks) { checks.remove(data) } ?: return null
-        if (clock.instant() > pending.expiresAt) return null
-        val current = accountResolver(pending.runId, pending.accountRef) ?: return null
-        return pending.request.takeIf { it.expectedAccount == current }
+        return checks.take(data.removePrefix("review:check:"))
     }
 
     private fun parse(args: String): ReviewRequest? {
@@ -80,6 +85,10 @@ class ReviewCommand(
             append("<b>").append(display.title).append("</b>\n")
             append(escapeHtml(display.summary(report.attempt)))
             report.gaps.take(3).forEach { append("\n⚠️ ").append(escapeHtml(it)) }
+            if (report.reminders.isNotEmpty()) {
+                append("\n\n<b>Что проверить по облигациям</b>")
+                report.reminders.forEach { append("\n• ").append(escapeHtml(it)) }
+            }
             val codes = report.candidates.associate { it.instrumentRef to it.code }
             if (report.status == ReviewRunStatus.SUCCEEDED) report.analysis?.let { analysis ->
                 if (analysis.headline.isNotEmpty()) append("\n\n<b>Выводы</b>")
@@ -120,12 +129,7 @@ class ReviewCommand(
                     if (decision.action == ReviewAction.REPLACE) {
                         append(" → ").append(escapeHtml(codes[decision.replacementInstrumentRef] ?: decision.replacementInstrumentRef.orEmpty()))
                     }
-                    val checkSide = when (decision.action) {
-                        ReviewAction.BUY -> "buy"
-                        ReviewAction.SELL -> "sell"
-                        else -> null
-                    }
-                    if (checkSide != null) append("\n  Проверка без заявки: /check $checkSide ${escapeHtml(code)} 1")
+
                 }
             } else if (report.status == ReviewRunStatus.SUCCEEDED) {
                 append("\n\nИИ не предложил отдельных действий по портфелю.")
@@ -133,52 +137,6 @@ class ReviewCommand(
             append("\n\nПроверка только расчётная. Заявки брокеру не отправляются.")
         }
         return text
-    }
-
-    private fun buildCheckButtons(report: PortfolioReviewReport): List<Button> {
-        if (report.status != ReviewRunStatus.SUCCEEDED) return emptyList()
-        val candidates = report.candidates.associateBy { it.accountRef to it.instrumentRef }
-        return report.decisions.flatMap { decision ->
-            when (decision.action) {
-                ReviewAction.BUY -> listOfNotNull(checkButton(report.runId, "BUY", decision, decision.instrumentRef, candidates))
-                ReviewAction.SELL -> listOfNotNull(checkButton(report.runId, "SELL", decision, decision.instrumentRef, candidates))
-                ReviewAction.REPLACE -> listOfNotNull(
-                    checkButton(report.runId, "SELL", decision, decision.instrumentRef, candidates, "Проверить выход"),
-                    decision.replacementInstrumentRef?.let {
-                        checkButton(report.runId, "BUY", decision, it, candidates, "Проверить вход")
-                    },
-                )
-                else -> emptyList<Button>()
-            }
-        }.take(6)
-    }
-
-    private fun checkButton(
-        runId: Long,
-        side: String,
-        decision: ru.enzolu.invest.domain.digest.ReviewDecision,
-        instrumentRef: String,
-        candidates: Map<Pair<String, String>, ru.enzolu.invest.domain.review.ReviewCandidate>,
-        label: String = "Проверить $side",
-    ): Button? {
-        val candidate = candidates[decision.accountRef to instrumentRef] ?: return null
-        if (candidate.accountRef != decision.accountRef) return null
-        val account = accountResolver(runId, decision.accountRef) ?: return null
-        val lots = candidate.attributes["proposedLots"]?.toIntOrNull()?.takeIf { it in 1..1_000_000 } ?: 1
-        val price = candidate.attributes["checkPrice"]?.toBigDecimalOrNull()?.takeIf { it.signum() > 0 }
-        val request = CheckRequest(
-            side = if (side == "BUY") TradeSide.BUY else TradeSide.SELL,
-            ticker = candidate.code,
-            lots = lots,
-            price = price,
-            expectedAccount = account,
-        )
-        val key = "review:check:${UUID.randomUUID()}"
-        synchronized(checks) {
-            checks[key] = PendingCheck(request, clock.instant().plus(Duration.ofMinutes(10)), runId, decision.accountRef)
-            while (checks.size > 12) checks.remove(checks.keys.first())
-        }
-        return Button(label, key)
     }
 
     private fun escapeHtml(value: String) = value.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")

@@ -20,7 +20,6 @@ import ru.enzolu.invest.digest.policy.OverridesLoad
 import ru.enzolu.invest.digest.policy.OverridesSource
 import ru.enzolu.invest.digest.policy.PolicyLoad
 import ru.enzolu.invest.digest.policy.PolicySource
-import ru.enzolu.invest.domain.instrument.Instrument
 import ru.enzolu.invest.domain.instrument.InstrumentType
 import ru.enzolu.invest.domain.money.CurrencyCode
 import ru.enzolu.invest.domain.policy.TradeSide
@@ -45,15 +44,13 @@ class CheckService(
         else eligible.singleOrNull { it.account.brokerAccountId == expectedAccount }
     }
 
-    private fun Instrument.suggestion() = CheckSuggestion(uid, ticker.uppercase(), type, lot, currency)
-
     fun suggestions(): List<CheckSuggestion> {
         val stored = sync.latestStored().selectedEligible() ?: return emptyList()
         return stored.snapshot.positions.mapNotNull { position ->
             val instrument = stored.instruments[position.instrumentUid] ?: return@mapNotNull null
             val ticker = CheckParser.ticker(instrument.ticker) ?: return@mapNotNull null
             if (ticker.length > 64) return@mapNotNull null
-            instrument.suggestion() to position.quantity
+            CheckSuggestion.from(instrument) to position.quantity
         }.groupBy { it.first.ticker }.values.mapNotNull { matches ->
             matches.singleOrNull()?.takeIf { it.second.signum() > 0 }?.first
         }.sortedBy { it.ticker }
@@ -81,7 +78,11 @@ class CheckService(
             is OverridesLoad.Loaded -> load
             is OverridesLoad.Invalid -> return CheckResult.Rejected("Ошибка в файле ручных уточнений")
         }
-        val accountSync = sync.syncAll().selectedEligible(request.expectedAccount)
+        val synced = sync.syncAll()
+        if (request.expectedAccounts != null && synced.mapNotNull { it.account.id }.toSet() != request.expectedAccounts) {
+            return CheckResult.Rejected("Список счетов изменился. Запустите новое ревью.")
+        }
+        val accountSync = synced.selectedEligible(request.expectedAccount)
             ?: return CheckResult.Rejected("Нет подходящего брокерского счёта или ИИС")
         if (request.expectedAccount != null && request.expectedAccount != accountSync.account.brokerAccountId) {
             return CheckResult.Rejected("Изменился расчётный счёт. Начните заново: /check")
@@ -93,7 +94,7 @@ class CheckService(
         if (matches.size > 1) return CheckResult.Rejected("Тикер неоднозначен: несколько позиций на счёте")
         val instrument = matches.singleOrNull() ?: broker.findInstrument(request.ticker)
             ?: return CheckResult.Rejected("Инструмент не найден: ${request.ticker}")
-        if (request.expected != null && request.expected != instrument.suggestion()) {
+        if (request.expected != null && request.expected != CheckSuggestion.from(instrument)) {
             return CheckResult.Rejected("Инструмент или условия лота изменились. Начните заново: /check")
         }
         val heldPosition = accountSync.snapshot.positions.firstOrNull { it.instrumentUid == instrument.uid }

@@ -10,7 +10,7 @@ import org.springframework.web.bind.annotation.RestController
 import ru.enzolu.invest.telegram.web.TelegramWebAppAuth
 import java.time.Clock
 import ru.enzolu.invest.domain.port.LlmLedger
-import java.math.BigDecimal
+import ru.enzolu.invest.digest.render.summarizeCost
 import ru.enzolu.invest.domain.time.moscowDate
 
 @RestController
@@ -28,7 +28,11 @@ data class WebCostResponse(
     val failed: Int = 0,
     val inputTokens: Int = 0,
     val outputTokens: Int = 0,
-    val costUsd: String = "0",
+    val costUsd: String? = null,
+    val unpriced: Int = 0,
+    val estimated: Int = 0,
+    val pending: Int = 0,
+    val reviewRequests: Int = 0,
     val dailyLimit: Int? = null,
     val remaining: Int? = null,
     val message: String? = null,
@@ -41,14 +45,15 @@ class WebCostService(
 ) {
     fun read(): WebCostResponse {
         val calls = ledger?.calls(clock.instant().moscowDate()) ?: return WebCostResponse(
-            "UNAVAILABLE", dailyLimit = dailyLimit, remaining = dailyLimit, message = "Локальный AI ledger не содержит данных",
+            "UNAVAILABLE", dailyLimit = dailyLimit, message = "Учёт расходов ИИ недоступен",
         )
-        val successful = calls.count { it.usage?.successful == true }
-        val cost = calls.mapNotNull { it.usage?.costUsd }.fold(BigDecimal.ZERO, BigDecimal::add)
+        val cost = summarizeCost(calls)
         return WebCostResponse(
-            state = "FRESH", requests = calls.size, successful = successful, failed = calls.size - successful,
+            state = if (cost.unpriced > 0 || cost.pending > 0) "PARTIAL" else "FRESH",
+            requests = calls.size, successful = cost.succeeded, failed = cost.failed,
+            unpriced = cost.unpriced, estimated = cost.estimated, pending = cost.pending, reviewRequests = cost.reviews,
             inputTokens = calls.sumOf { it.usage?.input ?: 0 }, outputTokens = calls.sumOf { it.usage?.output ?: 0 },
-            costUsd = cost.toPlainString(), dailyLimit = dailyLimit, remaining = (dailyLimit - calls.size).coerceAtLeast(0),
+            costUsd = cost.knownUsd?.toPlainString(), dailyLimit = dailyLimit, remaining = (dailyLimit - calls.size).coerceAtLeast(0),
         )
     }
 }

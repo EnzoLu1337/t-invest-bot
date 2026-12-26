@@ -7,7 +7,11 @@ import ru.enzolu.invest.domain.digest.RecommendationDraft
 import ru.enzolu.invest.domain.digest.ReviewKind
 import ru.enzolu.invest.domain.digest.WatchEntry
 
-/** Evidence from one fully delivered official issue. */
+import ru.enzolu.invest.domain.instrument.InstrumentUid
+
+data class RecommendationKey(val runId: Long, val uid: InstrumentUid)
+
+/** Local evidence from one published issue. */
 data class DigestObservation(
     val date: LocalDate,
     val code: String,
@@ -21,6 +25,9 @@ data class DigestObservation(
 )
 
 fun interface ObservationHistory {
+    /** Ordinals and fact IDs cannot identify an issue across runs. */
+    fun forRecommendation(key: RecommendationKey): DigestObservation? = null
+
     /** Null date means the latest sent official issue, even if it had no observations. */
     fun find(number: Int, date: LocalDate?): DigestObservation?
 }

@@ -3,6 +3,7 @@ package ru.enzolu.invest.analytics.portfolio
 import java.math.BigDecimal
 import java.time.Instant
 import java.time.LocalDate
+import java.util.NavigableMap
 import java.util.NavigableSet
 import java.util.TreeMap
 import ru.enzolu.invest.analytics.math.BigMath
@@ -33,8 +34,9 @@ internal class SecurityHistory(
     private val sessions: NavigableSet<LocalDate>,
     snapshotGap: ResultGap?,
     private val checked: Boolean,
-    private val unknownMovement: LocalDate?,
+    private val unknownDays: NavigableSet<LocalDate>,
     private val marks: Map<LocalDate, PortfolioSnapshot>,
+    private val verified: NavigableMap<LocalDate, PortfolioSnapshot>,
 ) {
     private data class Balance(val uid: InstrumentUid, val pieces: BigDecimal, val realized: BigDecimal, val payments: BigDecimal)
     private val members = chain.map { it.from }.toSet() + uid
@@ -116,23 +118,36 @@ internal class SecurityHistory(
     private fun balance(day: LocalDate): Balance =
         balances.lowerEntry(day.plusDays(1).atStartOfDay(MOSCOW).toInstant())?.value ?: initial
 
+    // Missing FIFO cost cancels only over an unchanged balance established on both sides.
+    // Recovered marks may supply a price, never evidence of ownership.
+    private fun stableBalance(from: LocalDate, through: LocalDate): Balance? {
+        if (reconciled || !checked) return null
+        val left = verified.lowerEntry(from)?.value ?: return null
+        val right = verified.ceilingEntry(through)?.value ?: return null
+        if (unknownDays.higher(left.tradingDate)?.let { it <= right.tradingDate } == true ||
+            movements.any { it.ts > left.takenAt && it.ts <= right.takenAt } ||
+            chain.any { it.effectiveAt > left.takenAt && it.effectiveAt <= right.takenAt }) return null
+        val pieces = left.positions.singleOrNull { it.instrumentUid == uid }?.quantity ?: BigDecimal.ZERO
+        if (pieces.signum() < 0) return null
+        for (point in checkpoints) {
+            if (point.takenAt !in left.takenAt..right.takenAt) continue
+            val positions = point.positions.filter { it.instrumentUid in members }
+            if (pieces.signum() == 0 && positions.isEmpty()) continue
+            val position = positions.singleOrNull() ?: return null
+            if (position.instrumentUid != uid || position.quantity.compareTo(pieces) != 0) return null
+        }
+        return Balance(uid, pieces, BigDecimal.ZERO, BigDecimal.ZERO)
+    }
+
     fun results(from: LocalDate, through: LocalDate, cash: Map<CurrencyCode, IncomeCash>, base: CurrencyCode): List<SecurityResult> {
-        // Two checked holdings after the last movement can establish an unchanged balance even
-        // when older transactions cannot supply FIFO cost. No sale, so the cost cancels out.
-        val lastMovement = listOfNotNull(movements.lastOrNull()?.ts, chain.lastOrNull()?.effectiveAt).maxOrNull()
-        val stable = !reconciled && checked && (unknownMovement == null || unknownMovement < from) &&
-            (lastMovement == null || lastMovement.moscowDate() < from) &&
-            checkpoints.filter { lastMovement == null || it.takenAt >= lastMovement }.let { observations ->
-                observations.size >= 2 && observations.all { snapshot ->
-                    val positions = snapshot.positions.filter { it.instrumentUid in members }
-                    if (current == null) positions.isEmpty() else positions.singleOrNull()?.let {
-                        it.instrumentUid == uid && it.quantity == current.quantity && it.quantity.signum() > 0
-                    } == true
-                }
-            }
-        val unchanged = Balance(uid, current?.quantity ?: BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO)
-        val start = if (stable) unchanged else balance(from.minusDays(1))
-        val finish = if (stable) unchanged else balance(through)
+        val unchanged = stableBalance(from, through)
+        val stable = unchanged != null
+        // A later unknown operation cannot invalidate an independently checked earlier interval.
+        val unknownMovement = unknownDays.ceiling(from)?.let { day ->
+            day <= through || from.minusDays(1) !in verified || through !in verified
+        } == true
+        val start = unchanged ?: balance(from.minusDays(1))
+        val finish = unchanged ?: balance(through)
         val trades = movements.filter { it.ts.moscowDate() in from..through }
         val relevant = trades.isNotEmpty() || start.pieces.signum() != 0 || finish.pieces.signum() != 0 ||
             !reconciled && !stable && (checkpoints.any { point -> point.positions.any { it.instrumentUid in members } } ||
@@ -143,7 +158,7 @@ internal class SecurityHistory(
             val income = cash[c] ?: IncomeCash(c, emptyList())
             val row = SecurityResult(uid, c, income)
             when {
-                unknownMovement != null && unknownMovement >= from -> row.copy(gap = ResultGap.MOVEMENT)
+                !stable && unknownMovement -> row.copy(gap = ResultGap.MOVEMENT)
                 issue != null && !(stable && issue == ResultGap.HISTORY) -> row.copy(gap = issue)
                 c != currency -> row.copy(gap = ResultGap.CURRENCY)
                 else -> {

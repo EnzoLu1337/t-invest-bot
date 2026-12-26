@@ -12,10 +12,11 @@ data class ReviewDisplay(
     val policy: String? = null,
     val news: String? = null,
     val selection: String? = null,
+    val transport: String? = null,
 ) {
     fun summary(attempt: Int) = listOfNotNull(
         listOf(time, coverage, decisions, "Попытка $attempt").joinToString(" · "),
-        policy, reason, news, selection,
+        policy, transport, reason, news, selection,
     ).joinToString("\n")
 }
 
@@ -28,6 +29,7 @@ internal fun PortfolioReviewReport.describeReview() = ReviewDisplay(
         ReviewRunStatus.SUCCEEDED -> "Ревью завершено"
         ReviewRunStatus.RUNNING -> "Ревью выполняется"
     },
+    transport = transport.label.takeUnless { status == ReviewRunStatus.RUNNING },
     time = moscow.format(capturedAt) + " МСК",
     coverage = if (!marketNewsEnabled) "Проверка рынка и новостей отключена" else when (coverage) {
         ReviewCoverage.VERIFIED -> "Рыночные показатели проверены"

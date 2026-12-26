@@ -49,6 +49,10 @@ object OperationLedger {
 
     fun isExternal(op: Operation): Boolean = op.state == OperationState.EXECUTED && op.ledgerType() in EXTERNAL
 
+    /** The caller limits the ledger to payments reflected in the observed closing value. */
+    fun hasUnpricedExternalFlow(operations: List<Operation>, currency: CurrencyCode): Boolean =
+        operations.any { isExternal(it) && it.amount.currency != currency && !it.amount.isZero() }
+
     fun summarize(operations: List<Operation>, currency: CurrencyCode, from: Instant? = null): CashFlowSummary {
         val executed = operations.filter { it.state == OperationState.EXECUTED && (from == null || it.ts >= from) }
         val (same, foreign) = executed.partition { it.amount.currency == currency }

@@ -45,6 +45,24 @@ class OperationLedgerTest {
     )
 
     @Test
+    fun `only nonzero executed external payments require a known currency equivalent`() {
+        val usd = CurrencyCode.USD
+        val rub = CurrencyCode.RUB
+        for (movement in listOf(
+            op(OperationType.INPUT, Money.of("1", usd)),
+            op(OperationType.OUTPUT, Money.of("-1", usd)),
+            op(OperationType.OTHER, Money.of("1", usd), rawType = "OPERATION_TYPE_INP_MULTI"),
+            op(OperationType.OTHER, Money.of("-1", usd), rawType = "OPERATION_TYPE_OUT_MULTI"),
+        )) {
+            OperationLedger.hasUnpricedExternalFlow(listOf(movement), rub) shouldBe true
+            OperationLedger.hasUnpricedExternalFlow(listOf(movement), usd) shouldBe false
+            OperationLedger.hasUnpricedExternalFlow(listOf(movement.copy(amount = Money.zero(usd)),
+                movement.copy(state = OperationState.CANCELED), movement.copy(state = OperationState.PROGRESS)), rub) shouldBe false
+        }
+        OperationLedger.hasUnpricedExternalFlow(operations, rub) shouldBe false
+    }
+
+    @Test
     fun `summarizes executed operations by kind`() {
         OperationLedger.summarize(operations, CurrencyCode.RUB) shouldBe CashFlowSummary(
             deposits = rub("1000"), withdrawals = rub("-200"), coupons = rub("30"), dividends = rub("50"),

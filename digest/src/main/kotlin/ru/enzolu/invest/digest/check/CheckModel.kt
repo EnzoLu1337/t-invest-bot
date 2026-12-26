@@ -10,6 +10,7 @@ import ru.enzolu.invest.domain.instrument.InstrumentProfile
 import ru.enzolu.invest.domain.instrument.InstrumentUid
 import ru.enzolu.invest.domain.instrument.InstrumentType
 import ru.enzolu.invest.domain.money.CurrencyCode
+import ru.enzolu.invest.domain.money.Money
 import ru.enzolu.invest.domain.policy.Limits
 import ru.enzolu.invest.domain.policy.PolicyStatus
 import ru.enzolu.invest.domain.policy.TradeSide
@@ -17,11 +18,21 @@ import ru.enzolu.invest.domain.portfolio.Account
 
 data class CheckSuggestion(
     val uid: InstrumentUid, val ticker: String, val type: InstrumentType, val lot: Int, val currency: CurrencyCode,
-)
+    val bondBoard: String? = null, val bondNominal: Money? = null,
+) {
+    companion object {
+        fun from(instrument: Instrument) = with(instrument) {
+            val bond = type == InstrumentType.BOND
+            CheckSuggestion(uid, ticker.uppercase(), type, lot, currency,
+                classCode.takeIf { bond }, nominal.takeIf { bond })
+        }
+    }
+}
 
 data class CheckRequest(
     val side: TradeSide, val ticker: String, val lots: Int, val price: BigDecimal?,
     val expected: CheckSuggestion? = null, val expectedAccount: String? = null,
+    val expectedAccounts: Set<Long>? = null,
 )
 
 data class BondCost(val cleanRub: BigDecimal, val accruedRub: BigDecimal)

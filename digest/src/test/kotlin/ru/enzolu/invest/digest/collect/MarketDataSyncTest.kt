@@ -172,7 +172,8 @@ class MarketDataSyncTest {
         val draft = RecommendationDraft(SBER, "SBER", Advice.SELL, InvestmentThesis(Stance.NEGATIVE, "Риск", null, 60),
             day, listOf("F1"), "Лимит", "Рост", "Неизвестно", trade = terms)
         val history = object : ru.enzolu.invest.domain.port.RecommendationHistory {
-            override fun unsettled(through: LocalDate) = listOf(Recommendation(draft, 1, 1, null, 1, day, terms.referenceAt))
+            // The combined view can be displaced by a later REVIEW for the same instrument.
+            override fun officialUnsettled(through: LocalDate) = listOf(Recommendation(draft, 1, 1, null, 1, day, terms.referenceAt))
             override fun latest(uids: Set<InstrumentUid>, through: LocalDate) = emptyList<Recommendation>()
         }
         val collector = MarketDataSync(feed, cbr, store, accounts, snapshots, instruments, clock, InMemoryOperations(), history)

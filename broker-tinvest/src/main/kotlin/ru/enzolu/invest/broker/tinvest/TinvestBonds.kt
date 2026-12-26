@@ -30,7 +30,7 @@ class TinvestBonds(channel: Channel, private val clock: Clock) : BondCatalogue {
             .map {
                 BondListing(Instrument(InstrumentUid(it.uid), it.figi, it.ticker, it.classCode, it.isin,
                     InstrumentType.BOND, it.name, it.sector, it.lot, CurrencyCode.RUB, it.currentNominal(),
-                    it.bondFlags(), null, now, it.forQualInvestorFlag), it.forIisFlag)
+                    it.bondFlags(), null, now, it.forQualInvestorFlag, bondTickPoints = it.tickPoints()), it.forIisFlag)
             }
     }
 }

@@ -10,6 +10,8 @@ import ru.enzolu.invest.domain.digest.ReviewDecision
 import ru.enzolu.invest.domain.digest.Stance
 import ru.enzolu.invest.domain.review.ReviewAction
 
+internal data class ReviewDraft(val accountRef: String, val draft: RecommendationDraft)
+
 /**
  * Converts validated review actions to the existing recommendation history shape.
  *
@@ -20,7 +22,7 @@ internal fun DigestInput.adaptReviewDecisions(
     request: DecisionRequest,
     decisions: List<ReviewDecision>,
     validUntil: LocalDate = sheet.date.plusDays(30),
-): List<RecommendationDraft> {
+): List<ReviewDraft> {
     val input = this
     return buildList {
         decisions.forEach { decision ->
@@ -45,11 +47,11 @@ internal fun DigestInput.adaptReviewDecisions(
                     Advice.HOLD, "REBALANCE_ACTION", validUntil)
             }
         }
-    }.distinctBy { it.uid to it.action }
+    }
 }
 
 private fun addReviewDraft(
-    drafts: MutableList<RecommendationDraft>,
+    drafts: MutableList<ReviewDraft>,
     input: DigestInput,
     request: DecisionRequest,
     decision: ReviewDecision,
@@ -68,7 +70,8 @@ private fun addReviewDraft(
         Advice.SELL -> Stance.NEGATIVE
         else -> Stance.NEUTRAL
     }
-    drafts.add(
+    drafts.add(ReviewDraft(
+        decision.accountRef,
         RecommendationDraft(
             uid = uid,
             code = code,
@@ -81,5 +84,5 @@ private fun addReviewDraft(
             uncertainty = decision.uncertainty.text,
             blocks = setOf(block),
         ),
-    )
+    ))
 }

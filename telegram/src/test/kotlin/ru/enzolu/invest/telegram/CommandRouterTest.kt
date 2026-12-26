@@ -1335,6 +1335,9 @@ class CommandRouterTest {
         full.handle("/income 01.01.2026 31.12.2026\textra") shouldBe "Использование: /income ДД.ММ.ГГГГ ДД.ММ.ГГГГ"
 
         val reportButtons = (full.message(2, "/income")!!.markup as Markup.Inline).rows.flatten()
+        val gapCallback = reportButtons.single { it.text == "Пробелы в данных" }.data
+        (gapCallback.toByteArray().size in 1..64) shouldBe true
+        full.callback("report-gaps", gapCallback)!!.invoke()!!.html shouldContain "GAPS"
         val dailyCallback = reportButtons.single { it.text == "По дням" }.data
         (dailyCallback.toByteArray().size in 1..64) shouldBe true
         dailyCallback.startsWith("i1:") shouldBe true

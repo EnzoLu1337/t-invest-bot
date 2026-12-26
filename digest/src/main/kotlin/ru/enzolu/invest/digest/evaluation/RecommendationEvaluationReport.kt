@@ -1,11 +1,18 @@
 package ru.enzolu.invest.digest.evaluation
 
+import ru.enzolu.invest.analytics.evaluation.EvaluationStatus
+import ru.enzolu.invest.analytics.evaluation.valueAt
+import ru.enzolu.invest.domain.market.QuoteUnit
+import ru.enzolu.invest.domain.instrument.InstrumentType
+import ru.enzolu.invest.digest.analysis.MarketCalendar
+import ru.enzolu.invest.domain.port.RecommendationKey
+import ru.enzolu.invest.domain.port.ShadowOrderStatus
+import ru.enzolu.invest.domain.port.ShadowOrder
 import java.time.Clock
 import java.time.LocalDate
 import java.math.BigDecimal
 import java.math.RoundingMode
 import ru.enzolu.invest.analytics.evaluation.ShadowExecutionEvaluator
-import ru.enzolu.invest.analytics.evaluation.ShadowOrderIntent
 import ru.enzolu.invest.analytics.evaluation.EvaluationObservation
 import ru.enzolu.invest.analytics.evaluation.EvaluationReport
 import ru.enzolu.invest.analytics.evaluation.EvaluationSlice
@@ -23,7 +30,6 @@ import ru.enzolu.invest.domain.port.IssuedRecommendation
 import ru.enzolu.invest.domain.port.MarketBarRepository
 import ru.enzolu.invest.domain.port.ObservationHistory
 import ru.enzolu.invest.domain.port.RecommendationHistory
-import ru.enzolu.invest.domain.port.SandboxOrderReceipt
 import ru.enzolu.invest.domain.port.ShadowOrderRepository
 import ru.enzolu.invest.domain.time.moscowDate
 import ru.enzolu.invest.digest.render.RuFormat
@@ -91,6 +97,8 @@ data class RecommendationReport(
     val hit: Boolean? = null,
     val maxDrawdown: BigDecimal? = null,
     val evaluationStatus: String? = null,
+    val priceOnly: Boolean = false,
+    val officialOrdinal: Int? = null,
     val history: List<RecommendationVersionReport> = emptyList(),
 )
 
@@ -119,7 +127,17 @@ data class ExecutionQualitySnapshot(
     }
 }
 
-/** Builds recommendation-quality data from persisted official recommendations and local market history. */
+private val IssuedRecommendation.key get() = RecommendationKey(runId, draft.uid)
+
+private fun ShadowOrder.asOf(through: LocalDate): ShadowOrder? = when {
+    createdAt.moscowDate() > through -> null
+    receivedAt?.moscowDate()?.let { it > through } == true -> copy(
+        status = ShadowOrderStatus.PLANNED, brokerOrderId = null, executedLots = 0, executedPrice = null, receivedAt = null, executedCurrency = null,
+    )
+    else -> this
+}
+
+/** Builds recommendation-quality data from published runs and local market history. */
 class RecommendationEvaluationReport(
     private val history: RecommendationHistory,
     private val instruments: InstrumentRepository,
@@ -133,7 +151,8 @@ class RecommendationEvaluationReport(
         var missingInstruments = 0
         var missingBars = 0
         val issued = history.issuedDetailed(from, through)
-        val orders = shadowOrders?.find(from, through).orEmpty()
+        val orders = shadowOrders?.find(from, through).orEmpty().mapNotNull { it.asOf(through) }
+        val byRecommendation = orders.groupBy { RecommendationKey(it.recommendationRunId, it.instrumentUid) }
         val evaluated = issued.mapNotNull { item ->
             val draft = item.draft
             val trade = draft.trade ?: return@mapNotNull null
@@ -143,26 +162,48 @@ class RecommendationEvaluationReport(
                 return@mapNotNull null
             }
             val horizon = trade.referenceAt.moscowDate().plusDays(draft.thesis.horizonDays.toLong())
-            val asset = bars.findRange(draft.code, instrument.classCode, trade.referenceAt.moscowDate(), horizon)
+            val start = trade.referenceAt.moscowDate()
+            val asset = bars.findRange(draft.code, instrument.classCode, start, through)
             val benchmarkBoard = if (trade.bond) "SNDX" else "RTSI"
-            val benchmark = bars.findRange(trade.benchmark, benchmarkBoard, trade.referenceAt.moscowDate(), horizon)
+            val benchmark = bars.findRange(trade.benchmark, benchmarkBoard, start, through)
             val byDate = benchmark.associateBy { it.date }
-            val observations = asset.mapNotNull { bar ->
-                byDate[bar.date]?.let { index -> EvaluationObservation(bar.date, bar.close, index.close) }
+            val common = asset.sortedBy { it.date }.filter { it.date in start..through && it.date in byDate }
+            val endpoint = common.firstOrNull { it.date >= horizon }
+            val due = MarketCalendar.nextTradingDay(horizon.minusDays(1)) <= through
+            val window = common.takeWhile { endpoint == null || it.date <= endpoint.date }
+            val verifiedQuote = trade.bondQuote?.takeIf {
+                it.matches(draft.uid, draft.code, start, trade.referenceRub) && it.board == instrument.classCode
             }
-            if (observations.isEmpty()) missingBars++
-            item to RecommendationEvaluator.evaluate(
+            val identityValid = instrument.uid == draft.uid && instrument.ticker == draft.code &&
+                instrument.currency == CurrencyCode.RUB && trade.bond == (instrument.type == InstrumentType.BOND) &&
+                trade.benchmark == (if (trade.bond) "RGBITR" else "MCFTR")
+            val observations = window.mapNotNull observation@{ bar ->
+                val index = byDate.getValue(bar.date)
+                if (!identityValid || bar.secid != draft.code || bar.board != instrument.classCode ||
+                    index.secid != trade.benchmark || index.board != benchmarkBoard ||
+                    index.unit != QuoteUnit.POINTS) return@observation null
+                val close = if (trade.bond) verifiedQuote?.valueAt(bar)
+                    else bar.close.takeIf { bar.unit == QuoteUnit.CURRENCY }
+                EvaluationObservation(bar.date, close ?: return@observation null, index.close)
+            }
+            val insufficient = (endpoint == null && due) || (endpoint != null && observations.size != window.size)
+            if (insufficient) missingBars++
+            val result = if (insufficient) RecommendationEvaluation(draft.uid, draft.code, item.runId, draft.action,
+                instrument.type.evaluationClass(), EvaluationStatus.INSUFFICIENT_DATA, horizon)
+            else RecommendationEvaluator.evaluate(
                 RecommendationEvaluationInput(draft.uid, draft.code, draft.action, trade.referenceAt,
                     draft.thesis.horizonDays, trade.referenceRub, trade.benchmarkValue,
-                    runId = item.runId, assetClass = instrument.type.evaluationClass()), observations,
+                    runId = item.runId, assetClass = instrument.type.evaluationClass(), priceOnly = trade.bond), observations,
             )
+            item to result.copy(triggerReached = item.triggered)
         }
         val rows = evaluated.map { it.second }
         val execution = orders.takeIf { shadowOrders != null }?.let(::executionSnapshot) ?: ExecutionQualitySnapshot.EMPTY
-        val evaluatedByRunId = evaluated.associate { it.first.runId to it.second }
+        val results = evaluated.associate { it.first.key to it.second }
         val historyByUid = issued.groupBy { it.draft.uid }
         val recommendations = issued.map { item ->
-            recommendationReport(item, through, orders, evaluatedByRunId[item.runId], historyByUid[item.draft.uid].orEmpty())
+            recommendationReport(item, through, byRecommendation[item.key].orEmpty(), results[item.key],
+                historyByUid[item.draft.uid].orEmpty())
         }
         return EvaluationSnapshot(rows, missingInstruments, missingBars, execution, recommendations)
     }
@@ -196,6 +237,7 @@ class RecommendationEvaluationReport(
             if (report.insufficientData > 0) append("Недостаточно данных · ${report.insufficientData}\n")
             if (snapshot.missingInstruments > 0) append("Нет identity инструмента · ${snapshot.missingInstruments}\n")
             if (snapshot.missingBars > 0) append("Нет согласованных баров · ${snapshot.missingBars}\n")
+            if (report.priceOnly > 0) append("Только изменение цены с НКД, вне средних · ${report.priceOnly}\n")
             report.forecastExcess?.let { append("Среднее превышение бенчмарка · ${formatPercent(it)}\n") }
             report.forecastReturn?.let { append("Средняя доходность рекомендации · ${formatPercent(it)}\n") }
             report.benchmarkReturn?.let { append("Средняя доходность бенчмарка · ${formatPercent(it)}\n") }
@@ -219,14 +261,24 @@ class RecommendationEvaluationReport(
         if (rows.isEmpty()) return
         append("\n<b>Детализация рекомендаций</b>\n")
         rows.forEach { row ->
-            append("<b>${escapeHtml(row.code)} · ${row.action.name}</b> · ${escapeHtml(row.currentStatus)}\n")
+            val status = when (row.currentStatus) {
+                "EXPIRED" -> "Срок истёк"
+                "INVALIDATED" -> "Условие отмены выполнено"
+                "EXECUTED" -> "Исполнена"
+                "CANCELLED" -> "Отменена"
+                else -> row.currentStatus
+            }
+            append("<b>${escapeHtml(row.code)} · ${row.action.name}</b> · ${escapeHtml(status)}\n")
             append("Версия · ${row.version}${row.previousRunId?.let { ", после выпуска #$it" } ?: ""}\n")
             append("Тезис · ${escapeHtml(row.thesis)}\n")
             row.valuation?.let { append("Оценка · ${escapeHtml(it)}\n") }
             append("Факты · ${row.sourceFactIds.joinToString(", ").ifBlank { "нет" }}\n")
             append("Контраргумент · ${escapeHtml(row.counterArgument)}\n")
             append("Неопределённость · ${escapeHtml(row.uncertainty)}\n")
-            row.forecastReturn?.let { append("Доходность рекомендации · ${formatPercent(it)}\n") }
+            row.forecastReturn?.let {
+                val measure = if (row.priceOnly) "Изменение цены с НКД с учётом направления, без выплат" else "Доходность рекомендации"
+                append("$measure · ${formatPercent(it)}\n")
+            }
             row.benchmarkReturn?.let { append("Доходность бенчмарка · ${formatPercent(it)}\n") }
             row.forecastExcess?.let { append("Превышение бенчмарка · ${formatPercent(it)}\n") }
             row.hit?.let { append("Hit · ${if (it) "да" else "нет"}\n") }
@@ -260,13 +312,13 @@ class RecommendationEvaluationReport(
     ): RecommendationReport {
         val draft = item.draft
         val terms = draft.trade
-        val evidence = terms?.ordinal?.let { observations?.find(it, item.date)?.facts }.orEmpty().take(40)
-        val executions = orders.filter { item.runId > 0 && it.recommendationRunId == item.runId }
-            .map(::executionReport)
-        val status = when {
+        val evidence = if (item.runId > 0) observations?.forRecommendation(item.key)?.facts.orEmpty().take(40)
+            else emptyList()
+        // The execution account belongs to the sandbox. Source account IDs live in a different scope.
+        val executions = if (item.runId > 0 && terms != null) orders.map(::executionReport) else emptyList()
+        val status = item.closeReason?.name ?: when {
             draft.blocks.isNotEmpty() -> "BLOCKED"
             item.cancelled -> "CANCELLED"
-            item.closed -> "EXECUTED"
             item.triggered -> "TRIGGERED"
             executions.isNotEmpty() -> executions.map { "SANDBOX_${it.status}" }.distinct().joinToString(",")
             draft.validUntil < through -> "EXPIRED"
@@ -312,6 +364,8 @@ class RecommendationEvaluationReport(
             hit = evaluation?.hit,
             maxDrawdown = evaluation?.maxDrawdown,
             evaluationStatus = evaluation?.status?.name,
+            priceOnly = terms?.bond == true,
+            officialOrdinal = terms?.ordinal?.takeIf { item.official && it in 4..6 && evidence.isNotEmpty() },
             history = history.sortedBy { it.date }.takeLast(MAX_HISTORY_VERSIONS).map {
                 RecommendationVersionReport(it.date, it.runId, it.version, it.draft.action, it.draft.thesis.businessView)
             },
@@ -339,31 +393,7 @@ class RecommendationEvaluationReport(
         return RecommendationFactReport(fact.id, fact.metric.name, value, unit, fact.date, fact.source.name)
     }
 
-    private fun ru.enzolu.invest.domain.port.ShadowOrder.toExecutionIntent() = ShadowOrderIntent(
-        idempotencyKey = idempotencyKey,
-        recommendationRunId = recommendationRunId,
-        accountId = accountId,
-        instrumentUid = instrumentUid,
-        side = side,
-        quantityLots = requestedLots,
-        quantityUnits = quantityUnits,
-        limitPriceRub = limitPrice,
-        bond = bond,
-        referencePriceRub = referencePrice,
-        issuedDate = issuedDate,
-    )
-
-    private fun ru.enzolu.invest.domain.port.ShadowOrder.executionQuality() = ShadowExecutionEvaluator.evaluate(
-        toExecutionIntent(),
-        SandboxOrderReceipt(
-            orderId = brokerOrderId ?: idempotencyKey,
-            requestedLots = requestedLots,
-            executedLots = executedLots,
-            status = status.name,
-            executedPrice = executedPrice,
-            receivedAt = receivedAt ?: createdAt,
-        ),
-    )
+    private fun ShadowOrder.executionQuality() = ShadowExecutionEvaluator.evaluate(this)
 
     private fun executionReport(order: ru.enzolu.invest.domain.port.ShadowOrder): RecommendationExecutionReport {
         val quality = order.executionQuality()

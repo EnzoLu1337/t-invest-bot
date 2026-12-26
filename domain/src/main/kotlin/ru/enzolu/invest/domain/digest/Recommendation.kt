@@ -33,6 +33,7 @@ data class TradeTerms(
     val levels: PriceLevels? = null,
     val onEvent: DividendSignal? = null,
     val invalidateOn: DividendSignal? = null,
+    val bondQuote: BondQuoteBasis? = null,
 ) {
     init {
         require(!bond || (levels == null && onEvent == null && invalidateOn == null))
@@ -80,7 +81,8 @@ data class TradeClose(
 ) {
     init {
         require((quantity != null) == (reason == CloseReason.EXECUTED))
-        require(quantity != null || averageRub == null)
+        require(quantity == null || quantity.signum() > 0)
+        require(averageRub == null || (quantity != null && averageRub.signum() > 0))
     }
 }
 

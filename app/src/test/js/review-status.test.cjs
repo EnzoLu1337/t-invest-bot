@@ -53,3 +53,17 @@ test("an older POST cannot invalidate the newer status refresh or set its banner
   await active;
   assert.deepEqual(seen, [7, "banner 7", "SUCCESS"]);
 });
+
+test("a completed model action reloads the budget and status without reloading the answer", async () => {
+  const calls = [];
+  const seen = [];
+  const state = createReviewState(async path => {
+    calls.push(path);
+    if (path === "/api/web/cost") return { requests: 2 };
+    return { review: { runId: current.runId, observedAt: current.capturedAt } };
+  }, () => seen.push("report"), () => seen.push("status"), () => seen.push("stale"),
+    null, data => seen.push(data.requests));
+  await state.afterReview(current);
+  assert.deepEqual(calls.sort(), ["/api/web/cost", "/api/web/status"]);
+  assert.deepEqual(seen.sort(), [2, "report", "status"]);
+});

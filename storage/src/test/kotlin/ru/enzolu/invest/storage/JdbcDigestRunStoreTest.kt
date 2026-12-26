@@ -56,6 +56,19 @@ class JdbcDigestRunStoreTest @Autowired constructor(
     private fun <T> external(block: (Connection) -> T): T = openConnection().use(block)
 
     @Test
+    fun `local bond proof round trips and legacy terms remain unverified`() {
+        val codec = ru.enzolu.invest.storage.json.TradeTermsJson
+        val legacy = TradeTerms(4, 1, "A1", 1, 1, 1, "1100".toBigDecimal(), "1015".toBigDecimal(),
+            "500".toBigDecimal(), "1015".toBigDecimal(), now, "RGBITR", "600".toBigDecimal(),
+            ru.enzolu.invest.domain.policy.Confidence.HIGH, false, true)
+        val valid = legacy.copy(bondQuote = BondQuoteBasis(InstrumentUid("bond"), "TEST", "TQOB", date,
+            "100".toBigDecimal(), "1000".toBigDecimal(), "15".toBigDecimal(), "0.005".toBigDecimal(),
+            date.plusDays(90)))
+        codec.decode(codec.encode(legacy)).bondQuote shouldBe null
+        codec.decode(codec.encode(valid)) shouldBe valid
+    }
+
+    @Test
     fun `official thesis is published only after final part is sent`() {
         val uid = InstrumentUid("thesis-publication-$date")
         val draft = RecommendationDraft(
@@ -120,7 +133,7 @@ class JdbcDigestRunStoreTest @Autowired constructor(
         val runId = requireNotNull(store().tryWithDate(date) { locked ->
             val run = locked.start(DigestRunKind.REVIEW, DigestRole.REVIEW, now, destination)
             val persisted = state.copy(runId = run.id)
-            locked.publishReview(run.id, archive().copy(reviewReport = persisted))
+            locked.publishReview(run.id, archive().copy(reviewReport = persisted), now)
             run.id
         })
 
@@ -162,6 +175,123 @@ class JdbcDigestRunStoreTest @Autowired constructor(
             locked.researchReplay() shouldBe replay
             Unit
         }
+    }
+
+    @Test
+    fun `official closure staging is atomic and only delivered closes affect history`() {
+        val jdbc = JdbcClient.create(dataSource)
+        val history = JdbcRecommendationHistory(jdbc)
+        val terms = TradeTerms(4, 1, "A1", 1, 1, 1, "500".toBigDecimal(), "201".toBigDecimal(),
+            "249".toBigDecimal(), "200".toBigDecimal(), now, "MCFTR", "4000".toBigDecimal(),
+            ru.enzolu.invest.domain.policy.Confidence.HIGH, false, false)
+        val rows = listOf("EXP", "INV", "PRICED", "UNPRICED").map { code ->
+            RecommendationDraft(InstrumentUid("close-$date-$code"), code, Advice.BUY,
+                InvestmentThesis(Stance.POSITIVE, "Рост", null, 90), date.plusDays(2), listOf("F1"),
+                "Доходность", "Риск", "Нет оценки", trade = terms)
+        }
+        val id = requireNotNull(store().tryWithDate(date) {
+            val run = it.start(DigestRunKind.MANUAL, DigestRole.OFFICIAL, now, destination)
+            it.rendered(run.id, archive().copy(recommendations = rows), listOf("issue"))
+            it.beginPart(run.id, 1, now)
+            it.confirmPart(run.id, 1, 101, now)
+            run.id
+        })
+        val at = now.plusSeconds(3)
+        val day = date.plusDays(3)
+        val events = listOf(
+            TradeClose(id, rows[0].uid, at, null, null, CloseReason.EXPIRED),
+            TradeClose(id, rows[1].uid, at, null, null, CloseReason.INVALIDATED),
+            TradeClose(id, rows[2].uid, at, "1".toBigDecimal(), "204".toBigDecimal()),
+            TradeClose(id, rows[3].uid, at, "1".toBigDecimal(), null),
+        )
+        val closing = archive().copy(tradeCloses = events)
+        val closure = requireNotNull(store().tryWithDate(day) { locked ->
+            val run = locked.start(DigestRunKind.MANUAL, DigestRole.OFFICIAL, at, destination)
+            fun closeCount() = jdbc.sql("select count(*) from digest_trade_close where run_id = :run")
+                .param("run", run.id).query(Int::class.java).single()
+            shouldThrow<DataAccessException> { locked.rendered(run.id, closing, listOf("bad\u0000part")) }
+            closeCount() shouldBe 0
+            locked.parts(run.id) shouldBe emptyList()
+            locked.runs().single().status shouldBe DigestRunStatus.RUNNING
+            val unbound = events.last().copy(issuedRunId = Long.MAX_VALUE)
+            shouldThrow<IllegalArgumentException> {
+                locked.rendered(run.id, closing.copy(tradeCloses = events.take(1) + unbound), listOf("orphan"))
+            }
+            closeCount() shouldBe 0
+            locked.runs().single().status shouldBe DigestRunStatus.RUNNING
+            locked.rendered(run.id, closing, listOf("closed"))
+            closeCount() shouldBe 4
+            run.id
+        })
+        fun issued() = history.issuedDetailed(date, day).filter { it.runId == id }
+        issued().count { it.closed } shouldBe 0
+        store().tryWithDate(day) {
+            it.beginPart(closure, 1, at)
+            it.confirmPart(closure, 1, 102, at)
+        }
+        issued().count { it.closed } shouldBe 4
+        issued().associate { it.draft.code to it.closeReason } shouldBe mapOf(
+            "EXP" to CloseReason.EXPIRED, "INV" to CloseReason.INVALIDATED,
+            "PRICED" to CloseReason.EXECUTED, "UNPRICED" to CloseReason.EXECUTED,
+        )
+        history.executedBuys(rows.map { it.uid }.toSet(), day).map { it.uid }.toSet() shouldBe
+            setOf(rows[2].uid, rows[3].uid)
+    }
+
+    @Test
+    fun `report resolves same day close revisions by event time then publishing run`() {
+        val history = JdbcRecommendationHistory(JdbcClient.create(dataSource))
+        val terms = TradeTerms(4, 1, "A1", 1, 1, 1, "500".toBigDecimal(), "201".toBigDecimal(),
+            "249".toBigDecimal(), "200".toBigDecimal(), now, "MCFTR", "4000".toBigDecimal(),
+            ru.enzolu.invest.domain.policy.Confidence.HIGH, false, false)
+        val uid = InstrumentUid("close-order-$date")
+        val draft = RecommendationDraft(uid, "TEST", Advice.BUY,
+            InvestmentThesis(Stance.POSITIVE, "Рост", null, 90), date.plusDays(2), listOf("F1"),
+            "Доходность", "Риск", "Нет оценки", trade = terms)
+        val issued = requireNotNull(store().tryWithDate(date) {
+            val run = it.start(DigestRunKind.REVIEW, DigestRole.REVIEW, now, destination)
+            it.publishReview(run.id, archive().copy(recommendations = listOf(draft)), now)
+            run.id
+        })
+        val day = date.plusDays(3)
+        requireNotNull(store().tryWithDate(day) { locked ->
+            fun close(offset: Long, reason: CloseReason) {
+                val run = locked.start(DigestRunKind.REVIEW, DigestRole.REVIEW, now.plusSeconds(5), destination)
+                val event = TradeClose(issued, uid, now.plusSeconds(offset), null, null, reason)
+                locked.publishReview(run.id, archive().copy(tradeCloses = listOf(event)), now.plusSeconds(5))
+            }
+            fun current() = history.issuedDetailed(date, day).single { it.runId == issued }.closeReason
+            close(2, CloseReason.EXPIRED)
+            close(1, CloseReason.INVALIDATED)
+            current() shouldBe CloseReason.EXPIRED
+            close(2, CloseReason.INVALIDATED)
+            current() shouldBe CloseReason.INVALIDATED
+            history.issuedDetailed(date, day.minusDays(1)).single { it.runId == issued }.closed shouldBe false
+        })
+    }
+
+    @Test
+    fun `malformed duplicate review rolls back before retry and leaves the same day official slot free`() {
+        val uid = InstrumentUid("overlap-$date")
+        val watch = RecommendationDraft(uid, "TEST", Advice.WATCH, InvestmentThesis(Stance.NEUTRAL, "Событие", null, 14),
+            date.plusDays(4), listOf("F1"), "Оферта", "Риск", "Срок")
+        val hold = watch.copy(action = Advice.HOLD, blocks = setOf("REVIEW_ACTION"))
+        val history = JdbcRecommendationHistory(JdbcClient.create(dataSource))
+        requireNotNull(store().tryWithDate(date) { locked ->
+            val review = locked.start(DigestRunKind.REVIEW, DigestRole.REVIEW, now, destination)
+            shouldThrow<IllegalArgumentException> {
+                locked.publishReview(review.id, archive().copy(recommendations = listOf(watch, hold)), now)
+            }
+            locked.runs().single().status shouldBe DigestRunStatus.RUNNING
+            history.issuedDetailed(date, date) shouldBe emptyList()
+            locked.publishReview(review.id, archive().copy(recommendations = listOf(hold)), now)
+            val official = locked.start(DigestRunKind.MANUAL, DigestRole.OFFICIAL, now.plusSeconds(5), destination)
+            locked.rendered(official.id, archive().copy(recommendations = listOf(watch)), listOf("issue"))
+            locked.beginPart(official.id, 1, now.plusSeconds(6))
+            locked.confirmPart(official.id, 1, 202, now.plusSeconds(7))
+            val rows = history.issuedDetailed(date, date)
+            rows.associate { it.runId to it.draft } shouldBe mapOf(review.id to hold, official.id to watch)
+        })
     }
 
     @Test
@@ -661,6 +791,90 @@ class JdbcDigestRunStoreTest @Autowired constructor(
         changes = emptyList(),
         watch = emptyList(),
     )
+
+    @Test
+    fun `review evidence cannot be replaced by an official fact with the same ordinal and day`() {
+        val history = JdbcObservationHistory(JdbcClient.create(dataSource))
+        val terms = TradeTerms(4, 1, "A1", 1, 1, 1, "500".toBigDecimal(), "200".toBigDecimal(),
+            "300".toBigDecimal(), "200".toBigDecimal(), now, "MCFTR", "4000".toBigDecimal(),
+            ru.enzolu.invest.domain.policy.Confidence.HIGH, false, false)
+        val uid = InstrumentUid("scoped-$date")
+        val draft = RecommendationDraft(uid, "SBER", Advice.BUY, InvestmentThesis(Stance.POSITIVE, "Test", null, 30),
+            date.plusDays(2), listOf("F1"), "Thesis", "Risk", "Estimate", trade = terms)
+        val first = archive().copy(recommendations = listOf(draft), instrumentUids = mapOf("I1" to uid))
+        val other = first.facts.facts.single().copy(value =
+            FactValue.Decimal("9876.54".toBigDecimal(), FactUnit.MONEY, CurrencyCode.RUB))
+        val runs = requireNotNull(store().tryWithDate(date) {
+            val review = it.start(DigestRunKind.REVIEW, DigestRole.REVIEW, now, destination)
+            it.publishReview(review.id, first, now)
+            val official = it.start(DigestRunKind.MANUAL, DigestRole.OFFICIAL, now, destination)
+            it.rendered(official.id, first.copy(facts = first.facts.copy(facts = listOf(other))), listOf("test"))
+            it.beginPart(official.id, 1, now)
+            it.confirmPart(official.id, 1, 100, now)
+            review.id to official.id
+        })
+        fun find(id: Long, key: InstrumentUid) =
+            history.forRecommendation(ru.enzolu.invest.domain.port.RecommendationKey(id, key))
+        find(runs.first, uid)?.facts?.single()?.value shouldBe first.facts.facts.single().value
+        find(runs.second, uid)?.facts?.single()?.value shouldBe other.value
+        find(runs.first, InstrumentUid("other")) shouldBe null
+        history.find(4, date)?.facts?.single()?.value shouldBe other.value
+
+        val jdbc = JdbcClient.create(dataSource)
+        val rows = JdbcRecommendationHistory(jdbc)
+        val mismatched = first.copy(instrumentUids = mapOf("I1" to InstrumentUid("wrong")))
+        val unbound = requireNotNull(store().tryWithDate(date) {
+            val review = it.start(DigestRunKind.REVIEW, DigestRole.REVIEW, now, destination)
+            it.publishReview(review.id, mismatched, now)
+            review.id
+        })
+        find(unbound, uid) shouldBe null
+        val midnight = date.plusDays(1).atStartOfDay(java.time.ZoneId.of("Europe/Moscow")).toInstant()
+        jdbc.sql("update digest_run set finished_at = :at where id = :id")
+            .param("id", runs.second).param("at", java.sql.Timestamp.from(midnight)).update()
+        rows.issuedDetailed(date, date).map { it.runId }.toSet() shouldBe setOf(runs.first, unbound)
+        val both = rows.issuedDetailed(date, date.plusDays(1))
+        both.single { it.runId == runs.second }.previousRunId shouldBe runs.first
+        both.filter { it.official }.map { it.runId } shouldBe listOf(runs.second)
+    }
+
+    @Test
+    fun `same-day fill needs a previously delivered recommendation and its own archived candidate facts`() {
+        val history = JdbcRecommendationHistory(JdbcClient.create(dataSource))
+        val facts = JdbcObservationHistory(JdbcClient.create(dataSource))
+        val terms = TradeTerms(4, 1, "A1", 1, 1, 1, "500".toBigDecimal(), "200".toBigDecimal(),
+            "300".toBigDecimal(), "200".toBigDecimal(), now, "MCFTR", "4000".toBigDecimal(),
+            ru.enzolu.invest.domain.policy.Confidence.HIGH, false, false)
+        val uid = InstrumentUid("outside-$date")
+        val draft = RecommendationDraft(uid, "CAND", Advice.BUY, InvestmentThesis(Stance.POSITIVE, "Test", null, 30),
+            date.plusDays(2), listOf("F900001"), "Thesis", "Risk", "Estimate", trade = terms)
+        val sheet = archive().facts
+        val extra = sheet.facts.single().copy(id = "F900001", instrumentRef = "CAND_1")
+        val issue = archive().copy(facts = sheet.copy(
+            instruments = sheet.instruments + DigestInstrument("CAND_1", "CAND", "Test"),
+            facts = sheet.facts + extra,
+        ), instrumentUids = mapOf("CAND_1" to uid), recommendations = listOf(draft))
+        requireNotNull(store().tryWithDate(date) { locked ->
+            val first = locked.start(DigestRunKind.MANUAL, DigestRole.OFFICIAL, now, destination)
+            locked.rendered(first.id, issue, listOf("test"))
+            locked.beginPart(first.id, 1, now)
+            locked.confirmPart(first.id, 1, 100, now.plusSeconds(1))
+            val review = locked.start(DigestRunKind.REVIEW, DigestRole.REVIEW, now.plusSeconds(5), destination)
+            fun fill(at: Instant) = archive().copy(tradeCloses = listOf(
+                TradeClose(first.id, uid, at, java.math.BigDecimal.ONE, "200".toBigDecimal(), CloseReason.EXECUTED),
+            ))
+            shouldThrow<IllegalArgumentException> { locked.publishReview(review.id, fill(now), now.plusSeconds(6)) }
+            locked.publishReview(review.id, fill(now.plusSeconds(3)), now.plusSeconds(6))
+            val watch = locked.start(DigestRunKind.REVIEW, DigestRole.REVIEW, now.plusSeconds(7), destination)
+            locked.publishReview(watch.id, issue.copy(recommendations = listOf(draft.copy(
+                action = Advice.WATCH, trade = null, blocks = setOf("REVIEW_ACTION")))), now.plusSeconds(8))
+            for (id in listOf(first.id, watch.id)) {
+                facts.forRecommendation(ru.enzolu.invest.domain.port.RecommendationKey(id, uid))?.facts?.single()?.id shouldBe "F900001"
+            }
+            history.issuedDetailed(date, date).single { it.runId == first.id }.closeReason shouldBe CloseReason.EXECUTED
+            Unit
+        })
+    }
 
     private val destination = "a".repeat(64)
     private val receipt = "b".repeat(64)

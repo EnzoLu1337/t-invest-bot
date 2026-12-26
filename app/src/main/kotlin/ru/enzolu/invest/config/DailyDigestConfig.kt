@@ -225,8 +225,8 @@ class DailyDigestConfig {
 
     @Bean
     fun reviewCommand(runner: DigestRunner, clock: Clock, sync: PortfolioSync) =
-        ReviewCommand(runner::review, clock, runner::latestReview) { runId, ref ->
-            resolveReviewAccount(sync, runner.portfolioReviewService(), runId, ref)
+        ReviewCommand(runner::review, clock, runner::latestReview) { runId, ref, instrumentRef ->
+            resolveReviewAccount(sync, runner.portfolioReviewService(), runId, ref, instrumentRef)
         }
 
     @Bean

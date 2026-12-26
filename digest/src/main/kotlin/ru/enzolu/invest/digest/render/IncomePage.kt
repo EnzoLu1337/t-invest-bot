@@ -13,6 +13,7 @@ enum class IncomePage {
     FEES,
     DETAILS,
     DAYS,
+    GAPS,
 }
 
 data class IncomeDetailButton(val label: String, val index: Int)

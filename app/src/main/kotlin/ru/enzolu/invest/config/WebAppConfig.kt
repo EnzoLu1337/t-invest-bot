@@ -18,7 +18,7 @@ import ru.enzolu.invest.digest.analysis.IncomeView
 import ru.enzolu.invest.digest.analysis.IncomeAccount
 import ru.enzolu.invest.analytics.portfolio.FinancialPeriod
 import ru.enzolu.invest.digest.render.explain
-import ru.enzolu.invest.digest.render.incomeWarning
+import ru.enzolu.invest.digest.render.coverage
 import ru.enzolu.invest.digest.render.movementWarnings
 import ru.enzolu.invest.domain.time.moscowDate
 import ru.enzolu.invest.telegram.web.TelegramWebAppAuth
@@ -85,8 +85,8 @@ class WebAppConfig {
     @Bean
     fun webReviewAccountResolver(sync: PortfolioSync,
         review: org.springframework.beans.factory.ObjectProvider<ru.enzolu.invest.digest.review.PortfolioReviewService>,
-    ): WebReviewAccountResolver = WebReviewAccountResolver { runId, ref ->
-        review.getIfAvailable()?.let { resolveReviewAccount(sync, it, runId, ref) }
+    ): WebReviewAccountResolver = WebReviewAccountResolver { runId, ref, instrumentRef ->
+        review.getIfAvailable()?.let { resolveReviewAccount(sync, it, runId, ref, instrumentRef) }
     }
 
     @Bean
@@ -117,7 +117,7 @@ class WebAppConfig {
                 pending = summary.pending, insufficientData = summary.insufficientData, triggered = summary.triggered,
                 forecastExcess = summary.forecastExcess?.toPlainString(), signalExcess = summary.signalExcess?.toPlainString(),
                 forecastReturn = summary.forecastReturn?.toPlainString(), benchmarkReturn = summary.benchmarkReturn?.toPlainString(),
-                hitRate = summary.hitRate?.toPlainString(), hits = summary.hits, hitSamples = summary.hitSamples,
+                hitRate = summary.hitRate?.toPlainString(), hits = summary.hits, hitSamples = summary.hitSamples, priceOnly = summary.priceOnly,
                 averageDrawdown = summary.averageDrawdown?.toPlainString(),
                 byAction = summary.byAction.map { it.toWeb() }, byAssetClass = summary.byAssetClass.map { it.toWeb() },
                 missingInstruments = snapshot.missingInstruments, missingBars = snapshot.missingBars,
@@ -172,24 +172,22 @@ internal fun IncomeView.toWeb(): WebIncomeResponse {
 }
 
 private fun IncomeAccount.toWeb(from: LocalDate, through: LocalDate): WebIncomeAccount {
-    val end = takenAt?.moscowDate()?.let { minOf(it, through) }
-    val period = end?.takeIf { it >= from }?.let { history?.period(from, it) }
-    val warning = when {
-        end == null -> "Нет сохранённого снимка портфеля"
-        end < from -> "Снимок портфеля раньше начала выбранного периода"
-        end < through -> listOfNotNull("Снимок устарел, расчёт выполнен по $end", period?.incomeWarning()).joinToString(" · ")
-        period == null -> "История доходов недоступна для выбранного периода"
-        else -> period.incomeWarning()
-    }
+    val coverage = coverage(from, through, suggest = true)
+    val period = coverage.period
+    val whole = coverage.end == through
     return WebIncomeAccount(
         name = name,
+        accountRef = accountRef,
+        label = label,
         takenAt = takenAt?.toString(),
-        availableThrough = end?.toString(),
-        complete = end == through && period?.complete == true,
+        availableThrough = coverage.end?.toString(),
+        complete = coverage.complete,
         currencies = period?.currencies.orEmpty().sortedBy { it.code }.mapNotNull { currency ->
-            period?.currency(currency)
+            period?.currency(currency, whole)
         },
-        warning = warning,
+        warning = coverage.warning,
+        gaps = coverage.gaps,
+        suggested = coverage.suggested,
         securities = period?.securities.orEmpty().map { row ->
             val instrument = instruments[row.uid]
             WebIncomeSecurity(
@@ -202,9 +200,10 @@ private fun IncomeAccount.toWeb(from: LocalDate, through: LocalDate): WebIncomeA
                 closing = row.closing?.amount?.toPlainString(),
                 realized = row.realized?.amount?.toPlainString(),
                 unrealized = row.unrealizedChange?.amount?.toPlainString(),
-                total = row.net?.amount?.toPlainString(),
-                gap = row.gap?.explain(),
-                account = name,
+                total = row.net?.takeIf { whole }?.amount?.toPlainString(),
+                gap = row.gap?.explain() ?: coverage.warning?.takeUnless { whole },
+                account = label,
+                accountRef = accountRef,
                 dividends = row.cash.dividends.amount.toPlainString(),
                 coupons = row.cash.coupons.amount.toPlainString(),
                 taxes = (row.cash.withheld + row.cash.refunded).amount.toPlainString(),
@@ -221,15 +220,20 @@ private fun IncomeAccount.toWebPeriods(from: LocalDate, through: LocalDate): Lis
     if (first > end) return emptyList()
 
     fun mapPeriod(start: LocalDate, finish: LocalDate, granularity: String): WebIncomePeriod {
-        val period = source.period(start, finish)
+        val coverage = coverage(start, finish)
+        val period = coverage.period
         return WebIncomePeriod(
-            account = name,
+            account = label,
+            accountRef = accountRef,
             from = start.toString(),
             through = finish.toString(),
             granularity = granularity,
-            complete = period.complete,
-            warning = period.incomeWarning(),
-            currencies = period.currencies.sortedBy { it.code }.mapNotNull(period::currency),
+            complete = coverage.complete,
+            warning = coverage.warning,
+            gaps = coverage.gaps,
+            currencies = period?.currencies.orEmpty().sortedBy { it.code }.mapNotNull {
+                period?.currency(it, coverage.end == finish)
+            },
         )
     }
 
@@ -238,28 +242,29 @@ private fun IncomeAccount.toWebPeriods(from: LocalDate, through: LocalDate): Lis
         .toList()
     val monthly = generateSequence(YearMonth.from(first)) { month -> month.plusMonths(1).takeIf { it.atDay(1) <= end } }
         .map { month ->
-            val start = maxOf(first, month.atDay(1))
-            val finish = minOf(end, month.atEndOfMonth())
+            val start = maxOf(from, month.atDay(1))
+            val finish = minOf(through, month.atEndOfMonth())
             mapPeriod(start, finish, "month")
         }
         .toList()
     return daily + monthly
 }
 
-private fun FinancialPeriod.currency(currency: CurrencyCode): WebIncomeCurrency? {
+private fun FinancialPeriod.currency(currency: CurrencyCode, wholeRange: Boolean): WebIncomeCurrency {
     val cash = cash[currency]
     val securities = securities.filter { it.currency == currency }
     val measured = snapshotResult?.takeIf { it.currency == currency }
-    val total = this.total(currency)
+    val total = this.total(currency).takeIf { wholeRange }
+    val absentPayment = "0".takeIf { total != null }
     fun total(values: List<Money?>) = values.filterNotNull().takeIf { it.isNotEmpty() }?.let { values ->
         values.reduce(Money::plus).amount.toPlainString()
     }
     return WebIncomeCurrency(
         currency = currency.code,
-        dividends = cash?.dividends?.amount?.toPlainString() ?: "0",
-        coupons = cash?.coupons?.amount?.toPlainString() ?: "0",
-        taxes = cash?.let { (it.withheld + it.refunded).amount.toPlainString() } ?: "0",
-        fees = cash?.fees?.amount?.toPlainString() ?: "0",
+        dividends = cash?.dividends?.amount?.toPlainString() ?: absentPayment,
+        coupons = cash?.coupons?.amount?.toPlainString() ?: absentPayment,
+        taxes = cash?.let { (it.withheld + it.refunded).amount.toPlainString() } ?: absentPayment,
+        fees = cash?.fees?.amount?.toPlainString() ?: absentPayment,
         realized = total(securities.map { it.realized }),
         unrealized = total(securities.map { it.unrealizedChange }),
         total = total?.amount?.toPlainString(),
@@ -315,7 +320,7 @@ private fun RecommendationReport.toWeb() = WebRecommendationReport(
             executedPrice = execution.executedPrice?.toPlainString(),
         )
     },
-    forecastReturn = forecastReturn?.toPlainString(),
+    forecastReturn = forecastReturn?.toPlainString(), priceOnly = priceOnly, officialOrdinal = officialOrdinal,
     benchmarkReturn = benchmarkReturn?.toPlainString(),
     forecastExcess = forecastExcess?.toPlainString(),
     hit = hit,
@@ -348,6 +353,7 @@ private fun OperationalComponent.toWeb() = WebOperationalComponent(
     ageSeconds = ageSeconds,
     runId = runId,
     title = title,
+    ratingCoverage = ratingCoverage,
     detail = detail,
     warnings = warnings,
 )

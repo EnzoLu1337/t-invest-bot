@@ -119,3 +119,13 @@ databaseChangeLog:
       file: db/changelog/changes/059-review-run.sql
   - include:
       file: db/changelog/changes/060-review-run-role.sql
+  - include:
+      file: db/changelog/changes/061-trade-close-nullability.sql
+  - include:
+      file: db/changelog/changes/062-shadow-order-price-basis.sql
+  - include:
+      file: db/changelog/changes/062b-instrument-bond-tick.sql
+  - include:
+      file: db/changelog/changes/063-rating-check-stage.sql
+  - include:
+      file: db/changelog/changes/064-review-ledger-task.sql

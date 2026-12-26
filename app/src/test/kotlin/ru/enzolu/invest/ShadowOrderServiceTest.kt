@@ -109,11 +109,57 @@ class ShadowOrderServiceTest {
         repository.inserted shouldBe emptyList()
     }
 
+    @Test
+    fun `unknown bond basis blocks both paths and exposes a safe status reason`() {
+        val repository = FakeShadowOrders()
+        val terms = recommendation.draft.trade!!.copy(bond = true, levels = null, benchmark = "RGBITR",
+            referenceAt = Instant.parse("2026-12-20T09:00:00Z"))
+        val service = service(repository, recommendation.copy(deliveredAt = terms.referenceAt,
+            draft = recommendation.draft.copy(trade = terms)))
+
+        val run = service.automatic()
+        run.submitted shouldBe 0
+        run.unverifiedBonds shouldBe 1
+        run.reason shouldBe "BOND_PRICE_UNVERIFIED"
+        service.run("submit SBER") shouldContain "BOND_PRICE_UNVERIFIED"
+        service.run("status") shouldContain "BOND_PRICE_UNVERIFIED"
+        repository.inserted shouldBe emptyList()
+    }
+
+    @Test
+    fun `report-only history can never authorize submissions`() {
+        val repository = FakeShadowOrders()
+        val review = recommendation.copy(deliveredAt = Instant.parse("2026-12-20T09:00:00Z"))
+        val history = object : RecommendationHistory {
+            override fun unsettled(through: LocalDate) = listOf(review)
+            override fun latest(uids: Set<InstrumentUid>, through: LocalDate) = listOf(review)
+        }
+        val service = service(repository, history = history)
+        service.automatic().submitted shouldBe 0
+        service.run("submit SBER") shouldContain "не найдена"
+        repository.inserted shouldBe emptyList()
+    }
+
+    @Test
+    fun `a missing or ambiguous sandbox account cannot submit`() {
+        val current = recommendation.copy(deliveredAt = Instant.parse("2026-12-20T09:00:00Z"))
+        for (active in listOf(emptyList(), listOf(account.copy(kind = AccountKind.REAL)),
+            listOf(account, account.copy(id = 8)))) {
+            val repository = FakeShadowOrders()
+            val service = service(repository, current, active = active)
+            service.automatic().submitted shouldBe 0
+            service.run("submit SBER")
+            repository.inserted shouldBe emptyList()
+        }
+    }
+
     private fun service(
         repository: FakeShadowOrders,
         current: Recommendation = recommendation,
         accountReader: SandboxAccountReader = SandboxAccountReader { emptyList() },
         savedAccounts: MutableList<Account> = mutableListOf(),
+        history: RecommendationHistory? = null,
+        active: List<Account> = listOf(account),
     ): ShadowOrderService {
         val trading = object : SandboxTradingPort {
             override fun submit(request: SandboxOrderRequest) = SandboxOrderReceipt("order-1", 1, 0, "NEW")
@@ -124,10 +170,10 @@ class ShadowOrderServiceTest {
             object : AccountRepository {
                 override fun upsert(account: Account) = account.also(savedAccounts::add)
                 override fun findByBrokerAccountId(brokerAccountId: String) = account
-                override fun findAllActive() = listOf(account)
+                override fun findAllActive() = active
             },
-            object : RecommendationHistory {
-                override fun unsettled(through: LocalDate) = listOf(current)
+            history ?: object : RecommendationHistory {
+                override fun officialUnsettled(through: LocalDate) = listOf(current)
                 override fun latest(uids: Set<InstrumentUid>, through: LocalDate) = listOf(current)
             },
             repository,

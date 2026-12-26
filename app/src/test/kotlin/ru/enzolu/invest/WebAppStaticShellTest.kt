@@ -11,15 +11,23 @@ class WebAppStaticShellTest {
     @Test
     fun `mini app shell loads telegram init data and calls the sanitized portfolio endpoint`() {
         val html = Path("src/main/resources/static/web/index.html").readText(StandardCharsets.UTF_8)
-        val script = Path("src/main/resources/static/web/app.js").readText(StandardCharsets.UTF_8)
+        val script = listOf("app.js", "evaluation.js", "refresh.js").joinToString("\n") {
+            html shouldContain "/web/$it"
+            Path("src/main/resources/static/web/$it").readText(StandardCharsets.UTF_8)
+        }
 
         html shouldContain "telegram-web-app.js"
         html shouldContain "/web/app.js"
         html shouldContain "/web/review-state.js"
         html shouldContain "/web/income-range.js"
-        script shouldContain "За всю историю"
-        script shouldContain "Результат по снимкам"
-        script shouldContain "Итог по операциям"
+        html shouldContain "/web/income-view.js"
+        (html.indexOf("income-view.js") < html.indexOf("/web/app.js")) shouldBe true
+        script shouldContain "window.IncomeView.load"
+        val income = Path("src/main/resources/static/web/income-view.js").readText(StandardCharsets.UTF_8)
+        income.contains("innerHTML") shouldBe false
+        income shouldContain "За всю историю"
+        income shouldContain "Результат по снимкам"
+        income shouldContain "Итог по операциям"
         (html.indexOf("review-state.js") < html.indexOf("/web/app.js")) shouldBe true
         script shouldContain "reviewState.afterReview"
         script shouldContain "data.analysis"
@@ -66,6 +74,7 @@ class WebAppStaticShellTest {
         script shouldContain "review-evidence"
         script shouldContain "Раскрыть доказательства"
         script shouldContain "Проверить"
+        script shouldContain "X-Review-Check"
         script shouldContain "outgoing"
         script shouldContain "incoming"
         script shouldContain "Проверка плана сделки"
@@ -85,12 +94,12 @@ class WebAppStaticShellTest {
         script shouldContain "manualRefreshControl"
         script shouldContain "Обновить "
         script shouldContain "RUNNING"
-        script shouldContain "Доходность по дням"
-        script shouldContain "periods"
+        income shouldContain "Доходность по дням"
+        income shouldContain "periods"
         script shouldContain "Состояние системы"
         script shouldContain "/api/web/shadow/import"
         script shouldContain "/api/web/shadow/reconcile"
-        script shouldContain "Доходы"
+        income shouldContain "Доходы"
         script shouldContain "Качество рекомендаций"
         script shouldContain "Детализация пока пуста"
         script shouldContain "Подтверждающие факты"
@@ -100,14 +109,20 @@ class WebAppStaticShellTest {
         script shouldContain "currentStatus"
         script shouldContain "Новости MOEX"
         script shouldContain "item.url"
-        script shouldContain "income-securities"
-        script shouldContain "account.warning"
-        script shouldContain "calendar-warning-details"
-        script shouldContain "calendar-warning-list"
-        script shouldContain "Данные частичные"
+        income shouldContain "income-securities"
+        income shouldContain "account.warning"
+        val calendar = Path("src/main/resources/static/web/calendar.js").readText(StandardCharsets.UTF_8)
+        html shouldContain "/web/calendar.js"
+        (html.indexOf("calendar.js") < html.indexOf("/web/app.js")) shouldBe true
+        calendar shouldContain "calendar-warning-details"
+        calendar shouldContain "calendar-warning-list"
+        calendar.contains("innerHTML") shouldBe false
+        script shouldContain "calendar.load()"
+        script shouldContain "calendar.render"
+        income shouldContain "Данные частичные"
         script shouldContain "Пояснение ИИ"
-        script shouldContain "income-range-bar"
-        script shouldContain "Загрузка доходов за выбранный период"
+        income shouldContain "income-range-bar"
+        income shouldContain "Загрузка доходов за выбранный период"
         script shouldContain "X-Telegram-Init-Data"
         script shouldContain "textContent"
         script shouldContain "Снимок устарел"

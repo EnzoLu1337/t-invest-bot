@@ -3,9 +3,8 @@ package ru.enzolu.invest.digest.facts
 import java.time.LocalDate
 import java.time.Instant
 import java.time.temporal.ChronoUnit
-import java.math.BigDecimal
-import java.math.RoundingMode
 import java.util.Collections
+import ru.enzolu.invest.analytics.evaluation.ShadowExecutionEvaluator
 import ru.enzolu.invest.analytics.policy.ForbiddenFeatureHeld
 import ru.enzolu.invest.analytics.policy.IlliquidHeld
 import ru.enzolu.invest.analytics.policy.LimitBreach
@@ -66,6 +65,8 @@ data class DigestInput(
     internal val dividendCoverage: Set<InstrumentUid> = emptySet(),
     internal val tradeEvents: Map<InstrumentUid, List<ru.enzolu.invest.analytics.policy.ConfirmedEvent>> = emptyMap(),
     internal val tradeNotices: List<String> = emptyList(),
+    internal val recommendationConflicts: List<String> = emptyList(),
+    internal val reminders: List<ru.enzolu.invest.domain.digest.RecommendationDraft> = emptyList(),
     internal val calendarEvents: List<MacroEvent> = emptyList(),
     internal val sandboxContext: SandboxRecommendationContext = SandboxRecommendationContext(),
     /** Candidate contexts are admitted only after exact identity and evidence checks. */
@@ -112,13 +113,7 @@ fun DigestInput.withSandboxContext(
     }.sortedBy { it.instrumentRef }.take(MAX_CONTEXT_POSITIONS)
     val executions = orders.mapNotNull { order ->
         val ref = refs[order.instrumentUid] ?: return@mapNotNull null
-        val ratio = BigDecimal(order.executedLots).divide(BigDecimal(order.requestedLots), 12, RoundingMode.HALF_EVEN)
-        val slippage = order.executedPrice?.let { executed ->
-            val delta = if (order.side == ru.enzolu.invest.domain.policy.TradeSide.BUY) {
-                executed - order.referencePrice
-            } else order.referencePrice - executed
-            delta.divide(order.referencePrice, 12, RoundingMode.HALF_EVEN)
-        }
+        val quality = ShadowExecutionEvaluator.evaluate(order)
         SandboxExecutionContext(
             recommendationRunId = order.recommendationRunId,
             instrumentRef = ref,
@@ -126,8 +121,8 @@ fun DigestInput.withSandboxContext(
             requestedLots = order.requestedLots,
             executedLots = order.executedLots,
             status = order.status,
-            fillRatio = ratio,
-            adverseSlippage = slippage,
+            fillRatio = quality.fillRatio,
+            adverseSlippage = quality.adverseSlippage,
             ageDays = ChronoUnit.DAYS.between(order.issuedDate, sheet.date).coerceAtLeast(0),
         )
     }.sortedWith(compareBy<SandboxExecutionContext> { it.ageDays }.thenBy { it.instrumentRef })
