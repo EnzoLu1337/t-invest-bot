@@ -48,8 +48,8 @@ class DigestConfig {
     @Bean
     fun recommendationEvaluationReport(history: RecommendationHistory, instruments: InstrumentRepository,
         market: MarketStore, clock: Clock, shadowOrders: ru.enzolu.invest.domain.port.ShadowOrderRepository,
-        observations: ObservationHistory) =
-        RecommendationEvaluationReport(history, instruments, market.bars, clock, shadowOrders, observations)
+        observations: ObservationHistory, instrumentActions: InstrumentActionsSource) =
+        RecommendationEvaluationReport(history, instruments, market.bars, clock, shadowOrders, observations, instrumentActions)
 
     @Bean
     fun portfolioRenderer() = PortfolioRenderer()

@@ -82,6 +82,7 @@ import ru.enzolu.invest.domain.digest.ContextMoney
 import ru.enzolu.invest.domain.digest.RecommendationContext
 import ru.enzolu.invest.domain.digest.SandboxExecutionContext
 import ru.enzolu.invest.domain.digest.SandboxRecommendationContext
+import ru.enzolu.invest.domain.instrument.InstrumentType
 import ru.enzolu.invest.domain.port.ShadowOrderStatus
 import ru.enzolu.invest.domain.policy.TradeSide
 import ru.enzolu.invest.domain.price.PriceBasis
@@ -253,7 +254,9 @@ class OmniRouteDecisionAdapterTest {
             }
             repeat(12) { addFact(FactMetric.INDEX_CLOSE, null); addFact(FactMetric.EFFECTIVE_DATE, null) }
         }
-        val request = syntheticRequest.copy(facts = facts, instrumentCodes = (1..20).associate { "I$it" to "TEST$it" })
+        val codes = (1..20).associate { "I$it" to "TEST$it" }
+        val request = syntheticRequest.copy(facts = facts, instrumentCodes = codes, heldInstrumentRefs = codes.keys,
+            instrumentTypes = codes.keys.associateWith { InstrumentType.SHARE })
         val encoded = DecisionJson.encode(request)
         (encoded.toByteArray(UTF_8).size <= 65_536) shouldBe true
         Json.parseToJsonElement(encoded).jsonObject.getValue("facts").jsonArray.size shouldBe facts.size
@@ -276,7 +279,48 @@ class OmniRouteDecisionAdapterTest {
         messages[1][0].toString() shouldContain "Внутри review"
         messages[1][0].toString() shouldContain "без цифр"
         messages[0][0].toString() shouldNotContain "Внутри review"
+        messages.forEach { message ->
+            val prompt = message[0].jsonObject.getValue("content").jsonPrimitive.content
+            prompt shouldContain "instrumentTypes"
+            prompt shouldContain "PE_RATIO или DIVIDEND_YIELD"
+            prompt shouldContain "ETF"
+            prompt shouldContain "CLOSE_TO"
+            prompt shouldContain "BOND_YIELD и CURVE_YIELD"
+            prompt shouldContain "bondCurveRefs"
+            prompt shouldContain "SELL требует LIMIT_EXCESS"
+            prompt shouldContain "того же счёта и той же бумаги"
+            prompt shouldNotContain "LIMIT_EXCESS обязателен только"
+            prompt shouldNotContain "BUY требует valuation с BOND_YIELD"
+        }
+        messages[1][0].toString() shouldContain "без торгового предложения"
         messages[0][1] shouldBe messages[1][1]
+    }
+
+    @Test
+    fun `model receives only admitted instrument types and existing public curve links`() {
+        val issue = syntheticRequest.facts.first().copy(metric = FactMetric.BOND_YIELD, source = FactSource.MOEX_ISS,
+            value = FactValue.Decimal("12".toBigDecimal(), FactUnit.PERCENT), dimension = null)
+        val curve = issue.copy(id = "F2", metric = FactMetric.CURVE_YIELD, instrumentRef = null,
+            accountRef = null, dimension = "1")
+        val request = syntheticRequest.copy(
+            facts = listOf(issue, curve), heldInstrumentRefs = setOf("I1"), candidateInstrumentRefs = setOf("CAND_1"),
+            instrumentCodes = syntheticRequest.instrumentCodes + ("CAND_1" to "FUND"),
+            instrumentTypes = mapOf("I1" to InstrumentType.BOND, "CAND_1" to InstrumentType.ETF),
+            bondCurveRefs = mapOf("F1" to "F2"),
+        )
+        val input = Json.parseToJsonElement(DecisionJson.encode(request)).jsonObject
+        input.getValue("instrumentTypes").jsonObject.mapValues { it.value.jsonPrimitive.content } shouldBe
+            mapOf("I1" to "BOND", "CAND_1" to "ETF")
+        input.getValue("bondCurveRefs").jsonObject.getValue("F1").jsonPrimitive.content shouldBe "F2"
+        shouldThrow<IllegalArgumentException> {
+            DecisionJson.encode(request.copy(instrumentTypes = mapOf("private-uid" to InstrumentType.SHARE)))
+        }
+        shouldThrow<IllegalArgumentException> {
+            DecisionJson.encode(request.copy(bondCurveRefs = mapOf("F1" to "private-uid")))
+        }
+        shouldThrow<IllegalArgumentException> {
+            DecisionJson.encode(request.copy(facts = listOf(issue, curve.copy(instrumentRef = "CAND_1"))))
+        }
     }
 
     @Test
@@ -298,7 +342,7 @@ class OmniRouteDecisionAdapterTest {
         val format = request.body.jsonObject.getValue("response_format").jsonObject
         format.getValue("type").jsonPrimitive.content shouldBe "json_schema"
         val schema = format.getValue("json_schema").jsonObject
-        schema.getValue("name").jsonPrimitive.content shouldBe "digest_decisions_v8"
+        schema.getValue("name").jsonPrimitive.content shouldBe "digest_decisions_v9"
         schema.getValue("strict").jsonPrimitive.content shouldBe "true"
         val rootSchema = schema.getValue("schema").jsonObject
         rootSchema.getValue("type").jsonPrimitive.content shouldBe "object"

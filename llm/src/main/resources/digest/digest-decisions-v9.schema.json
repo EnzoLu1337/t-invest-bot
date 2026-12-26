@@ -1,0 +1,251 @@
+{
+  "type": "object",
+  "required": [
+    "noMaterialChange",
+    "headline",
+    "changes",
+    "watch",
+    "trades",
+    "review"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "noMaterialChange": {
+      "type": "boolean"
+    },
+    "headline": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/statement"
+      }
+    },
+    "changes": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/statement"
+      }
+    },
+    "watch": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "instrumentRef",
+          "reason",
+          "counterArgument",
+          "uncertainty"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "instrumentRef": {
+            "type": "string"
+          },
+          "reason": {
+            "$ref": "#/$defs/statement"
+          },
+          "counterArgument": {
+            "$ref": "#/$defs/statement"
+          },
+          "uncertainty": {
+            "$ref": "#/$defs/statement"
+          }
+        }
+      }
+    },
+    "trades": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "accountRef",
+          "instrumentRef",
+          "side",
+          "lots",
+          "maxBudgetRub",
+          "confidence",
+          "validUntil",
+          "horizonDays",
+          "business",
+          "valuation",
+          "reason",
+          "counterArgument",
+          "uncertainty",
+          "priceMin",
+          "priceMax",
+          "below",
+          "above",
+          "onEvent",
+          "invalidateOn",
+          "review"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "accountRef": {
+            "type": "string"
+          },
+          "instrumentRef": {
+            "type": "string"
+          },
+          "side": {
+            "type": "string",
+            "enum": [
+              "BUY",
+              "SELL"
+            ]
+          },
+          "lots": {
+            "type": "integer"
+          },
+          "maxBudgetRub": {
+            "type": "string"
+          },
+          "confidence": {
+            "type": "string",
+            "enum": [
+              "LOW",
+              "MEDIUM",
+              "HIGH"
+            ]
+          },
+          "validUntil": {
+            "type": "string"
+          },
+          "horizonDays": {
+            "type": "integer"
+          },
+          "business": {
+            "$ref": "#/$defs/statement"
+          },
+          "valuation": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/statement"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reason": {
+            "$ref": "#/$defs/statement"
+          },
+          "counterArgument": {
+            "$ref": "#/$defs/statement"
+          },
+          "uncertainty": {
+            "$ref": "#/$defs/statement"
+          },
+          "priceMin": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "priceMax": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "below": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "above": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "onEvent": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "CUT",
+              "RAISED",
+              "CANCELLED",
+              null
+            ]
+          },
+          "invalidateOn": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "CUT",
+              "RAISED",
+              "CANCELLED",
+              null
+            ]
+          },
+          "review": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "MODIFIED",
+              "UNCHANGED",
+              "CANCELLED",
+              null
+            ]
+          }
+        }
+      }
+    },
+    "review": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "action",
+          "accountRef",
+          "instrumentRef",
+          "replacementInstrumentRef",
+          "reason",
+          "counterArgument",
+          "uncertainty"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "type": "string",
+            "enum": ["HOLD", "BUY", "SELL", "REBALANCE", "REPLACE", "WATCH"]
+          },
+          "accountRef": { "type": "string" },
+          "instrumentRef": { "type": "string" },
+          "replacementInstrumentRef": { "type": ["string", "null"] },
+          "reason": { "$ref": "#/$defs/statement" },
+          "counterArgument": { "$ref": "#/$defs/statement" },
+          "uncertainty": { "$ref": "#/$defs/statement" }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "statement": {
+      "type": "object",
+      "required": [
+        "text",
+        "evidence"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "text": {
+          "type": "string"
+        },
+        "evidence": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}

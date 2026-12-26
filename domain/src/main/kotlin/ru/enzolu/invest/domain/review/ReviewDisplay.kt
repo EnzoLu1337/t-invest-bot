@@ -23,10 +23,13 @@ data class ReviewDisplay(
     val news: String? = null,
     val selection: String? = null,
     val transport: String? = null,
+    val assessment: List<String> = emptyList(),
+    val actionLabels: List<String> = emptyList(),
 ) {
     fun summary(attempt: Int) = listOfNotNull(
         listOf(time, coverage, decisions, "Попытка $attempt").joinToString(" · "),
         policy, transport, reason, news, selection,
+        *assessment.toTypedArray(),
     ).joinToString("\n")
 }
 
@@ -51,13 +54,26 @@ internal fun PortfolioReviewReport.describeReview() = ReviewDisplay(
     } ?: "Сведения о лентах не сохранены",
     selection = when (candidatesRequested) {
         false -> "Поиск новых бумаг отключён"
-        true -> candidates.filterNot { it.held }.distinctBy { it.code }.size.let {
-            if (it == 0) "Новых кандидатов нет · /ideas" else "Новых кандидатов — $it"
+        true -> candidates.filterNot { it.held }.distinctBy { it.code }.size.let { size ->
+            val count = if (size == 0) "Новых кандидатов нет" else "Новых кандидатов — $size"
+            listOfNotNull(count, screenMessage ?: "/ideas".takeIf { size == 0 }).joinToString(" · ")
         }
         null -> null
     },
     decisions = if (decisions.isEmpty()) "Решений нет" else "Решений — ${decisions.size}",
-    policy = if (draftPolicy) "Черновик политики · решения предварительные" else null,
+    actionLabels = decisions.map {
+        when (it.action) {
+            ReviewAction.BUY -> "Идея покупки"
+            ReviewAction.SELL -> "Идея продажи"
+            ReviewAction.REPLACE -> "Идея замены"
+            ReviewAction.REBALANCE -> "Пересмотреть доли"
+            ReviewAction.HOLD -> "Держать"
+            ReviewAction.WATCH -> "Наблюдать"
+        }
+    },
+    policy = if (draftPolicy) "Черновик политики · решения предварительные, покупка новых бумаг отключена" else null,
+    assessment = if (status != ReviewRunStatus.SUCCEEDED) emptyList() else tradeAssessment
+        ?: listOf("Условия сделок в этом архиве не сохранены."),
     reason = ReviewFailure.entries.firstOrNull { it.name == blockedReason }?.description ?: when (blockedReason) {
         null -> null
         "VALIDATION_FAILED" -> "Ответ ИИ не прошёл проверку" + validationFailure?.description().orEmpty() +

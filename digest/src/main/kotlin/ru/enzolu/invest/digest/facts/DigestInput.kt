@@ -4,6 +4,7 @@ import java.time.LocalDate
 import java.time.Instant
 import java.time.temporal.ChronoUnit
 import java.util.Collections
+import ru.enzolu.invest.analytics.bond.FixedBondMetrics
 import ru.enzolu.invest.analytics.evaluation.ShadowExecutionEvaluator
 import ru.enzolu.invest.analytics.policy.ForbiddenFeatureHeld
 import ru.enzolu.invest.analytics.policy.IlliquidHeld
@@ -15,7 +16,9 @@ import ru.enzolu.invest.digest.analysis.AccountAnalysis
 import ru.enzolu.invest.digest.decision.CandidateBuyContext
 import ru.enzolu.invest.digest.analysis.MarketCalendar
 import ru.enzolu.invest.digest.decision.hasCurrentQuote
+import ru.enzolu.invest.digest.decision.currentForCandidate
 import ru.enzolu.invest.digest.decision.allowsCandidate
+import ru.enzolu.invest.digest.decision.positiveDecimal
 import ru.enzolu.invest.domain.digest.DecisionRequest
 import ru.enzolu.invest.domain.digest.CloseReason
 import ru.enzolu.invest.domain.digest.ContextAvailability
@@ -24,6 +27,7 @@ import ru.enzolu.invest.domain.digest.Fact
 import ru.enzolu.invest.domain.digest.FactMetric
 import ru.enzolu.invest.domain.digest.FactSheet
 import ru.enzolu.invest.domain.digest.FactSource
+import ru.enzolu.invest.domain.digest.FactUnit
 import ru.enzolu.invest.domain.digest.FactValue
 import ru.enzolu.invest.domain.digest.PolicyContext
 import ru.enzolu.invest.domain.digest.RecommendationContext
@@ -35,6 +39,7 @@ import ru.enzolu.invest.domain.digest.CorporateEventContext
 import ru.enzolu.invest.domain.digest.IssuerReportContext
 import ru.enzolu.invest.domain.digest.PolicyBlockContext
 import ru.enzolu.invest.domain.instrument.InstrumentUid
+import ru.enzolu.invest.domain.instrument.InstrumentType
 import ru.enzolu.invest.domain.money.Money
 import ru.enzolu.invest.domain.port.ShadowOrder
 import ru.enzolu.invest.domain.portfolio.PortfolioSnapshot
@@ -74,6 +79,8 @@ data class DigestInput(
     /** Local persisted account identities never leave the run. */
     val accountRefsById: Map<Long, String> = emptyMap(),
     internal val reviewCandidates: List<ReviewCandidate> = emptyList(),
+    /** Owner-facing diagnostics only. Never include these in the provider request. */
+    internal val weeklyScreenMessage: String? = null,
 ) {
     /** Add local candidate contexts after the portfolio sheet is built. */
     fun withCandidateBuyContexts(contexts: Map<String, CandidateBuyContext>): DigestInput {
@@ -88,8 +95,8 @@ data class DigestInput(
         })
     }
 
-    fun withReviewCandidates(candidates: List<ReviewCandidate>): DigestInput =
-        copy(reviewCandidates = candidates)
+    fun withReviewCandidates(candidates: List<ReviewCandidate>, screenMessage: String? = null): DigestInput =
+        copy(reviewCandidates = candidates, weeklyScreenMessage = screenMessage)
 }
 
 /** Adds a sanitized sandbox projection after the local instrument refs are known. */
@@ -165,6 +172,23 @@ internal fun Fact.isStaleMoexObservation(today: LocalDate, expectedClose: LocalD
 
 internal const val RECOVERED = "RECOVERED"
 
+/** Use the nearest standard G-curve tenor, never the nearest point left after a data gap. */
+internal fun DigestInput.heldBondCurve(issue: Fact, facts: List<Fact>): Fact? {
+    if (issue.metric != FactMetric.BOND_YIELD || issue.date != sheet.date ||
+        !issue.positiveDecimal(FactSource.MOEX_ISS, FactUnit.PERCENT)) return null
+    val uid = instrumentUids[issue.instrumentRef] ?: return null
+    val position = analyses[issue.accountRef]?.positions?.singleOrNull { it.position.instrumentUid == uid } ?: return null
+    if (position.instrument?.uid != uid || position.instrument.type != InstrumentType.BOND) return null
+    val duration = (position.bond?.metrics as? FixedBondMetrics)?.macaulayYears?.takeIf { it.signum() > 0 } ?: return null
+    val distances = listOf(1, 3, 5, 10).associateWith { (duration - it.toBigDecimal()).abs() }
+    val shortest = distances.values.min()
+    val tenor = distances.entries.singleOrNull { it.value == shortest }?.key ?: return null
+    return facts.singleOrNull {
+        it.metric == FactMetric.CURVE_YIELD && it.date == issue.date && it.dimension == tenor.toString() &&
+            it.accountRef == null && it.instrumentRef == null
+    }?.takeIf { it.positiveDecimal(FactSource.MOEX_ISS, FactUnit.PERCENT) }
+}
+
 /** Model projection contains only current eligible portfolio facts and dated market observations. */
 fun DigestInput.modelRequest(includeScreenedCandidates: Boolean = false): DecisionRequest? {
     val sheet = sheet
@@ -229,7 +253,7 @@ fun DigestInput.modelRequest(includeScreenedCandidates: Boolean = false): Decisi
     val tradable = contexts.filterValues { row ->
         policy.status == PolicyStatus.APPROVED &&
             CandidatePromotion.admitBuy(row.binding, row.evidence) is CandidatePromotionResult.BoundBuy &&
-            row.facts.all { it in candidateFacts && (it.metric == FactMetric.CLOSE_TO || it.date >= sheet.date.minusDays(2)) } &&
+            row.facts.all { it in candidateFacts && it.currentForCandidate(sheet.date, expectedIndexDate) } &&
             row.binding.evidenceIds.all { id -> row.facts.any { it.id == id } } &&
             row.hasCurrentQuote(sheet.capturedAt)
     }.keys
@@ -241,6 +265,19 @@ fun DigestInput.modelRequest(includeScreenedCandidates: Boolean = false): Decisi
     val immutableCodes = Collections.unmodifiableMap(LinkedHashMap(codeMap + candidateCodes + screenedCodes))
     val immutableAllocation = Collections.unmodifiableMap(LinkedHashMap(policy.strategic.allocation))
     val refs = instrumentUids.entries.associate { it.value to it.key }
+    val held = instrumentUids.keys.intersect(
+        sheet.accounts.flatMap { it.holdings.mapNotNull { holding -> holding.instrumentRef } }.toSet(),
+    ).intersect(immutableCodes.keys)
+    val heldTypes = analyses.filterKeys { it in currentAccountRefs }.values.flatMap { it.positions }
+        .mapNotNull { view -> view.instrument?.takeIf { it.uid == view.position.instrumentUid } }
+        .groupBy { it.uid }.mapNotNull { (uid, instruments) ->
+            val ref = refs[uid]?.takeIf { it in held } ?: return@mapNotNull null
+            val type = instruments.map { it.type }.distinct().singleOrNull() ?: return@mapNotNull null
+            if (type == InstrumentType.CURRENCY) null else ref to type
+        }.toMap()
+    val types = heldTypes + tradable.associateWith { contexts.getValue(it).instrument.type }
+    val curveRefs = currentFacts.filter { it.metric == FactMetric.BOND_YIELD && heldTypes[it.instrumentRef] == InstrumentType.BOND }
+        .mapNotNull { issue -> heldBondCurve(issue, currentFacts)?.let { issue.id to it.id } }.toMap()
     val closes = tradeCloses.groupBy { it.uid }.mapValues { (_, rows) -> rows.maxBy { it.at } }
     val triggers = tradeTriggers.mapTo(mutableSetOf()) { it.uid }
     val cancelled = tradeReviews.filter { it.kind == ru.enzolu.invest.domain.digest.ReviewKind.CANCELLED }.mapTo(mutableSetOf()) { it.uid }
@@ -315,10 +352,10 @@ fun DigestInput.modelRequest(includeScreenedCandidates: Boolean = false): Decisi
     return DecisionRequest(
         facts = Collections.unmodifiableList(ArrayList(currentFacts)),
         instrumentCodes = immutableCodes,
-        heldInstrumentRefs = Collections.unmodifiableSet(instrumentUids.keys.intersect(
-            sheet.accounts.flatMap { it.holdings.mapNotNull { holding -> holding.instrumentRef } }.toSet(),
-        ).intersect(immutableCodes.keys)),
+        heldInstrumentRefs = Collections.unmodifiableSet(held),
         candidateInstrumentRefs = Collections.unmodifiableSet(tradable),
+        instrumentTypes = Collections.unmodifiableMap(types),
+        bondCurveRefs = Collections.unmodifiableMap(curveRefs),
         screenedCandidates = if (includeScreenedCandidates) reviewCandidates else emptyList(),
         rechecked = Collections.unmodifiableSet(observations.filter { it in research.verified }.map { it.id }.toSet()),
         policy = PolicyContext(policy.status, immutableAllocation, policy.strategic.maxDrawdownAlert),

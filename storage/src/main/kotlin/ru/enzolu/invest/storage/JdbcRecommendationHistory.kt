@@ -75,6 +75,8 @@ class JdbcRecommendationHistory(private val jdbc: JdbcClient) : RecommendationHi
     override fun issuedDetailed(from: LocalDate, through: LocalDate): List<IssuedRecommendation> {
         val rows = jdbc.sql("""
         select r.run_date, r.id as run_id, r.role as issue_role, d.*,
+            official_trigger.confirmed_at as official_triggered_at,
+            official_trigger.finished_at as official_trigger_published_at,
             exists (select 1 from digest_trade_trigger t join digest_run f on f.id = t.run_id
                 where t.confirmed_at < :cutoff and t.issued_run_id = d.run_id and t.instrument_uid = d.instrument_uid
                   and f.finished_at < :cutoff and f.run_date <= :through and f.role in ('OFFICIAL', 'REVIEW') and f.status = 'SENT') as triggered,
@@ -87,6 +89,14 @@ class JdbcRecommendationHistory(private val jdbc: JdbcClient) : RecommendationHi
                   and v.kind = 'CANCELLED' and f.finished_at < :cutoff and f.run_date <= :through
                   and f.role in ('OFFICIAL', 'REVIEW') and f.status = 'SENT') as cancelled
         from digest_recommendation d join digest_run r on d.run_id = r.id
+        left join lateral (
+            select t.confirmed_at, f.finished_at
+            from digest_trade_trigger t join digest_run f on f.id = t.run_id
+            where r.role = 'OFFICIAL' and t.issued_run_id = d.run_id and t.instrument_uid = d.instrument_uid
+              and f.role = 'OFFICIAL' and f.status = 'SENT' and f.run_date <= :through
+              and t.confirmed_at > r.finished_at and t.confirmed_at <= f.finished_at and f.finished_at < :cutoff
+            order by f.finished_at, t.confirmed_at, f.id limit 1
+        ) official_trigger on true
         where r.role in ('OFFICIAL', 'REVIEW') and r.status = 'SENT'
             and r.finished_at < :cutoff and r.run_date between :start and :end
         order by r.run_date desc, r.id desc, d.code
@@ -101,6 +111,8 @@ class JdbcRecommendationHistory(private val jdbc: JdbcClient) : RecommendationHi
             rs.getString("close_reason")?.let(CloseReason::valueOf),
             rs.getBoolean("cancelled"),
             official = rs.getString("issue_role") == "OFFICIAL",
+            officialTriggeredAt = rs.getTimestamp("official_triggered_at")?.toInstant(),
+            officialTriggerPublishedAt = rs.getTimestamp("official_trigger_published_at")?.toInstant(),
         )
     }.list()
         return rows.groupBy { it.draft.uid }.flatMap { (_, history) ->

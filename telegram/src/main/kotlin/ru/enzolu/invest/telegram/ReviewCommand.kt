@@ -105,9 +105,9 @@ class ReviewCommand(
             }
             if (report.decisions.isNotEmpty()) {
                 append("\n\n<b>Решения</b>")
-                report.decisions.forEach { decision ->
+                report.decisions.forEachIndexed { index, decision ->
                     val code = codes[decision.instrumentRef] ?: decision.instrumentRef
-                    append("\n• ").append(decision.action.name).append(" ").append(escapeHtml(code))
+                    append("\n• ").append(display.actionLabels[index]).append(" · ").append(escapeHtml(code))
                     append("\n  Счёт: ").append(escapeHtml(decision.accountRef))
                     append("\n  Причина: ").append(escapeHtml(decision.reason.text))
                     append("\n  Контраргумент: ").append(escapeHtml(decision.counterArgument.text))

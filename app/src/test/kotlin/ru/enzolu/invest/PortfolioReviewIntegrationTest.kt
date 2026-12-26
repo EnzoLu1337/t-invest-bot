@@ -301,17 +301,26 @@ class PortfolioReviewIntegrationTest @Autowired constructor(
             reason = EvidenceStatement("Сравним доходности [F2] и [F3]", listOf("F2", "F3")),
             counterArgument = EvidenceStatement("Стоимость портфеля может измениться", listOf("F1")),
             uncertainty = EvidenceStatement("Нужно проверить условия", listOf("F2")))
-        val result = PortfolioReviewService(asOf, store, { input }, DecisionPort {
+        val prepared = input.withReviewCandidates(emptyList(), "Отбор ещё идёт")
+        val result = PortfolioReviewService(asOf, store, { prepared }, DecisionPort {
             Commentary.Valid(DecisionSet(false, listOf(EvidenceStatement("Портфель проверен [F1]", listOf("F1"))),
                 emptyList(), emptyList(), review = listOf(watch)))
         }, "a".repeat(64)).start(ReviewRequest(now, includeMarketNews = false))
         result.status shouldBe ReviewRunStatus.SUCCEEDED
+        result.display.summary(1).contains("Только наблюдения") shouldBe true
+        result.display.summary(1).contains("Отбор ещё идёт") shouldBe true
+        result.display.summary(1).contains("превышение лимита по позиции не подтверждено") shouldBe true
+        store.reviewReport(result.runId)!!.report.display.summary(1) shouldBe result.display.summary(1)
         val jdbc = JdbcClient.create(dataSource)
         val report = RecommendationEvaluationReport(JdbcRecommendationHistory(jdbc), instruments, bars, asOf,
             observations = ru.enzolu.invest.storage.JdbcObservationHistory(jdbc))
         val view = ru.enzolu.invest.config.WebAppConfig().webEvaluationSource(report, asOf).read(1)
         view.total shouldBe 0
         view.hitSamples shouldBe 0
+        view.benchmarkSamples shouldBe 0
+        view.benchmarkHitRate shouldBe null
+        view.sandboxPriceSamples shouldBe 0
+        view.sandboxPriceAdvantageRub shouldBe null
         val card = view.recommendations.single()
         card.currentStatus shouldBe "OBSERVATION"
         card.officialOrdinal shouldBe null

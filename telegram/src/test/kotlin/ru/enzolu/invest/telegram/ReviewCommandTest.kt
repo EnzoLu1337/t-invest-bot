@@ -77,6 +77,7 @@ class ReviewCommandTest {
         ).run("news")
 
         result shouldContain "Доказательства: частичные"
+        result shouldContain "Наблюдать · SBER"
         val duplicate = report.candidates.single().copy(accountRef = "A2",
             evidence = listOf(evidence.copy(id = "F10", accountRef = "A2")))
         val expanded = report.copy(candidatesRequested = true, candidates = report.candidates + duplicate)
@@ -151,6 +152,9 @@ class ReviewCommandTest {
         result shouldContain "Контраргумент: Риск [F1]"
         result shouldContain "Неопределённость: Проверить [F1]"
         result shouldContain "Доказательства: частичные"
+        result shouldContain "Условия сделок в этом архиве не сохранены"
+        result shouldContain "Идея покупки · SBER"
+        result shouldNotContain "BUY SBER"
         result shouldNotContain "/check buy SBER 1"
         result shouldNotContain "заявка отправлена"
     }

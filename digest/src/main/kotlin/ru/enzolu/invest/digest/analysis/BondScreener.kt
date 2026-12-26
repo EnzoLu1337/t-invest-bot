@@ -60,6 +60,19 @@ class BondScreener(
 
     private data class Ranked(val issue: BondListing, val row: BondClose, val benchmark: BigDecimal, val fits: Boolean)
 
+    private fun sessionCurve(date: LocalDate, rows: List<GCurvePoint>): List<GCurvePoint>? =
+        rows.sortedBy { it.tenorYears }.takeIf { points ->
+            points.size >= 2 && points.all { it.date == date && it.tenorYears.signum() > 0 } &&
+                points.zipWithNext().all { (a, b) -> a.tenorYears < b.tenorYears }
+        }
+
+    /** Reuse screening interpolation without fetching a second public curve for a private candidate. */
+    internal fun storedBenchmark(date: LocalDate, rows: List<GCurvePoint>, days: Int): BigDecimal? {
+        val points = sessionCurve(date, rows) ?: return null
+        if (days <= 0 || points.any { it.yieldPercent.signum() <= 0 }) return null
+        return benchmark(points, days)
+    }
+
     private fun benchmark(points: List<GCurvePoint>, days: Int): BigDecimal? {
         val years = days.toBigDecimal().divide(365.toBigDecimal(), BigMath.MC)
         val low = points.lastOrNull { it.tenorYears <= years } ?: return null
@@ -71,9 +84,7 @@ class BondScreener(
 
     fun select(week: LocalDate, date: LocalDate, need: BondNeed, kinds: Set<String>, horizonYears: Int,
         minimum: BigDecimal, limit: Int, eligible: (BondCandidate) -> Boolean): BondScreen {
-        val points = curve(date).sortedBy { it.tenorYears }
-        require(points.size >= 2 && points.all { it.date == date && it.tenorYears.signum() > 0 } &&
-            points.zipWithNext().all { (a, b) -> a.tenorYears < b.tenorYears })
+        val points = requireNotNull(sessionCurve(date, curve(date)))
         val catalogue = broker.listings().associateBy { it.instrument.classCode to it.instrument.ticker }
         require(catalogue.isNotEmpty())
         val dates = generateSequence(date, MarketCalendar::previousTradingDay).take(20).toList()

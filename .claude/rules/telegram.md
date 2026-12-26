@@ -19,6 +19,9 @@ Reference checked 2026-12-14 at https://core.telegram.org/bots/api (documentatio
   same-date observed totals from reconciled real accounts excluding DFA. Never sum returns or missing totals.
   `/portfolio full` and inline-only `n1:portfolio_details` read the latest stored snapshots without live sync.
   They can be newer than the originating message. Keep the two paths distinct.
+- Keep the review assessment and weekly screen diagnostic local to the archived report.
+  Distinguish an opinion, a preview, a refused proposal, and a sized trade with verified
+  account and instrument. Never infer trade terms on reload from a WATCH or an example lot.
 - `/review latest` is read-only. Expand only cited values from that run's archived fact sheet for
   both Telegram and the web report. Validated headlines, changes and watch entries are independent
   of the decision count. Never derive action buttons, trade terms or recommendations from them.

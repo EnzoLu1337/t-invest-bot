@@ -1,5 +1,26 @@
 # Invest Bot handoff: 2026-12-26
 
+## Actionable recommendations on `feat/actionable-recommendations`
+
+See [recommendation quality](docs/superpowers/plans/2026-12-26-recommendation-quality.md).
+The owner authorized commit, main, push, CI, application deployment, bot checks and
+one paid portfolio review for this release. No change to broker access, policy
+approval, manual watch state or order automation is authorized.
+
+Digest v9 and portfolio review v3 now use class-specific BUY evidence, an exact
+portfolio account and instrument breach for SELL, expected-session quotes and
+original fundamental observation dates. New review archives include local screening
+and trade assessments. Direction, benchmark comparison and verified sandbox
+price differences have separate samples. Handle missing entry proof, publication
+times, splits and price-only bonds conservatively. No schema change.
+
+The combined build passed 1,709 JVM tests in 203 suites including the disposable
+PostgreSQL boot smoke. Two live sandbox checks were skipped. All 36 Mini App tests,
+31 ratings tests and synthetic 375/1366 px browser checks passed. Release scripts
+and the Compose contract passed. Verify the pinned image and isolated database
+restore before deployment. Check one paid review, archived reload, costs and
+status separately. A WATCH-only sample cannot establish investment performance.
+
 ## Recommendation integrity audit and next work
 
 The [remediation plan](docs/superpowers/plans/2026-12-26-recommendation-integrity.md)
@@ -39,8 +60,35 @@ and the worker failure warning. All 35 Mini App tests and 31 ratings tests passe
 Synthetic browser fixtures passed mixed and watch-only views at 375 and 1366 px.
 The full offline build passed 1,675 tests in 202 suites including the disposable
 PostgreSQL boot smoke. Two live sandbox checks were skipped. Release scripts
-and the tracked Compose contract passed. Verify the pinned image and isolated
-ratings browser on the VM, then read /status, /evaluation and /cost in the owner chat.
+and the tracked Compose contract passed.
+
+### Release 58cfc98
+
+Fast-forwarded main and verified origin. All four [CI jobs](https://github.com/EnzoLu1337/t-invest-bot/actions/runs/51932241703)
+passed. The deployed application image is
+`ghcr.io/enzolu1337/t-invest-bot@sha256:944b9ef3d17353051d1bd357af7dd1d72358359e19da243283947eb8256f8f47`.
+The backup, recovery scripts and verification record are in
+`/var/backups/invest/release-58cfc98-20261226-100545/` on the VM. The previous and new
+app passed readiness on an isolated restored database. The evaluation API
+resolved all 35 citations in four observations, without executions, scoring
+or official explanation links. Position, market and cost were FRESH. Calendar,
+dividends, ideas, watch, latest digest and latest review were UNAVAILABLE in
+the isolated configuration. No live authenticated Mini App UI check was made.
+
+Deployed the isolated ratings browser first. Its 31 offline tests, sandbox
+and public CBR/NKR control passed. For the control, use the action code
+before the description, as in the JVM adapter. Deployed the pinned app with
+the same PostgreSQL container. All 65 changesets remained unlocked. No new
+migration was needed. Seven historical projections were unchanged. Health,
+readiness, eight external asset checks and eight anonymous 401s passed.
+Market sync saved 31 bars with no warnings. Temporary resources were removed.
+
+The owner chat returned all four observations in two /evaluation messages,
+including 10 direct facts, two general indicators and 23 comparisons.
+The only /status warning concerned three prior failures without a stage.
+The /cost count stayed at six. No model call, new order or delivery occurred.
+The next eligible lookup is December 27 MSK. Verify the next scheduled
+rating refresh without forcing it. Prior failure stages cannot be recovered.
 
 ## Release fc1f862 and remaining checks
 

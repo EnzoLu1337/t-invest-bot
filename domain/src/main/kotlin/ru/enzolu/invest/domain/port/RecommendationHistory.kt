@@ -1,5 +1,6 @@
 package ru.enzolu.invest.domain.port
 
+import java.time.Instant
 import java.time.LocalDate
 import ru.enzolu.invest.domain.digest.CloseReason
 import ru.enzolu.invest.domain.digest.Recommendation
@@ -16,6 +17,9 @@ data class IssuedRecommendation(
     val version: Int = 1,
     val previousRunId: Long? = null,
     val official: Boolean = false,
+    /** Confirmation and publication belong to the same SENT/OFFICIAL trigger for this issue and UID. */
+    val officialTriggeredAt: Instant? = null,
+    val officialTriggerPublishedAt: Instant? = null,
 ) {
     val closed: Boolean get() = closeReason != null
 }

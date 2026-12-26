@@ -64,8 +64,12 @@
   the final SENT transition. Recalculate account cash after excluding invalid reviews.
   Reconfirmation preserves original issue time and execution history. Repeated BUY
   needs a newer scoped observation and a different normalized rationale.
-  A sale needs instrument-specific LIMIT_EXCESS. A purchase needs same-day fixed
-  BOND_YIELD and CURVE_YIELD evidence. Apply per-piece accrued interest exactly once.
+  A sale needs LIMIT_EXCESS for the same instrument and account. Require the actual
+  valuation statement to cite class-specific proof. Shares use positive broker P/E
+  or dividend yield. Funds use a current RUB-per-unit close. Fixed-rate bonds need
+  same-day issue and matching curve yields. Match a held issue to the reference
+  tenor by local duration and a candidate to its own scoped curve observation.
+  Apply per-piece accrued interest exactly once.
   Match operations strictly after the official run finished_at, including sold-out UIDs.
   Preserve the close reason from its own SENT run. EXPIRED and INVALIDATED have no
   quantity or price. EXECUTED needs positive quantity but may lack a RUB price. Never
@@ -74,6 +78,17 @@
   may become a WATCH row. Keep all review explanations, reject conflicting actions or accounts
   before sizing, and stage at most one lifecycle row per UID per run. A reminder never changes
   a user watch or implies exercise.
+- Score direction and excess over the signed benchmark separately. A tie is not a win.
+  Keep price-only bonds and unconfirmed conditional entries out of both denominators.
+  A trigger alone has no entry price. Use the same Moscow day for an entry and its
+  index, before the endpoint. Never construct an inverse portfolio for SELL drawdown.
+  A sandbox price comparison needs a unique matched official RUB receipt with verified
+  instrument, units, side, limit, execution day and quantity. Exclude fees, taxes and
+  distributions from this explicitly gross figure. Never call it portfolio income.
+  A conditional fill must follow the actual OFFICIAL trigger and its publication.
+  Load InstrumentActionsSource once per snapshot. Fail closed on unknown actions
+  or a split in (issue Moscow date, first common endpoint Moscow date]. Preserve
+  the card and receipt, count unverifiedUnits separately from missing prices.
 - Combined plans require one decision per UID. The long-only concentration search and
   lowest-priority cash trimming assume independent sale proceeds. Never accept overrides
   directly from a proposed trade. TradePlan needs filtered local evidence and a reconciled
@@ -89,7 +104,11 @@
   exclusions and hard exposure limits before display. Keep the public shortlist independent of
   holdings. Never promote a screening score to a purchase decision or mutate manual watches.
   Compare broker ROE and yield within each native field only, without inferring their display scale.
-  See docs/policy.md for the two-pass ranking and evidence windows.
+  A nonempty non-default shortlist without any usable listing and turnover window
+  must not consume the week. Retain the worker cooldown. An empty shortlist or a
+  fully screened set rejected by policy or liquidity may finish with zero picks.
+  The 250-session drawdown flag is risk only. Exclude it from all share scores, including
+  saved screens, comparisons and review evidence. See docs/policy.md for ranking windows.
 - Weekly share, bond and fund screens share one candidate budget. Count saved rows even when the
   current report hides them. Keep issue lookups independent of holdings and watchlists.
   `FinancialReviewJob` calls `ShareIdeas.report(start = true)` after the two financial refreshes.

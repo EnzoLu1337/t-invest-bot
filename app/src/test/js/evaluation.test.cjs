@@ -66,3 +66,41 @@ test("watch cards separate comparative facts and never suggest an execution or a
   assert.match(text, /MOEX/);
   assert.doesNotMatch(text, /REVIEW_ACTION|Sandbox|Исполнение|Заблокирована|Доходность рекомендации/);
 });
+
+test("direction, relative performance and observed sandbox difference use separate samples", (t) => {
+  const { create } = require("../../main/resources/static/web/evaluation.js");
+  const element = () => ({ appendChild() {}, replaceChildren() {}, style: {} });
+  const doc = global.document;
+  global.document = { createElement: element };
+  t.after(() => { if (doc === undefined) delete global.document; else global.document = doc; });
+  const output = [];
+  create({
+    panels: { evaluation: element() },
+    evaluationView: { instrument: "all", action: "all", status: "all" },
+    filterBar() {}, filterOptions: values => values,
+    text: (_, __, value) => output.push(value),
+    metricGrid() {}, sectionHeading() {}, formatPercent: x => x ?? "—", formatAmount: String,
+  }).renderEvaluation({ from: day, through: day, total: 4, ready: 3, unverifiedUnits: 1,
+    forecastExcess: "-0.01", hits: 1, hitSamples: 2, hitRate: "0.5", benchmarkHits: 0, benchmarkSamples: 2, benchmarkHitRate: "0",
+    noEntry: 1, sandboxPriceSamples: 1, sandboxPriceAdvantageRub: "-25",
+    recommendations: [
+      { code: "TEST", action: "SELL", currentStatus: "EXECUTED", forecastReturn: "0.02", hit: true,
+        benchmarkHit: false, sandboxPriceAdvantageRub: "-25" },
+      { code: "SPLIT", action: "BUY", unverifiedUnits: true, evaluationStatus: "INSUFFICIENT_DATA" },
+      { code: "WAIT", action: "BUY", currentStatus: "EXECUTED", noEntry: true, forecastReturn: "invalid" },
+    ],
+  });
+  const text = output.join("\n");
+  assert.match(text, /Среднее превышение\n-1,00 п\. п\./);
+  assert.match(text, /Направление верно\n0.5 \(1\/2\)/);
+  assert.match(text, /Лучше индекса\n0 \(0\/2\)/);
+  assert.match(text, /Лучше индекса\nнет/);
+  assert.match(text, /Недостаточно данных об исполнении в песочнице · 1/);
+  assert.match(text, /На исходном счёте сделка исполнена/);
+  assert.match(text, /В песочнице не подтверждены цена и дата исполнения до горизонта оценки/);
+  assert.doesNotMatch(text, /invalid/);
+  assert.match(text, /Не удалось сопоставить цены из-за возможного дробления · 1/);
+  assert.match(text, /Нужна сверка дроблений/);
+  assert.match(text, /-25 ₽/);
+  assert.match(text, /без комиссий и выплат/i);
+});

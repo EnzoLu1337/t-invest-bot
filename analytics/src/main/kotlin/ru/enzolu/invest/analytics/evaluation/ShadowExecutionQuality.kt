@@ -16,12 +16,16 @@ data class ShadowExecutionQuality(
 )
 
 object ShadowExecutionEvaluator {
-    fun evaluate(order: ShadowOrder): ShadowExecutionQuality = evaluate(
-        order.side, order.bond, order.referencePrice, SandboxOrderReceipt(
-            order.brokerOrderId ?: order.idempotencyKey, order.requestedLots, order.executedLots, order.status.name,
-            order.executedPrice, order.receivedAt ?: order.createdAt, order.executedCurrency,
-        ),
-    )
+    fun evaluate(order: ShadowOrder): ShadowExecutionQuality {
+        val id = order.brokerOrderId
+        val received = order.receivedAt
+        if (id.isNullOrBlank() || received == null) {
+            return ShadowExecutionQuality(ShadowFillStatus.UNKNOWN, fillRatio(order.executedLots, order.requestedLots), null)
+        }
+        return evaluate(order.side, order.bond, order.referencePrice, SandboxOrderReceipt(
+            id, order.requestedLots, order.executedLots, order.status.name, order.executedPrice, received, order.executedCurrency,
+        ))
+    }
 
     fun evaluate(intent: ShadowOrderIntent, receipt: SandboxOrderReceipt): ShadowExecutionQuality {
         require(receipt.requestedLots == intent.quantityLots)
@@ -30,7 +34,7 @@ object ShadowExecutionEvaluator {
 
     private fun evaluate(side: TradeSide, bond: Boolean, reference: BigDecimal,
         receipt: SandboxOrderReceipt): ShadowExecutionQuality {
-        val ratio = BigDecimal(receipt.executedLots).divide(BigDecimal(receipt.requestedLots), SCALE, RoundingMode.HALF_EVEN)
+        val ratio = fillRatio(receipt.executedLots, receipt.requestedLots)
         val status = when {
             receipt.executedLots == 0L && receipt.status.contains("REJECT", ignoreCase = true) -> ShadowFillStatus.REJECTED
             receipt.executedLots == 0L -> ShadowFillStatus.UNKNOWN
@@ -47,6 +51,9 @@ object ShadowExecutionEvaluator {
         }
         return ShadowExecutionQuality(status, ratio, slippage)
     }
+
+    private fun fillRatio(executed: Long, requested: Long) =
+        BigDecimal(executed).divide(BigDecimal(requested), SCALE, RoundingMode.HALF_EVEN)
 
     private const val SCALE = 12
 }

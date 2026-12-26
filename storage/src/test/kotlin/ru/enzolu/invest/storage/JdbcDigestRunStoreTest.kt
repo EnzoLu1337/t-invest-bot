@@ -295,6 +295,56 @@ class JdbcDigestRunStoreTest @Autowired constructor(
     }
 
     @Test
+    fun `sandbox history keeps both timestamps of the exact sent official trigger and ignores review triggers`() {
+        val history = JdbcRecommendationHistory(JdbcClient.create(dataSource))
+        val issued = date.atTime(19, 0).atZone(java.time.ZoneId.of("Europe/Moscow")).toInstant()
+        val terms = TradeTerms(4, 1, "A1", 1, 1, 1, "500".toBigDecimal(), "200".toBigDecimal(),
+            "300".toBigDecimal(), "200".toBigDecimal(), issued, "MCFTR", "4000".toBigDecimal(),
+            ru.enzolu.invest.domain.policy.Confidence.HIGH, false, false,
+            PriceLevels("190".toBigDecimal(), "200".toBigDecimal()))
+        val drafts = listOf("FIRST", "SECOND").mapIndexed { index, code ->
+            RecommendationDraft(InstrumentUid("trigger-$date-$code"), code, Advice.BUY,
+                InvestmentThesis(Stance.POSITIVE, "Рост", null, 30), date.plusDays(5), listOf("F1"),
+                "Тезис", "Риск", "Оценка", trade = terms.copy(ordinal = 4 + index))
+        }
+        val issueId = requireNotNull(store().tryWithDate(date) {
+            val run = it.start(DigestRunKind.MANUAL, DigestRole.OFFICIAL, issued, destination)
+            it.rendered(run.id, archive().copy(recommendations = drafts), listOf("issue"))
+            it.beginPart(run.id, 1, issued)
+            it.confirmPart(run.id, 1, 100, issued)
+            run.id
+        })
+        val next = date.plusDays(1)
+        val confirmed = issued.plusSeconds(86400)
+        val published = confirmed.plusSeconds(6 * 3600)
+        val trigger = TradeTrigger(issueId, drafts.first().uid, confirmed)
+        val officialId = requireNotNull(store().tryWithDate(next) {
+            val before = confirmed.minusSeconds(30)
+            val review = it.start(DigestRunKind.REVIEW, DigestRole.REVIEW, before, destination)
+            it.publishReview(review.id, archive().copy(tradeTriggers = listOf(trigger.copy(at = before))), before)
+            val official = it.start(DigestRunKind.MANUAL, DigestRole.OFFICIAL, confirmed, destination)
+            it.rendered(official.id, archive().copy(tradeTriggers = listOf(trigger)), listOf("trigger"))
+            official.id
+        })
+        fun rows(through: LocalDate) = history.issuedDetailed(date, through).filter { it.runId == issueId }
+            .associateBy { it.draft.code }
+        val reviewed = rows(next).getValue("FIRST")
+        reviewed.triggered shouldBe true
+        reviewed.officialTriggeredAt shouldBe null
+        reviewed.officialTriggerPublishedAt shouldBe null
+        store().tryWithDate(next) {
+            it.beginPart(officialId, 1, confirmed)
+            it.confirmPart(officialId, 1, 101, published)
+        }
+        rows(next).getValue("FIRST").officialTriggeredAt shouldBe null
+        val visible = rows(next.plusDays(1))
+        visible.getValue("FIRST").officialTriggeredAt shouldBe confirmed
+        visible.getValue("FIRST").officialTriggerPublishedAt shouldBe published
+        visible.getValue("SECOND").officialTriggeredAt shouldBe null
+        visible.getValue("SECOND").officialTriggerPublishedAt shouldBe null
+    }
+
+    @Test
     fun `sold out holdings remain trackable until an official settlement is delivered`() {
         val history = JdbcRecommendationHistory(org.springframework.jdbc.core.simple.JdbcClient.create(dataSource))
         val uid = InstrumentUid("settlement-$date")

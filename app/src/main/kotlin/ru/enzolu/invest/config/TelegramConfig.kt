@@ -157,7 +157,7 @@ class TelegramConfig {
             } catch (_: Exception) {
                 throw IllegalArgumentException("OmniRoute ideas configuration is invalid")
             }
-        } else null, lifecycle, watchlist)
+        } else null, lifecycle, watchlist, storedCurve = store.gCurve::findOn)
 
     @Bean
     fun financialReviewJob(ideas: ShareIdeas, monitor: FinancialMonitor, fundamentals: FundamentalsMonitor,

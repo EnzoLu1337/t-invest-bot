@@ -13,10 +13,12 @@ import kotlinx.serialization.json.putJsonObject
 import ru.enzolu.invest.domain.digest.DecisionRequest
 import ru.enzolu.invest.domain.digest.DecisionSet
 import ru.enzolu.invest.domain.digest.Fact
+import ru.enzolu.invest.domain.digest.FactMetric
 import ru.enzolu.invest.domain.digest.EvidenceStatement
 import ru.enzolu.invest.domain.digest.FactValue
 import ru.enzolu.invest.domain.digest.WatchEntry
 import ru.enzolu.invest.domain.digest.ReviewDecision
+import ru.enzolu.invest.domain.instrument.InstrumentType
 import ru.enzolu.invest.domain.review.ReviewAction
 import tools.jackson.core.StreamReadFeature
 import tools.jackson.databind.DeserializationFeature
@@ -60,6 +62,18 @@ internal object DecisionJson {
             require(code.matches(publicCode))
         }
         request.facts.forEach(::checkFact)
+        request.instrumentTypes.forEach { (ref, type) ->
+            require(ref in request.heldInstrumentRefs || ref in request.candidateInstrumentRefs)
+            require(type != InstrumentType.CURRENCY)
+        }
+        request.bondCurveRefs.forEach { (issueId, curveId) ->
+            val issue = requireNotNull(request.facts.singleOrNull { it.id == issueId })
+            val curve = requireNotNull(request.facts.singleOrNull { it.id == curveId })
+            require(issue.metric == FactMetric.BOND_YIELD && issue.instrumentRef in request.heldInstrumentRefs &&
+                request.instrumentTypes[issue.instrumentRef] == InstrumentType.BOND)
+            require(curve.metric == FactMetric.CURVE_YIELD && curve.date == issue.date &&
+                curve.instrumentRef == null && curve.accountRef == null)
+        }
         request.screenedCandidates.forEach { row ->
             account(row.accountRef)
             instrument(row.instrumentRef)
@@ -104,6 +118,16 @@ internal object DecisionJson {
         }
         if (request.candidateInstrumentRefs.isNotEmpty()) {
             putJsonArray("candidateInstrumentRefs") { request.candidateInstrumentRefs.sorted().forEach { add(JsonPrimitive(it)) } }
+        }
+        if (request.instrumentTypes.isNotEmpty()) {
+            putJsonObject("instrumentTypes") {
+                request.instrumentTypes.toSortedMap().forEach { (ref, type) -> put(ref, type.name) }
+            }
+        }
+        if (request.bondCurveRefs.isNotEmpty()) {
+            putJsonObject("bondCurveRefs") {
+                request.bondCurveRefs.toSortedMap().forEach { (issue, curve) -> put(issue, curve) }
+            }
         }
         if (request.screenedCandidates.isNotEmpty()) {
             putJsonArray("screenedCandidates") {

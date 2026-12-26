@@ -45,6 +45,60 @@ class RecommendationEvaluationTest {
     }
 
     @Test
+    fun `selling an existing position does not create an inverse price portfolio`() {
+        val result = RecommendationEvaluator.evaluate(
+            RecommendationEvaluationInput(uid, "SBER", Advice.SELL, issued, 2, 100.toBigDecimal(), 200.toBigDecimal()),
+            listOf(observation("2026-12-02", "150", "201"), observation("2026-12-03", "95", "202")),
+        )
+
+        result.maxDrawdown.shouldBeNull()
+        RecommendationEvaluator.report(listOf(result)).averageDrawdown.shouldBeNull()
+    }
+
+    @Test
+    fun `an entry cannot borrow a later index close or follow the evaluation endpoint`() {
+        val input = RecommendationEvaluationInput(uid, "SBER", Advice.BUY, issued, 2, 100.toBigDecimal(), 200.toBigDecimal(),
+            executedAt = issued.plusSeconds(86400), executedPrice = 98.toBigDecimal())
+        val closes = listOf(observation("2026-12-03", "110", "200"), observation("2026-12-04", "115", "202"))
+
+        RecommendationEvaluator.evaluate(input, closes).signal.shouldBeNull()
+        RecommendationEvaluator.evaluate(input.copy(executedAt = issued.plusSeconds(3 * 86400)), closes).signal.shouldBeNull()
+    }
+
+    @Test
+    fun `a gain may trail the index while selling a rising laggard can beat it and ties never win`() {
+        val input = RecommendationEvaluationInput(uid, "SBER", Advice.BUY, issued, 1, 100.toBigDecimal(), 200.toBigDecimal())
+        val rising = listOf(observation("2026-12-02", "105", "220"))
+        val buy = RecommendationEvaluator.evaluate(input, rising)
+        val sale = RecommendationEvaluator.evaluate(input.copy(action = Advice.SELL), rising)
+        val tie = RecommendationEvaluator.evaluate(input, listOf(observation("2026-12-02", "110", "220")))
+        val bond = RecommendationEvaluator.evaluate(input.copy(priceOnly = true), rising)
+        val pending = RecommendationEvaluator.evaluate(input, emptyList())
+        val report = RecommendationEvaluator.report(listOf(buy, sale, tie, bond, pending))
+
+        listOf(buy, sale, tie, bond, pending).map { it.hit } shouldBe listOf(true, false, true, null, null)
+        listOf(buy, sale, tie, bond, pending).map { it.benchmarkHit } shouldBe listOf(false, true, false, null, null)
+        report.hits shouldBe 2
+        report.benchmarkHits shouldBe 1
+        report.benchmarkSamples shouldBe 3
+        report.benchmarkHitRate shouldBe BigDecimal("0.333333333333")
+        report.byAction.single { it.key == "SELL" }.benchmarkHitRate shouldBe BigDecimal("1.000000000000")
+        report.sandboxPriceSamples shouldBe 0
+        report.sandboxPriceAdvantageRub.shouldBeNull()
+        RecommendationEvaluator.report(listOf(bond, pending)).benchmarkHitRate.shouldBeNull()
+    }
+
+    @Test
+    fun `drawdown starts at the issue and ignores earlier and later sessions`() {
+        val input = RecommendationEvaluationInput(uid, "SBER", Advice.BUY, issued, 2, 100.toBigDecimal(), 200.toBigDecimal())
+        val series = listOf(observation("2026-11-30", "1", "200"), observation("2026-12-01", "30", "200"),
+            observation("2026-12-02", "90", "200"), observation("2026-12-03", "110", "200"),
+            observation("2026-12-04", "1", "200"))
+
+        RecommendationEvaluator.evaluate(input, series).maxDrawdown shouldBe BigDecimal("-0.100000000000")
+    }
+
+    @Test
     fun `missing horizon stays pending and does not become zero`() {
         val result = RecommendationEvaluator.evaluate(
             RecommendationEvaluationInput(uid, "SBER", Advice.BUY, issued, 30,

@@ -5,6 +5,7 @@ import ru.enzolu.invest.digest.decision.CandidateBuyContext
 import ru.enzolu.invest.digest.decision.allowsCandidate
 import ru.enzolu.invest.digest.analysis.MarketCalendar
 import ru.enzolu.invest.digest.decision.hasCurrentQuote
+import ru.enzolu.invest.digest.decision.currentForCandidate
 import ru.enzolu.invest.domain.digest.FactMetric
 import ru.enzolu.invest.domain.digest.Fact
 import ru.enzolu.invest.domain.instrument.InstrumentType
@@ -103,6 +104,10 @@ class ReviewCandidateBuilder {
         value = (fact.value as? ru.enzolu.invest.domain.digest.FactValue.Decimal)?.amount,
         coverage = when {
             input.research.withheld.any { it.id == fact.id } -> ReviewCoverage.UNAVAILABLE
+            sourceOverride == ReviewEvidenceSource.CANDIDATE_SCREEN ||
+                fact.metric == FactMetric.PE_RATIO || fact.metric == FactMetric.DIVIDEND_YIELD ->
+                if (fact.currentForCandidate(input.sheet.date, MarketCalendar.expectedCloseDate(input.sheet.capturedAt)))
+                    ReviewCoverage.VERIFIED else ReviewCoverage.PARTIAL
             fact.metric == FactMetric.CLOSE_TO ->
                 if (fact.date == MarketCalendar.expectedCloseDate(input.sheet.capturedAt)) ReviewCoverage.VERIFIED
                 else ReviewCoverage.PARTIAL

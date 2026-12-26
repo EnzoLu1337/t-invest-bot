@@ -12,6 +12,8 @@ import org.junit.jupiter.api.Test
 import ru.enzolu.invest.analytics.consistency.ConsistencyReport
 import ru.enzolu.invest.analytics.policy.PortfolioState
 import ru.enzolu.invest.analytics.portfolio.InstrumentActions
+import ru.enzolu.invest.domain.digest.FactMetric
+import ru.enzolu.invest.domain.digest.FactValue
 import ru.enzolu.invest.domain.port.IdeaAdvisor
 import ru.enzolu.invest.domain.port.IdeaCase
 import ru.enzolu.invest.domain.port.IdeaThesis
@@ -61,6 +63,7 @@ import ru.enzolu.invest.domain.instrument.ProfileField
 import ru.enzolu.invest.domain.instrument.ProfileSource
 import ru.enzolu.invest.domain.policy.FactorTag
 import ru.enzolu.invest.digest.render.ShareIdeas
+import ru.enzolu.invest.digest.render.WeeklyScreenStatus
 import ru.enzolu.invest.domain.instrument.InstrumentUid
 import ru.enzolu.invest.domain.market.DailyBar
 import ru.enzolu.invest.domain.market.QuoteUnit
@@ -99,6 +102,7 @@ import ru.enzolu.invest.domain.portfolio.PortfolioSnapshot
 
 class ShareIdeasTest {
     private val now = Instant.parse("2026-12-17T09:00:00Z")
+    private val evening = Instant.parse("2026-12-17T16:15:00Z")
     private val cash = Money.of("100", CurrencyCode.RUB)
     private val account = Account(1, "private", AccountKind.REAL, "private", true, BrokerAccountType.IIS)
     private val snapshot = PortfolioSnapshot(1, LocalDate.parse("2026-12-17"), now, cash, cash, emptyList())
@@ -122,7 +126,9 @@ class ShareIdeasTest {
         }
     }
     private var requests = 0
+    private var publicCodes = setOf("ABC", "DEF", "GHI")
     private var fail = false
+    private var shareSessions = 20
     private var overrides = OverridesLoad.Loaded(emptyMap())
     private val watched = mutableListOf<Watched>()
     private val jobs = mutableListOf<Runnable>()
@@ -142,20 +148,36 @@ class ShareIdeasTest {
     }
     private var grade: String? = "A-.ru"
     private var verifiedBond = false
+    private var bondUpdated = now.minusSeconds(86400)
+    private val dailyReads = mutableListOf<Pair<String, LocalDate>>()
+    private var dailyBars: (DailyBar) -> List<DailyBar> = { listOf(it) }
+    private fun List<DailyBar>.session(from: LocalDate, end: LocalDate): List<DailyBar> {
+        if (from != end) return this
+        dailyReads.add(first().secid to end)
+        return dailyBars(first())
+    }
+    private var bondDuration: Int? = 730
+    private var bondYield = 15.toBigDecimal()
+    private var liveCurveReads = 0
+    private val storedCurveDates = mutableListOf<LocalDate>()
+    private var storedCurve: (LocalDate) -> List<GCurvePoint> = { date ->
+        listOf(1, 3).map { GCurvePoint(date, it.toBigDecimal(), 14.toBigDecimal()) }
+    }
     private fun screener(corporate: Boolean): BondScreener {
         val listing = if (corporate) issue.copy(classCode = "TQCB", ticker = "RU0000000011",
             isin = "RU0000000011", sector = "energy") else issue
         val quoted = if (verifiedBond) listing.copy(nominal = Money.of("1000", CurrencyCode.RUB),
-            updatedAt = now.minusSeconds(86400), bondTickPoints = "0.01".toBigDecimal()) else listing
+            updatedAt = bondUpdated, bondTickPoints = "0.01".toBigDecimal()) else listing
         return BondScreener({ listOf(BondListing(quoted, true)) }, { board, date ->
             board shouldBe listing.classCode
             boards++
             listOf(BondClose(listing.ticker, date.plusYears(3), 15.toBigDecimal(), 730, 5000000.toBigDecimal()))
-        }, { date -> listOf(1, 3).map { GCurvePoint(date, it.toBigDecimal(), 14.toBigDecimal()) } },
+        }, { date -> liveCurveReads++; listOf(1, 3).map { GCurvePoint(date, it.toBigDecimal(), 14.toBigDecimal()) } },
             { SecurityInfo(it.ticker, "1228", null, null, false, false, now, if (corporate) "exchange_bond" else "ofz_bond", qualifiedOnly = false) },
-            { item, _, end -> generateSequence(end, ru.enzolu.invest.digest.analysis.MarketCalendar::previousTradingDay)
+            { item, from, end -> generateSequence(end, ru.enzolu.invest.digest.analysis.MarketCalendar::previousTradingDay)
                 .take(20).map { DailyBar(item.ticker, item.classCode, it, 100.toBigDecimal(), QuoteUnit.PERCENT_OF_NOMINAL,
-                    5000000.toBigDecimal(), if (verifiedBond) 15.toBigDecimal() else null, 15.toBigDecimal(), 730) }.toList()
+                    5000000.toBigDecimal(), if (verifiedBond) 15.toBigDecimal() else null, bondYield, bondDuration) }
+                .toList().session(from, end)
             }, if (corporate) { _ -> Unit } else null, { isin ->
                 grade?.let { RatingCheck(isin, now, listOf(IssueRating("НКР", it, snapshot.tradingDate, "TBND", "NW",
                     "https://ratings.ru/ratings/press-releases/issue/", now))) }
@@ -176,9 +198,10 @@ class ShareIdeasTest {
         (1..6).map { FundListing(InstrumentUid("f$it"), "FUND$it", "isin$it", "Test <fund>", null, null,
             it == 1, it != 2, null) }
     }, { ticker, _ -> SecurityInfo(ticker, "issuer", null, null, false, false, now,
-        "exchange_ppif", qualifiedOnly = false) }, { code, _, end ->
+        "exchange_ppif", qualifiedOnly = false) }, { code, from, end ->
         generateSequence(end, ru.enzolu.invest.digest.analysis.MarketCalendar::previousTradingDay)
-            .take(20).map { DailyBar(code, "TQBR", it, 1.toBigDecimal(), QuoteUnit.CURRENCY, 50000000.toBigDecimal()) }.toList()
+            .take(20).map { DailyBar(code, "TQBR", it, 1.toBigDecimal(), QuoteUnit.CURRENCY, 50000000.toBigDecimal()) }
+            .toList().session(from, end)
     })
     private val candidateRows = mutableListOf<WatchCandidate>()
     private val candidateStore = object : Watchlist {
@@ -276,17 +299,19 @@ class ShareIdeasTest {
         screenClock: Clock = clock,
         accountRows: () -> List<StoredAccount>,
     ) = ShareIdeas(accountRows, { watched }, { view }, repo,
-        ShareScreener({ requests++; check(!fail) { "private-error" }; setOf("ABC", "DEF", "GHI") }, { codes ->
+        ShareScreener({ requests++; check(!fail) { "private-error" }; publicCodes }, { codes ->
             codes.mapIndexed { i, code -> ShareMetric(InstrumentUid(code), code, code, "financial", false,
                 (i+1).toBigDecimal(), 5.toBigDecimal(), null, null) }
         }, { code -> SecurityInfo(code, "issuer", null, null, false, false, now, qualifiedOnly = false) },
-        { code, _, end -> generateSequence(end, ru.enzolu.invest.digest.analysis.MarketCalendar::previousTradingDay)
-            .take(20).map { DailyBar(code, "TQBR", it, 1.toBigDecimal(), QuoteUnit.CURRENCY, 50000000.toBigDecimal()) }.toList()
+        { code, from, end -> generateSequence(end, ru.enzolu.invest.digest.analysis.MarketCalendar::previousTradingDay)
+            .take(shareSessions).map { DailyBar(code, "TQBR", it, 1.toBigDecimal(), QuoteUnit.CURRENCY, 50000000.toBigDecimal()) }
+            .toList().session(from, end)
         }, { InstrumentActions(emptyList()) }), screenClock, { jobs.add(it) }, { overrides },
         bondRepo, bondScreen, { codes -> codes.map { code ->
             BondSchedule(code, CurrencyCode.RUB, emptyList(), listOf(Amortization(
                 snapshot.tradingDate.plusDays(maturity), 100.toBigDecimal(), true)), emptyList(), now)
-        } }, fundRepo, fundScreen, research, insights, advisor, lifecycle, candidateStore)
+        } }, fundRepo, fundScreen, research, insights, advisor, lifecycle, candidateStore,
+        storedCurve = { date -> storedCurveDates.add(date); storedCurve(date) })
 
     @Test
     fun `shared ranking reads saved candidates without publishing blocked or excluded rows`() {
@@ -342,6 +367,52 @@ class ShareIdeasTest {
         ScreenCandidate(InstrumentUid("ABC"), ticker, isin, "financial", "issuer", false,
             1.toBigDecimal(), 5.toBigDecimal(), 100.toBigDecimal(), null, reasons)
 
+    private fun reviewScreenStatus(): WeeklyScreenStatus {
+        val statuses = mutableListOf<WeeklyScreenStatus>()
+        service.reviewCandidates(now, mapOf(1L to "A1")) { statuses.add(it) }
+        return statuses.single()
+    }
+
+    @Test
+    fun `review distinguishes missing stale empty eligible and filtered weekly screens without starting selection`() {
+        val week = FinancialObservation.weekOf(now)
+        val share = candidate("ABC", "ABC", setOf("PE"))
+        reviewScreenStatus() shouldBe WeeklyScreenStatus.NO_SCREEN
+        previousStored = ShareScreen(week.minusDays(7), shareDay.minusDays(7), ShareNeed.UNDERWEIGHT, 3, 3, 1, listOf(share))
+        reviewScreenStatus() shouldBe WeeklyScreenStatus.STALE
+        stored = ShareScreen(week, shareDay, ShareNeed.UNDERWEIGHT, 3, 3, 1, emptyList())
+        reviewScreenStatus() shouldBe WeeklyScreenStatus.EMPTY
+        stored = stored!!.copy(candidates = listOf(share))
+        reviewScreenStatus() shouldBe WeeklyScreenStatus.ELIGIBLE
+        watched.add(Watched(share.uid, share.ticker, "TQBR", share.isin))
+        reviewScreenStatus() shouldBe WeeklyScreenStatus.FILTERED
+        jobs.size shouldBe 0
+        requests shouldBe 0
+        service.lastScreenState() shouldBe "IDLE"
+    }
+
+    @Test
+    fun `saved share drawdown remains visible without inflating ranking review evidence or lifecycle score`() {
+        val week = FinancialObservation.weekOf(now)
+        val share = candidate("ABC", "ABC", setOf("PE", "ROE", "LIQUID", "DRAWDOWN"))
+            .copy(turnover = 50_000_000.toBigDecimal(), drawdown = "-0.10".toBigDecimal())
+        stored = ShareScreen(week, shareDay, ShareNeed.UNDERWEIGHT, 3, 3, 1, listOf(share))
+
+        service.rankingCandidates(now).single().score shouldBe 3
+        val review = service.reviewCandidates(now, mapOf(1L to "A1")).single()
+        review.attributes["screenScore"] shouldBe "3"
+        review.evidence.single().value shouldBe 3.toBigDecimal()
+        review.attributes["drawdown"] shouldBe "-0.10"
+        service.recordOfficialLifecycle(now)
+        lifecycleRows.single().score shouldBe 3
+        val text = service.report(false)
+        text shouldContain "3 из 5 баллов"
+        text shouldContain "Риск"
+        text shouldContain "250 сессий"
+        stored!!.candidates.single() shouldBe share
+        jobs.size shouldBe 0
+    }
+
     @Test
     fun `official lifecycle persists visible transitions and remains duplicate safe`() {
         val week = FinancialObservation.weekOf(now)
@@ -394,7 +465,10 @@ class ShareIdeasTest {
     }
 
     @Test fun `only explicit refresh schedules work and weekly list is rechecked on read`() {
-        service.report(false) shouldContain "нет отбора"
+        val missing = service.report(false)
+        missing shouldContain "нет отбора"
+        missing shouldContain "акции, облигации, фонды"
+        missing shouldContain "/ideas screen"
         service.lastScreen().detail shouldContain "после запуска бота"
         service.lastScreenState() shouldBe "IDLE"
         jobs.size shouldBe 0
@@ -946,7 +1020,7 @@ class ShareIdeasTest {
         jobs.size shouldBe 1
     }
 
-    @Test fun `screened bond stores exact dated quote and only uses its curve for valuation`() {
+    private fun verifiedBondIdeas(): ShareIdeas {
         verifiedBond = true
         view = view.copy(state = PortfolioState(emptyList(), 100000.toBigDecimal()))
         val selected = service(screener(false))
@@ -957,15 +1031,171 @@ class ShareIdeasTest {
         reviews[index] = reviews[index].copy(quote = reviews[index].quote.copy(price = 100.toBigDecimal()))
         val screen = requireNotNull(bonds)
         bonds = screen.copy(candidates = screen.candidates.map { it.copy(liquid = true) })
+        return selected
+    }
+
+    @Test fun `1915 digest uses the new main close of each asset class while the board still shows yesterday`() {
+        bondUpdated = now
+        publicCodes = setOf("ABC", "DEF", "GHI", "JKL", "MNO")
+        watched.add(Watched(InstrumentUid("DEF"), "DEF", "TQBR", "DEF"))
+        val selected = verifiedBondIdeas()
+        val originals = reviews.toList()
+        dailyBars = { bar ->
+            val close = when (bar.secid) {
+                "ABC" -> 7
+                "DEF" -> error("private-error")
+                issue.ticker -> 99
+                else -> 2
+            }
+            listOf(bar.copy(close = close.toBigDecimal()))
+        }
+        val day = snapshot.tradingDate
+        val contexts = selected.candidateBuyContexts(evening, mapOf(1L to "A1")).values.associateBy { it.binding.code }
+        val share = contexts.getValue("ABC")
+        val bond = contexts.getValue(issue.ticker)
+        val fund = contexts.getValue("FUND3")
+        share.priceRub.compareTo(7.toBigDecimal()) shouldBe 0
+        bond.priceRub.compareTo(1005.toBigDecimal()) shouldBe 0
+        fund.priceRub.compareTo(2.toBigDecimal()) shouldBe 0
+        share.attributes["checkPrice"] shouldBe "7"
+        bond.attributes["checkPrice"] shouldBe "99"
+        fund.attributes["checkPrice"] shouldBe "2"
+        fund.attributes["price"] shouldBe "2"
+        for (context in listOf(share, bond, fund)) {
+            val close = context.facts.single { it.metric == FactMetric.CLOSE_TO }
+            close.date shouldBe day
+            close.fetchedAt shouldBe null
+            close.observedAt shouldBe null
+            (close.value as FactValue.Decimal).amount.compareTo(context.priceRub) shouldBe 0
+            context.tradeEvidence.getValue(close.id).date shouldBe day
+        }
+        requireNotNull(bond.bondQuote).date shouldBe day
+        bond.facts.map { it.date }.distinct() shouldBe listOf(day)
+        storedCurveDates shouldBe listOf(day)
+        dailyReads.map { it.second }.distinct() shouldBe listOf(day)
+        reviews shouldBe originals
+        selected.candidateBuyContexts(evening.plusSeconds(60), mapOf(1L to "A1"))
+        dailyReads.count { it.first == "ABC" } shouldBe 1
+        dailyReads.count { it.first == "DEF" } shouldBe 1
+        requests shouldBe 1
+    }
+
+    @Test fun `same session cross checks are decimal comparisons and never tolerate a price change`() {
+        val selected = verifiedBondIdeas()
+        for (i in reviews.indices) {
+            val item = reviews[i]
+            val price = if (item.uid == issue.uid) "100.00" else "1.00"
+            reviews[i] = item.copy(quote = item.quote.copy(price = price.toBigDecimal()))
+        }
+        fun assets() = selected.candidateBuyContexts(now, mapOf(1L to "A1")).values.map { it.instrument.type }.toSet()
+        assets() shouldBe setOf(InstrumentType.SHARE, InstrumentType.BOND, InstrumentType.ETF)
+        for (i in reviews.indices) {
+            val item = reviews[i]
+            reviews[i] = item.copy(quote = item.quote.copy(price = item.quote.price + 1.toBigDecimal()))
+        }
+        assets() shouldBe emptySet()
+    }
+
+    @Test fun `evening rejects missing stale duplicate zero volume and mismatched market bars without carrying a price forward`() {
+        bondUpdated = now
+        val selected = verifiedBondIdeas()
+        val alternatives: List<(DailyBar) -> List<DailyBar>> = listOf(
+            { emptyList() },
+            { listOf(it.copy(date = shareDay)) },
+            { listOf(it, it) },
+            { listOf(it.copy(tradedValue = 0.toBigDecimal())) },
+            { listOf(it.copy(tradedValue = null)) },
+            { listOf(it.copy(unit = QuoteUnit.POINTS)) },
+            { listOf(it.copy(secid = "WRONG")) },
+            { listOf(it.copy(board = "WRONG")) },
+        )
+        for (bars in alternatives) {
+            dailyBars = bars
+            val restarted = service(screener(false))
+            restarted.candidateBuyContexts(evening, mapOf(1L to "A1")).isEmpty() shouldBe true
+        }
+        dailyBars = { listOf(it) }
+        for (i in reviews.indices) {
+            val record = reviews[i]
+            reviews[i] = record.copy(quote = record.quote.copy(currency = "USD"))
+        }
+        selected.candidateBuyContexts(evening, mapOf(1L to "A1")).isEmpty() shouldBe true
+    }
+
+    @Test fun `share source outage after restart does not block the rest of the review or repeat failed market lookups`() {
+        bondUpdated = now
+        verifiedBondIdeas()
+        fail = true
+        val restarted = service(screener(false))
+        repeat(2) {
+            val candidates = restarted.candidateBuyContexts(evening, mapOf(1L to "A1")).values
+            candidates.any { it.instrument.type == InstrumentType.SHARE } shouldBe false
+            candidates.any { it.instrument.type == InstrumentType.BOND } shouldBe true
+        }
+        requests shouldBe 2
+    }
+
+    @Test fun `screened bond stores exact dated quote and only uses its curve for valuation`() {
+        val selected = verifiedBondIdeas()
         val context = selected.candidateBuyContexts(now, mapOf(1L to "A1")).values.single { it.instrument.uid == issue.uid }
         context.priceRub.compareTo(1015.toBigDecimal()) shouldBe 0
         context.benchmark shouldBe null
-        context.facts.any { it.metric == ru.enzolu.invest.domain.digest.FactMetric.CURVE_YIELD } shouldBe true
+        context.facts.single { it.metric == FactMetric.CURVE_YIELD }.dimension shouldBe "730"
+        context.facts.map { it.date }.distinct() shouldBe listOf(shareDay)
+        context.tradeEvidence.values.map { it.date }.distinct() shouldBe listOf(shareDay)
+        storedCurveDates shouldBe listOf(shareDay)
+        liveCurveReads shouldBe 1
         val proof = requireNotNull(context.bondQuote)
         proof.date shouldBe shareDay
         proof.cleanPoints.compareTo(100.toBigDecimal()) shouldBe 0
         proof.accruedRub.compareTo(15.toBigDecimal()) shouldBe 0
         proof.tickPoints shouldBe "0.01".toBigDecimal()
+    }
+
+    @Test fun `bond valuation recomputes current issue and curve from the quote session without changing weekly history`() {
+        val selected = verifiedBondIdeas()
+        val screen = requireNotNull(bonds).copy(asOf = shareDay.minusDays(1))
+        bonds = screen
+        bondDuration = 365
+        bondYield = 16.toBigDecimal()
+        storedCurve = { day -> listOf(GCurvePoint(day, 1.toBigDecimal(), 11.toBigDecimal()),
+            GCurvePoint(day, 3.toBigDecimal(), 13.toBigDecimal())) }
+        val context = selected.candidateBuyContexts(now, mapOf(1L to "A1")).values.single { it.instrument.uid == issue.uid }
+        val curve = context.facts.single { it.metric == FactMetric.CURVE_YIELD }
+        val issueYield = context.facts.single { it.metric == FactMetric.BOND_YIELD }
+        curve.dimension shouldBe "365"
+        (curve.value as FactValue.Decimal).amount.compareTo(11.toBigDecimal()) shouldBe 0
+        (issueYield.value as FactValue.Decimal).amount.compareTo(16.toBigDecimal()) shouldBe 0
+        context.attributes["curveYield"] shouldBe "11"
+        context.attributes["durationDays"] shouldBe "365"
+        context.attributes["yieldPercent"] shouldBe "16"
+        context.facts.map { it.date }.distinct() shouldBe listOf(shareDay)
+        storedCurveDates shouldBe listOf(shareDay)
+        liveCurveReads shouldBe 1
+        bonds shouldBe screen
+    }
+
+    @Test fun `bond proof rejects conflicting or missing duration stale incomplete and ambiguous curves and stale close`() {
+        val selected = verifiedBondIdeas()
+        fun hasProof(at: Instant = now) =
+            selected.candidateBuyContexts(at, mapOf(1L to "A1")).values.any { it.instrument.uid == issue.uid }
+        bondDuration = null
+        hasProof() shouldBe false
+        bondDuration = 365
+        hasProof() shouldBe false
+        bondDuration = 730
+        val valid = storedCurve(shareDay)
+        storedCurve = { emptyList() }
+        hasProof() shouldBe false
+        storedCurve = { valid.map { it.copy(date = it.date.minusDays(1)) } }
+        hasProof() shouldBe false
+        storedCurve = { valid + valid.first() }
+        hasProof() shouldBe false
+        storedCurve = { listOf(valid.last(), GCurvePoint(shareDay, 5.toBigDecimal(), 12.toBigDecimal())) }
+        hasProof() shouldBe false
+        storedCurve = { valid }
+        hasProof(now.plusSeconds(8 * 3600)) shouldBe false
+        liveCurveReads shouldBe 1
     }
 
     @Test fun `watched fund candidate binds exact close and local pro forma`() {
@@ -989,8 +1219,7 @@ class ShareIdeasTest {
         contexts.values.single().priceRub shouldBe 1.toBigDecimal()
     }
 
-    @Test
-    fun `share candidate context includes optional dividend yield evidence`() {
+    private fun savedShareCandidate() {
         val candidateUid = InstrumentUid("ABC")
         val candidate = ScreenCandidate(candidateUid, "ABC", "ABC", "financial", "issuer", false,
             1.toBigDecimal(), 5.toBigDecimal(), 50_000_000.toBigDecimal(), null, setOf("PE"),
@@ -1002,6 +1231,32 @@ class ShareIdeasTest {
         reviews += CandidateReview(candidateUid, now,
             BoardQuote("TQBR", "ABC", "ABC", shareDay, 1.toBigDecimal(), 1, 1, "RUB"),
             null, shareDay.plusDays(60))
+    }
+
+    @Test fun `weekly broker facts retain the original date and have no inferred board timestamps`() {
+        savedShareCandidate()
+        val day = snapshot.tradingDate
+        val source = day.minusDays(7)
+        stored = stored!!.copy(asOf = source)
+        val context = service.candidateBuyContexts(evening, mapOf(1L to "A1")).values.single()
+        for (metric in listOf(FactMetric.PE_RATIO, FactMetric.DIVIDEND_YIELD)) {
+            val fact = context.facts.single { it.metric == metric }
+            fact.date shouldBe source
+            fact.observedAt shouldBe null
+            fact.fetchedAt shouldBe null
+            context.tradeEvidence.getValue(fact.id).date shouldBe source
+        }
+        context.attributes["screenAsOf"] shouldBe source.toString()
+        context.facts.single { it.metric == FactMetric.CLOSE_TO }.date shouldBe day
+        stored = stored!!.copy(asOf = day.minusDays(8))
+        service.candidateBuyContexts(evening, mapOf(1L to "A1")).isEmpty() shouldBe true
+        stored = stored!!.copy(asOf = day.plusDays(1))
+        service.candidateBuyContexts(evening, mapOf(1L to "A1")).isEmpty() shouldBe true
+    }
+
+    @Test
+    fun `share candidate context includes optional dividend yield evidence`() {
+        savedShareCandidate()
 
         val context = service.candidateBuyContexts(now, mapOf(1L to "A1")).values.single()
 
@@ -1210,14 +1465,36 @@ class ShareIdeasTest {
         repeat(2) { service.report(true) }
         jobs.size shouldBe 1
         service.lastScreenState() shouldBe "RUNNING"
+        reviewScreenStatus() shouldBe WeeklyScreenStatus.RUNNING
         service.lastScreen().completedAt shouldBe null
         jobs.single().run()
         service.lastScreenState() shouldBe "SOURCE_FAILED"
+        reviewScreenStatus() shouldBe WeeklyScreenStatus.FAILED
         service.lastScreen().nextEligibleAt shouldBe now.plusSeconds(3600)
         service.lastScreen().detail shouldNotContain "private-error"
-        service.report(false)
+        val failed = service.report(false)
+        failed shouldContain "акции"
+        failed shouldContain "17.12.2026 13:00 МСК"
+        failed shouldContain "/ideas screen"
+        failed shouldNotContain "private-error"
+        jobs.size shouldBe 1
         service.lastScreenState() shouldBe "SOURCE_FAILED"
         stored shouldBe null
+    }
+
+    @Test
+    fun `missing share history is retryable without consuming slots or immediately repeating the lookup`() {
+        shareSessions = 19
+        view = view.copy(load = PolicyLoad.Loaded(policy.copy(universe = policy.universe.copy(bonds = emptySet(), funds = false))))
+        service.report(true)
+        jobs.single().run()
+
+        service.lastScreenState() shouldBe "SOURCE_FAILED"
+        stored shouldBe null
+        service.report(false) shouldContain "20 сессий"
+        service.report(true) shouldContain "17.12.2026 13:00 МСК"
+        jobs.size shouldBe 1
+        requests shouldBe 1
     }
 
     @Test
@@ -1229,6 +1506,7 @@ class ShareIdeasTest {
         (bonds != null) shouldBe true
         (funds != null) shouldBe true
         service.lastScreenState() shouldBe "PARTIAL"
+        reviewScreenStatus() shouldBe WeeklyScreenStatus.PARTIAL
         service.lastScreen().category?.name shouldBe "SHARES"
         service.lastScreen().selected shouldBe bonds!!.candidates.size + funds!!.candidates.size
         (service.lastScreen().selected < policy.universe.maxNewCandidatesPerWeek) shouldBe true
@@ -1254,12 +1532,16 @@ class ShareIdeasTest {
     @Test
     fun `skipped inputs and market closures are visible without enqueuing a worker`() {
         view = view.copy(overridesErrors = listOf("expired"))
-        service.report(true)
+        service.report(true) shouldContain "instrument-overrides.yaml"
         service.lastScreenState() shouldBe "INPUT_INCOMPLETE"
+        reviewScreenStatus() shouldBe WeeklyScreenStatus.INPUT_INCOMPLETE
         view = view.copy(overridesErrors = emptyList(),
             load = PolicyLoad.Loaded(policy.copy(universe = policy.universe.copy(shares = "none", bonds = emptySet(), funds = false))))
-        service.report(true)
+        val unneeded = service.report(true)
+        unneeded shouldContain "не требуется"
+        unneeded shouldNotContain "/ideas screen"
         service.lastScreenState() shouldBe "NO_NEED"
+        reviewScreenStatus() shouldBe WeeklyScreenStatus.NO_NEED
         view = view.copy(load = PolicyLoad.Loaded(policy))
         val holiday = Instant.parse("2026-12-19T10:00:00Z")
         sync = sync.copy(snapshot = snapshot.copy(takenAt = holiday.minusSeconds(86400),
@@ -1267,7 +1549,9 @@ class ShareIdeasTest {
         val weekend = serviceForAccounts(screener(false), screenClock = Clock.fixed(holiday, ZoneOffset.UTC)) {
             listOf(StoredAccount(account, sync), StoredAccount(account.copy(id = 2, kind = AccountKind.SANDBOX_SHADOW), null))
         }
-        weekend.report(true)
+        val closed = weekend.report(true)
+        closed shouldContain "21.12.2026"
+        closed shouldContain "/ideas screen"
         weekend.lastScreenState() shouldBe "MARKET_CLOSED"
         weekend.lastScreen().detail shouldContain "торговый день 21.12.2026"
         weekend.lastScreen().detail shouldNotContain "00:00"
@@ -1283,5 +1567,11 @@ class ShareIdeasTest {
         service.lastScreenState() shouldBe "EMPTY"
         stored!!.candidates.size shouldBe 0
         service.lastScreen().nextEligibleAt shouldBe null
+        val empty = service.report(false)
+        empty shouldContain "До следующего недельного отбора"
+        empty shouldNotContain "/ideas screen"
+        empty shouldNotContain "Не удалось"
+        requests shouldBe 1
+        jobs.size shouldBe 1
     }
 }

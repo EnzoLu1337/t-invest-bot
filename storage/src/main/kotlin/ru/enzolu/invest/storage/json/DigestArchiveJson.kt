@@ -86,6 +86,8 @@ internal object DigestArchiveJson {
             decisions = row["decisions"]?.jsonArray?.map { reviewDecision(it.jsonObject) }.orEmpty(),
             gaps = row["gaps"]?.jsonArray?.map { it.jsonPrimitive.content }.orEmpty(),
             reminders = row["reminders"]?.jsonArray?.map { it.jsonPrimitive.content }.orEmpty(),
+            screenMessage = row.optional("screenMessage"),
+            tradeAssessment = (row["tradeAssessment"] as? JsonArray)?.map { it.jsonPrimitive.content },
             blockedReason = row.optional("blockedReason"),
             attempt = row["attempt"]?.jsonPrimitive?.content?.toInt() ?: 1,
             draftPolicy = row.optional("draftPolicy")?.toBooleanStrictOrNull() ?: false,
@@ -378,6 +380,8 @@ internal object DigestArchiveJson {
         put("decisions", JsonArray(value.decisions.map(::reviewDecision)))
         put("gaps", strings(value.gaps))
         put("reminders", strings(value.reminders))
+        value.screenMessage?.let { put("screenMessage", it) }
+        value.tradeAssessment?.let { put("tradeAssessment", strings(it)) }
         put("blockedReason", value.blockedReason.jsonOrNull())
         put("attempt", value.attempt)
         put("marketNewsEnabled", value.marketNewsEnabled)

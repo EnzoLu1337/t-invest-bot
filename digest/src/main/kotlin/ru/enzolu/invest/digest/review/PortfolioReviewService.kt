@@ -211,6 +211,10 @@ class PortfolioReviewService(
                     news = evidence.news, candidatesRequested = request.includeCandidates,
                     transport = transport,
                     draftPolicy = draftPolicy,
+                    screenMessage = assessed.weeklyScreenMessage.takeIf { request.includeCandidates },
+                    tradeAssessment = (commentary as? Commentary.Valid)?.let {
+                        assessed.tradeAssessment(it.value) + assessed.observationCoverage(it.value, modelRequest)
+                    },
                     reminders = assessed.reminders.map {
                         "${it.code} · ${RuFormat.date(it.validUntil)} · ${it.reason} ${it.counterArgument}"
                     },
@@ -349,6 +353,7 @@ class PortfolioReviewService(
         val report = PortfolioReviewReport(runId, input.sheet.capturedAt, ReviewRunStatus.BLOCKED, evidence.coverage,
             evidence.evidence, candidateRows, gaps = evidence.gaps, blockedReason = reason, attempt = attempt,
             transport = ReviewTransport.NOT_REQUESTED,
+            screenMessage = input.weeklyScreenMessage.takeIf { evidence.candidatesRequested == true },
             marketNewsEnabled = evidence.marketNewsEnabled, news = evidence.news, candidatesRequested = evidence.candidatesRequested)
         val archive = DigestArchive(input.sheet, REVIEW_PROMPT_VERSION, Commentary.Absent(
             ru.enzolu.invest.domain.digest.NoCommentary.DATA_OR_POLICY,

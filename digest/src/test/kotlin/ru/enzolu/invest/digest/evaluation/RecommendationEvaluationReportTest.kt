@@ -9,12 +9,14 @@ import java.time.LocalDate
 import java.time.ZoneOffset
 import org.junit.jupiter.api.Test
 import ru.enzolu.invest.domain.digest.Advice
+import ru.enzolu.invest.domain.digest.CloseReason
 import ru.enzolu.invest.domain.digest.EvidenceStatement
 import ru.enzolu.invest.domain.digest.Fact
 import ru.enzolu.invest.domain.digest.FactMetric
 import ru.enzolu.invest.domain.digest.FactSource
 import ru.enzolu.invest.domain.digest.FactValue
 import ru.enzolu.invest.domain.digest.InvestmentThesis
+import ru.enzolu.invest.domain.digest.PriceLevels
 import ru.enzolu.invest.domain.digest.RecommendationDraft
 import ru.enzolu.invest.domain.digest.Recommendation
 import ru.enzolu.invest.domain.digest.Stance
@@ -33,12 +35,17 @@ import ru.enzolu.invest.domain.port.MarketBarRepository
 import ru.enzolu.invest.domain.port.ObservationHistory
 import ru.enzolu.invest.domain.port.RecommendationHistory
 import ru.enzolu.invest.domain.port.SandboxOrderReceipt
+import ru.enzolu.invest.domain.port.SandboxPriceType
 import ru.enzolu.invest.domain.port.ShadowOrder
 import ru.enzolu.invest.domain.port.ShadowOrderRepository
 import ru.enzolu.invest.domain.port.ShadowOrderStatus
 import ru.enzolu.invest.domain.policy.TradeSide
 import ru.enzolu.invest.domain.digest.WatchEntry
 import ru.enzolu.invest.analytics.evaluation.EvaluationStatus
+import ru.enzolu.invest.analytics.evaluation.RecommendationEvaluator
+import ru.enzolu.invest.analytics.portfolio.InstrumentAction
+import ru.enzolu.invest.analytics.portfolio.InstrumentActions
+import ru.enzolu.invest.digest.analysis.InstrumentActionsSource
 
 class RecommendationEvaluationReportTest {
 
@@ -50,20 +57,39 @@ class RecommendationEvaluationReportTest {
         sandboxAccount: Long = 7L,
         sale: Boolean = false,
         triggerDay: Int? = null,
+        officialTrigger: Boolean = true,
+        publicationDelaySeconds: Long = 0,
+        conditional: Boolean = false,
+        conditionalFirst: Boolean = false,
+        sourceExecuted: Boolean = false,
+        checkTelegram: ((String) -> Unit)? = null,
+        official: Boolean = true,
+        lot: Int = 10,
+        receipts: (ShadowOrder) -> List<ShadowOrder> = { listOf(it) },
         includeLegacyIssue: Boolean = false,
         benchmark: String = "RGBITR",
         bondUnit: QuoteUnit = QuoteUnit.PERCENT_OF_NOMINAL,
+        actions: InstrumentActionsSource = InstrumentActionsSource { InstrumentActions(emptyList()) },
     ): EvaluationSnapshot {
         val date = LocalDate.of(2026, 12, 1)
         val side = InstrumentUid("share-2")
         val first = if (bond) draft.copy(code = "BOND", action = if (sale) Advice.SELL else Advice.BUY,
             trade = draft.trade!!.copy(bond = true, referenceRub = basis?.dirtyRub ?: BigDecimal("1000"),
                 benchmark = benchmark, lotSize = 1, bondQuote = basis))
-            else draft.copy(thesis = draft.thesis.copy(horizonDays = horizon))
-        val second = first.copy(uid = side, code = "OTHER")
+            else draft.copy(thesis = draft.thesis.copy(horizonDays = horizon), action = if (sale) Advice.SELL else Advice.BUY,
+                trade = draft.trade!!.copy(requestedLots = 2, lots = 2,
+                    levels = if (conditionalFirst) PriceLevels(95.toBigDecimal(), 100.toBigDecimal()) else null))
+        val second = first.copy(uid = side, code = "OTHER", trade = if (conditional)
+            first.trade!!.copy(levels = PriceLevels(80.toBigDecimal(), 85.toBigDecimal())) else first.trade!!.copy(levels = null))
         val history = object : RecommendationHistory {
             override fun issuedDetailed(from: LocalDate, through: LocalDate) = (if (bond) listOf(first) else listOf(first, second))
-                .map { IssuedRecommendation(date, 42, it, triggered = it == first && triggerDay != null && cutoff >= triggerDay) }
+                .map {
+                    val triggered = it == first && triggerDay != null && cutoff >= triggerDay
+                    val confirmed = triggerDay?.takeIf { triggered && officialTrigger }?.let { issued.plusSeconds((it - 1) * 86400L) }
+                    IssuedRecommendation(date, 42, it, triggered = triggered,
+                        official = official, closeReason = if (sourceExecuted && it == first) CloseReason.EXECUTED else null,
+                        officialTriggeredAt = confirmed, officialTriggerPublishedAt = confirmed?.plusSeconds(publicationDelaySeconds))
+                }
                 .let { current ->
                     if (!includeLegacyIssue) current else current + IssuedRecommendation(
                         date, 41, first.copy(trade = requireNotNull(first.trade).copy(bondQuote = null)),
@@ -75,7 +101,7 @@ class RecommendationEvaluationReportTest {
             override fun upsert(instrument: Instrument) = Unit
             override fun findByUid(uid: InstrumentUid) =
                 Instrument(uid, "test", if (uid == side) second.code else first.code, if (bond) "TQOB" else "TQBR", null,
-                    if (bond) InstrumentType.BOND else InstrumentType.SHARE, "Synthetic", null, 1, CurrencyCode.RUB,
+                    if (bond) InstrumentType.BOND else InstrumentType.SHARE, "Synthetic", null, if (bond) 1 else lot, CurrencyCode.RUB,
                     if (bond) Money.of("1000", CurrencyCode.RUB) else null, emptySet(), null, issued)
             override fun findByUids(uids: Collection<InstrumentUid>) = uids.map(::findByUid)
         }
@@ -94,12 +120,70 @@ class RecommendationEvaluationReportTest {
             override fun insertPlanned(order: ShadowOrder) = false
             override fun recordReceipt(idempotencyKey: String, receipt: SandboxOrderReceipt, status: ShadowOrderStatus) = false
             override fun find(from: LocalDate, through: LocalDate) =
-                listOf(ShadowOrder("linked", 42, date, sandboxAccount, uid, TradeSide.BUY, 2, BigDecimal("2"), BigDecimal("100"),
+                receipts(ShadowOrder("linked", 42, date, sandboxAccount, uid, if (sale) TradeSide.SELL else TradeSide.BUY,
+                    2, BigDecimal("20"), BigDecimal("100"),
                     BigDecimal("100"), issued, ShadowOrderStatus.FILLED, "broker", 2, BigDecimal("100"), issued.plusSeconds((fillDay - 1) * 86400L),
-                    executedCurrency = "RUB"))
+                    submittedPriceType = SandboxPriceType.CURRENCY, submittedLimit = 100.toBigDecimal(), executedCurrency = "RUB"))
         }
-        return RecommendationEvaluationReport(history, instruments, bars, Clock.fixed(issued, ZoneOffset.UTC), orders, evidence)
-            .snapshot(date, date.withDayOfMonth(cutoff))
+        val now = issued.plusSeconds((cutoff - 1) * 86400L)
+        val service = RecommendationEvaluationReport(history, instruments, bars, Clock.fixed(now, ZoneOffset.UTC), orders, evidence, actions)
+        checkTelegram?.invoke(service.render(cutoff.toLong()))
+        return service.snapshot(date, date.withDayOfMonth(cutoff))
+    }
+
+    @Test
+    fun `a split on the endpoint Moscow day excludes only its own idea and gross comparison`() {
+        var reads = 0
+        val source = InstrumentActionsSource {
+            reads++
+            InstrumentActions(listOf(InstrumentAction(uid, uid, Instant.parse("2026-12-02T21:00:00Z"), 10, 1, "test")))
+        }
+        val snapshot = auditSnapshot(actions = source)
+        reads shouldBe 1
+        snapshot.unverifiedUnits shouldBe 1
+        snapshot.recommendations.map { it.unverifiedUnits } shouldBe listOf(true, false)
+        val row = snapshot.rows.first()
+        row.status shouldBe EvaluationStatus.INSUFFICIENT_DATA
+        row.forecast shouldBe null
+        row.sandboxPriceAdvantageRub shouldBe null
+        snapshot.missingBars shouldBe 0
+        val summary = RecommendationEvaluator.report(snapshot.rows)
+        summary.insufficientData shouldBe 1
+        summary.hitSamples shouldBe 1
+        summary.benchmarkSamples shouldBe 1
+        summary.sandboxPriceSamples shouldBe 0
+        auditSnapshot(actions = source, sale = true).rows.first().sandboxPriceAdvantageRub shouldBe null
+    }
+
+    @Test
+    fun `splits at issue or after the horizon do not suppress a comparable window`() {
+        val actions = InstrumentActionsSource {
+            InstrumentActions(listOf(
+                InstrumentAction(uid, uid, Instant.parse("2026-11-30T21:00:00Z"), 10, 1, "test"),
+                InstrumentAction(uid, uid, Instant.parse("2026-12-03T21:00:00Z"), 1, 10, "test"),
+            ))
+        }
+        val row = auditSnapshot(actions = actions).rows.first()
+        row.status shouldBe EvaluationStatus.READY
+        row.sandboxPriceAdvantageRub shouldBe 200.toBigDecimal()
+    }
+
+    @Test
+    fun `unknown split evidence cannot become an empty verified history`() {
+        for (actions in listOf(InstrumentActionsSource { null }, InstrumentActionsSource { error("input unavailable") })) {
+            val snapshot = auditSnapshot(actions = actions, checkTelegram = {
+                it shouldContain "Дробление или непроверенная история дроблений · 2"
+                it shouldContain "Цены не сравниваются"
+            })
+            snapshot.unverifiedUnits shouldBe 2
+            snapshot.missingBars shouldBe 0
+            val report = RecommendationEvaluator.report(snapshot.rows)
+            report.insufficientData shouldBe 2
+            report.hitSamples shouldBe 0
+            report.benchmarkSamples shouldBe 0
+            report.sandboxPriceSamples shouldBe 0
+            auditSnapshot(actions = actions, cutoff = 2).rows.first().status shouldBe EvaluationStatus.PENDING
+        }
     }
 
     @Test
@@ -107,6 +191,132 @@ class RecommendationEvaluationReportTest {
         val cards = auditSnapshot().recommendations
         cards.map { it.forecastReturn } shouldBe listOf(BigDecimal("0.100000000000"), BigDecimal("-0.100000000000"))
         cards.map { it.hit } shouldBe listOf(true, false)
+    }
+
+    @Test
+    fun `unconfirmed entry conditions never count as a hit or miss`() {
+        val snapshot = auditSnapshot(conditional = true)
+        val report = ru.enzolu.invest.analytics.evaluation.RecommendationEvaluator.report(snapshot.rows)
+        snapshot.recommendations.last().hit shouldBe null
+        report.hitSamples shouldBe 1
+        report.byAction.single().hitRate shouldBe BigDecimal("1.000000000000")
+        report.noEntry shouldBe 1
+        report.priceOnly shouldBe 0
+        report.benchmarkSamples shouldBe 1
+        report.forecastReturn shouldBe BigDecimal("0.100000000000")
+        snapshot.recommendations.last().noEntry shouldBe true
+        snapshot.recommendations.last().benchmarkHit shouldBe null
+        auditSnapshot(conditional = true, cutoff = 2).rows.last().noEntry shouldBe false
+    }
+
+    @Test
+    fun `sandbox hold comparison uses only filled units and an unambiguous RUB receipt before the endpoint`() {
+        val snapshot = auditSnapshot(sandboxAccount = 99L, receipts = {
+            listOf(it.copy(status = ShadowOrderStatus.PARTIAL, executedLots = 1, executedPrice = 97.toBigDecimal()))
+        })
+        val total = RecommendationEvaluator.report(snapshot.rows)
+        total.sandboxPriceSamples shouldBe 1
+        total.sandboxPriceAdvantageRub shouldBe 130.toBigDecimal()
+        snapshot.recommendations.map { it.sandboxPriceAdvantageRub } shouldBe listOf(130.toBigDecimal(), null)
+        auditSnapshot(sale = true).recommendations.first().sandboxPriceAdvantageRub shouldBe (-200).toBigDecimal()
+        auditSnapshot(fillDay = 3).recommendations.first().sandboxPriceAdvantageRub shouldBe null
+        auditSnapshot(fillDay = 4).recommendations.first().sandboxPriceAdvantageRub shouldBe null
+        auditSnapshot(lot = 1).recommendations.first().sandboxPriceAdvantageRub shouldBe null
+        auditSnapshot(receipts = { listOf(it, it.copy(accountId = 2)) }).recommendations.first().sandboxPriceAdvantageRub shouldBe null
+        val invalid: List<(ShadowOrder) -> ShadowOrder> = listOf(
+            { it.copy(side = TradeSide.SELL) }, { it.copy(executedCurrency = null) }, { it.copy(executedCurrency = "USD") },
+            { it.copy(quantityUnits = 2.toBigDecimal()) }, { it.copy(status = ShadowOrderStatus.UNKNOWN) },
+            { it.copy(bond = true) }, { it.copy(submittedPriceType = SandboxPriceType.POINT) },
+            { it.copy(referencePrice = 99.toBigDecimal()) }, { it.copy(executedPrice = null) },
+            { it.copy(receivedAt = issued.minusSeconds(1)) },
+        )
+        for (transform in invalid) {
+            val row = auditSnapshot(receipts = { listOf(transform(it)) }).rows.first()
+            row.sandboxPriceAdvantageRub shouldBe null
+        }
+    }
+
+    @Test
+    fun `a review or a malformed sandbox receipt cannot support a comparison against holding`() {
+        auditSnapshot(official = false).recommendations.first().sandboxPriceAdvantageRub shouldBe null
+        auditSnapshot(fillDay = 2).recommendations.first().sandboxPriceAdvantageRub shouldBe null
+        val blankId = auditSnapshot(receipts = { listOf(it.copy(brokerOrderId = " ")) })
+        blankId.execution.unknown shouldBe 1
+        blankId.execution.averageAdverseSlippage shouldBe null
+        blankId.rows.first().sandboxPriceAdvantageRub shouldBe null
+        val invalid: List<(ShadowOrder) -> ShadowOrder> = listOf(
+            { it.copy(brokerOrderId = null) },
+            { it.copy(limitPrice = 101.toBigDecimal()) }, { it.copy(submittedLimit = 102.toBigDecimal()) },
+            { it.copy(executedPrice = 101.toBigDecimal()) },
+            { it.copy(submittedPriceType = null, submittedLimit = null) },
+        )
+        for (transform in invalid) {
+            val row = auditSnapshot(receipts = { listOf(transform(it)) }).rows.first()
+            row.sandboxPriceAdvantageRub shouldBe null
+        }
+        val sale = auditSnapshot(sale = true, receipts = { listOf(it.copy(executedPrice = 98.toBigDecimal())) })
+        sale.rows.first().sandboxPriceAdvantageRub shouldBe null
+    }
+
+    @Test
+    fun `a later trigger cannot retroactively qualify an earlier sandbox order`() {
+        val row = auditSnapshot(horizon = 3, triggerDay = 5, conditionalFirst = true, fillDay = 2,
+            receipts = { listOf(it.copy(createdAt = issued.plusSeconds(86400))) }).rows.first()
+        row.endpointDate shouldBe LocalDate.of(2026, 12, 4)
+        row.triggerReached shouldBe true
+        row.sandboxPriceAdvantageRub shouldBe null
+        row.noEntry shouldBe true
+        row.hit shouldBe null
+    }
+
+    @Test
+    fun `a review or an unpublished trigger cannot qualify even an otherwise valid receipt`() {
+        val placed = issued.plusSeconds(2 * 86400)
+        val receipt: (ShadowOrder) -> List<ShadowOrder> = { listOf(it.copy(createdAt = placed, receivedAt = placed.plusSeconds(30))) }
+        val reviewOnly = auditSnapshot(horizon = 3, triggerDay = 3, conditionalFirst = true, fillDay = 3,
+            officialTrigger = false, receipts = receipt)
+        val sentAfterOrder = auditSnapshot(horizon = 3, triggerDay = 3, conditionalFirst = true, fillDay = 3,
+            publicationDelaySeconds = 1, receipts = receipt)
+        for (snapshot in listOf(reviewOnly, sentAfterOrder)) {
+            val row = snapshot.rows.first()
+            row.triggerReached shouldBe true
+            row.hit shouldBe null
+            row.signal shouldBe null
+            row.sandboxPriceAdvantageRub shouldBe null
+            row.noEntry shouldBe true
+        }
+    }
+
+    @Test
+    fun `an executed source trade stays visible when the sandbox lacks evidence`() {
+        val snapshot = auditSnapshot(conditionalFirst = true, triggerDay = 2, sourceExecuted = true,
+            receipts = { emptyList() }, checkTelegram = { message ->
+                message shouldContain "Недостаточно данных об исполнении в песочнице · 1"
+                message shouldContain "На исходном счёте сделка исполнена."
+                message shouldContain "В песочнице не подтверждены цена и дата исполнения до горизонта оценки."
+                message.contains("Без подтверждённого входа") shouldBe false
+            })
+        snapshot.recommendations.first().currentStatus shouldBe "EXECUTED"
+        snapshot.rows.first().noEntry shouldBe true
+    }
+
+    @Test
+    fun `conditional scoring requires the actual entry day and its index close even when a trigger exists`() {
+        val unpriced = auditSnapshot(conditionalFirst = true, triggerDay = 2, receipts = { emptyList() })
+        unpriced.rows.first().triggerReached shouldBe true
+        unpriced.rows.first().noEntry shouldBe true
+        unpriced.rows.first().hit shouldBe null
+        val confirmed = auditSnapshot(horizon = 3, conditionalFirst = true, triggerDay = 3, fillDay = 3, receipts = {
+            listOf(it.copy(createdAt = issued.plusSeconds(2 * 86400), executedPrice = 99.toBigDecimal()))
+        })
+        confirmed.rows.first().noEntry shouldBe false
+        confirmed.rows.first().benchmarkHit shouldBe true
+        confirmed.rows.first().signal?.asset shouldBe BigDecimal("0.111111111111")
+        confirmed.recommendations.first().forecastReturn shouldBe BigDecimal("0.111111111111")
+        val missingIndex = auditSnapshot(horizon = 3, conditionalFirst = true, triggerDay = 3, fillDay = 3,
+            missingIndexDay = 3, receipts = { listOf(it.copy(createdAt = issued.plusSeconds(2 * 86400))) })
+        missingIndex.rows.first().benchmarkHit shouldBe null
+        missingIndex.rows.first().sandboxPriceAdvantageRub shouldBe 200.toBigDecimal()
     }
 
     @Test
@@ -161,7 +371,9 @@ class RecommendationEvaluationReportTest {
         val atPar = auditSnapshot(bond = true,
             basis = basis.copy(nominalRub = 1000.toBigDecimal(), accruedRub = BigDecimal.ZERO))
         atPar.rows.single().forecast!!.asset.signum() shouldBe 0
-        val snapshot = auditSnapshot(bond = true, basis = basis, accrued = 5.toBigDecimal())
+        val snapshot = auditSnapshot(bond = true, basis = basis, accrued = 5.toBigDecimal(),
+            actions = InstrumentActionsSource { null })
+        snapshot.unverifiedUnits shouldBe 0
         val row = snapshot.rows.single()
         row.status shouldBe EvaluationStatus.READY
         row.forecast!!.asset.signum() shouldBe 0
@@ -262,7 +474,8 @@ class RecommendationEvaluationReportTest {
             override fun latestDate(secid: String, board: String) = all.filter { it.secid == secid && it.board == board }.maxOfOrNull { it.date }
         }
         val service = RecommendationEvaluationReport(history, instruments, bars,
-            Clock.fixed(Instant.parse("2026-12-20T12:00:00Z"), ZoneOffset.UTC))
+            Clock.fixed(Instant.parse("2026-12-20T12:00:00Z"), ZoneOffset.UTC),
+            instrumentActions = InstrumentActionsSource { InstrumentActions(emptyList()) })
 
         val (snapshot, report) = service.report(LocalDate.parse("2026-12-01"), LocalDate.parse("2026-12-05"))
 
@@ -275,6 +488,8 @@ class RecommendationEvaluationReportTest {
         snapshot.recommendations.single().forecastExcess shouldBe BigDecimal("0.080000000000")
         snapshot.recommendations.single().hit shouldBe true
         snapshot.recommendations.single().history.single().version shouldBe 1
+        service.render(20) shouldContain "Угадано направление цены"
+        service.render(20) shouldContain "Лучше индекса по направлению"
     }
 
     @Test
@@ -389,6 +604,11 @@ class RecommendationEvaluationReportTest {
         report.sandboxExecutions.single().executedLots shouldBe 1L
         report.sandboxExecutions.single().fillRatio shouldBe BigDecimal("0.500000000000")
         report.sandboxExecutions.single().adverseSlippage shouldBe BigDecimal("0.010000000000")
+        val (snapshot, summary) = service.report(detailed.date, detailed.date.plusDays(4))
+        snapshot.missingInstruments shouldBe 1
+        summary.total shouldBe 1
+        summary.insufficientData shouldBe 1
+        summary.hitSamples shouldBe 0
         service.render(1) shouldContain "Детализация рекомендаций"
         service.render(1) shouldContain "Sandbox · PARTIAL"
         service.render(1) shouldContain "Тезис · Рост"

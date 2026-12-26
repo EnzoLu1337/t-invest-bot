@@ -120,6 +120,11 @@ class WebAppConfig {
                 forecastReturn = summary.forecastReturn?.toPlainString(), benchmarkReturn = summary.benchmarkReturn?.toPlainString(),
                 hitRate = summary.hitRate?.toPlainString(), hits = summary.hits, hitSamples = summary.hitSamples, priceOnly = summary.priceOnly,
                 averageDrawdown = summary.averageDrawdown?.toPlainString(),
+                benchmarkHits = summary.benchmarkHits, benchmarkSamples = summary.benchmarkSamples,
+                benchmarkHitRate = summary.benchmarkHitRate?.toPlainString(), noEntry = summary.noEntry,
+                unverifiedUnits = snapshot.unverifiedUnits,
+                sandboxPriceSamples = summary.sandboxPriceSamples,
+                sandboxPriceAdvantageRub = summary.sandboxPriceAdvantageRub?.toPlainString(),
                 byAction = summary.byAction.map { it.toWeb() }, byAssetClass = summary.byAssetClass.map { it.toWeb() },
                 missingInstruments = snapshot.missingInstruments, missingBars = snapshot.missingBars,
                 shadowOrders = WebShadowExecution(
@@ -329,6 +334,8 @@ private fun RecommendationReport.toWeb() = WebRecommendationReport(
     benchmarkReturn = benchmarkReturn?.toPlainString(),
     forecastExcess = forecastExcess?.toPlainString(),
     hit = hit,
+    benchmarkHit = benchmarkHit, noEntry = noEntry, unverifiedUnits = unverifiedUnits,
+    sandboxPriceAdvantageRub = sandboxPriceAdvantageRub?.toPlainString(),
     maxDrawdown = maxDrawdown?.toPlainString(),
     evaluationStatus = evaluationStatus,
     history = history.map { version ->
@@ -371,4 +378,5 @@ private fun ru.enzolu.invest.analytics.evaluation.EvaluationSlice.toWeb() = WebE
     averageExcess = averageExcess?.toPlainString(),
     hitRate = hitRate?.toPlainString(),
     averageDrawdown = averageDrawdown?.toPlainString(),
+    benchmarkHitRate = benchmarkHitRate?.toPlainString(), benchmarkSamples = benchmarkSamples,
 )

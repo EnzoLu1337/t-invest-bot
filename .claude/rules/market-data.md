@@ -59,9 +59,19 @@ Facts verified against the live services on 2026-11-01. Re-verify before relying
   from municipal_bond and subfederal_bond. Require the exact issue ISIN and non-government
   broker sector for both corporate categories (verified 2026-12-17).
   Compare YIELDCLOSE in percentage points with same-date yearyields.value at DURATION / 365.
+  A candidate bond needs the exact expected quote session for both yields. Interpolate
+  the stored curve at the current bar duration. Never redate weekly screening values.
 - G-curve: `/iss/engines/stock/zcyc.json`, block `yearyields`; several `tradetime`s per day, keep the latest; empty
   on ordinary weekends. In the digest, accept yields dated today or as far back as the previous main session. Keep older yields dated and marked stale in HTML, but exclude them and their evidence dates from
   the model request. Index closes still require `MarketCalendar.expectedCloseDate` for the model.
+- A candidate board's previous price establishes listing eligibility. For a BUY
+  use a positive-turnover close from the expected main session on the exact board,
+  including after 19:00 MSK. Compare same-day prices numerically. Refresh the
+  public share shortlist (at most 12) before private filtering, reuse confirmed
+  prices by session and cool down unsuccessful reads for an hour. Broker P/E and
+  dividend yield retain ShareScreen.asOf, never the listing check timestamp.
+  Use the seven-day fundamental window. Match outside issue and curve observations
+  to the price date even when a weekend exceeds two calendar days.
 - `/iss/securities/{SECID}/dividends.json?iss.meta=off` returned HTTP 200 with only `description` and
   `boards` for SBER, SBERP, X5 and PHOR (2026-12-13). A missing expected block is not a successful empty result.
 - `YIELDCLOSE` is an effective annual yield; `DURATION` is Macaulay duration in days. The bot shows modified

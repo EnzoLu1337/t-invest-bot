@@ -294,6 +294,13 @@ data class WebEvaluationResponse(
     val averageDrawdown: String? = null,
     val byAction: List<WebEvaluationSlice> = emptyList(),
     val byAssetClass: List<WebEvaluationSlice> = emptyList(),
+    val benchmarkHitRate: String? = null,
+    val benchmarkHits: Int = 0,
+    val benchmarkSamples: Int = 0,
+    val noEntry: Int = 0,
+    val unverifiedUnits: Int = 0,
+    val sandboxPriceSamples: Int = 0,
+    val sandboxPriceAdvantageRub: String? = null,
 )
 
 data class WebRecommendationFact(
@@ -359,6 +366,10 @@ data class WebRecommendationReport(
     val officialOrdinal: Int? = null,
     val contextFacts: List<WebRecommendationFact> = emptyList(),
     val comparisonFacts: List<WebRecommendationFact> = emptyList(),
+    val benchmarkHit: Boolean? = null,
+    val noEntry: Boolean = false,
+    val unverifiedUnits: Boolean = false,
+    val sandboxPriceAdvantageRub: String? = null,
 )
 
 data class WebRecommendationVersion(
@@ -377,6 +388,8 @@ data class WebEvaluationSlice(
     val averageExcess: String?,
     val hitRate: String?,
     val averageDrawdown: String?,
+    val benchmarkHitRate: String? = null,
+    val benchmarkSamples: Int = 0,
 )
 
 data class WebShadowExecution(

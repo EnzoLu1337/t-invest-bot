@@ -6,6 +6,7 @@ import ru.enzolu.invest.analytics.policy.*
 import ru.enzolu.invest.digest.analysis.AccountAnalysis
 import ru.enzolu.invest.digest.analysis.MarketCalendar
 import ru.enzolu.invest.digest.facts.DigestInput
+import ru.enzolu.invest.digest.facts.heldBondCurve
 import ru.enzolu.invest.domain.digest.*
 import ru.enzolu.invest.domain.instrument.InstrumentType
 import ru.enzolu.invest.domain.instrument.InstrumentUid
@@ -157,17 +158,17 @@ internal fun DigestInput.assessTrades(request: DecisionRequest?, commentary: Com
                 continue
             }
             if (uid in conflicts) continue
-            if (candidateContext != null) {
+            val candidateValuation = if (candidateContext != null) {
                 if (idea.side != TradeSide.BUY) continue
                 when (val admission = CandidateBuyAdmission.admit(request, candidateContext.binding,
-                    candidateContext.evidence, idea, candidateContext.instrument.type)) {
+                    candidateContext.evidence, idea, candidateContext.instrument.type, sheet.date)) {
                     is CandidateBuyAdmission.Result.Rejected -> {
                         rows += blockedCandidateDraft(uid, code, idea, admission.reason)
                         continue
                     }
-                    is CandidateBuyAdmission.Result.Accepted -> Unit
+                    is CandidateBuyAdmission.Result.Accepted -> admission.valuationIds
                 }
-            }
+            } else emptySet()
             val action = Advice.valueOf(idea.side.name)
             val buy = idea.side == TradeSide.BUY
             val valid = DecisionValidator.validTradeText(request, idea) && idea.horizonDays in 1..36500 &&
@@ -195,8 +196,8 @@ internal fun DigestInput.assessTrades(request: DecisionRequest?, commentary: Com
                 idea.review == null && terms != null -> "ACTIVE"
                 buy && idea.review != ReviewKind.CANCELLED && lastBuy != null &&
                     (!newer(lastBuy.at) || lastBuy.reason.normalized() == idea.reason.text.normalized()) -> "REPEAT"
-                !buy && idea.review != ReviewKind.CANCELLED && request.facts.none { it.id in idea.reason.evidence && it.metric == FactMetric.LIMIT_EXCESS &&
-                    it.instrumentRef == idea.instrumentRef && it.accountRef == ref } -> "EVIDENCE"
+                !buy && idea.review != ReviewKind.CANCELLED &&
+                    !hasSellEvidence(request, ref, idea.instrumentRef, idea.reason.evidence) -> "EVIDENCE"
                 (idea.onEvent != null || idea.invalidateOn != null) && (uid !in dividendCoverage ||
                     idea.validUntil <= sheet.date || idea.onEvent != null &&
                     (idea.levels?.min != null || idea.onEvent == idea.invalidateOn)) -> "EVENT"
@@ -217,7 +218,7 @@ internal fun DigestInput.assessTrades(request: DecisionRequest?, commentary: Com
                 continue
             }
             val candidate = if (candidateContext != null) {
-                resolveCandidate(requireNotNull(account), request, idea, draft, order, candidateContext)
+                resolveCandidate(requireNotNull(account), request, idea, draft, order, candidateContext, candidateValuation)
             } else resolve(requireNotNull(account), request, idea, draft, order)
             if (candidate == null) rows += draft.copy(blocks = setOf("PRICE"))
             else candidates += candidate
@@ -368,6 +369,35 @@ private fun PriceLevels?.equivalent(other: PriceLevels?): Boolean {
     return values() == other.values()
 }
 
+/** Null citations are for review coverage. An actual trade always supplies its own evidence IDs. */
+internal fun DigestInput.hasSellEvidence(
+    request: DecisionRequest, accountRef: String, instrumentRef: String, cited: Collection<String>? = null,
+): Boolean = request.facts.any { fact ->
+    fact.metric == FactMetric.LIMIT_EXCESS && fact.date == sheet.date &&
+        fact.accountRef == accountRef && fact.instrumentRef == instrumentRef &&
+        (cited == null || fact.id in cited) && fact.positiveDecimal(FactSource.CALC, FactUnit.PERCENT_POINTS) &&
+        request.facts.count { it.id == fact.id } == 1 && fact in sheet.facts
+}
+
+/** A holding has no screened fund quote. Never use a stock multiple to value a fund or a bond. */
+internal fun DigestInput.heldValuation(
+    request: DecisionRequest, accountRef: String, instrumentRef: String, type: InstrumentType,
+    cited: Collection<String>? = null,
+): Set<String> {
+    val scoped = request.facts.filter { it.accountRef == accountRef && it.instrumentRef == instrumentRef &&
+        (cited == null || it.id in cited) && it in sheet.facts }
+    return when (type) {
+        InstrumentType.SHARE -> scoped.filter { it.shareValuation(sheet.date) }.map { it.id }.toSet()
+        InstrumentType.BOND -> {
+            val issue = scoped.singleOrNull { it.metric == FactMetric.BOND_YIELD } ?: return emptySet()
+            val curve = heldBondCurve(issue, request.facts) ?: return emptySet()
+            if ((cited == null || curve.id in cited) && curve in sheet.facts && request.bondCurveRefs[issue.id] == curve.id)
+                setOf(issue.id, curve.id) else emptySet()
+        }
+        InstrumentType.ETF, InstrumentType.CURRENCY -> emptySet()
+    }
+}
+
 private fun DigestInput.resolve(
     account: AccountAnalysis, request: DecisionRequest, idea: TradeIdea, draft: RecommendationDraft, order: Int,
 ): Candidate? {
@@ -386,17 +416,12 @@ private fun DigestInput.resolve(
     val accrued = if (bond) held.accruedInterest?.takeIf { it.currency == CurrencyCode.RUB && it.amount.signum() >= 0 }
         ?.amount?.divide(held.quantity, BigMath.MC) ?: return null else BigDecimal.ZERO
     val index = request.tradeBenchmark(bond, MarketCalendar.expectedCloseDate(sheet.capturedAt)) ?: return null
+    val valuation = heldValuation(request, idea.accountRef, idea.instrumentRef, instrument.type, idea.valuation?.evidence.orEmpty())
     val evidence = request.facts.filter {
         (it.date == sheet.date || it.metric in setOf(FactMetric.PE_RATIO, FactMetric.DIVIDEND_YIELD) &&
             it.date in sheet.date.minusDays(7)..sheet.date) &&
             it.metric !in setOf(FactMetric.EFFECTIVE_DATE, FactMetric.RATE_UP_1PP, FactMetric.EVENT_AMOUNT)
-    }.associate {
-        it.id to TradeEvidence(it.date, (it.metric == FactMetric.BOND_YIELD && it.instrumentRef == idea.instrumentRef &&
-            it.source == FactSource.MOEX_ISS && bond) || (it.metric == FactMetric.PE_RATIO &&
-            it.instrumentRef == idea.instrumentRef && it.source == FactSource.TINVEST && !bond) ||
-            (it.metric == FactMetric.DIVIDEND_YIELD && it.instrumentRef == idea.instrumentRef &&
-                it.source == FactSource.TINVEST && !bond))
-    }
+    }.associate { it.id to TradeEvidence(it.date, it.id in valuation) }
     val lastBuy = account.tradeOperations.filter { it.accountId == snapshot.accountId && it.instrumentUid == uid &&
         it.state == OperationState.EXECUTED && it.type == OperationType.BUY }.maxOfOrNull { it.ts.moscowDate() }
     val loss = held.averagePrice?.takeIf { it.currency == CurrencyCode.RUB && it.amount.signum() > 0 }
@@ -411,12 +436,6 @@ private fun DigestInput.resolve(
     val worst = (if (idea.side == TradeSide.BUY) levels?.max else levels?.min) ?: reference
     val trade = ProposedTrade(uid, idea.side, idea.lots, instrument.lot, worst, order,
         instrumentType = instrument.type)
-    val valuation = idea.valuation?.evidence.orEmpty().toSet().takeIf { ids ->
-        request.facts.any { it.id in ids &&
-            ((it.metric == FactMetric.CURVE_YIELD && it.date == sheet.date) ||
-                (it.metric in setOf(FactMetric.PE_RATIO, FactMetric.DIVIDEND_YIELD) &&
-                    it.date in sheet.date.minusDays(7)..sheet.date)) }
-    }.orEmpty()
     val proposal = TradeProposal(trade, idea.maxBudgetRub, idea.confidence, idea.validUntil,
         (idea.business.evidence + idea.reason.evidence + idea.valuation?.evidence.orEmpty()).toSet(),
         (idea.counterArgument.evidence + idea.uncertainty.evidence).toSet(), valuation)
@@ -432,7 +451,7 @@ private fun DigestInput.resolve(
 
 private fun DigestInput.resolveCandidate(
     account: AccountAnalysis, request: DecisionRequest, idea: TradeIdea, draft: RecommendationDraft,
-    order: Int, candidate: CandidateBuyContext,
+    order: Int, candidate: CandidateBuyContext, valuationIds: Set<String>,
 ): Candidate? {
     val uid = candidate.binding.uid
     val snapshot = account.sync.snapshot
@@ -455,25 +474,18 @@ private fun DigestInput.resolveCandidate(
             it.nominalRub.compareTo(candidate.instrument.nominal?.amount ?: return null) == 0 &&
             candidate.instrument.nominal?.currency == CurrencyCode.RUB && candidate.instrument.bondTickPoints == it.tickPoints
     }
-    val evidence = candidate.tradeEvidence.filterValues { it.date <= sheet.date }
+    val evidence = candidate.tradeEvidence.filter { (id, proof) ->
+        val fact = candidate.facts.singleOrNull { it.id == id } ?: return@filter false
+        proof.date == fact.date && proof.date <= sheet.date && fact.accountRef == idea.accountRef &&
+            fact.instrumentRef == idea.instrumentRef && request.facts.singleOrNull { it.id == id } == fact
+    }
     // Outside-portfolio candidates have no average purchase price. Zero loss
     // means averaging-down guard is inapplicable to their first lot.
     val local = TradeContext(candidate.profile, sheet.date, null, true, Ratio.ZERO, 0, null, evidence)
     val worst = idea.levels?.max ?: candidate.priceRub
     val trade = ProposedTrade(uid, TradeSide.BUY, idea.lots, candidate.instrument.lot, worst, order,
         instrumentType = candidate.instrument.type)
-    val valuation = idea.valuation?.evidence.orEmpty().toSet().takeIf { ids ->
-        request.facts.any { fact ->
-            fact.id in ids && fact.date in sheet.date.minusDays(7)..sheet.date &&
-                (fact.metric in setOf(FactMetric.PE_RATIO, FactMetric.DIVIDEND_YIELD, FactMetric.BOND_YIELD) ||
-                    candidate.instrument.type == InstrumentType.ETF && fact.metric == FactMetric.CLOSE_TO &&
-                    fact.source == FactSource.MOEX_ISS &&
-                    (fact.value as? FactValue.Decimal)?.let { value ->
-                        value.unit == ru.enzolu.invest.domain.digest.FactUnit.RUB_PER_UNIT &&
-                            value.currency == CurrencyCode.RUB && value.amount == candidate.priceRub
-                    } == true)
-        }
-    }.orEmpty()
+    val valuation = valuationIds.takeIf { ids -> ids.all { evidence[it]?.valuation == true } }.orEmpty()
     val proposal = TradeProposal(trade, idea.maxBudgetRub, idea.confidence, idea.validUntil,
         (idea.business.evidence + idea.reason.evidence + idea.valuation?.evidence.orEmpty()).toSet(),
         (idea.counterArgument.evidence + idea.uncertainty.evidence).toSet(), valuation)

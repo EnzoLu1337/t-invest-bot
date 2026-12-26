@@ -5,6 +5,7 @@ import ru.enzolu.invest.analytics.evaluation.valueAt
 import ru.enzolu.invest.domain.market.QuoteUnit
 import ru.enzolu.invest.domain.instrument.InstrumentType
 import ru.enzolu.invest.digest.analysis.MarketCalendar
+import ru.enzolu.invest.digest.analysis.InstrumentActionsSource
 import ru.enzolu.invest.domain.port.RecommendationKey
 import ru.enzolu.invest.domain.port.ShadowOrderStatus
 import ru.enzolu.invest.domain.port.ShadowOrder
@@ -19,8 +20,10 @@ import ru.enzolu.invest.analytics.evaluation.EvaluationSlice
 import ru.enzolu.invest.analytics.evaluation.RecommendationEvaluation
 import ru.enzolu.invest.analytics.evaluation.RecommendationEvaluationInput
 import ru.enzolu.invest.analytics.evaluation.RecommendationEvaluator
+import ru.enzolu.invest.analytics.evaluation.SandboxPriceFill
 import ru.enzolu.invest.domain.money.CurrencyCode
 import ru.enzolu.invest.domain.money.Money
+import ru.enzolu.invest.domain.money.Pp
 import ru.enzolu.invest.domain.digest.Advice
 import ru.enzolu.invest.domain.digest.Fact
 import ru.enzolu.invest.domain.digest.FactValue
@@ -112,6 +115,10 @@ data class RecommendationReport(
     val contextFacts: List<RecommendationFactReport> = emptyList(),
     val comparisonFacts: List<RecommendationFactReport> = emptyList(),
     val history: List<RecommendationVersionReport> = emptyList(),
+    val benchmarkHit: Boolean? = null,
+    val noEntry: Boolean = false,
+    val sandboxPriceAdvantageRub: BigDecimal? = null,
+    val unverifiedUnits: Boolean = false,
 )
 
 data class EvaluationSnapshot(
@@ -120,6 +127,7 @@ data class EvaluationSnapshot(
     val missingBars: Int,
     val execution: ExecutionQualitySnapshot = ExecutionQualitySnapshot.EMPTY,
     val recommendations: List<RecommendationReport> = emptyList(),
+    val unverifiedUnits: Int = 0,
 )
 
 data class ExecutionQualitySnapshot(
@@ -157,6 +165,7 @@ class RecommendationEvaluationReport(
     private val clock: Clock,
     private val shadowOrders: ShadowOrderRepository? = null,
     private val observations: ObservationHistory? = null,
+    private val instrumentActions: InstrumentActionsSource = InstrumentActionsSource { null },
 ) {
     fun snapshot(from: LocalDate, through: LocalDate): EvaluationSnapshot {
         require(from <= through)
@@ -165,15 +174,26 @@ class RecommendationEvaluationReport(
         val issued = history.issuedDetailed(from, through)
         val orders = shadowOrders?.find(from, through).orEmpty().mapNotNull { it.asOf(through) }
         val byRecommendation = orders.groupBy { RecommendationKey(it.recommendationRunId, it.instrumentUid) }
+        val unverifiedUnits = mutableSetOf<RecommendationKey>()
+        val actions by lazy(LazyThreadSafetyMode.NONE) {
+            try {
+                instrumentActions.load()
+            } catch (interrupted: InterruptedException) {
+                throw interrupted
+            } catch (_: Exception) {
+                null
+            }
+        }
         val evaluated = issued.mapNotNull { item ->
             val draft = item.draft
             val trade = draft.trade ?: return@mapNotNull null
+            val horizon = trade.referenceAt.moscowDate().plusDays(draft.thesis.horizonDays.toLong())
             val instrument = instruments.findByUid(draft.uid)
             if (instrument == null) {
                 missingInstruments++
-                return@mapNotNull null
+                return@mapNotNull item to RecommendationEvaluation(draft.uid, draft.code, item.runId, draft.action,
+                    "UNKNOWN", EvaluationStatus.INSUFFICIENT_DATA, horizon, triggerReached = item.triggered)
             }
-            val horizon = trade.referenceAt.moscowDate().plusDays(draft.thesis.horizonDays.toLong())
             val start = trade.referenceAt.moscowDate()
             val asset = bars.findRange(draft.code, instrument.classCode, start, through)
             val benchmarkBoard = if (trade.bond) "SNDX" else "RTSI"
@@ -181,6 +201,17 @@ class RecommendationEvaluationReport(
             val byDate = benchmark.associateBy { it.date }
             val common = asset.sortedBy { it.date }.filter { it.date in start..through && it.date in byDate }
             val endpoint = common.firstOrNull { it.date >= horizon }
+            // The issue, fill and close must all use the same units. Retain the card and the
+            // original receipt, but never compare unadjusted prices across a split.
+            if (endpoint != null && !trade.bond) {
+                val splits = actions?.splits(draft.uid)
+                if (splits == null || splits.between(start, endpoint.date) != null) {
+                    unverifiedUnits += item.key
+                    return@mapNotNull item to RecommendationEvaluation(draft.uid, draft.code, item.runId, draft.action,
+                        instrument.type.evaluationClass(), EvaluationStatus.INSUFFICIENT_DATA, horizon,
+                        endpointDate = endpoint.date, triggerReached = item.triggered)
+                }
+            }
             val due = MarketCalendar.nextTradingDay(horizon.minusDays(1)) <= through
             val window = common.takeWhile { endpoint == null || it.date <= endpoint.date }
             val verifiedQuote = trade.bondQuote?.takeIf {
@@ -199,14 +230,17 @@ class RecommendationEvaluationReport(
                 EvaluationObservation(bar.date, close ?: return@observation null, index.close)
             }
             val insufficient = (endpoint == null && due) || (endpoint != null && observations.size != window.size)
-            if (insufficient) missingBars++
+            val conditional = trade.levels?.min != null || trade.onEvent != null
+            val fill = SandboxPriceFill.verified(item, instrument, byRecommendation[item.key].orEmpty())
             val result = if (insufficient) RecommendationEvaluation(draft.uid, draft.code, item.runId, draft.action,
                 instrument.type.evaluationClass(), EvaluationStatus.INSUFFICIENT_DATA, horizon)
             else RecommendationEvaluator.evaluate(
                 RecommendationEvaluationInput(draft.uid, draft.code, draft.action, trade.referenceAt,
                     draft.thesis.horizonDays, trade.referenceRub, trade.benchmarkValue,
-                    runId = item.runId, assetClass = instrument.type.evaluationClass(), priceOnly = trade.bond), observations,
+                    runId = item.runId, assetClass = instrument.type.evaluationClass(), priceOnly = trade.bond,
+                    requiresEntry = conditional, sandboxFill = fill), observations,
             )
+            if (result.status == EvaluationStatus.INSUFFICIENT_DATA) missingBars++
             item to result.copy(triggerReached = item.triggered)
         }
         val rows = evaluated.map { it.second }
@@ -215,9 +249,9 @@ class RecommendationEvaluationReport(
         val historyByUid = issued.groupBy { it.draft.uid }
         val recommendations = issued.map { item ->
             recommendationReport(item, through, byRecommendation[item.key].orEmpty(), results[item.key],
-                historyByUid[item.draft.uid].orEmpty())
+                historyByUid[item.draft.uid].orEmpty(), item.key in unverifiedUnits)
         }
-        return EvaluationSnapshot(rows, missingInstruments, missingBars, execution, recommendations)
+        return EvaluationSnapshot(rows, missingInstruments, missingBars, execution, recommendations, unverifiedUnits.size)
     }
 
     fun report(from: LocalDate, through: LocalDate): Pair<EvaluationSnapshot, EvaluationReport> {
@@ -253,17 +287,27 @@ class RecommendationEvaluationReport(
                 }
             }
             append("Выпусков BUY/SELL · ${report.total}\n")
-            append("Оценено · ${report.ready}\n")
+            append("Есть цены на горизонте · ${report.ready}\n")
             append("Ожидают горизонта · ${report.pending}\n")
             if (report.insufficientData > 0) append("Недостаточно данных · ${report.insufficientData}\n")
-            if (snapshot.missingInstruments > 0) append("Нет identity инструмента · ${snapshot.missingInstruments}\n")
+            if (snapshot.missingInstruments > 0) append("Инструмент не найден · ${snapshot.missingInstruments}\n")
             if (snapshot.missingBars > 0) append("Нет согласованных баров · ${snapshot.missingBars}\n")
+            if (snapshot.unverifiedUnits > 0) appendLine("Дробление или непроверенная история дроблений · ${snapshot.unverifiedUnits}")
             if (report.priceOnly > 0) append("Только изменение цены с НКД, вне средних · ${report.priceOnly}\n")
-            report.forecastExcess?.let { append("Среднее превышение бенчмарка · ${formatPercent(it)}\n") }
-            report.forecastReturn?.let { append("Средняя доходность рекомендации · ${formatPercent(it)}\n") }
-            report.benchmarkReturn?.let { append("Средняя доходность бенчмарка · ${formatPercent(it)}\n") }
-            report.hitRate?.let { append("Hit rate · ${formatPercent(it)} (${report.hits}/${report.hitSamples})\n") }
-            report.averageDrawdown?.let { append("Средняя просадка · ${formatPercent(it)}\n") }
+            if (report.noEntry > 0) {
+                appendLine("Недостаточно данных об исполнении в песочнице · ${report.noEntry}. Эти идеи не входят в статистику точности.")
+            }
+            report.hitRate?.let { appendLine("Угадано направление цены · ${formatPercent(it)} (${report.hits}/${report.hitSamples})") }
+            report.benchmarkHitRate?.let {
+                appendLine("Лучше индекса по направлению · ${formatPercent(it)} (${report.benchmarkHits}/${report.benchmarkSamples})")
+                appendLine("Для BUY изменение цены должно быть выше изменения индекса, для SELL — ниже. Равенство не засчитывается.")
+                appendLine("Отсчёт от цены выпуска, для условных идей — от исполнения в песочнице и закрытия индекса в тот же день.")
+                appendLine("Для SELL знак изменений обратный. Сравниваем цену без выплат с индексом полной доходности MCFTR.")
+            }
+            report.forecastReturn?.let { appendLine("Среднее изменение цены по направлению · ${formatPercent(it)}") }
+            report.benchmarkReturn?.let { appendLine("Среднее изменение индекса по направлению · ${formatPercent(it)}") }
+            report.forecastExcess?.let { appendLine("Средняя разница с индексом · ${formatPoints(it)}") }
+            report.averageDrawdown?.let { append("Средняя просадка BUY · ${formatPercent(it)}\n") }
             renderSlices("Срез по действиям", report.byAction)
             renderSlices("Срез по классам", report.byAssetClass)
             if (snapshot.execution.orders > 0) {
@@ -273,6 +317,12 @@ class RecommendationEvaluationReport(
                 execution.averageFillRatio?.let { append("Средняя доля исполнения · ${formatPercent(it)}\n") }
                 execution.averageAdverseSlippage?.let { append("Среднее adverse slippage · ${formatPercent(it)}\n") }
                 if (execution.planned > 0) append("Ожидают receipt · ${execution.planned}\n")
+                report.sandboxPriceAdvantageRub?.let {
+                    appendLine("Песочница · разница по цене относительно бездействия на исполненный объём " +
+                        "(${report.sandboxPriceSamples}) · ${RuFormat.signedMoney(Money(it, CurrencyCode.RUB))}")
+                    appendLine("Для BUY сравниваем с сохранением денег, для SELL — с удержанием бумаг. " +
+                        "Сумма по идеям без комиссий, налогов и выплат. Чистый результат неизвестен.")
+                }
             }
             renderRecommendations(snapshot.recommendations)
         }
@@ -323,12 +373,25 @@ class RecommendationEvaluationReport(
             append("Контраргумент · ${escapeHtml(row.counterArgument)}\n")
             append("Неопределённость · ${escapeHtml(row.uncertainty)}\n")
             row.forecastReturn?.let {
-                val measure = if (row.priceOnly) "Изменение цены с НКД с учётом направления, без выплат" else "Доходность рекомендации"
+                val measure = if (row.priceOnly) "Изменение цены с НКД с учётом направления, без выплат" else "Изменение цены по направлению"
                 append("$measure · ${formatPercent(it)}\n")
             }
-            row.benchmarkReturn?.let { append("Доходность бенчмарка · ${formatPercent(it)}\n") }
-            row.forecastExcess?.let { append("Превышение бенчмарка · ${formatPercent(it)}\n") }
-            row.hit?.let { append("Hit · ${if (it) "да" else "нет"}\n") }
+            if (row.noEntry) {
+                if (row.currentStatus == "EXECUTED") appendLine("На исходном счёте сделка исполнена.")
+                appendLine("В песочнице не подтверждены цена и дата исполнения до горизонта оценки. Идея исключена из статистики точности.")
+            }
+            if (row.unverifiedUnits) {
+                appendLine("Цены не сравниваются из-за дробления или отсутствия проверенной истории дроблений.")
+            } else if (row.evaluationStatus == EvaluationStatus.INSUFFICIENT_DATA.name) {
+                appendLine("Для оценки недостаточно данных.")
+            }
+            row.benchmarkReturn?.let { appendLine("Изменение индекса по направлению · ${formatPercent(it)}") }
+            row.forecastExcess?.let { appendLine("Разница с индексом · ${formatPoints(it)}") }
+            row.hit?.let { appendLine("Направление цены угадано · ${if (it) "да" else "нет"}") }
+            row.benchmarkHit?.let { appendLine("Лучше индекса по направлению · ${if (it) "да" else "нет"}") }
+            row.sandboxPriceAdvantageRub?.let {
+                appendLine("Песочница · разница с бездействием по цене без выплат и расходов · ${RuFormat.signedMoney(Money(it, CurrencyCode.RUB))}")
+            }
             row.maxDrawdown?.let { append("Просадка · ${formatPercent(it)}\n") }
             append("Горизонт · ${row.horizonDays} дн. · до ${RuFormat.date(row.validUntil)}\n")
             if (row.entryConditions.isNotEmpty()) append("Вход · ${row.entryConditions.joinToString("; ") { escapeHtml(it) }}\n")
@@ -356,6 +419,7 @@ class RecommendationEvaluationReport(
         orders: List<ru.enzolu.invest.domain.port.ShadowOrder>,
         evaluation: RecommendationEvaluation?,
         history: List<IssuedRecommendation>,
+        unverifiedUnits: Boolean,
     ): RecommendationReport {
         val draft = item.draft
         val terms = draft.trade
@@ -420,6 +484,10 @@ class RecommendationEvaluationReport(
             benchmarkReturn = evaluation?.forecast?.benchmark,
             forecastExcess = evaluation?.forecast?.excess,
             hit = evaluation?.hit,
+            benchmarkHit = evaluation?.benchmarkHit,
+            noEntry = evaluation?.noEntry == true,
+            sandboxPriceAdvantageRub = evaluation?.sandboxPriceAdvantageRub,
+            unverifiedUnits = unverifiedUnits,
             maxDrawdown = evaluation?.maxDrawdown,
             evaluationStatus = evaluation?.status?.name,
             priceOnly = terms?.bond == true,
@@ -435,9 +503,10 @@ class RecommendationEvaluationReport(
         append("$title\n")
         slices.forEach { slice ->
             append("${slice.key} · ${slice.ready}/${slice.total}")
-            slice.averageReturn?.let { append(", доходность ${formatPercent(it)}") }
-            slice.averageExcess?.let { append(", excess ${formatPercent(it)}") }
-            slice.hitRate?.let { append(", hit ${formatPercent(it)}") }
+            slice.averageReturn?.let { append(", по направлению ${formatPercent(it)}") }
+            slice.averageExcess?.let { append(", к индексу ${formatPoints(it)}") }
+            slice.hitRate?.let { append(", направление угадано ${formatPercent(it)}") }
+            slice.benchmarkHitRate?.let { append(", лучше индекса ${formatPercent(it)} (из ${slice.benchmarkSamples})") }
             slice.averageDrawdown?.let { append(", просадка ${formatPercent(it)}") }
             append("\n")
         }
@@ -508,6 +577,8 @@ class RecommendationEvaluationReport(
 
     private fun formatPercent(value: java.math.BigDecimal): String =
         escapeHtml(RuFormat.percentValue(value.multiply(java.math.BigDecimal("100"))))
+
+    private fun formatPoints(value: BigDecimal): String = RuFormat.pp(Pp(value.movePointRight(2)))
 
     private fun ru.enzolu.invest.domain.instrument.InstrumentType.evaluationClass() = when (this) {
         ru.enzolu.invest.domain.instrument.InstrumentType.SHARE -> "SHARE"

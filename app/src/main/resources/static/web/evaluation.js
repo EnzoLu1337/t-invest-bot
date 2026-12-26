@@ -36,16 +36,23 @@
     formatPercent, metricGrid, sectionHeading, emptyState, load }) {
     let openIssue;
 
+    function percentagePoints(value) {
+      if (value == null || !Number.isFinite(Number(value))) return "—";
+      return new Intl.NumberFormat("ru-RU", {minimumFractionDigits: 2, maximumFractionDigits: 2})
+        .format(Number(value) * 100) + " п. п.";
+    }
+
     function renderQuality(container, data) {
       var quality = document.createElement("article");
       quality.className = "card";
       text(quality, "h3", "Качество результата", "card-title");
       var qualityFields = [
-        ["Доходность рекомендации", formatPercent(data.forecastReturn)],
-        ["Доходность бенчмарка", formatPercent(data.benchmarkReturn)],
-        ["Среднее превышение", formatPercent(data.forecastExcess)],
-        ["Доля попаданий", data.hitRate == null ? "—" : formatPercent(data.hitRate) + " (" + (data.hits || 0) + "/" + (data.hitSamples || 0) + ")"],
-        ["Средняя просадка", formatPercent(data.averageDrawdown)],
+        ["Изменение цены по направлению сделки", formatPercent(data.forecastReturn)],
+        ["Изменение индекса по направлению сделки", formatPercent(data.benchmarkReturn)],
+        ["Среднее превышение", percentagePoints(data.forecastExcess)],
+        ["Направление верно", data.hitRate == null ? "—" : formatPercent(data.hitRate) + " (" + (data.hits || 0) + "/" + (data.hitSamples || 0) + ")"],
+        ["Лучше индекса", data.benchmarkHitRate == null ? "—" : formatPercent(data.benchmarkHitRate) + " (" + (data.benchmarkHits || 0) + "/" + data.benchmarkSamples + ")"],
+        ["Средняя просадка покупок", formatPercent(data.averageDrawdown)],
       ];
       var qualityGrid = document.createElement("div");
       qualityGrid.className = "currency-grid";
@@ -57,6 +64,12 @@
         qualityGrid.appendChild(fieldCard);
       });
       quality.appendChild(qualityGrid);
+      text(quality, "p", "Для продажи падение цены учитывается со знаком плюс. Сравнение по цене не учитывает выплаты по бумаге и расходы.", "card-subtitle");
+      if (data.sandboxPriceSamples && data.sandboxPriceAdvantageRub != null) {
+        text(quality, "p", "Песочница · разница с бездействием по цене за исполненный объём · " +
+          formatAmount(data.sandboxPriceAdvantageRub) + " ₽ · наблюдений " + data.sandboxPriceSamples +
+          ". Без комиссий и выплат. Наблюдения могут пересекаться.", "card-copy");
+      }
       [
         ["Срез BUY/SELL", data.byAction],
         ["Срез по классам", data.byAssetClass],
@@ -64,9 +77,11 @@
         if (!Array.isArray(group[1]) || group[1].length === 0) return;
         text(quality, "h4", group[0], "card-title");
         group[1].forEach(function (slice) {
-          text(quality, "p", (slice.key || "—") + " · оценено " + (slice.ready || 0) + "/" + (slice.total || 0) +
-            " · доходность " + formatPercent(slice.averageReturn) + " · превышение " + formatPercent(slice.averageExcess) +
-            " · hit " + formatPercent(slice.hitRate) + " · просадка " + formatPercent(slice.averageDrawdown), "card-subtitle");
+          text(quality, "p", (slice.key || "—") + " · есть цены " + (slice.ready || 0) + "/" + (slice.total || 0) +
+            " · изменение цены " + formatPercent(slice.averageReturn) + " · превышение " + percentagePoints(slice.averageExcess) +
+            " · направление верно " + formatPercent(slice.hitRate) +
+            " · лучше индекса " + formatPercent(slice.benchmarkHitRate) + " (выборка " + (slice.benchmarkSamples || 0) + ")" +
+            " · просадка покупок " + formatPercent(slice.averageDrawdown), "card-subtitle");
         });
       });
       container.appendChild(quality);
@@ -74,6 +89,9 @@
       card.className = "card";
       text(card, "h3", "Покрытие оценки", "card-title");
       text(card, "p", "Недостаточно данных: " + (data.insufficientData || 0), "card-subtitle");
+      if (data.unverifiedUnits) text(card, "p", "Не удалось сопоставить цены из-за возможного дробления · " +
+        data.unverifiedUnits + ". Эти идеи не влияют на точность.", "card-subtitle");
+      if (data.noEntry) text(card, "p", "Недостаточно данных об исполнении в песочнице · " + data.noEntry + ". Эти идеи не влияют на точность.", "card-subtitle");
       if (data.priceOnly) text(card, "p", "Без сравнения с индексом и вне средних · " + data.priceOnly +
         ". Для этих облигаций показано изменение цены с НКД без выплат.", "card-subtitle");
       var total = Number(data.total || 0);
@@ -112,7 +130,7 @@
       }
       metricGrid(container, [
         { label: "Карточек", value: recommendations.length, note: "после фильтров" },
-        { label: "Оценено", value: data.ready || 0, note: "есть горизонт" },
+        { label: "Есть цены", value: data.ready || 0, note: "на горизонте оценки" },
         { label: "Ожидают", value: data.pending || 0, note: "горизонт ещё не наступил" },
         { label: "Триггер", value: data.triggered || 0, note: "достигнут сценарий" },
       ], "evaluation-grid");
@@ -156,18 +174,27 @@
         field("Контраргумент", recommendation.counterArgument);
         field("Неопределённость", recommendation.uncertainty);
         if (!observation) {
-          if (recommendation.evaluationStatus === "INSUFFICIENT_DATA") {
+          if (recommendation.unverifiedUnits) {
+            field("Оценка результата", "Нужна сверка дроблений. Цены до и после события могут быть несопоставимы.");
+          } else if (recommendation.noEntry) {
+            field("Оценка результата", (recommendation.currentStatus === "EXECUTED" ? "На исходном счёте сделка исполнена. " : "") +
+              "В песочнице не подтверждены цена и дата исполнения до горизонта оценки. Идея исключена из статистики точности.");
+          } else if (recommendation.evaluationStatus === "INSUFFICIENT_DATA") {
             field("Оценка результата", recommendation.priceOnly ? "Недостаточно данных о цене, номинале, НКД или индексе" : "Нет сопоставимых цен на дату оценки");
           } else if (recommendation.evaluationStatus === "PENDING") {
             field("Оценка результата", "Ожидаем закрытия торгов на горизонте оценки");
           } else if (recommendation.priceOnly) {
             field("Изменение цены с НКД с учётом направления, без выплат", formatPercent(recommendation.forecastReturn));
           } else if (recommendation.forecastReturn != null) {
-            field("Доходность / бенчмарк", (recommendation.forecastReturn == null ? "—" : formatPercent(recommendation.forecastReturn)) +
+            field("Изменение цены / индекса по направлению сделки", (recommendation.forecastReturn == null ? "—" : formatPercent(recommendation.forecastReturn)) +
               " / " + (recommendation.benchmarkReturn == null ? "—" : formatPercent(recommendation.benchmarkReturn)) +
-              " · превышение " + (recommendation.forecastExcess == null ? "—" : formatPercent(recommendation.forecastExcess)));
-            field("Попадание / просадка", (recommendation.hit == null ? "—" : (recommendation.hit ? "да" : "нет")) +
-              " / " + formatPercent(recommendation.maxDrawdown));
+              " · превышение " + (recommendation.forecastExcess == null ? "—" : percentagePoints(recommendation.forecastExcess)));
+            field("Направление верно", recommendation.hit == null ? "—" : (recommendation.hit ? "да" : "нет"));
+            field("Лучше индекса", recommendation.benchmarkHit == null ? "—" : (recommendation.benchmarkHit ? "да" : "нет"));
+            if (recommendation.maxDrawdown != null) field("Просадка", formatPercent(recommendation.maxDrawdown));
+          }
+          if (recommendation.sandboxPriceAdvantageRub != null) {
+            field("Песочница · разница с бездействием по цене", formatAmount(recommendation.sandboxPriceAdvantageRub) + " ₽ без комиссий и выплат");
           }
           var target = officialTarget(recommendation);
           if (target) {

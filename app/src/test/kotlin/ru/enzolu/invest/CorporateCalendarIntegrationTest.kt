@@ -462,7 +462,7 @@ class CorporateCalendarIntegrationTest @Autowired constructor(
         """.trimIndent()).param("day", TODAY).param("sold", SOLD.value)
             .param("anchor", NOW.minusSeconds(5 * 86400L).toString()).param("latest", NOW.toString()).query { rs, _ ->
             rs.getString("version") shouldBe "2"
-            rs.getString("prompt") shouldBe "digest-decisions-v8"
+            rs.getString("prompt") shouldBe ru.enzolu.invest.domain.digest.DIGEST_PROMPT_VERSION
             rs.getString("captured") shouldBe NOW.toString()
             rs.getBoolean("linked_move") shouldBe true
             rs.getBoolean("sold_payment") shouldBe true

@@ -313,7 +313,7 @@ class DailyDigestIntegrationTest @Autowired constructor(
                 """.trimIndent()).use { rows ->
                     rows.next() shouldBe true
                     rows.getString("status") shouldBe "SENT"
-                    rows.getString("prompt") shouldBe "digest-decisions-v8"
+                    rows.getString("prompt") shouldBe ru.enzolu.invest.domain.digest.DIGEST_PROMPT_VERSION
                     rows.getString("version") shouldBe "4"
                     rows.getBoolean("corporate") shouldBe false
                     rows.getBoolean("linked") shouldBe true

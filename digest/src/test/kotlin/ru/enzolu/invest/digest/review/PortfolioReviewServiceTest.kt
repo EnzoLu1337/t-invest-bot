@@ -408,6 +408,8 @@ class PortfolioReviewServiceTest {
         result.analysis?.headline?.single()?.text shouldBe "Портфель наблюдается 12\u00a0345,67 ₽"
         result.decisions shouldBe emptyList()
         result.display.summary(result.attempt).contains("Черновик политики") shouldBe true
+        result.display.summary(result.attempt).contains("покупка новых бумаг отключена") shouldBe true
+        result.display.summary(result.attempt).contains("Предложений купить или продать нет") shouldBe true
         calls shouldBe 1
         fixture.store.reviewReport(result.runId)?.forDisplay() shouldBe result
     }

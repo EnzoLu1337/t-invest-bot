@@ -2,6 +2,7 @@ package ru.enzolu.invest.domain.digest
 
 import java.math.BigDecimal
 import java.time.LocalDate
+import ru.enzolu.invest.domain.instrument.InstrumentType
 import ru.enzolu.invest.domain.policy.TradeSide
 import ru.enzolu.invest.domain.policy.Confidence
 import ru.enzolu.invest.domain.money.Ratio
@@ -89,6 +90,10 @@ data class DecisionRequest(
     val screenedCandidates: List<ReviewCandidate> = emptyList(),
     /** Local prompt selection. Never serialized as a portfolio fact. */
     val portfolioReview: Boolean = false,
+    /** Catalogue types for run-local held and admitted candidate aliases only. */
+    val instrumentTypes: Map<String, InstrumentType> = emptyMap(),
+    /** Held fixed-rate issue yield fact ID to the matching public curve fact ID. */
+    val bondCurveRefs: Map<String, String> = emptyMap(),
 ) {
     init {
         require(heldInstrumentRefs.intersect(candidateInstrumentRefs).isEmpty())
@@ -117,5 +122,5 @@ sealed interface Commentary {
     data class Absent(val reason: NoCommentary) : Commentary
 }
 
-const val DIGEST_PROMPT_VERSION = "digest-decisions-v8"
-const val REVIEW_PROMPT_VERSION = "portfolio-review-v2"
+const val DIGEST_PROMPT_VERSION = "digest-decisions-v9"
+const val REVIEW_PROMPT_VERSION = "portfolio-review-v3"

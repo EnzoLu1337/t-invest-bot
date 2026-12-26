@@ -59,7 +59,7 @@ class CandidateBuyAdmissionTest {
         val index = Fact("F3", FactMetric.INDEX_CLOSE, FactValue.Decimal(BigDecimal("600"), FactUnit.POINTS),
             FactSource.MOEX_ISS, day, dimension = "MCFTR")
         CandidateBuyAdmission.admit(request.copy(facts = request.facts + index), binding, complete, idea) shouldBe
-            CandidateBuyAdmission.Result.Accepted(binding, idea)
+            CandidateBuyAdmission.Result.Accepted(binding, idea, setOf("F1"))
     }
 
     @Test
@@ -68,6 +68,26 @@ class CandidateBuyAdmissionTest {
             CandidateBuyAdmission.Result.Rejected("account-mismatch")
         CandidateBuyAdmission.admit(request, binding.copy(evidenceIds = setOf("F1", "MISSING")), complete, idea) shouldBe
             CandidateBuyAdmission.Result.Rejected("binding-evidence-missing")
+    }
+
+    @Test
+    fun `a share needs its own positive broker valuation in valuation rather than a quote or a bond metric`() {
+        val index = Fact("F3", FactMetric.INDEX_CLOSE, FactValue.Decimal(BigDecimal("600"), FactUnit.POINTS),
+            FactSource.MOEX_ISS, day, dimension = "MCFTR")
+        val pe = request.facts.first()
+        val dividend = pe.copy(metric = FactMetric.DIVIDEND_YIELD,
+            value = FactValue.Decimal(BigDecimal("5"), FactUnit.PERCENT))
+        fun admit(metric: Fact, trade: TradeIdea = idea) = CandidateBuyAdmission.admit(
+            request.copy(facts = listOf(metric, request.facts.last(), index)), binding, complete, trade)
+        admit(dividend) shouldBe CandidateBuyAdmission.Result.Accepted(binding, idea, setOf("F1"))
+        val rejected = CandidateBuyAdmission.Result.Rejected("share-valuation-required")
+        admit(pe, idea.copy(valuation = idea.reason)) shouldBe rejected
+        admit(pe, idea.copy(valuation = null)) shouldBe rejected
+        admit(pe.copy(source = FactSource.MOEX_ISS)) shouldBe rejected
+        admit(pe.copy(value = FactValue.Decimal(BigDecimal.ZERO, FactUnit.RATIO))) shouldBe rejected
+        admit(pe.copy(value = dividend.value)) shouldBe rejected
+        admit(dividend.copy(metric = FactMetric.BOND_YIELD, source = FactSource.MOEX_ISS)) shouldBe rejected
+        admit(pe.copy(date = day.minusDays(8))) shouldBe rejected
     }
 
     @Test
@@ -82,7 +102,7 @@ class CandidateBuyAdmissionTest {
             Fact("F3", FactMetric.BOND_YIELD, FactValue.Decimal(BigDecimal("15"), FactUnit.PERCENT),
                 FactSource.MOEX_ISS, day, accountRef = "main", instrumentRef = "I-CANDIDATE"),
             Fact("F4", FactMetric.CURVE_YIELD, FactValue.Decimal(BigDecimal("13"), FactUnit.PERCENT),
-                FactSource.MOEX_ISS, day, accountRef = "main", instrumentRef = "I-CANDIDATE"),
+                FactSource.MOEX_ISS, day, accountRef = "main", instrumentRef = "I-CANDIDATE", dimension = "730"),
             Fact("F5", FactMetric.CLOSE_TO, FactValue.Decimal(BigDecimal("1002"), FactUnit.RUB_PER_UNIT,
                 CurrencyCode.RUB), FactSource.MOEX_ISS, day, accountRef = "main", instrumentRef = "I-CANDIDATE"),
         ))
@@ -106,7 +126,26 @@ class CandidateBuyAdmissionTest {
         admit(index.copy(source = FactSource.TINVEST)) shouldBe rejected
         admit(index.copy(date = day.minusDays(1))) shouldBe rejected
         admit(index, index.copy(id = "F7")) shouldBe rejected
-        admit(index) shouldBe CandidateBuyAdmission.Result.Accepted(bondBinding, bondIdea)
+        admit(index) shouldBe CandidateBuyAdmission.Result.Accepted(bondBinding, bondIdea, setOf("F3", "F4"))
+
+        fun checked(trade: TradeIdea, facts: List<Fact> = bondRequest.facts) = CandidateBuyAdmission.admit(
+            bondRequest.copy(facts = facts + index), bondBinding, complete, trade, InstrumentType.BOND)
+        val unproven = CandidateBuyAdmission.Result.Rejected("bond-yield-evidence-required")
+        checked(bondIdea.copy(valuation = bondIdea.business)) shouldBe unproven
+        checked(bondIdea.copy(valuation = EvidenceStatement("Оценка выпуска [F3] [F1]", listOf("F3", "F1")))) shouldBe unproven
+        val later = day.plusDays(1)
+        fun nextDay(facts: List<Fact>) = CandidateBuyAdmission.admit(bondRequest.copy(facts = facts + index),
+            bondBinding, complete, bondIdea, InstrumentType.BOND, asOf = later)
+        nextDay(bondRequest.facts) shouldBe CandidateBuyAdmission.Result.Accepted(bondBinding, bondIdea, setOf("F3", "F4"))
+        nextDay(bondRequest.facts.map { if (it.id in setOf("F3", "F4")) it.copy(date = later) else it }) shouldBe unproven
+        checked(bondIdea.copy(levels = ru.enzolu.invest.domain.digest.PriceLevels(BigDecimal("99"), BigDecimal("101")))) shouldBe
+            CandidateBuyAdmission.Result.Rejected("bond-conditions-unsupported")
+        val curve = bondRequest.facts.single { it.id == "F4" }
+        listOf(curve.copy(accountRef = null, instrumentRef = null, dimension = "1"),
+            curve.copy(date = day.minusDays(1)), curve.copy(dimension = null),
+            curve.copy(value = FactValue.Decimal(BigDecimal.TEN, FactUnit.POINTS))).forEach { invalid ->
+            checked(bondIdea, bondRequest.facts - curve + invalid) shouldBe unproven
+        }
     }
 
     @Test
@@ -135,7 +174,10 @@ class CandidateBuyAdmissionTest {
         val index = Fact("F3", FactMetric.INDEX_CLOSE, FactValue.Decimal(BigDecimal("600"), FactUnit.POINTS),
             FactSource.MOEX_ISS, day, dimension = "MCFTR")
         CandidateBuyAdmission.admit(fundRequest.copy(facts = fundRequest.facts + index), fundBinding, complete,
-            fundIdea, InstrumentType.ETF) shouldBe CandidateBuyAdmission.Result.Accepted(fundBinding, fundIdea)
+            fundIdea, InstrumentType.ETF) shouldBe CandidateBuyAdmission.Result.Accepted(fundBinding, fundIdea, setOf("F2"))
+        CandidateBuyAdmission.admit(fundRequest.copy(facts = fundRequest.facts + index), fundBinding, complete,
+            fundIdea.copy(valuation = fundIdea.business), InstrumentType.ETF) shouldBe
+            CandidateBuyAdmission.Result.Rejected("fund-close-evidence-required")
     }
 
     @Test

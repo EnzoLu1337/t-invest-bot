@@ -65,10 +65,43 @@ internal fun DecisionRequest.tradeBenchmark(bond: Boolean, date: LocalDate): Fac
 internal fun CandidateBuyContext.hasCurrentQuote(at: Instant): Boolean {
     val quote = facts.singleOrNull { it.metric == FactMetric.CLOSE_TO } ?: return false
     val value = quote.value as? FactValue.Decimal ?: return false
-    return quote.id in binding.evidenceIds && quote.source == FactSource.MOEX_ISS &&
-        value.currency == CurrencyCode.RUB && value.unit == FactUnit.RUB_PER_UNIT &&
-        priceRub.signum() > 0 && value.amount.compareTo(priceRub) == 0 &&
+    return quote.id in binding.evidenceIds && quote.accountRef == binding.accountRef &&
+        quote.instrumentRef == binding.instrumentRef && quote.rubleClose() && value.amount.compareTo(priceRub) == 0 &&
         MarketCalendar.freshness(quote.date, at, instrument.type == InstrumentType.BOND) == Freshness.FRESH
+}
+
+internal fun Fact.positiveDecimal(source: FactSource, unit: FactUnit): Boolean =
+    this.source == source && (value as? FactValue.Decimal)?.let { it.unit == unit && it.amount.signum() > 0 } == true
+
+private fun Fact.inFundamentalWindow(asOf: LocalDate) = date in asOf.minusDays(7)..asOf
+
+/** Weekly broker observations and session prices do not share a calendar-day cutoff. */
+internal fun Fact.currentForCandidate(asOf: LocalDate, expectedClose: LocalDate): Boolean = when (metric) {
+    FactMetric.PE_RATIO, FactMetric.DIVIDEND_YIELD -> source == FactSource.TINVEST && inFundamentalWindow(asOf)
+    FactMetric.CLOSE_TO, FactMetric.BOND_YIELD, FactMetric.CURVE_YIELD ->
+        source == FactSource.MOEX_ISS && date == expectedClose && date <= asOf
+    else -> date in asOf.minusDays(2)..asOf
+}
+
+internal fun Fact.shareValuation(asOf: LocalDate): Boolean =
+    inFundamentalWindow(asOf) && when (metric) {
+        FactMetric.PE_RATIO -> positiveDecimal(FactSource.TINVEST, FactUnit.RATIO)
+        FactMetric.DIVIDEND_YIELD -> positiveDecimal(FactSource.TINVEST, FactUnit.PERCENT)
+        else -> false
+    }
+
+internal fun Fact.rubleClose(): Boolean =
+    metric == FactMetric.CLOSE_TO && positiveDecimal(FactSource.MOEX_ISS, FactUnit.RUB_PER_UNIT) &&
+        (value as FactValue.Decimal).currency == CurrencyCode.RUB
+
+/** Require both yields in the valuation itself, even when the remaining thesis cites all bound facts. */
+private fun List<Fact>.candidateBondValuation(binding: CandidateBuyBinding, closeDate: LocalDate): Set<String>? {
+    val yields = filter { it.id in binding.evidenceIds && it.date == closeDate &&
+        it.positiveDecimal(FactSource.MOEX_ISS, FactUnit.PERCENT) }
+    val issue = yields.singleOrNull { it.metric == FactMetric.BOND_YIELD } ?: return null
+    val curve = yields.singleOrNull { it.metric == FactMetric.CURVE_YIELD } ?: return null
+    if ((curve.dimension?.toIntOrNull() ?: 0) <= 0) return null
+    return setOf(issue.id, curve.id)
 }
 
 /**
@@ -78,12 +111,12 @@ internal fun CandidateBuyContext.hasCurrentQuote(at: Instant): Boolean {
  */
 internal object CandidateBuyAdmission {
     sealed interface Result {
-        data class Accepted(val binding: CandidateBuyBinding, val idea: TradeIdea) : Result
+        data class Accepted(val binding: CandidateBuyBinding, val idea: TradeIdea, val valuationIds: Set<String>) : Result
         data class Rejected(val reason: String) : Result
     }
 
     fun admit(request: DecisionRequest, binding: CandidateBuyBinding, evidence: CandidatePromotionEvidence,
-        idea: TradeIdea, instrumentType: InstrumentType = InstrumentType.SHARE): Result {
+        idea: TradeIdea, instrumentType: InstrumentType = InstrumentType.SHARE, asOf: LocalDate? = null): Result {
         if (request.policy.status != ru.enzolu.invest.domain.policy.PolicyStatus.APPROVED ||
             binding.instrumentRef !in request.candidateInstrumentRefs) return Result.Rejected("buy-not-admitted")
         val guard = CandidatePromotion.admitBuy(binding, evidence)
@@ -94,6 +127,9 @@ internal object CandidateBuyAdmission {
         if (idea.accountRef != binding.accountRef) return Result.Rejected("account-mismatch")
         if (idea.instrumentRef != binding.instrumentRef) return Result.Rejected("instrument-mismatch")
         if (idea.lots <= 0 || idea.maxBudgetRub.signum() <= 0) return Result.Rejected("trade-size-required")
+        if (instrumentType == InstrumentType.BOND &&
+            (idea.levels != null || idea.onEvent != null || idea.invalidateOn != null))
+            return Result.Rejected("bond-conditions-unsupported")
         if (!DecisionValidator.validTradeText(request, idea)) return Result.Rejected("trade-evidence-invalid")
         val facts = request.facts.associateBy { it.id }
         if (binding.evidenceIds.any { it !in facts }) return Result.Rejected("binding-evidence-missing")
@@ -104,34 +140,26 @@ internal object CandidateBuyAdmission {
             }) return Result.Rejected("binding-evidence-scope")
         val cited = idea.statements.flatMap { it.evidence }.toSet()
         if (!cited.containsAll(binding.evidenceIds)) return Result.Rejected("binding-evidence-uncited")
-        if (instrumentType == InstrumentType.BOND) {
-            val bondEvidence = binding.evidenceIds.mapNotNull(facts::get)
-            if (bondEvidence.none { it.metric == ru.enzolu.invest.domain.digest.FactMetric.BOND_YIELD &&
-                    it.source == ru.enzolu.invest.domain.digest.FactSource.MOEX_ISS &&
-                    (it.value as? FactValue.Decimal)?.amount?.signum() == 1 } ||
-                bondEvidence.none { it.metric == ru.enzolu.invest.domain.digest.FactMetric.CURVE_YIELD &&
-                    it.source == ru.enzolu.invest.domain.digest.FactSource.MOEX_ISS &&
-                    (it.value as? FactValue.Decimal)?.amount?.signum() == 1 }) {
-                return Result.Rejected("bond-yield-evidence-required")
-            }
-        }
-        if (instrumentType == InstrumentType.ETF) {
-            if (binding.evidenceIds.mapNotNull(facts::get).none { fact ->
-                    fact.metric == ru.enzolu.invest.domain.digest.FactMetric.CLOSE_TO &&
-                        fact.source == ru.enzolu.invest.domain.digest.FactSource.MOEX_ISS &&
-                        (fact.value as? FactValue.Decimal)?.let { it.unit == ru.enzolu.invest.domain.digest.FactUnit.RUB_PER_UNIT &&
-                            it.currency == ru.enzolu.invest.domain.money.CurrencyCode.RUB && it.amount.signum() > 0 } == true
-                }) return Result.Rejected("fund-close-evidence-required")
-        }
-        val close = binding.evidenceIds.mapNotNull(facts::get).singleOrNull { it.metric == FactMetric.CLOSE_TO }
+        val close = binding.evidenceIds.map(facts::getValue).singleOrNull { it.metric == FactMetric.CLOSE_TO }
             ?: return Result.Rejected("price-required")
-        val price = close.value as? FactValue.Decimal
-        if (close.source != FactSource.MOEX_ISS || price?.unit != FactUnit.RUB_PER_UNIT ||
-            price.currency != CurrencyCode.RUB || price.amount.signum() <= 0 ||
+        val today = asOf ?: close.date
+        val valuation = idea.valuation?.evidence.orEmpty().distinct().mapNotNull(facts::get).filter {
+            it.accountRef == binding.accountRef && it.instrumentRef == binding.instrumentRef
+        }
+        val proof = when (instrumentType) {
+            InstrumentType.SHARE -> valuation.filter { it.shareValuation(today) }.map { it.id }.toSet()
+                .ifEmpty { return Result.Rejected("share-valuation-required") }
+            InstrumentType.ETF -> if (close in valuation && close.rubleClose()) setOf(close.id)
+                else return Result.Rejected("fund-close-evidence-required")
+            InstrumentType.BOND -> valuation.candidateBondValuation(binding, close.date)
+                ?: return Result.Rejected("bond-yield-evidence-required")
+            InstrumentType.CURRENCY -> return Result.Rejected("buy-not-admitted")
+        }
+        if (!close.rubleClose() || close.date > today ||
             close.instrumentRef != binding.instrumentRef || close.accountRef != binding.accountRef)
             return Result.Rejected("price-required")
         if (request.tradeBenchmark(instrumentType == InstrumentType.BOND, close.date) == null)
             return Result.Rejected("benchmark-required")
-        return Result.Accepted(binding, idea)
+        return Result.Accepted(binding, idea, proof)
     }
 }

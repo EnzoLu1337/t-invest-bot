@@ -163,6 +163,9 @@ data class PortfolioReviewReport(
     val retryAvailable: Boolean = false,
     val transport: ReviewTransport = ReviewTransport.UNKNOWN,
     val reminders: List<String> = emptyList(),
+    val screenMessage: String? = null,
+    /** Local assessment only. Null means the archive did not record one. */
+    val tradeAssessment: List<String>? = null,
     val checkOptions: List<ReviewCheckOption> = emptyList(),
 ) {
     val display: ReviewDisplay get() = describeReview()
@@ -188,12 +191,17 @@ data class ReviewArchiveState(
     val candidatesRequested: Boolean? = null,
     val transport: ReviewTransport = ReviewTransport.UNKNOWN,
     val reminders: List<String> = emptyList(),
+    val screenMessage: String? = null,
+    /** Local assessment only. Null means the archive did not record one. */
+    val tradeAssessment: List<String>? = null,
 ) {
     fun report() = PortfolioReviewReport(
         runId, capturedAt, status, coverage, evidence, candidates, decisions, gaps, blockedReason, attempt, validationFailure, marketNewsEnabled, draftPolicy, analysis, news, candidatesRequested, transport = transport, reminders = reminders,
+        screenMessage = screenMessage, tradeAssessment = tradeAssessment,
     )
 }
 
 fun PortfolioReviewReport.archiveState() = ReviewArchiveState(
     runId, capturedAt, status, coverage, evidence, candidates, decisions, gaps, blockedReason, attempt, validationFailure, marketNewsEnabled, draftPolicy, analysis, news, candidatesRequested, transport = transport, reminders = reminders,
+    screenMessage = screenMessage, tradeAssessment = tradeAssessment,
 )

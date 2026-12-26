@@ -722,6 +722,7 @@
       if (display.news) text(panel, "p", display.news, "card-copy");
       if (display.selection) text(panel, "p", display.selection, "card-copy");
       if (display.policy) text(panel, "p", display.policy, "notice is-warning");
+      (display.assessment || []).forEach(function (line) { text(panel, "p", line, "card-copy"); });
       if (display.reason) text(panel, "p", display.reason, "notice is-warning");
     }
     if ((data.gaps || []).length) text(panel, "h3", "Ограничения данных", "card-title");
@@ -775,7 +776,8 @@
     }
     (data.decisions || []).forEach(function (decision, decisionIndex) {
       var card = document.createElement("article"); card.className = "card";
-      text(card, "h3", window.InvestEvaluation.actionLabel(decision.action) + " · " + reviewCode(decision.accountRef, decision.instrumentRef), "card-title");
+      var reviewLabel = (display.actionLabels || [])[decisionIndex] || window.InvestEvaluation.actionLabel(decision.action);
+      text(card, "h3", reviewLabel + " · " + reviewCode(decision.accountRef, decision.instrumentRef), "card-title");
       if (decision.accountRef) text(card, "p", "Счёт: " + decision.accountRef, "card-subtitle");
       if (decision.reason && decision.reason.text) text(card, "p", "Причина: " + decision.reason.text, "card-copy");
       if (decision.counterArgument && decision.counterArgument.text) text(card, "p", "Контраргумент: " + decision.counterArgument.text, "card-copy");

@@ -140,8 +140,11 @@ class DailyDigestConfig {
         val buildInput: (java.time.Instant) -> ru.enzolu.invest.digest.facts.DigestInput = { at ->
             val sheet = facts.build(at)
             val admitted = ideas?.candidateBuyContexts(at, sheet.accountRefsById).orEmpty()
-            val base = sheet.withCandidateBuyContexts(admitted)
-                .withReviewCandidates(ideas?.reviewCandidates(at, sheet.accountRefsById, admitted.values).orEmpty())
+            var screenMessage: String? = null
+            val screened = ideas?.reviewCandidates(at, sheet.accountRefsById, admitted.values) {
+                screenMessage = it.label
+            }.orEmpty()
+            val base = sheet.withCandidateBuyContexts(admitted).withReviewCandidates(screened, screenMessage)
             val today = at.atZone(java.time.ZoneId.of("Europe/Moscow")).toLocalDate()
             val orderResult = runCatching { shadowOrders.find(today.minusDays(30), today) }
             val accountResult = runCatching {
