@@ -81,6 +81,8 @@ data class DigestInput(
     internal val reviewCandidates: List<ReviewCandidate> = emptyList(),
     /** Owner-facing diagnostics only. Never include these in the provider request. */
     internal val weeklyScreenMessage: String? = null,
+    /** Exact validated projection for local observation labels. Never part of the archive or research cache. */
+    internal val observationRequest: DecisionRequest? = null,
 ) {
     /** Add local candidate contexts after the portfolio sheet is built. */
     fun withCandidateBuyContexts(contexts: Map<String, CandidateBuyContext>): DigestInput {

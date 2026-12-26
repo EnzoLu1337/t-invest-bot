@@ -15,6 +15,12 @@ import ru.enzolu.invest.digest.facts.DigestInput
 import ru.enzolu.invest.digest.facts.DigestResearch
 import ru.enzolu.invest.digest.facts.modelRequest
 import ru.enzolu.invest.domain.digest.Commentary
+import ru.enzolu.invest.domain.digest.ReviewDecision
+import ru.enzolu.invest.domain.review.ReviewAction
+import ru.enzolu.invest.domain.review.ReviewCandidate
+import ru.enzolu.invest.domain.review.ReviewCoverage
+import ru.enzolu.invest.domain.review.ReviewEvidence
+import ru.enzolu.invest.domain.review.ReviewEvidenceSource
 import ru.enzolu.invest.domain.digest.DigestRunKind
 import ru.enzolu.invest.domain.digest.DigestRunStatus
 import ru.enzolu.invest.domain.digest.DigestRole
@@ -32,6 +38,139 @@ import ru.enzolu.invest.domain.port.TradingCalendar
 import ru.enzolu.invest.domain.port.DigestSender
 
 class DigestRunnerTest {
+    @Test
+    fun `official digest includes dated screening as observation only in the same model call`() {
+        val fixture = DigestRunFixture()
+        val point = ReviewEvidence("F800001", ReviewEvidenceSource.CANDIDATE_SCREEN, fixture.date,
+            "A1", "S1", "SCREEN_SCORE", 77.toBigDecimal(), ReviewCoverage.PARTIAL)
+        val row = ReviewCandidate("S1", "FUND", "A1", false, listOf(point), ReviewCoverage.PARTIAL)
+        fixture.input = fixture.modelEligibleInput.withReviewCandidates(listOf(row,
+            row.copy(instrumentRef = "S2", code = "OTHER", accountRef = "A2",
+                evidence = listOf(point.copy(id = "F800002", instrumentRef = "S2", accountRef = "A2")))))
+        val requests = mutableListOf<ru.enzolu.invest.domain.digest.DecisionRequest>()
+        fixture.decide = DecisionPort { request ->
+            requests += request
+            fun point(text: String) = EvidenceStatement(text, listOf("F800001"))
+            Commentary.Valid(DecisionSet(false, listOf(EvidenceStatement("Сумма [F1]", listOf("F1"))),
+                emptyList(), emptyList(), review = listOf(ReviewDecision(ReviewAction.WATCH, "A1", "S1",
+                    reason = point("Баллы отбора [F800001]"), counterArgument = point("Есть риск снижения"),
+                    uncertainty = point("Нужны свежие данные")))))
+        }
+        fixture.renderWith = null
+        fixture.sender = { html -> fixture.sent += html; SendOutcome.Accepted(1) }
+        fixture.runner().automatic(DigestRunKind.SCHEDULED) shouldBe RunReply.Delivered
+        requests.single().portfolioReview shouldBe false
+        requests.single().screenedCandidates shouldBe listOf(row)
+        requests.single().candidateInstrumentRefs shouldBe emptySet()
+        val html = fixture.sent.joinToString("\n")
+        html shouldContain "Наблюдать · FUND"
+        html shouldContain "Баллы отбора 77"
+        html shouldContain "Есть риск снижения"
+        html shouldContain "Нужны свежие данные"
+        html shouldContain "Новых проверенных рекомендаций нет."
+        html shouldNotContain "F800001"
+        html shouldNotContain "Покупка · FUND"
+        html shouldNotContain "/review"
+        html shouldNotContain "/why"
+    }
+
+    @Test
+    fun `a screened observation must not present another instrument as its own risk`() {
+        checkWithheldWatch(EvidenceStatement("Чужая оценка [F2]", listOf("F2")))
+    }
+
+    @Test
+    fun `observation prose must not be a trade instruction`() {
+        checkWithheldWatch(EvidenceStatement("Купите бумагу сейчас", listOf("F800001")))
+    }
+
+    private fun checkWithheldWatch(risk: EvidenceStatement) {
+        val fixture = DigestRunFixture()
+        val base = fixture.modelEligibleInput
+        val other = base.sheet.facts.single().copy(id = "F2", instrumentRef = "I1",
+            metric = ru.enzolu.invest.domain.digest.FactMetric.MARKET_VALUE)
+        val holding = ru.enzolu.invest.domain.digest.DigestHolding("I1", "LOCAL", listOf("F2"))
+        val account = base.sheet.accounts.single().copy(holdings = listOf(holding))
+        val point = ReviewEvidence("F800001", ReviewEvidenceSource.CANDIDATE_SCREEN, fixture.date,
+            "A1", "S1", "SCREEN_SCORE", 77.toBigDecimal(), ReviewCoverage.PARTIAL)
+        val row = ReviewCandidate("S1", "FUND", "A1", false, listOf(point), ReviewCoverage.PARTIAL)
+        fixture.input = base.copy(sheet = base.sheet.copy(accounts = listOf(account),
+            instruments = listOf(ru.enzolu.invest.domain.digest.DigestInstrument("I1", "STOCK", "LOCAL")),
+            facts = base.sheet.facts + other)).withReviewCandidates(listOf(row))
+        fixture.decide = DecisionPort {
+            val reason = EvidenceStatement("Результат отбора", listOf("F800001"))
+            val watch = ReviewDecision(ReviewAction.WATCH, "A1", "S1", reason = reason,
+                counterArgument = risk, uncertainty = reason)
+            Commentary.Valid(DecisionSet(false, listOf(EvidenceStatement("Сумма [F1]", listOf("F1"))),
+                emptyList(), emptyList(), review = listOf(watch)))
+        }
+        fixture.renderWith = null
+        fixture.sender = { html -> fixture.sent += html; SendOutcome.Accepted(1) }
+        fixture.runner().automatic(DigestRunKind.SCHEDULED) shouldBe RunReply.Delivered
+        val html = fixture.sent.joinToString("\n")
+        html shouldContain "Сумма"
+        html shouldNotContain "Чужая оценка"
+        html shouldNotContain "Купите бумагу сейчас"
+        html shouldNotContain "Наблюдать · FUND"
+    }
+
+    @Test
+    fun `an oversized optional screen cannot displace the portfolio or cost a second call`() {
+        val fixture = DigestRunFixture()
+        val point = ReviewEvidence("F800001", ReviewEvidenceSource.CANDIDATE_SCREEN, fixture.date,
+            "A1", "S1", "SCREEN_SCORE", 77.toBigDecimal(), ReviewCoverage.PARTIAL)
+        val row = ReviewCandidate("S1", "FUND", "A1", false, listOf(point), ReviewCoverage.PARTIAL)
+        fixture.input = fixture.modelEligibleInput.withReviewCandidates(listOf(row))
+        val checked = mutableListOf<Int>()
+        val sent = mutableListOf<ru.enzolu.invest.domain.digest.DecisionRequest>()
+        fixture.decide = object : DecisionPort {
+            override fun canIncludeScreen(request: ru.enzolu.invest.domain.digest.DecisionRequest): Boolean {
+                checked += request.screenedCandidates.size
+                return false
+            }
+            override fun decide(request: ru.enzolu.invest.domain.digest.DecisionRequest): Commentary {
+                sent += request
+                return Commentary.Valid(DecisionSet(false, listOf(EvidenceStatement("Сумма [F1]", listOf("F1"))),
+                    emptyList(), emptyList()))
+            }
+        }
+        fixture.runner().automatic(DigestRunKind.SCHEDULED) shouldBe RunReply.Delivered
+        checked shouldBe listOf(1)
+        sent.single() shouldBe fixture.modelEligibleInput.modelRequest()
+    }
+
+    @Test
+    fun `official HOLD shows a local label without leaking a withheld code or inventing a trade`() {
+        val fixture = DigestRunFixture()
+        val base = fixture.modelEligibleInput
+        val fact = base.sheet.facts.single().copy(id = "F2", instrumentRef = "I1",
+            metric = ru.enzolu.invest.domain.digest.FactMetric.MARKET_VALUE)
+        val holding = ru.enzolu.invest.domain.digest.DigestHolding("I1", "LOCAL", listOf("F2"))
+        val instrument = ru.enzolu.invest.domain.digest.DigestInstrument("I1", "UNIT@X", "LOCAL")
+        val account = base.sheet.accounts.single().copy(holdings = listOf(holding))
+        fixture.input = base.copy(sheet = base.sheet.copy(instruments = listOf(instrument),
+            accounts = listOf(account), facts = base.sheet.facts + fact),
+            instrumentUids = mapOf("I1" to ru.enzolu.invest.domain.instrument.InstrumentUid("uid")))
+        val requests = mutableListOf<ru.enzolu.invest.domain.digest.DecisionRequest>()
+        fixture.decide = DecisionPort { request ->
+            requests += request
+            fun point(text: String) = EvidenceStatement(text, listOf("F2"))
+            val hold = ReviewDecision(ReviewAction.HOLD, "A1", "I1", reason = point("Тезис сохраняется"),
+                counterArgument = point("Сохраняется риск"), uncertainty = point("Оценка неполная"))
+            Commentary.Valid(DecisionSet(false, listOf(EvidenceStatement("Сумма [F1]", listOf("F1"))),
+                emptyList(), emptyList(), review = listOf(hold)))
+        }
+        fixture.renderWith = null
+        fixture.sender = { html -> fixture.sent += html; SendOutcome.Accepted(1) }
+        fixture.runner().automatic(DigestRunKind.SCHEDULED) shouldBe RunReply.Delivered
+        requests.single().instrumentCodes["I1"] shouldBe ""
+        val html = fixture.sent.joinToString("\n")
+        html shouldContain "Держать · UNIT@X"
+        html shouldContain "Тезис сохраняется"
+        html shouldNotContain "/why"
+        html shouldNotContain "Покупка ·"
+    }
+
     @Test
     fun `scheduled and manual digests explain stale input without a provider call or a previous response`() {
         val fixture = DigestRunFixture()
@@ -528,6 +667,9 @@ class DigestRunnerTest {
         entered.await(5, TimeUnit.SECONDS) shouldBe true
         try {
             fixture.runner().manual("1".repeat(64)) shouldBe RunReply.Busy
+            fixture.runner().automaticAttempt(DigestRunKind.SCHEDULED) shouldBe
+                AutomaticAttempt(RunReply.Busy, retryAdmission = true)
+            fixture.store.runs shouldBe emptyList()
             fixture.store.claims shouldBe emptyList()
         } finally {
             release.countDown()
@@ -672,5 +814,65 @@ class DigestRunnerTest {
         DigestTiming.officialEligible(Instant.parse("2026-12-08T16:15:00Z"), MarketSession.Trading(Instant.parse("2026-12-07T16:00:00Z"))) shouldBe false
         DigestTiming.officialEligible(Instant.parse("2026-12-08T16:15:00Z"), MarketSession.Closed) shouldBe false
         DigestTiming.officialEligible(Instant.parse("2026-12-08T16:15:00Z"), MarketSession.Unknown) shouldBe false
+    }
+
+    @Test
+    fun `a failed official render blocks further automatic model calls even after restart`() {
+        val fixture = DigestRunFixture()
+        var calls = 0
+        fixture.input = fixture.modelEligibleInput
+        fixture.decide = DecisionPort {
+            calls++
+            Commentary.Absent(NoCommentary.PROVIDER_FAILED)
+        }
+        fixture.renderWith = { _, _, _ -> error("synthetic render failure") }
+        fixture.runner().automatic(DigestRunKind.SCHEDULED) shouldBe RunReply.InternalFailure
+        fixture.store.runs.single().status shouldBe DigestRunStatus.FAILED
+        fixture.renderWith = { _, _, _ -> listOf("digest") }
+        fixture.runner().automatic(DigestRunKind.STARTUP) shouldBe RunReply.Skipped
+        fixture.runner().automatic(DigestRunKind.SCHEDULED) shouldBe RunReply.Skipped
+        fixture.store.runs.size shouldBe 1
+        calls shouldBe 1
+
+        fixture.runner().manual("explicit retry") shouldBe RunReply.Delivered
+        fixture.store.runs.last().role shouldBe DigestRole.OFFICIAL
+        calls shouldBe 2
+    }
+
+    @Test
+    fun `only an unknown calendar defers admission and its recovery builds a single official issue`() {
+        val fixture = DigestRunFixture()
+        var session: MarketSession = MarketSession.Unknown
+        var queries = 0
+        fixture.calendar = TradingCalendar { queries++; session }
+        val runner = fixture.runner()
+        runner.automaticAttempt(DigestRunKind.SCHEDULED) shouldBe AutomaticAttempt(RunReply.Skipped, retryAdmission = true)
+        fixture.store.runs shouldBe emptyList()
+        fixture.buildCalls shouldBe 0
+
+        fixture.clock.current = fixture.now.plusSeconds(300)
+        session = MarketSession.Trading(fixture.now.minusSeconds(900))
+        runner.automaticAttempt(DigestRunKind.SCHEDULED) shouldBe AutomaticAttempt(RunReply.Delivered)
+        runner.automaticAttempt(DigestRunKind.SCHEDULED) shouldBe AutomaticAttempt(RunReply.Skipped)
+        queries shouldBe 2
+        fixture.buildCalls shouldBe 1
+        fixture.store.runs.single().role shouldBe DigestRole.OFFICIAL
+
+        listOf(MarketSession.Closed, MarketSession.Trading(fixture.now.plusSeconds(60))).forEach { ineligible ->
+            val closed = DigestRunFixture().apply { calendar = TradingCalendar { ineligible } }
+            closed.runner().automaticAttempt(DigestRunKind.SCHEDULED) shouldBe AutomaticAttempt(RunReply.Skipped)
+            closed.store.runs shouldBe emptyList()
+        }
+    }
+
+    @Test
+    fun `calendar response after cutoff cannot start an official issue`() {
+        val fixture = DigestRunFixture().apply { now = Instant.parse("2026-12-08T19:59:59Z") }
+        fixture.calendar = TradingCalendar {
+            fixture.clock.current = fixture.now.plusSeconds(1)
+            MarketSession.Trading(Instant.parse("2026-12-08T16:00:00Z"))
+        }
+        fixture.runner().automatic(DigestRunKind.SCHEDULED) shouldBe RunReply.Skipped
+        fixture.store.runs shouldBe emptyList()
     }
 }

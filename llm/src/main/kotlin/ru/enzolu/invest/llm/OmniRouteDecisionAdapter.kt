@@ -36,13 +36,21 @@ class OmniRouteDecisionAdapter internal constructor(
         timeout.isPositive && timeout <= MAX_TIMEOUT && it > 0
     } ?: invalidConfiguration("Timeout must be between 1 millisecond and 2 minutes")
     private val promptText = resourceText("/digest/$DIGEST_PROMPT_VERSION.txt")
-    private val reviewPrompt = promptText.removePrefix("Ты комментируешь уже рассчитанную сводку портфеля. ") +
+    // Portfolio review v3 was issued against the v9 base. Keep the evening-only guidance separate.
+    private val reviewPrompt = resourceText("/digest/digest-decisions-v9.txt")
+        .removePrefix("Ты комментируешь уже рассчитанную сводку портфеля. ") +
         "\n" + resourceText("/digest/$REVIEW_PROMPT_VERSION.txt")
     private val schemaText = resourceText("/digest/$DIGEST_PROMPT_VERSION.schema.json")
     private val chatModel = OmniRouteChatModel(endpointBase, configuredKey, durationMillis, builder, meter = meter)
     @Volatile private var lastResponse: String? = null
 
     override fun consumeLastResponse(): String? = lastResponse.also { lastResponse = null }
+
+    override fun canIncludeScreen(request: DecisionRequest): Boolean = try {
+        DecisionJson.encode(request).toByteArray(StandardCharsets.UTF_8).size <= MAX_REQUEST_BYTES
+    } catch (_: IllegalArgumentException) {
+        false
+    }
 
     override fun decide(request: DecisionRequest): Commentary {
         lastResponse = null

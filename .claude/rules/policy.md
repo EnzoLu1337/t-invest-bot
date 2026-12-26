@@ -1,7 +1,13 @@
 # Investment policy, profiles, and what-if checks
 
-- `config/policy.yaml` is a draft example, not an agreed investment policy. The owner approves it by changing only
-  `status: draft` to `status: approved` after reviewing `docs/policy.md`.
+- `config/policy.yaml` is the active policy for its own installation. Change approval or risk limits only
+  at the owner's request. Keep `config/policy.example.yaml` in draft for examples and synthetic digest tests.
+  The VM reads its own mounted file. Replacing the image does not change it. After a policy-only change,
+  check the active path and mounted bytes, not the status in an earlier review archive.
+- DigestTrades currently marks every proposed BUY as before a possible catalyst. Disabling pre-catalyst
+  buys therefore blocks all sized buys. A HIGH threshold leaves the evidence and sizing gates in place.
+  Allocation bands and drawdown are signals. ProForma enforces the post-plan cash minimum independently.
+  The broker's total_amount_currencies is one cash-class balance including RUB, not a separate FX target.
 - `FilePolicySource` and `FileOverridesSource` accept filesystem `Path` values and re-read their files on every load; they do not resolve Spring `classpath:` resources. Policy and override YAML reject unknown keys; parser diagnostics are Russian and name the path. Keep all numeric YAML scalars as text and parse money, rates, ratios and prices as `BigDecimal`; never use `Double`.
 - Instrument overrides are optional corrections, not the source of regular instrument facts. Automatic profile facts
   retain their `ProfileSource` and `asOf` provenance. Do not fill unknown ratings, issuer groups or bond features by guess.
@@ -112,6 +118,12 @@
 - Weekly share, bond and fund screens share one candidate budget. Count saved rows even when the
   current report hides them. Keep issue lookups independent of holdings and watchlists.
   `FinancialReviewJob` calls `ShareIdeas.report(start = true)` after the two financial refreshes.
+  With automatic digests and financial scheduling enabled the weekday 19:10 Moscow
+  catch-up queues only selection on the same worker. Preserve cooldowns and daily
+  reuse. Neither the digest nor this catch-up may run a second model call.
+  Keep screen-only evidence bounded and scoped to eligible accounts. An optional
+  screen must fit the provider input limit locally before the single DIGEST call.
+  Screen-only aliases never grant BUY eligibility or allocate a /why number.
   Use only active real non-DFA accounts for weekly selection, exclusions and candidate bindings.
   Sandbox snapshots live separately. A missing real snapshot must still block selection.
   Check both admission and completion of the asynchronous screen worker. An empty weekly

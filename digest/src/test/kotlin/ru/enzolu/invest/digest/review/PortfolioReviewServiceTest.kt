@@ -52,6 +52,36 @@ class PortfolioReviewServiceTest {
     }
 
     @Test
+    fun `partial observation archive marks missing assessment without inventing evidence or editing history`() {
+        val fixture = DigestRunFixture()
+        val point = ReviewEvidence("F1", ReviewEvidenceSource.PORTFOLIO, fixture.date, "A1", "I1", "VALUE")
+        val held = ReviewCandidate("I1", "TEST@LOCAL", "A1", true, listOf(point), ReviewCoverage.PARTIAL)
+        val statement = EvidenceStatement("Наблюдаем [F1]", listOf("F1"))
+        val watch = ru.enzolu.invest.domain.digest.ReviewDecision(ReviewAction.WATCH, "A1", "I1",
+            reason = statement, counterArgument = statement, uncertainty = statement)
+        val rows = listOf("Только наблюдения.", "TEST@LOCAL · A2 · есть показатели для оценки покупки.")
+        val saved = PortfolioReviewReport(1, fixture.now, ReviewRunStatus.SUCCEEDED, ReviewCoverage.VERIFIED,
+            candidates = listOf(held), decisions = listOf(watch), tradeAssessment = rows).archiveState()
+        val missing = "TEST@LOCAL · A1 · в архиве нет оценки условий покупки и продажи."
+        saved.report().display.assessment shouldBe rows + missing
+        saved.tradeAssessment shouldBe rows
+        val complete = rows + "TEST@LOCAL · A1 · тип бумаги не подтверждён."
+        saved.copy(tradeAssessment = complete).report().display.assessment shouldBe complete
+        val sameCode = held.copy(instrumentRef = "I2", evidence = listOf(point.copy(id = "F2", instrumentRef = "I2")))
+        val pair = saved.copy(candidates = listOf(held, sameCode), tradeAssessment = complete,
+            decisions = listOf(watch, watch.copy(instrumentRef = "I2", action = ReviewAction.HOLD)))
+        pair.report().display.assessment shouldBe complete +
+            "TEST@LOCAL · A1 · для бумаг с этим тикером сохранены не все оценки."
+        val both = complete + "TEST@LOCAL · A1 · нет свежего P/E или дивидендной доходности."
+        pair.copy(tradeAssessment = both).report().display.assessment shouldBe both
+        saved.copy(candidates = listOf(held, held)).report().display.assessment shouldBe rows
+        saved.copy(decisions = listOf(watch.copy(accountRef = "A2"))).report().display.assessment shouldBe rows
+        saved.copy(decisions = listOf(watch.copy(action = ReviewAction.BUY))).report().display.assessment shouldBe rows
+        saved.copy(tradeAssessment = null).report().display.assessment shouldBe
+            listOf("Условия сделок в этом архиве не сохранены.")
+    }
+
+    @Test
     fun `selected account facts are isolated from the model request`() {
         val fixture = DigestRunFixture()
         val first = Fact(

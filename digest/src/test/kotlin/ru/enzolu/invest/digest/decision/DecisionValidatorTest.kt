@@ -42,7 +42,7 @@ import ru.enzolu.invest.domain.portfolio.BrokerAccountType
 class DecisionValidatorTest {
     private val today = LocalDate.parse("2026-12-08")
     private val now = Instant.parse("2026-12-08T16:15:00Z")
-    private val policy = (PolicyParser.parse(Files.readString(Path.of("../config/policy.yaml"))) as PolicyLoad.Loaded).policy
+    private val policy = (PolicyParser.parse(Files.readString(Path.of("../config/policy.example.yaml"))) as PolicyLoad.Loaded).policy
 
     private fun inputSheet(facts: List<Fact>) = FactSheet(
         today, now,

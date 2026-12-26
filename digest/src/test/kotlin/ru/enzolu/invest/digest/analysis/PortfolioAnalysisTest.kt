@@ -1,18 +1,25 @@
 package ru.enzolu.invest.digest.analysis
 
 import ru.enzolu.invest.domain.policy.*
+import ru.enzolu.invest.digest.facts.modelRequest
 import ru.enzolu.invest.digest.render.ResearchCommand
+import ru.enzolu.invest.digest.render.WatchCommand
 import ru.enzolu.invest.digest.run.DigestRunFixture
 import ru.enzolu.invest.domain.port.CbrEvents
+import ru.enzolu.invest.domain.port.Headline
 import ru.enzolu.invest.domain.port.NewsPage
+import ru.enzolu.invest.domain.port.NewsSource
 import ru.enzolu.invest.domain.port.ResearchHistory
 import ru.enzolu.invest.domain.port.SnapshotFlags
+import ru.enzolu.invest.domain.port.Watched
+import ru.enzolu.invest.domain.port.Watchlist
 import ru.enzolu.invest.domain.portfolio.BrokerAccountType
 import io.kotest.assertions.withClue
 import io.kotest.matchers.collections.shouldContainAll
 import io.kotest.matchers.collections.shouldContainExactly
 import io.kotest.matchers.shouldBe
 import io.kotest.matchers.string.shouldContain
+import io.kotest.matchers.string.shouldNotContain
 import io.kotest.matchers.types.shouldBeInstanceOf
 import java.math.BigDecimal
 import java.math.MathContext
@@ -157,6 +164,109 @@ class PortfolioAnalysisTest {
     )
 
     private val sync = AccountSync(account, snapshot, PortfolioConsistency.check(snapshot, known), known, 0)
+
+    private fun newsInput() = DigestRunFixture().modelEligibleInput.let {
+        it.copy(sheet = it.sheet.copy(capturedAt = now), analyses = mapOf("A1" to analysis.analyze(sync)))
+    }
+
+    @Test
+    fun `evening news matches held securities without events using the same two feeds only`() {
+        val watch = WatchCommand(object : Watchlist {
+            override fun entries() = listOf(Watched(InstrumentUid("watch"), "GAZP", "TQBR", null),
+                Watched(InstrumentUid("other"), "SBER", "OTHER", null))
+            override fun add(item: Watched) = error("no writes")
+            override fun remove(uid: InstrumentUid) = error("no writes")
+        }) { _, _ -> error("no lookup") }
+        var exchange = 0
+        var central = 0
+        val command = ResearchCommand({ error("unexpected reload") }, watch,
+            cbr = CbrEvents {
+                central++
+                it shouldBe now
+                NewsPage(listOf(Headline(1, "SU26233RMFS5 · новый выпуск", now.minusSeconds(30)),
+                    Headline(2, "Бюджет РФ", now)), false)
+            }, source = object : NewsSource {
+                override fun headlines(): NewsPage {
+                    exchange++
+                    return NewsPage(listOf(
+                        Headline(1, "RU0009029540 · фондовый рынок & <банк>", now),
+                        Headline(2, "GAZP · наблюдение", now),
+                        Headline(3, "SBER · неоднозначный код", now),
+                        Headline(4, "TRUR@ · будущее", now.plusSeconds(1)),
+                        Headline(5, "TRUR@ · устарело", Instant.parse("2026-10-27T20:59:59Z")),
+                        Headline(6, "TRUR@ · состав фонда", Instant.parse("2026-10-27T21:00:00Z")),
+                        Headline(7, "XSBER · другой код", now),
+                    ), false)
+                }
+                override fun article(expected: Headline) = throw AssertionError("unexpected article")
+            })
+        val input = newsInput()
+        val result = command.digest(input)
+        val text = result.research.lines.joinToString("\n")
+        text shouldContain "Новости по портфелю"
+        text shouldContain "SBER · "
+        text shouldContain "фондовый рынок &amp; &lt;банк&gt;"
+        text.split("https://www.moex.com/n1\"").size shouldBe 2
+        text shouldContain "https://www.cbr.ru/press/event/?id=1"
+        text shouldContain "TRUR@ · состав фонда"
+        text shouldContain "Бюджет РФ"
+        for (excluded in listOf("наблюдение", "неоднозначный код", "будущее", "устарело", "другой код", "/news")) {
+            text shouldNotContain excluded
+        }
+        exchange shouldBe 1
+        central shouldBe 1
+        result.reviewed shouldBe emptySet()
+        result.modelRequest() shouldBe requireNotNull(input.modelRequest())
+    }
+
+    @Test
+    fun `evening news distinguishes stale and failed providers from a complete scan with no matches`() {
+        val input = newsInput()
+        val unavailable = ResearchCommand({ error("unexpected reload") }, cbr = CbrEvents { error("private") }) {
+            NewsPage(listOf(Headline(1, "SBER · старый заголовок", now.minusSeconds(3 * 86400))), false)
+        }.digest(input).research.lines.joinToString("\n")
+        unavailable shouldContain "Лента Мосбиржи устарела"
+        unavailable shouldContain "Лента Банка России недоступна"
+        unavailable shouldNotContain "старый заголовок"
+        unavailable shouldNotContain "совпадений нет"
+        unavailable shouldNotContain "private"
+        val quiet = ResearchCommand({ error("unexpected reload") }, cbr = CbrEvents { NewsPage(emptyList(), false) }) {
+            NewsPage(listOf(Headline(1, "Другая публикация", now)), false)
+        }.digest(input).research.lines.joinToString("\n")
+        quiet shouldContain "По кодам бумаг из портфеля совпадений нет"
+        quiet shouldContain "Других заголовков по темам рынка за три дня не найдено."
+        unavailable shouldNotContain "Других заголовков"
+    }
+
+    @Test
+    fun `evening market headlines cover rates inflation and indices without a portfolio event`() {
+        val input = newsInput()
+        fun headlines(vararg titles: String) = ResearchCommand({ error("unexpected reload") },
+            cbr = CbrEvents { NewsPage(emptyList(), false) }) {
+            NewsPage(titles.mapIndexed { i, title -> Headline(i + 1, title, now.minusSeconds(i.toLong())) }, false)
+        }.digest(input).research.lines.joinToString("\n")
+        val market = headlines("Ключевая ставка ЦБ сохранена", "Обсуждение ключевой ставки", "Инфляция замедлилась",
+            "Индекс Мосбиржи вырос")
+        market shouldContain "Ключевая ставка ЦБ сохранена"
+        market shouldContain "Инфляция замедлилась"
+        market shouldNotContain "Обсуждение ключевой ставки"
+        market shouldNotContain "Индекс Мосбиржи вырос"
+        val prices = headlines("Индекс Мосбиржи вырос", "Курс USD/RUB")
+        prices shouldContain "Индекс Мосбиржи вырос"
+        prices shouldContain "Курс USD/RUB"
+    }
+
+    @Test
+    fun `evening news does not repeat links from the event review or prompt for a manual refresh`() {
+        val command = ResearchCommand({ error("unexpected reload") }, history = ResearchHistory { _, _ -> emptyMap() },
+            cbr = CbrEvents { NewsPage(listOf(Headline(4, "SBER · сообщения ЦБ", now)), false) }
+        ) { NewsPage(listOf(Headline(4, "SBER · сообщения биржи", now)), false) }
+        val text = command.digest(newsInput()).research.lines.joinToString("\n")
+        text.split("https://www.moex.com/n4\"").size shouldBe 2
+        text.split("https://www.cbr.ru/press/event/?id=4\"").size shouldBe 2
+        text shouldNotContain "По кодам бумаг из портфеля совпадений нет"
+        text shouldNotContain "/news"
+    }
 
     @Test
     fun `rotation records only the five displayed holdings and skips incomplete feeds`() {

@@ -8,6 +8,7 @@ import java.time.Instant
 import java.time.ZoneOffset
 import org.junit.jupiter.api.Test
 import ru.enzolu.invest.digest.render.ResearchCommand
+import ru.enzolu.invest.digest.run.DigestRunFixture
 import ru.enzolu.invest.domain.money.CurrencyCode
 import ru.enzolu.invest.domain.money.Money
 import ru.enzolu.invest.domain.money.Ratio
@@ -119,6 +120,11 @@ class FinancialMonitorTest {
         before.value shouldNotContain "MGNT"
         bot.report().eventReview!!.value shouldContain "MGNT"
         bot.events() shouldContain "Чистая маржа"
+        bot.events() shouldContain "/news changes"
+        val input = DigestRunFixture().modelEligibleInput
+        val digest = bot.digest(input.copy(sheet = input.sheet.copy(capturedAt = now.plusSeconds(1))))
+        digest.research.lines.joinToString("\n") shouldContain "MGNT"
+        digest.research.lines.joinToString("\n") shouldNotContain "/news"
         calls shouldBe 2
     }
 

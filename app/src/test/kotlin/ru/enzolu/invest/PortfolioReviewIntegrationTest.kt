@@ -274,6 +274,8 @@ class PortfolioReviewIntegrationTest @Autowired constructor(
         val saved = requireNotNull(reopened.read(result.runId))
         saved shouldBe result
         saved.decisions.single().reason.text.contains("Оставляем бумагу") shouldBe true
+        saved.display.assessment.single { it.startsWith("$code · A1 · ") }
+            .contains("превышение лимита по позиции не подтверждено") shouldBe true
         saved.reminders.single().contains("Условия оферты") shouldBe true
         jdbc.sql("select archive #>> '{runState,reminders,0,reason}' from digest_run where id = :id")
             .param("id", result.runId).query(String::class.java).single().contains("Условия оферты") shouldBe true

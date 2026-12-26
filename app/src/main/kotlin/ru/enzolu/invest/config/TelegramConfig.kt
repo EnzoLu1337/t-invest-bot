@@ -39,6 +39,7 @@ import ru.enzolu.invest.domain.port.Watchlist
 import ru.enzolu.invest.digest.render.WatchCommand
 import java.time.Duration
 import org.springframework.beans.factory.ObjectProvider
+import org.springframework.beans.factory.annotation.Value
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBooleanProperty
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
@@ -161,8 +162,10 @@ class TelegramConfig {
 
     @Bean
     fun financialReviewJob(ideas: ShareIdeas, monitor: FinancialMonitor, fundamentals: FundamentalsMonitor,
-        sync: PortfolioSync, watchlist: Watchlist) = FinancialReviewJob(
-        monitor::refresh, { fundamentals.refresh(sync.latestStored(), watchlist.entries()) }, { ideas.report(start = true) },
+        sync: PortfolioSync, watchlist: Watchlist, digest: DailyDigestProperties,
+        @Value(FinancialReviewJob.FINANCIALS_CRON) financialsCron: String) = FinancialReviewJob(
+        monitor::refresh, { fundamentals.refresh(sync.latestStored(), watchlist.entries()) },
+        { ideas.report(start = true) }, digest.automaticEnabled, financialsCron,
     )
 
     @Bean

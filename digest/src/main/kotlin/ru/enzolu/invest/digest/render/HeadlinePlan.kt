@@ -77,6 +77,21 @@ internal fun Headline.marketTheme(now: Instant): String? {
     return marketTopics.entries.firstOrNull { it.value.containsMatchIn(title) }?.key
 }
 
+private val inflationTitle = Regex("""(?iuU)\bинфляци\p{L}*\b""")
+
+/** Additional subjects for the private digest only. Generic article selection keeps its own ranking. */
+internal fun Headline.digestMarketTheme(now: Instant): String? {
+    if (publishedAt > now || publishedAt.moscowDate() < now.moscowDate().minusDays(2)) return null
+    fun mentions(topic: Topic) = terms.getValue(topic).containsMatchIn(title)
+    return when {
+        mentions(Topic.KEY_RATE) -> "Ключевая ставка"
+        inflationTitle.containsMatchIn(title) -> "Инфляция"
+        mentions(Topic.IMOEX) || mentions(Topic.RGBI) -> "Индексы"
+        mentions(Topic.USD) || mentions(Topic.EUR) || mentions(Topic.CNY) -> "Валюта"
+        else -> marketTheme(now)
+    }
+}
+
 /** Rank the two feeds together, keeping article IDs and verification scoped to each publisher. */
 internal class HeadlinePlan(
     scan: EventScan,

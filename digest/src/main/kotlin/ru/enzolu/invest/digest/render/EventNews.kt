@@ -121,7 +121,7 @@ private class DividendReview(private val pages: ResearchPages?, private val budg
 private class ReportReview(private val pages: ResearchPages?, private val budget: ResearchBudget) {
     private val cache = mutableMapOf<ReportIssuer, List<ListedStatement>>()
 
-    fun describe(report: ScheduledReport, day: LocalDate, planned: Boolean): String {
+    fun describe(report: ScheduledReport, day: LocalDate, planned: Boolean, digest: Boolean): String {
         val month = report.endMonth ?: return "Период не указан"
         if (report.year !in 1900..2100) return "Год не указан"
         val period = when (report.period) {
@@ -145,7 +145,7 @@ private class ReportReview(private val pages: ResearchPages?, private val budget
                 StatementKind.CONSOLIDATED -> "консолидированная отчётность"
             }
         }
-        val hint = if (issuer == ReportIssuer.PHOR && report.period == "PERIOD_TYPE_ANNUAL")
+        val hint = if (!digest && issuer == ReportIssuer.PHOR && report.period == "PERIOD_TYPE_ANNUAL")
             "\nПоследний годовой отчёт · /news financials PHOR" else ""
         return "$period · $link\nНа эту дату у эмитента $kinds за $month мес. ${report.year}$hint"
     }
@@ -181,6 +181,7 @@ internal fun eventNews(
     changes: String = "",
     articles: EventQueryPlan = EventQueryPlan(plan, matchTitles(plan, headlines, now), cbr, now.moscowDate(), pages != null),
     budget: ResearchBudget = ResearchBudget(),
+    digest: Boolean = false,
     verify: (Headline) -> String,
 ): String {
     val triggers = plan.events
@@ -189,11 +190,14 @@ internal fun eventNews(
         if (plan.incomplete) append("\nПроверка неполная. Часть данных недоступна.")
         if (plan.missing.isNotEmpty()) append("\nНет сопоставимых данных · " + plan.missing.joinToString { it.label() })
     }
-    val outages = buildString {
+    // The digest reports per-feed coverage once for all sections, including headlines without events.
+    val outages = if (digest) "" else buildString {
         if (feedIncomplete) append("\nЛента Мосбиржи недоступна или неполна.")
         if (cbr?.incomplete == true) append("\nЛента Банка России недоступна или неполна.")
     }
-    if (triggers.isEmpty()) return changes.ifEmpty { "Нет событий для поиска по сохранённым данным." } + limitations + outages
+    if (triggers.isEmpty()) return changes.ifEmpty {
+        if (digest) "В сохранённых данных новых событий нет." else "Нет событий для поиска по сохранённым данным."
+    } + limitations + outages
     val shown = articles.shown
     val links = cbr?.linksFor(shown).orEmpty()
     val selected = articles.selected
@@ -213,7 +217,7 @@ internal fun eventNews(
             val link = links.indexOf(cbr?.matches?.get(event))
             if (link >= 0) append(" · ЦБ ${link + 1}")
             val direct = event in articles.direct
-            if (event.evidence is ScheduledReport) append("\n${reports.describe(event.evidence, event.date, direct)}")
+            if (event.evidence is ScheduledReport) append("\n${reports.describe(event.evidence, event.date, direct, digest)}")
             if (event.evidence is DividendChange) append("\n${dividends.compare(event.evidence, direct)}")
             if (event.evidence is MarketChange && pages != null) {
                 append("\n")
@@ -224,12 +228,12 @@ internal fun eventNews(
             if (index >= 0) verified.getOrPut(selected[index].id) { verify(selected[index]) }
         }
         if (shown.size < triggers.size) append("\nЕщё событий: ${triggers.size - shown.size}.")
-        if (triggers.any { it.topic == Topic.FUNDAMENTALS }) append("\nВсе показатели · /news fundamentals")
+        if (!digest && triggers.any { it.topic == Topic.FUNDAMENTALS }) append("\nВсе показатели · /news fundamentals")
         append(outages)
         if (shown.any { articles.matches[it] != null } || links.isNotEmpty()) append("\nСовпадение заголовка не подтверждает событие или причину движения цены.")
-        else if (!feedIncomplete || headlines.isNotEmpty() || cbr?.available == true) append("\nВ доступных заголовках совпадений нет.")
+        else if (!digest && (!feedIncomplete || headlines.isNotEmpty() || cbr?.available == true)) append("\nВ доступных заголовках совпадений нет.")
         links.forEachIndexed { index, item ->
-            append("\n<b>ЦБ ${index + 1}</b> · ${cbrLink(item)}")
+            append("\n<b>ЦБ ${index + 1}</b> · ${cbrLink(item, compact = digest)}")
         }
         selected.forEachIndexed { index, item ->
             append("\n\n<b>Публикация ${index + 1}</b>\n")

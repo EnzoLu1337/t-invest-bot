@@ -195,8 +195,8 @@ class ResearchCommand(
         return financialSummary(service.stored(clock.instant()))
     }
 
-    private fun savedChanges(now: Instant): String = try {
-        monitor?.eventSummary(now).orEmpty()
+    private fun savedChanges(now: Instant, digest: Boolean = false): String = try {
+        monitor?.eventSummary(now, digest).orEmpty()
     } catch (_: Exception) {
         "Проверка финансовых отчётов недоступна."
     }
@@ -224,7 +224,7 @@ class ResearchCommand(
                 input.analyses.values.toList())
                 .also { require(it.text.lineSequence().all { line -> line.length <= 4096 }) }
         } catch (_: Exception) {
-            Review("Обзор событий недоступен. Подробности в /news")
+            Review("Не удалось проверить события и новости по портфелю и рынку.")
         }
         val lines = review.text.lines().filter { it.isNotBlank() }
         val research = try {
@@ -265,7 +265,7 @@ class ResearchCommand(
         val codes = securities(accounts, watched)
         val eligible = rotationHoldings(accounts, codes)
         val plan = eventPlan(accounts, now, scan, watched, eligible)
-        val changes = savedChanges(now)
+        val changes = savedChanges(now, digest)
         if (!digest && plan.events.isEmpty()) {
             return Review(eventNews(plan, events?.sharesEnabled == true, false, emptyMap(), now, eventPages,
                 changes = changes, verify = ::detail))
@@ -278,12 +278,13 @@ class ResearchCommand(
         }
         val articles = EventQueryPlan(plan, matchTitles(plan, headlines, now), central, now.moscowDate(), eventPages != null)
         val review = eventNews(plan, events?.sharesEnabled == true, page == null || page.partial,
-            headlines, now, eventPages, central, changes, articles, budget) {
+            headlines, now, eventPages, central, changes, articles, budget, digest) {
             detail(it, codes, budget, compact = digest)
         }
         if (!digest) return Review(review)
-        val linked = central?.linksFor(articles.shown).orEmpty()
-        val overview = marketOverview(headlines.keys - articles.selected.toSet(), titles.keys - linked.toSet(), now)
+        val news = ReviewNews(newsState(page, now), newsState(feed, now))
+        val overview = digestHeadlines(headlines, titles, eligible, articles.selected,
+            central?.linksFor(articles.shown).orEmpty(), now, news)
         val rankingCandidates = try { shareIdeas?.rankingCandidates(now).orEmpty() } catch (_: Exception) { emptyList() }
         val rankingPolicy = try { policySignals?.invoke(analyses.orEmpty(), now).orEmpty().map(PolicyResearchSignal::toResearchEvent) }
             catch (_: Exception) { emptyList() }
@@ -293,21 +294,62 @@ class ResearchCommand(
             articles.shown.mapNotNull { it.uid }.intersect(eligible.keys)
         } else emptySet()
         return Review(listOf(heading, review, overview, ranking).filter { it.isNotEmpty() }.joinToString("\n"),
-            reviewed, OfzAnnouncements(source, articles.selected) { page },
-            ReviewNews(newsState(page, now), newsState(feed, now)))
+            reviewed, OfzAnnouncements(source, articles.selected) { page }, news)
     }
 
-    private fun marketOverview(exchange: Set<Headline>, central: Set<Headline>, now: Instant): String {
-        val candidates = (exchange.map { it to false } + central.map { it to true })
-            .sortedByDescending { it.first.publishedAt }
-        val themes = mutableSetOf<String>()
-        val links = candidates.asSequence().mapNotNull { (item, isCbr) ->
-            val theme = item.marketTheme(now) ?: return@mapNotNull null
-            if (!themes.add(theme)) return@mapNotNull null
-            val link = if (isCbr) cbrLink(item, compact = true) else article(item, compact = true)
-            "$theme · $link"
-        }.take(2).toList()
-        return if (links.isEmpty()) "" else links.joinToString("\n", prefix = "<b>Обзор рынка · заголовки за три дня</b>\n")
+    private data class DigestHeadline(
+        val item: Headline, val isCbr: Boolean, val tickers: List<String>, val shown: Boolean,
+    )
+
+    /** Match only the admitted holdings. The event review has first use of each publisher's links. */
+    private fun digestHeadlines(
+        exchange: Map<Headline, Set<InstrumentUid>>, central: Map<Headline, Set<InstrumentUid>>,
+        holdings: Map<InstrumentUid, String>, exchangeLinks: List<Headline>, centralLinks: List<Headline>,
+        now: Instant, news: ReviewNews,
+    ): String {
+        val from = now.moscowDate().minusDays(2)
+        fun recent(items: Map<Headline, Set<InstrumentUid>>, links: List<Headline>, isCbr: Boolean) =
+            items.mapNotNull { (item, ids) ->
+                if (item.id <= 0 || item.title.isBlank() || item.publishedAt > now ||
+                    item.publishedAt.moscowDate() < from) return@mapNotNull null
+                DigestHeadline(item, isCbr, ids.mapNotNull(holdings::get).distinct(), links.any { it.id == item.id })
+            }.distinctBy { it.item.id }
+        fun DigestHeadline.link() = if (isCbr) cbrLink(item, compact = true) else article(item, compact = true)
+        val all = (recent(exchange, exchangeLinks, false) + recent(central, centralLinks, true))
+            .sortedByDescending { it.item.publishedAt }
+        val held = all.filter { it.tickers.isNotEmpty() }
+        val portfolio = held.filterNot { it.shown }.take(3)
+        val market = all.asSequence().filterNot { it.shown || it in portfolio }.mapNotNull { row ->
+            row.item.digestMarketTheme(now)?.let { it to row }
+        }.distinctBy { it.first }.take(2).toList()
+        val complete = listOf(news.exchange, news.centralBank).all { it == FeedState.RECENT || it == FeedState.EMPTY }
+        return buildList {
+            if (portfolio.isNotEmpty()) {
+                add("<b>Новости по портфелю · заголовки за три дня</b>")
+                for (row in portfolio) {
+                    val tickers = row.tickers.joinToString(limit = 3, truncated = "…") { safeText(it) }
+                    add("$tickers · ${row.link()}")
+                }
+            } else if (holdings.isNotEmpty() && held.isEmpty() && complete) {
+                add("По кодам бумаг из портфеля совпадений нет в заголовках за три дня.")
+            }
+            if (market.isNotEmpty()) {
+                add("<b>Обзор рынка · заголовки за три дня</b>")
+                for ((theme, row) in market) add("$theme · ${row.link()}")
+            } else if (complete) {
+                add("Других заголовков по темам рынка за три дня не найдено.")
+            }
+            fun gap(source: String, state: FeedState) {
+                when (state) {
+                    FeedState.RECENT, FeedState.EMPTY -> Unit
+                    FeedState.STALE -> add("Лента $source устарела. За три дня свежих заголовков нет.")
+                    FeedState.INVALID -> add("Лента $source содержит некорректные данные.")
+                    FeedState.UNAVAILABLE, FeedState.PARTIAL -> add("Лента $source ${state.label}.")
+                }
+            }
+            gap("Мосбиржи", news.exchange)
+            gap("Банка России", news.centralBank)
+        }.joinToString("\n")
     }
 
     private fun rotationHoldings(accounts: List<AccountSync>, codes: Map<String, List<Security>>): Map<InstrumentUid, String> {
@@ -467,7 +509,7 @@ class ResearchCommand(
         val eventReview = if (plan == null || articles == null) null else {
             val partial = page == null || page.partial
             val changes = savedChanges(now)
-            lazy { eventNews(plan, this.events?.sharesEnabled == true, partial, offered, now, pages, cbrReview, changes, articles, budget, ::verify) }
+            lazy { eventNews(plan, this.events?.sharesEnabled == true, partial, offered, now, pages, cbrReview, changes, articles, budget, verify = ::verify) }
         }
         val announcements = OfzAnnouncements(source, articles?.selected.orEmpty()) { page }
         return NewsReport(html, selected, review, eventReview, pages?.let { lazy { macro(budget, announcements) } })
@@ -517,7 +559,8 @@ class ResearchCommand(
             null
         }
         if (publication == null || publication.fetchedAt < item.publishedAt || publication.fetchedAt > clock.instant()) {
-            return (if (compact) article(item, compact = true) + "\n" else "") + "Не удалось сверить публикацию с Мосбиржей. Обновите /news"
+            val message = "Не удалось сверить публикацию с Мосбиржей."
+            return if (compact) article(item, compact = true) + "\n$message" else "$message Обновите /news"
         }
         val mirror = try { pages?.let { query.page { it.mirror(item) } } } catch (_: Exception) { null }
         val web = mirror?.takeIf { it.url == "https://www.moex.com/n${item.id}" &&

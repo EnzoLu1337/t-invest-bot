@@ -346,7 +346,11 @@ Facts verified against the live services on 2026-11-01. Re-verify before relying
 
 - DIGEST_RESEARCH_ENABLED is independent of automatic scheduling and OmniRoute. Keep the
   default off. Use the admitted DigestInput analyses and capturedAt for new private runs.
-  Scan both feeds once even without triggers for up to two distinct market themes. Use
+  Scan both feeds once even without triggers for up to two distinct market themes and three
+  portfolio titles from the capture date or two preceding Moscow dates. Match unambiguous
+  exact codes of positive non-currency holdings. Exclude event links by publisher and ID,
+  reject future titles and distinguish missing coverage from no matches. Keep refresh
+  commands in the manual flow. Use
   the event priorities and direct checks above. Share one ResearchBudget with zero
   extractions. After event and stored market checks, use one remaining query for the
   Interfax index, at most one article published by capturedAt and one optional

@@ -390,7 +390,7 @@ internal fun StoredReview.forDisplay(): PortfolioReviewReport {
 }
 
 // Only metrics projected by the weekly screen have a known unit outside the portfolio sheet.
-private fun ReviewEvidence.candidateValue(): String? = value?.let {
+internal fun ReviewEvidence.candidateValue(): String? = value?.let {
     when (metric) {
         "SCREEN_SCORE" -> RuFormat.quantity(it)
         "PE_RATIO" -> RuFormat.number(it, 2)

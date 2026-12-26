@@ -75,6 +75,11 @@ Reference checked 2026-12-14 at https://core.telegram.org/bots/api (documentatio
   Allow at most one TLS reconnect on EOF or socket loss before the network interceptor
   runs. Share the original deadline and atomic one-POST guard. Keep OkHttp retries off.
   Do not reconnect on certificate errors or after entering the interceptor.
+- Automatic admission may retry only before an official record exists. Check under the Moscow
+  date lock, including FAILED, before the next provider call. Unknown calendars, busy dates and
+  transient failures get up to three retries at least five minutes apart in the same window.
+  Delivery recovery reuses stored parts independently. Keep daily HOLD/WATCH explanations
+  separate from checked trade terms and never require a manual review to read the outcome.
 - `DigestRunner` delivers stored parts in ordinal order. `digest_manual_request` uses `request_key` alone for conflict handling, not the run date. Preserve the existing message key namespace across releases and keep distinct request sources disjoint.
 - Research actions are private-chat only. Keep watch mutations explicit, outside callback routing and free text.
   Resolve watch additions with unique supported UIDs, optionally narrowed by board. Do not reuse the board

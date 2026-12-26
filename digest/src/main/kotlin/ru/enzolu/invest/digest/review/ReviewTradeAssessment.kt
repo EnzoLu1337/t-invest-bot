@@ -2,6 +2,7 @@ package ru.enzolu.invest.digest.review
 
 import ru.enzolu.invest.digest.decision.hasSellEvidence
 import ru.enzolu.invest.digest.decision.heldValuation
+import ru.enzolu.invest.digest.decision.withheldReviewLabel
 import ru.enzolu.invest.digest.facts.DigestInput
 import ru.enzolu.invest.digest.render.RuFormat
 import ru.enzolu.invest.domain.digest.DecisionRequest
@@ -112,7 +113,8 @@ internal fun DigestInput.observationCoverage(model: DecisionSet, request: Decisi
     model.review.filter { it.action == ReviewAction.WATCH || it.action == ReviewAction.HOLD }.mapNotNull { item ->
         val ref = item.instrumentRef
         val account = item.accountRef
-        val code = request.instrumentCodes[ref]?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+        val requestedCode = request.instrumentCodes[ref] ?: return@mapNotNull null
+        val code = requestedCode.ifBlank { withheldReviewLabel(request, account, ref) ?: return@mapNotNull null }
         if (ref !in request.heldInstrumentRefs) {
             val check = if (ref in request.candidateInstrumentRefs) "допущена к оценке покупки" else "только для наблюдения"
             return@mapNotNull "$code · $account · новая бумага, $check."
@@ -130,5 +132,6 @@ internal fun DigestInput.observationCoverage(model: DecisionSet, request: Decisi
         }
         val sell = if (hasSellEvidence(request, account, ref)) "есть превышение лимита по позиции"
             else "превышение лимита по позиции не подтверждено"
-        "$code · $account · $buy · $sell."
+        val restriction = if (requestedCode.isBlank()) "тикер скрыт от ИИ, расчёт сделки недоступен · " else ""
+        "$code · $account · $restriction$buy · $sell."
     }

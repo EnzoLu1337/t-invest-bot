@@ -2,6 +2,9 @@ package ru.enzolu.invest.digest.render
 
 import java.time.format.DateTimeFormatter
 import ru.enzolu.invest.digest.decision.label
+import ru.enzolu.invest.digest.decision.withheldReviewLabel
+import ru.enzolu.invest.digest.review.candidateValue
+import ru.enzolu.invest.domain.review.ReviewAction
 import ru.enzolu.invest.domain.digest.ReviewKind
 import ru.enzolu.invest.domain.digest.Advice
 import ru.enzolu.invest.domain.digest.EvidenceStatement
@@ -42,6 +45,10 @@ class DailyDigestRenderer {
         if (sheet.accounts.any { it.snapshotDate?.let { date -> date != sheet.date } == true }) {
             lines += "Показаны сохранённые снимки с исходными датами."
         }
+        if (role == DigestRole.OFFICIAL) {
+            renderActions(input, role, outcome, lines)
+            lines += input.research.lines
+        }
         if (sheet.accounts.isEmpty()) lines += "Данные портфеля недоступны."
         val corporate = sheet.corporate?.let { DigestCorporateRenderer(sheet.date, it) }
         sheet.accounts.forEach { account -> renderAccount(input, account, corporate, lines) }
@@ -61,44 +68,8 @@ class DailyDigestRenderer {
         input.reusedResearchAt?.let {
             lines += "Обзор событий на ${REQUEST_TIME.format(it)} МСК. Обновить обзор · /digest fresh"
         }
-        lines += input.research.lines
-        lines += input.tradeNotices.map(::escapeHtml)
-        val facts = sheet.facts.associateBy { it.id }
-        val reviews = input.tradeReviews.associateBy { it.uid }
-        for (review in input.tradeReviews) {
-            val original = input.previousRecommendations.single { it.draft.uid == review.uid }
-            val status = when (review.kind) {
-                ReviewKind.UNCHANGED -> "Условия подтверждены"
-                ReviewKind.MODIFIED -> "Условия изменены"
-                ReviewKind.CANCELLED -> "Рекомендация отменена"
-            }
-            lines += "<b>${escapeHtml(original.draft.code)}</b> · $status"
-            if (review.kind == ReviewKind.UNCHANGED) {
-                lines += expandStatement(EvidenceStatement(review.reason, review.evidence), facts)
-            } else {
-                original.draft.trade?.let { terms ->
-                    val action = if (original.draft.action == Advice.BUY) "Покупка" else "Продажа"
-                    lines += tradeLines(original.draft, "Прежние условия · $action")
-                }
-                lines += "Причина пересмотра · " + expandStatement(EvidenceStatement(review.reason, review.evidence), facts)
-            }
-        }
-        for (row in input.recommendations) {
-            if (row.blocks.isNotEmpty()) {
-                lines += "<b>${escapeHtml(row.code)}</b> · решение отложено. " +
-                    row.blocks.joinToString(". ") { blockReason(it) }
-                continue
-            }
-            val trade = row.trade ?: continue
-            val heading = reviews[row.uid]?.takeIf { it.kind == ReviewKind.MODIFIED }?.let {
-                "Новые условия · ${if (row.action == Advice.BUY) "Покупка" else "Продажа"}"
-            }
-            lines += tradeLines(row, heading)
-            lines += expandStatement(EvidenceStatement(row.reason, row.evidence), facts)
-            lines += "Риск · " + expandStatement(EvidenceStatement(row.counterArgument, row.evidence), facts)
-            lines += "Неопределённость · " + expandStatement(EvidenceStatement(row.uncertainty, row.evidence), facts)
-            if (role == DigestRole.OFFICIAL) lines += "Основания · /why ${trade.ordinal} ${RuFormat.date(sheet.date)}"
-        }
+        if (role == DigestRole.PREVIEW) lines += input.research.lines
+        if (role == DigestRole.PREVIEW) renderActions(input, role, outcome, lines)
         val watches = input.reminders
         if (watches.isNotEmpty()) {
             lines += "<b>Что проверить по облигациям</b>"
@@ -118,9 +89,7 @@ class DailyDigestRenderer {
                 lines += escapeHtml(item.counterArgument)
             }
         }
-        renderRecommendationStatus(input, outcome, lines)
-        renderCommentary(input, outcome, lines, role)
-        lines += "Подробности: /portfolio · /market"
+        if (role == DigestRole.PREVIEW) lines += "Подробности: /portfolio · /market"
         return packDigestLines(lines)
     }
 
@@ -306,25 +275,123 @@ class DailyDigestRenderer {
     private fun renderCommentary(input: DigestInput, outcome: Commentary, lines: MutableList<String>, role: DigestRole) {
         lines += "<b>Комментарий модели</b>"
         when (outcome) {
-            is Commentary.Absent -> lines += fallbackText(outcome.reason, input.sheet.issues)
+            is Commentary.Absent -> lines += fallbackText(outcome.reason, input.sheet.issues, role)
             is Commentary.Valid -> renderDecision(input, outcome.value, lines, role)
         }
     }
 
-    private fun renderRecommendationStatus(input: DigestInput, outcome: Commentary, lines: MutableList<String>) {
-        val hasRecommendation = input.tradeReviews.isNotEmpty() || input.recommendations.any { it.blocks.isEmpty() }
-        if (hasRecommendation) return
-
+    private fun renderActions(input: DigestInput, role: DigestRole, outcome: Commentary, lines: MutableList<String>) {
+        val sheet = input.sheet
         lines += "<b>Рекомендации</b>"
-        when {
-            input.recommendations.any { it.blocks.isNotEmpty() } ->
-                lines += "Новые рекомендации отложены: проверки данных не завершены."
-            outcome is Commentary.Absent ->
-                lines += "Рекомендации не сформированы: комментарий модели недоступен."
-            else -> {
-                lines += "Новых проверенных рекомендаций нет."
-                lines += "Для отдельной проверки кандидатов используйте /review news candidates."
+        if (input.recommendations.none { it.trade != null }) {
+            val decision = (outcome as? Commentary.Valid)?.value
+            lines += when {
+                decision == null -> "Оценка покупок и продаж недоступна."
+                input.recommendations.any { it.blocks.isNotEmpty() } ->
+                    "Предложения не прошли проверку. Новых сделок нет."
+                decision.trades.isNotEmpty() && input.tradeReviews.isEmpty() ->
+                    "Условия покупки или продажи не подтверждены."
+                decision.review.any { it.action !in setOf(ReviewAction.WATCH, ReviewAction.HOLD) } ->
+                    "Есть идеи без проверенных условий сделки. Покупки и продажи не подтверждены."
+                else -> "Новых проверенных рекомендаций нет."
             }
+        }
+        lines += input.tradeNotices.map(::escapeHtml)
+        val facts = sheet.facts.associateBy { it.id }
+        val reviews = input.tradeReviews.associateBy { it.uid }
+        for (review in input.tradeReviews) {
+            val original = input.previousRecommendations.single { it.draft.uid == review.uid }
+            val status = when (review.kind) {
+                ReviewKind.UNCHANGED -> "Условия подтверждены"
+                ReviewKind.MODIFIED -> "Условия изменены"
+                ReviewKind.CANCELLED -> "Рекомендация отменена"
+            }
+            lines += "<b>${escapeHtml(original.draft.code)}</b> · $status"
+            if (review.kind == ReviewKind.UNCHANGED) {
+                lines += expandStatement(EvidenceStatement(review.reason, review.evidence), facts)
+            } else {
+                original.draft.trade?.let { terms ->
+                    val action = if (original.draft.action == Advice.BUY) "Покупка" else "Продажа"
+                    lines += tradeLines(original.draft, "Прежние условия · $action")
+                }
+                lines += "Причина пересмотра · " + expandStatement(EvidenceStatement(review.reason, review.evidence), facts)
+            }
+        }
+        for (row in input.recommendations) {
+            if (row.blocks.isNotEmpty()) {
+                lines += "<b>${escapeHtml(row.code)}</b> · решение отложено. " +
+                    row.blocks.joinToString(". ") { blockReason(it) }
+                continue
+            }
+            val trade = row.trade ?: continue
+            val heading = reviews[row.uid]?.takeIf { it.kind == ReviewKind.MODIFIED }?.let {
+                "Новые условия · ${if (row.action == Advice.BUY) "Покупка" else "Продажа"}"
+            }
+            lines += tradeLines(row, heading)
+            lines += expandStatement(EvidenceStatement(row.reason, row.evidence), facts)
+            lines += "Риск · " + expandStatement(EvidenceStatement(row.counterArgument, row.evidence), facts)
+            lines += "Неопределённость · " + expandStatement(EvidenceStatement(row.uncertainty, row.evidence), facts)
+            if (role == DigestRole.OFFICIAL) lines += "Основания · /why ${trade.ordinal} ${RuFormat.date(sheet.date)}"
+        }
+        if (role == DigestRole.OFFICIAL) {
+            WeeklyScreenStatus.entries.singleOrNull { it.label == input.weeklyScreenMessage }?.let {
+                lines += it.digestLabel
+            }
+        }
+        renderCommentary(input, outcome, lines, role)
+    }
+
+    /** Only validated HOLD/WATCH opinions belong here. Trade terms and /why indices are assigned elsewhere. */
+    private fun renderObservations(input: DigestInput, decision: DecisionSet, lines: MutableList<String>) {
+        val request = input.observationRequest ?: return
+        val facts = request.facts.associateBy { it.id }
+        val traded = input.recommendations.filter { it.trade != null }.map { it.uid }.toSet()
+        val watched = decision.watch.map { it.instrumentRef }.toSet()
+        val opinions = decision.review.groupBy { it.accountRef to it.instrumentRef }
+        for ((key, choices) in opinions) {
+            val item = choices.singleOrNull() ?: continue
+            val (account, ref) = key
+            if (ref in watched || decision.trades.any { it.instrumentRef == ref && it.accountRef == account }) continue
+            val action = when (item.action) {
+                ReviewAction.WATCH -> "Наблюдать"
+                ReviewAction.HOLD -> "Держать"
+                else -> continue
+            }
+            val scope = input.sheet.accounts.singleOrNull { it.ref == account } ?: continue
+            val held = ref in request.heldInstrumentRefs
+            val screened = request.screenedCandidates.singleOrNull { it.accountRef == account && it.instrumentRef == ref }
+            val binding = input.candidateBuyContexts[ref]?.binding?.takeIf { it.accountRef == account }
+            if (held) {
+                if (scope.holdings.count { it.instrumentRef == ref } != 1 || input.instrumentUids[ref] in traded) continue
+            } else if (item.action != ReviewAction.WATCH || (screened == null && binding == null) || binding?.uid in traded) {
+                continue
+            }
+            val code = request.instrumentCodes[ref]?.takeIf(String::isNotBlank)
+                ?: input.withheldReviewLabel(request, account, ref) ?: continue
+            val points = listOf(item.reason, item.counterArgument, item.uncertainty)
+            if (points.any { point ->
+                    TRADE_DIRECTIVE.containsMatchIn(point.text) || point.evidence.any { id ->
+                        val fact = facts[id]
+                        if (fact == null) screened?.evidence?.singleOrNull { it.id == id } == null
+                        else (fact.instrumentRef != null && fact.instrumentRef != ref) ||
+                            (fact.accountRef != null && fact.accountRef != account)
+                    }
+                }) {
+                lines += "Наблюдение по ${escapeHtml(boundSingleLine(code, LABEL_LIMIT))} не прошло проверку обоснования."
+                continue
+            }
+            fun text(point: EvidenceStatement): String {
+                val expanded = expandFactText(point) { id ->
+                    facts[id]?.takeIf { it.accountRef == null || it.accountRef == account }?.let(::formatValue)
+                        ?: screened?.evidence?.singleOrNull { it.id == id }?.candidateValue()
+                }
+                return safeMarkup(boundSingleLine(expanded, STATEMENT_LIMIT + 1))
+            }
+            val extra = if (held) "" else " · вне портфеля"
+            lines += "<b>$action · ${escapeHtml(boundSingleLine(code, LABEL_LIMIT))}</b> · ${escapeHtml(account)}$extra"
+            lines += text(item.reason)
+            lines += "Риск · " + text(item.counterArgument)
+            lines += "Неопределённость · " + text(item.uncertainty)
         }
     }
 
@@ -335,6 +402,7 @@ class DailyDigestRenderer {
             lines += "<b>Изменения</b>"
             decision.changes.forEach { statement -> lines += expandStatement(statement, factsById) }
         }
+        if (role == DigestRole.OFFICIAL) renderObservations(input, decision, lines)
         if (decision.watch.isNotEmpty()) {
             lines += "<b>На что смотреть</b>"
             decision.watch.forEachIndexed { index, entry ->
@@ -474,18 +542,18 @@ class DailyDigestRenderer {
         BrokerAccountType.OTHER -> "Другой счёт"
     }
 
-    private fun fallbackText(reason: NoCommentary, issues: Set<InputIssue>): String = when (reason) {
+    private fun fallbackText(reason: NoCommentary, issues: Set<InputIssue>, role: DigestRole): String = when (reason) {
         NoCommentary.DISABLED -> "Комментарий модели отключён."
-        NoCommentary.DATA_OR_POLICY -> skippedCommentaryText(issues)
+        NoCommentary.DATA_OR_POLICY -> skippedCommentaryText(issues, hintEnabled = role == DigestRole.PREVIEW)
         NoCommentary.INPUT_TOO_LARGE -> "Комментарий модели пропущен: объём данных превышает допустимый предел."
         NoCommentary.PROVIDER_FAILED -> "Не удалось получить комментарий модели."
         NoCommentary.TIMEOUT -> "Комментарий модели недоступен: истекло время ожидания."
         NoCommentary.NETWORK_ERROR -> "Комментарий модели недоступен: ошибка соединения."
-        NoCommentary.DAILY_LIMIT -> "Комментарий пропущен. Исчерпан суточный лимит запросов ИИ. Подробности в /cost."
+        NoCommentary.DAILY_LIMIT -> "Комментарий пропущен. Исчерпан суточный лимит запросов ИИ."
         NoCommentary.LEDGER_UNAVAILABLE -> "Комментарий пропущен. Сейчас учёт запросов недоступен."
         NoCommentary.RATE_LIMITED -> "Комментарий модели недоступен: сервис ограничил частоту запросов."
         NoCommentary.SERVER_ERROR -> "Комментарий модели недоступен: ошибка на стороне сервиса."
-        NoCommentary.HTTP_ERROR -> "Комментарий модели недоступен: ошибка HTTP. Подробности в /digest debug."
+        NoCommentary.HTTP_ERROR -> "Комментарий модели недоступен: ошибка HTTP."
         NoCommentary.RESPONSE_TOO_LARGE -> "Комментарий модели отклонён: слишком большой ответ."
         NoCommentary.INVALID_ENVELOPE -> "Комментарий модели отклонён: неожиданный формат ответа сервиса."
         NoCommentary.INVALID_RESPONSE -> "Комментарий модели отклонён: ответ не прошёл проверку формата."
@@ -494,6 +562,10 @@ class DailyDigestRenderer {
 
     private companion object {
         const val LABEL_LIMIT = 96
+        val TRADE_DIRECTIVE = Regex(
+            """(?iuU)\b(?:buy|sell|(?:до|при)?купи(?:ть|те)?|(?:до|при)?покупа(?:й(?:те)?|ть)|""" +
+                """прода(?:й(?:те)?|ть|ва(?:й(?:те)?|ть))|приобрести|приобретите|сократите|нарастите)\b""",
+        )
         val MARKET_SOURCES = setOf(FactSource.MOEX_ISS, FactSource.CBR)
         const val STATEMENT_LIMIT = 700
         val REQUEST_TIME: DateTimeFormatter = DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm").withZone(MOSCOW)
@@ -524,10 +596,10 @@ private fun issueLabel(issue: InputIssue): String = when (issue) {
     InputIssue.INVALID_OVERRIDES -> "Переопределения профиля некорректны"
 }
 
-internal fun skippedCommentaryText(issues: Set<InputIssue>): String {
+internal fun skippedCommentaryText(issues: Set<InputIssue>, hintEnabled: Boolean = true): String {
     val blocking = issues - setOf(InputIssue.NO_MARKET_OBSERVATION, InputIssue.FUTURE_MARKET_OBSERVATION)
     val cause = issueText(blocking).ifEmpty { "Комментарий модели недоступен для этих данных или политики" }
-    val hint = if (InputIssue.STALE_PORTFOLIO in blocking || InputIssue.MISSING_PORTFOLIO in blocking)
+    val hint = if (hintEnabled && (InputIssue.STALE_PORTFOLIO in blocking || InputIssue.MISSING_PORTFOLIO in blocking))
         " Обновите снимок через /portfolio, затем запросите /digest." else ""
     return "$cause. Запрос к модели не отправлялся.$hint"
 }

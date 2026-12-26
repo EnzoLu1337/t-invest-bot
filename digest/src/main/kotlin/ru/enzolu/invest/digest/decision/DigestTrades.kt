@@ -45,9 +45,11 @@ internal fun DigestInput.loadSessions(bars: ru.enzolu.invest.domain.port.MarketB
 internal fun DigestInput.assessTrades(request: DecisionRequest?, commentary: Commentary): DigestInput {
     val decisions = (commentary as? Commentary.Valid)?.value
     val ideas = decisions?.trades.orEmpty()
-    val reviewDrafts = if (request?.portfolioReview == true) {
+    // Official observations may veto conflicting trades but cannot create or size a recommendation.
+    val opinions = if (request != null && (request.portfolioReview || ideas.isNotEmpty())) {
         adaptReviewDecisions(request, decisions?.review.orEmpty())
     } else emptyList()
+    val reviewDrafts = if (request?.portfolioReview == true) opinions else emptyList()
     val proposed = buildSet {
         ideas.forEach { add(it.instrumentRef to it.accountRef) }
         decisions?.review.orEmpty().forEach { decision ->
@@ -56,7 +58,7 @@ internal fun DigestInput.assessTrades(request: DecisionRequest?, commentary: Com
         }
     }
     val ambiguousFacts = ambiguousCandidateFacts(request, proposed)
-    val conflicts = conflictingProposals(ideas, reviewDrafts) + ambiguousFacts
+    val conflicts = conflictingProposals(ideas, opinions) + ambiguousFacts
     val previous = previousRecommendations.associateBy { it.draft.uid }
     val notices = mutableListOf<String>()
     val reviews = mutableListOf<TradeReview>()

@@ -122,5 +122,5 @@ sealed interface Commentary {
     data class Absent(val reason: NoCommentary) : Commentary
 }
 
-const val DIGEST_PROMPT_VERSION = "digest-decisions-v9"
+const val DIGEST_PROMPT_VERSION = "digest-decisions-v10"
 const val REVIEW_PROMPT_VERSION = "portfolio-review-v3"

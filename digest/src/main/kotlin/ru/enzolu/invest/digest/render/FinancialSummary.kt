@@ -87,11 +87,12 @@ internal fun financialSummary(updates: Map<Issuer, FinancialUpdate>) = buildStri
     }
 }
 
-internal fun FinancialMonitor.eventSummary(at: Instant): String {
+internal fun FinancialMonitor.eventSummary(at: Instant, digest: Boolean = false): String {
     val updates = stored(at).values.filter { it.trigger }
     if (updates.isEmpty()) return ""
     return buildString {
-        append("<b>Изменения в отчётах за неделю</b> · /news changes")
+        append("<b>Изменения в отчётах за неделю</b>")
+        if (!digest) append(" · /news changes")
         for (update in updates) {
             append("\n${update.title()} · ${update.significant.keys.sorted().joinToString { it.label() }}")
         }

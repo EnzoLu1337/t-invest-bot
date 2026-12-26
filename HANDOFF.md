@@ -1,6 +1,70 @@
 # Invest Bot handoff: 2026-12-26
 
-## Actionable recommendations on `feat/actionable-recommendations`
+## Self-contained evening digest and observation labels
+
+The owner authorized local changes, fast-forward to main, push, CI, application
+deployment and verification without an extra paid request. Preserve the active
+installation policy and keep it out of the release. Never send test messages to
+the owner or enable real trading as part of this verification.
+
+The official issue leads with actionable terms or the reason they are absent.
+Digest v10 adds account-scoped screening within the existing request budget.
+HOLD and WATCH use the validated projection for display. Conflicting review
+actions can block trades before sizing but cannot create terms or extra history.
+Keep portfolio review v3 on its original base instructions. The private scan
+reuses both feeds for held and market headlines, with explicit coverage gaps.
+The weekday 19:10 Moscow selection catch-up is independent of collection.
+The 19:15 trigger requires the confirmed main close. Retry transient admission
+failures up to three times without recreating any recorded official run.
+
+The full local build passed 1,732 tests in 203 suites with two live sandbox
+skips. Boot jar smoke, 36 Mini App tests, 31 ratings browser tests, release
+scripts, Compose validation and a synthetic calendar recovery with two feed
+fakes and one model stub passed. No provider or Telegram delivery was used.
+
+Release checks should include a disposable restore, the archived partial WATCH
+assessment, unchanged ledger and order projections, the mounted policy and
+network-isolated synthetic scheduled delivery. The next actual issue depends
+on a trading session, fresh snapshots, provider response and delivery.
+
+## Active policy update on the existing application
+
+The owner requested activation of the long-term policy, including all cash balances in
+the fourth allocation class. The workspace and the VM mount now use the same approved
+`config/policy.yaml`. The previous draft is available as `config/policy.example.yaml`.
+Use the example for synthetic digest tests. Preserve the active VM file when updating
+the application. No source publication, container restart, provider call, watch change
+or order was part of this configuration update.
+
+A separate policy backup with a verified checksum is under the VM's Invest backup root.
+The running image's FilePolicySource read both the old and new profiles in a disposable
+network-isolated container. Verified the live mount, application readiness and unchanged
+order and call counts. The four targeted modules passed 1,193 tests with two live sandbox
+skips. Separate synthetic checks covered the requested allocation, fees, liquidity,
+confidence, credit, averaging, concentration, cash floor and stored portfolio command.
+Use `/portfolio full` to see current targets. A pre-change review retains its original
+draft status. The next newly issued report will use the current policy.
+
+## Review labels included with the evening digest
+
+The live review exposed a missing assessment line for an intentionally withheld
+model symbol. Preserve the empty code in the provider request and trade sizing.
+For a local WATCH or HOLD label, verify the unique original holding, account,
+instrument reference and UID. Surface missing assessments on a partial archive
+without recomputing evidence or editing the stored report. Count coverage for
+separate holdings with the same code and account without assigning a missing
+assessment to a guessed UID.
+
+Before integrating the evening digest, the full build
+passed 1,711 JVM tests in 203 suites with two live sandbox checks skipped.
+All 36 Mini App tests passed. The PostgreSQL reload and Telegram latest fixtures
+cover the withheld code and the missing line. The final same-code probe also
+passed. Verify the current stored review on the next release, including a
+missing assessment notice, without rewriting the existing archive.
+The live Telegram client timed out before the separate status check. Costs,
+counts and health were verified on the server. No further paid call was made.
+
+## Actionable recommendations released in `c4da490`
 
 See [recommendation quality](docs/superpowers/plans/2026-12-26-recommendation-quality.md).
 The owner authorized commit, main, push, CI, application deployment, bot checks and
@@ -17,9 +81,22 @@ times, splits and price-only bonds conservatively. No schema change.
 The combined build passed 1,709 JVM tests in 203 suites including the disposable
 PostgreSQL boot smoke. Two live sandbox checks were skipped. All 36 Mini App tests,
 31 ratings tests and synthetic 375/1366 px browser checks passed. Release scripts
-and the Compose contract passed. Verify the pinned image and isolated database
-restore before deployment. Check one paid review, archived reload, costs and
-status separately. A WATCH-only sample cannot establish investment performance.
+and the Compose contract passed. Fast-forwarded main and verified origin. All four
+[CI jobs](https://github.com/EnzoLu1337/t-invest-bot/actions/runs/51962843881) passed.
+Deployed the application pinned to
+`sha256:635e1af8679a67c8a87b6735ad977f351775cad760b959293053a7a8f6ea2c54`.
+The isolated restore matched seven history projections and 65 migrations. Both
+images reached readiness. Postgres and the ratings browser were not recreated.
+Health, readiness, eight static assets and eight unsigned requests passed.
+
+One owner-authorized Telegram review was sent and verified on attempt one with
+two WATCH decisions. The review ledger increased by one. No trade terms, new
+orders, unfinished runs or pending deliveries. The policy is still a draft and
+there is no current weekly selection. Telegram `/review latest` matched the new
+report. `/ideas` confirmed a trading-day restriction. Only one of the two decisions
+had a saved assessment. Six observations do not establish forecasting performance.
+Continue with the [coverage and historical validation plan](docs/superpowers/plans/2026-12-26-recommendation-quality.md)
+after the label fix. Do not retry the paid review without new authorization.
 
 ## Recommendation integrity audit and next work
 

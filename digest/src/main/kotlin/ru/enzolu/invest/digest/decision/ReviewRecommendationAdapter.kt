@@ -64,14 +64,8 @@ private fun addReviewDraft(
     if (decision.accountRef.isBlank()) return
     val requestedCode = request.instrumentCodes[instrumentRef] ?: input.candidateBuyContexts[instrumentRef]?.binding?.code
         ?: return
-    // The model sees an empty code for unsupported symbols. Only restore the local display
-    // value for a blocked draft with an unambiguous binding in the original snapshot.
     val code = requestedCode.ifBlank {
-        if (instrumentRef !in request.heldInstrumentRefs ||
-            input.instrumentUids.entries.singleOrNull { it.value == uid }?.key != instrumentRef) return
-        val account = input.sheet.accounts.singleOrNull { it.ref == decision.accountRef } ?: return
-        if (account.holdings.none { it.instrumentRef == instrumentRef }) return
-        input.sheet.instruments.singleOrNull { it.ref == instrumentRef }?.code?.takeIf { it.isNotBlank() } ?: return
+        input.withheldReviewLabel(request, decision.accountRef, instrumentRef) ?: return
     }
     val statements = listOf(decision.reason, decision.counterArgument, decision.uncertainty)
     val evidence = statements.flatMap { it.evidence }.distinct()
@@ -95,4 +89,16 @@ private fun addReviewDraft(
             blocks = setOf(block),
         ),
     ))
+}
+
+/** Local display only. Never pass the recovered label to the model or use it for sizing. */
+internal fun DigestInput.withheldReviewLabel(
+    request: DecisionRequest, accountRef: String, instrumentRef: String,
+): String? {
+    if (request.instrumentCodes[instrumentRef] != "" || instrumentRef !in request.heldInstrumentRefs) return null
+    val uid = instrumentUids[instrumentRef] ?: return null
+    if (instrumentUids.values.count { it == uid } != 1) return null
+    val account = sheet.accounts.singleOrNull { it.ref == accountRef } ?: return null
+    if (account.holdings.count { it.instrumentRef == instrumentRef } != 1) return null
+    return sheet.instruments.singleOrNull { it.ref == instrumentRef }?.code?.takeIf(String::isNotBlank)
 }

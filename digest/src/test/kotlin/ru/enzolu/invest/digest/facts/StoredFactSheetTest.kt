@@ -136,7 +136,7 @@ class StoredFactSheetTest {
     private fun money(amount: String, currency: CurrencyCode = rub) = Money.of(amount, currency)
 
     private fun policy(): InvestmentPolicy {
-        val yaml = Files.readString(Path.of("../config/policy.yaml"))
+        val yaml = Files.readString(Path.of("../config/policy.example.yaml"))
         return (PolicyParser.parse(yaml) as PolicyLoad.Loaded).policy
     }
 
@@ -334,6 +334,16 @@ class StoredFactSheetTest {
             return input.assessTrades(request.copy(portfolioReview = true), Commentary.Valid(model))
         }
         review(sell).recommendations.single().trade shouldBe accepted
+        val hold = sell.copy(action = ReviewAction.HOLD)
+        val contrary = DecisionSet(false, listOf(first.reason), emptyList(), emptyList(), listOf(first), listOf(hold))
+        val evening = input.assessTrades(request, Commentary.Valid(contrary))
+        evening.recommendations shouldBe emptyList()
+        evening.tradeNotices.single() shouldContain "противоречат"
+        val linked = sell.copy(action = ReviewAction.REPLACE, replacementInstrumentRef = second.instrumentRef)
+        input.assessTrades(request, Commentary.Valid(contrary.copy(review = listOf(linked))))
+            .recommendations.none { it.trade != null } shouldBe true
+        val opinionOnly = input.assessTrades(request, Commentary.Valid(contrary.copy(trades = emptyList())))
+        opinionOnly.recommendations shouldBe emptyList()
         for (conflicting in listOf(sell.copy(action = ReviewAction.BUY), sell.copy(accountRef = "A2"))) {
             val skipped = review(conflicting)
             skipped.recommendations shouldBe emptyList()

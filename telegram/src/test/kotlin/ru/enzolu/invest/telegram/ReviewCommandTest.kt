@@ -85,6 +85,29 @@ class ReviewCommandTest {
     }
 
     @Test
+    fun `latest shows missing local coverage once and never requests another review`() {
+        val now = Instant.parse("2026-12-23T12:00:00Z")
+        val evidence = ru.enzolu.invest.domain.review.ReviewEvidence(
+            "F1", ru.enzolu.invest.domain.review.ReviewEvidenceSource.PORTFOLIO,
+            now.atZone(java.time.ZoneOffset.UTC).toLocalDate(), "A1", "I1", "MARKET_VALUE")
+        val candidate = ru.enzolu.invest.domain.review.ReviewCandidate(
+            "I1", "TEST@A&B", "A1", true, listOf(evidence), ReviewCoverage.VERIFIED)
+        val point = EvidenceStatement("Наблюдаем [F1]", listOf("F1"))
+        val watch = ReviewDecision(ReviewAction.WATCH, "A1", "I1", reason = point,
+            counterArgument = point, uncertainty = point)
+        val report = PortfolioReviewReport(11, now, ReviewRunStatus.SUCCEEDED, ReviewCoverage.VERIFIED,
+            candidates = listOf(candidate), decisions = listOf(watch), tradeAssessment = listOf("Только наблюдения."))
+        val command = ReviewCommand({ error("paid call") }, Clock.fixed(now, java.time.ZoneOffset.UTC), { report })
+        val reply = command.reply("latest")
+        reply.html shouldContain "Наблюдать · TEST@A&amp;B"
+        val notice = "TEST@A&amp;B · A1 · в архиве нет оценки условий покупки и продажи."
+        reply.html.lines().count { it == notice } shouldBe 1
+        reply.html shouldNotContain "TEST@A&B"
+        reply.html shouldNotContain "/check"
+        reply.markup shouldBe null
+    }
+
+    @Test
     fun `check buttons keep same instrument candidates per account`() {
         val now = Instant.parse("2026-12-23T12:00:00Z")
         fun candidate(account: String, evidenceId: String) = ru.enzolu.invest.domain.review.ReviewCandidate(

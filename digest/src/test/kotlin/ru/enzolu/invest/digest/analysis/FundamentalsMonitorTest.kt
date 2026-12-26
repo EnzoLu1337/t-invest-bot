@@ -116,6 +116,7 @@ class FundamentalsMonitorTest {
         val input = fixture.copy(sheet = fixture.sheet.copy(capturedAt = now))
         val result = cmd.digest(input)
         result.research.lines.joinToString("\n") shouldContain "press/event/?id=6"
+        result.research.lines.joinToString("\n") shouldNotContain "/news"
         articles shouldBe listOf(6, 6)
         result.modelRequest()!! shouldBe input.modelRequest()
     }

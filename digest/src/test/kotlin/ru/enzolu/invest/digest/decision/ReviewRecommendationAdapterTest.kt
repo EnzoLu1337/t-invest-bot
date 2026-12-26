@@ -7,6 +7,8 @@ import java.time.Instant
 import java.time.LocalDate
 import org.junit.jupiter.api.Test
 import ru.enzolu.invest.digest.facts.DigestInput
+import ru.enzolu.invest.digest.review.observationCoverage
+import ru.enzolu.invest.domain.digest.DecisionSet
 import ru.enzolu.invest.domain.digest.Advice
 import ru.enzolu.invest.domain.digest.TradeTerms
 import ru.enzolu.invest.domain.digest.DecisionRequest
@@ -75,16 +77,30 @@ class ReviewRecommendationAdapterTest {
         val watch = decision(ReviewAction.WATCH, "I1")
         fun adapt(source: DigestInput) = source.adaptReviewDecisions(request, listOf(watch))
         adapt(local).single().draft.code shouldBe instrument.code
+        val model = DecisionSet(false, listOf(watch.reason), emptyList(), emptyList(), review = listOf(watch))
+        local.observationCoverage(model, request).single()
+            .startsWith("TEST@LOCAL · A1 · тикер скрыт от ИИ, расчёт сделки недоступен · ") shouldBe true
+        val repeatedHolding = account.copy(holdings = listOf(holding, holding))
+        val repeated = local.copy(sheet = local.sheet.copy(accounts = listOf(repeatedHolding)))
+        repeated.observationCoverage(model, request) shouldBe emptyList()
+        adapt(repeated) shouldBe emptyList()
+        val unheld = request.copy(heldInstrumentRefs = emptySet())
+        local.observationCoverage(model, unheld.copy(instrumentCodes = emptyMap())) shouldBe emptyList()
+        local.observationCoverage(model, unheld) shouldBe emptyList()
+        local.observationCoverage(model.copy(review = listOf(watch.copy(accountRef = "A2"))), request) shouldBe emptyList()
+        val ambiguous = local.copy(instrumentUids = mapOf("I1" to InstrumentUid("one"), "I2" to InstrumentUid("one")))
+        ambiguous.observationCoverage(model, request) shouldBe emptyList()
+        val blank = local.copy(sheet = local.sheet.copy(instruments = listOf(instrument.copy(code = " "))))
+        blank.observationCoverage(model, request) shouldBe emptyList()
         for (action in listOf(ReviewAction.BUY, ReviewAction.SELL)) {
             val row = local.adaptReviewDecisions(request, listOf(watch.copy(action = action))).single().draft
             row.trade shouldBe null
             row.blocks shouldBe setOf("REVIEW_ACTION")
         }
         adapt(input) shouldBe emptyList()
-        adapt(local.copy(sheet = local.sheet.copy(instruments = listOf(instrument.copy(code = " "))))) shouldBe emptyList()
-        adapt(local.copy(instrumentUids = mapOf("I1" to InstrumentUid("one"), "I2" to InstrumentUid("one")))) shouldBe emptyList()
+        adapt(blank) shouldBe emptyList()
+        adapt(ambiguous) shouldBe emptyList()
         local.adaptReviewDecisions(request, listOf(watch.copy(accountRef = "A2"))) shouldBe emptyList()
-        val unheld = request.copy(heldInstrumentRefs = emptySet())
         local.adaptReviewDecisions(unheld, listOf(watch)) shouldBe emptyList()
         local.adaptReviewDecisions(unheld.copy(instrumentCodes = emptyMap()), listOf(watch)) shouldBe emptyList()
     }

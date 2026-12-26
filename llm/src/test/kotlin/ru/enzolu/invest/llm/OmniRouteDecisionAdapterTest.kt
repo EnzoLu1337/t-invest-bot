@@ -272,6 +272,7 @@ class OmniRouteDecisionAdapterTest {
         messages.size shouldBe 2
         messages[0][0].toString() shouldNotContain "Портфельное ревью"
         messages[1][0].toString() shouldContain "Портфельное ревью"
+        messages[1][0].toString() shouldNotContain "В вечерней сводке оцени"
         messages[1][0].toString() shouldContain "риск"
         messages[1][0].toString() shouldNotContain "Ты комментируешь уже рассчитанную сводку портфеля"
         messages[1][0].toString() shouldContain "Пиши по-русски"
@@ -342,7 +343,9 @@ class OmniRouteDecisionAdapterTest {
         val format = request.body.jsonObject.getValue("response_format").jsonObject
         format.getValue("type").jsonPrimitive.content shouldBe "json_schema"
         val schema = format.getValue("json_schema").jsonObject
-        schema.getValue("name").jsonPrimitive.content shouldBe "digest_decisions_v9"
+        schema.getValue("name").jsonPrimitive.content shouldBe "digest_decisions_v10"
+        request.body.toString() shouldContain "screenedCandidates"
+        request.body.toString() shouldContain "HOLD и WATCH"
         schema.getValue("strict").jsonPrimitive.content shouldBe "true"
         val rootSchema = schema.getValue("schema").jsonObject
         rootSchema.getValue("type").jsonPrimitive.content shouldBe "object"
@@ -588,6 +591,9 @@ class OmniRouteDecisionAdapterTest {
         DecisionJson.encode(oversizedRequest).toByteArray(UTF_8).size shouldBe 65_537
 
         val acceptedServer = server { exchange -> reply(exchange, 200, envelope(candidate())) }
+        adapter(acceptedServer).canIncludeScreen(exactRequest) shouldBe true
+        adapter(acceptedServer).canIncludeScreen(oversizedRequest) shouldBe false
+        acceptedServer.requestCount.get() shouldBe 0
         (adapter(acceptedServer).decide(exactRequest) as Commentary.Valid).value.headline.size shouldBe 1
         acceptedServer.requestCount.get() shouldBe 1
 

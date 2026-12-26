@@ -5,15 +5,19 @@ import java.time.Duration
 import java.time.Instant
 import java.time.ZoneId
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import org.slf4j.LoggerFactory
 import org.springframework.boot.context.event.ApplicationReadyEvent
 import org.springframework.context.event.EventListener
 import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler
 import org.springframework.scheduling.support.CronTrigger
-import ru.enzolu.invest.digest.run.DigestRunner
 import ru.enzolu.invest.config.OperationalStatusRegistry
+import ru.enzolu.invest.digest.run.AutomaticAttempt
+import ru.enzolu.invest.digest.run.DigestRunner
+import ru.enzolu.invest.digest.run.DigestTiming
 import ru.enzolu.invest.domain.digest.DigestRunKind
 import ru.enzolu.invest.domain.time.MOSCOW
+import ru.enzolu.invest.domain.time.moscowDate
 
 /** Recovery and optional automatic digest triggers, isolated from Boot's collection scheduler. */
 class DailyDigestJob internal constructor(
@@ -27,7 +31,7 @@ class DailyDigestJob internal constructor(
         status: OperationalStatusRegistry? = null) : this(
         actions = object : DigestJobActions {
             override fun recover() = runner.recover()
-            override fun automatic(kind: DigestRunKind) { runner.automatic(kind) }
+            override fun automatic(kind: DigestRunKind) = runner.automaticAttempt(kind)
         },
         automaticEnabled = automaticEnabled,
         clock = clock,
@@ -36,6 +40,8 @@ class DailyDigestJob internal constructor(
     )
 
     private val started = AtomicBoolean()
+    private data class AdmissionRetry(val due: Instant, val remaining: Int)
+    private val pending = AtomicReference<AdmissionRetry?>()
     @Volatile private var scheduler: DigestJobScheduler? = null
 
     @EventListener(ApplicationReadyEvent::class)
@@ -49,15 +55,44 @@ class DailyDigestJob internal constructor(
         ownedScheduler.start {
             try {
                 val recovered = safely("startup recovery") { actions.recover() }
-                if (automaticEnabled && recovered) safely("startup digest") { actions.automatic(DigestRunKind.STARTUP) }
+                if (automaticEnabled) {
+                    if (recovered) automatic(DigestRunKind.STARTUP)
+                    else deferAdmission(clock.instant(), MAX_ADMISSION_RETRIES)
+                }
             } finally {
                 ownedScheduler.fixedDelay(RECOVERY_DELAY) {
-                    safely("digest recovery") { actions.recover() }
+                    val recovered = safely("digest recovery") { actions.recover() }
+                    if (automaticEnabled && recovered) retryIfDue()
                 }
                 if (automaticEnabled) ownedScheduler.cron(SCHEDULE_CRON, MOSCOW) {
-                    safely("scheduled digest") { actions.automatic(DigestRunKind.SCHEDULED) }
+                    automatic(DigestRunKind.SCHEDULED)
                 }
             }
+        }
+    }
+
+    private fun automatic(kind: DigestRunKind, remaining: Int = MAX_ADMISSION_RETRIES) {
+        val startedAt = clock.instant()
+        var retry = false
+        val operation = if (kind == DigestRunKind.STARTUP) "startup digest" else "scheduled digest"
+        val completed = safely(operation) { retry = actions.automatic(kind).retryAdmission }
+        if (!completed || retry) deferAdmission(startedAt, remaining)
+    }
+
+    private fun deferAdmission(startedAt: Instant, remaining: Int) {
+        if (remaining <= 0 || Thread.currentThread().isInterrupted || !DigestTiming.inOfficialWindow(startedAt)) return
+        val due = clock.instant().plus(ADMISSION_RETRY_DELAY)
+        if (due.moscowDate() == startedAt.moscowDate() && DigestTiming.inOfficialWindow(due)) {
+            pending.set(AdmissionRetry(due, remaining))
+        }
+    }
+
+    private fun retryIfDue() {
+        val retry = pending.get() ?: return
+        val now = clock.instant()
+        if (now < retry.due || !pending.compareAndSet(retry, null)) return
+        if (now.moscowDate() == retry.due.moscowDate() && DigestTiming.inOfficialWindow(now)) {
+            automatic(DigestRunKind.SCHEDULED, retry.remaining - 1)
         }
     }
 
@@ -81,13 +116,15 @@ class DailyDigestJob internal constructor(
     private companion object {
         val log = LoggerFactory.getLogger(DailyDigestJob::class.java)
         val RECOVERY_DELAY: Duration = Duration.ofSeconds(30)
+        val ADMISSION_RETRY_DELAY: Duration = Duration.ofMinutes(5)
+        const val MAX_ADMISSION_RETRIES = 3
         const val SCHEDULE_CRON = "0 15 19 * * MON-FRI"
     }
 }
 
 internal interface DigestJobActions {
     fun recover()
-    fun automatic(kind: DigestRunKind)
+    fun automatic(kind: DigestRunKind): AutomaticAttempt
 }
 
 internal interface DigestJobScheduler : AutoCloseable {

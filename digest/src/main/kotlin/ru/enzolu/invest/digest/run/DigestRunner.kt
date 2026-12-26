@@ -15,6 +15,9 @@ import ru.enzolu.invest.digest.facts.DigestInput
 import ru.enzolu.invest.digest.facts.DigestResearch
 import ru.enzolu.invest.digest.facts.modelRequest
 import ru.enzolu.invest.digest.render.skippedCommentaryText
+import ru.enzolu.invest.digest.review.ReviewCandidateBuilder
+import ru.enzolu.invest.domain.digest.DecisionRequest
+import ru.enzolu.invest.domain.review.ReviewCoverage
 import ru.enzolu.invest.domain.digest.Commentary
 import ru.enzolu.invest.domain.digest.DIGEST_PROMPT_VERSION
 import ru.enzolu.invest.domain.digest.DeliveryFailure
@@ -52,6 +55,9 @@ sealed interface RunReply {
     data class DeliveryUnknown(val date: LocalDate) : RunReply
     data class DeliveryFailed(val date: LocalDate, val reason: DeliveryFailure) : RunReply
 }
+
+/** Admission retries are separate from recovery of an already stored delivery. */
+data class AutomaticAttempt(val reply: RunReply, val retryAdmission: Boolean = false)
 
 /** Coordinates durable admission, deterministic rendering, and one-at-a-time delivery. */
 class DigestRunner(
@@ -120,24 +126,30 @@ class DigestRunner(
         }
     }
 
-    fun automatic(kind: DigestRunKind): RunReply {
-        require(kind != DigestRunKind.MANUAL) { "Automatic trigger must be SCHEDULED or STARTUP" }
+    fun automatic(kind: DigestRunKind): RunReply = automaticAttempt(kind).reply
+
+    fun automaticAttempt(kind: DigestRunKind): AutomaticAttempt {
+        require(kind == DigestRunKind.SCHEDULED || kind == DigestRunKind.STARTUP) {
+            "Automatic trigger must be SCHEDULED or STARTUP"
+        }
         val admissionAt = clock.instant()
         val date = admissionAt.moscowDate()
-        if (!DigestTiming.inOfficialWindow(admissionAt)) return RunReply.Skipped
+        if (!DigestTiming.inOfficialWindow(admissionAt)) return AutomaticAttempt(RunReply.Skipped)
         if (kind == DigestRunKind.STARTUP) recover()
-        return withDate(date) { locked ->
+        return store.tryWithDate(date) { locked ->
             reconcileBeforeAdmission(locked, admissionAt)
-            val existing = locked.runs().firstOrNull { it.role == DigestRole.OFFICIAL && it.status.reservesOfficialSlot() }
-            if (existing != null) {
-                if (existing.status == DigestRunStatus.RUNNING) RunReply.Skipped
-                else deliveryReply(locked, existing)
-            } else if (!officialEligibleFor(admissionAt)) {
-                RunReply.Skipped
-            } else {
-                startAndDeliver(locked, kind, DigestRole.OFFICIAL, admissionAt)
+            val official = locked.runs().filter { it.role == DigestRole.OFFICIAL }
+            val existing = official.firstOrNull { it.status.reservesOfficialSlot() }
+            if (existing != null) return@tryWithDate AutomaticAttempt(deliveryReply(locked, existing))
+            // Even FAILED may have consumed the model call before rendering failed.
+            if (official.isNotEmpty()) return@tryWithDate AutomaticAttempt(RunReply.Skipped)
+            val session = calendar.session(date)
+            val now = clock.instant()
+            if (now.moscowDate() != date || !DigestTiming.officialEligible(now, session)) {
+                return@tryWithDate AutomaticAttempt(RunReply.Skipped, retryAdmission = session == MarketSession.Unknown)
             }
-        }
+            AutomaticAttempt(startAndDeliver(locked, kind, DigestRole.OFFICIAL, now))
+        } ?: AutomaticAttempt(RunReply.Busy, retryAdmission = true)
     }
 
     fun recover() {
@@ -174,6 +186,27 @@ class DigestRunner(
         return scan(base).also { preview = it }
     }
 
+    /** Screen-only aliases are advisory. Do not alter admission, displace portfolio facts or start a second call. */
+    private fun DigestInput.officialRequest(model: DecisionPort): DecisionRequest? {
+        val base = modelRequest() ?: return null
+        if (reviewCandidates.isEmpty()) return base
+        val factIds = base.facts.mapTo(mutableSetOf()) { it.id }
+        val screen = ReviewCandidateBuilder().build(ReviewRequest(sheet.capturedAt), this)
+            .filter { row ->
+                !row.held && row.instrumentRef !in base.instrumentCodes && row.instrumentRef.matches(SCREEN_ALIAS) &&
+                    row.code.matches(SCREEN_CODE) && row.coverage != ReviewCoverage.UNAVAILABLE &&
+                    row.evidence.all {
+                        it.date <= sheet.date && it.id !in factIds && it.accountRef == row.accountRef &&
+                            it.instrumentRef == row.instrumentRef && it.coverage != ReviewCoverage.UNAVAILABLE
+                    }
+            }
+        if (screen.isEmpty()) return base
+        val aliases = screen.associate { it.instrumentRef to it.code }
+        if (screen.any { aliases[it.instrumentRef] != it.code }) return base
+        val expanded = base.copy(screenedCandidates = screen, instrumentCodes = base.instrumentCodes + aliases)
+        return expanded.takeIf(model::canIncludeScreen) ?: base
+    }
+
     private fun startAndDeliver(
         date: LockedDigestDate,
         kind: DigestRunKind,
@@ -195,7 +228,9 @@ class DigestRunner(
                 (held + trades).distinctBy { it.draft.uid }
             }
             val model = decide.takeUnless { test }
-            val request = model?.let { prepared.modelRequest() }
+            val request = model?.let {
+                if (role == DigestRole.OFFICIAL) prepared.officialRequest(it) else prepared.modelRequest()
+            }
             val started = System.nanoTime()
             commentary = when {
                 model == null -> Commentary.Absent(NoCommentary.DISABLED)
@@ -230,6 +265,7 @@ class DigestRunner(
             val buys = history?.officialExecutedBuys(buyUids, prepared.sheet.date) ?: prepared.executedBuys
             input = prepared.copy(previousRecommendations = previous, executedBuys = buys).loadSessions(bars)
                 .loadDividendSignals(events, commentary).assessTrades(request, commentary)
+                .copy(observationRequest = request.takeIf { role == DigestRole.OFFICIAL && commentary is Commentary.Valid })
             parts = render(input, role, commentary)
             require(parts.isNotEmpty()) { "Digest renderer returned no parts" }
             archive = DigestArchive(input.sheet, DIGEST_PROMPT_VERSION.takeIf { request != null }, commentary,
@@ -429,3 +465,6 @@ class DigestRunner(
         val logger = LoggerFactory.getLogger(DigestRunner::class.java)
     }
 }
+
+private val SCREEN_ALIAS = Regex("S[1-9][0-9]{0,8}")
+private val SCREEN_CODE = Regex("[A-Z0-9_./-]{1,32}")

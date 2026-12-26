@@ -72,8 +72,7 @@ internal fun PortfolioReviewReport.describeReview() = ReviewDisplay(
         }
     },
     policy = if (draftPolicy) "Черновик политики · решения предварительные, покупка новых бумаг отключена" else null,
-    assessment = if (status != ReviewRunStatus.SUCCEEDED) emptyList() else tradeAssessment
-        ?: listOf("Условия сделок в этом архиве не сохранены."),
+    assessment = assessmentForDisplay(),
     reason = ReviewFailure.entries.firstOrNull { it.name == blockedReason }?.description ?: when (blockedReason) {
         null -> null
         "VALIDATION_FAILED" -> "Ответ ИИ не прошёл проверку" + validationFailure?.description().orEmpty() +
@@ -98,6 +97,30 @@ internal fun PortfolioReviewReport.describeReview() = ReviewDisplay(
         else "Ревью не удалось выполнить. Проверьте статус источников."
     },
 )
+
+/** Older reports can have a summary but no saved line for an individual holding.
+ * Only flag missing display rows. Never reconstruct evidence or terms from text.
+ */
+private fun PortfolioReviewReport.assessmentForDisplay(): List<String> {
+    if (status != ReviewRunStatus.SUCCEEDED) return emptyList()
+    val saved = tradeAssessment ?: return listOf("Условия сделок в этом архиве не сохранены.")
+    val observations = decisions.mapNotNull { item ->
+        if (item.action != ReviewAction.WATCH && item.action != ReviewAction.HOLD) return@mapNotNull null
+        candidates.singleOrNull {
+            it.held && it.accountRef == item.accountRef && it.instrumentRef == item.instrumentRef
+        }
+    }.distinctBy { it.accountRef to it.instrumentRef }
+    // A ticker may belong to more than one holding. Do not assign a partial row to a particular UID.
+    val missing = observations.groupBy { "${it.code} · ${it.accountRef} · " }.mapNotNull { (prefix, holdings) ->
+        val count = saved.count { it.startsWith(prefix) }
+        when {
+            count >= holdings.size -> null
+            holdings.size > 1 -> "${prefix}для бумаг с этим тикером сохранены не все оценки."
+            else -> "${prefix}в архиве нет оценки условий покупки и продажи."
+        }
+    }
+    return saved + missing
+}
 
 private fun ValidationFailure.description(): String {
     val field = when (section) {

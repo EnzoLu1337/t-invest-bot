@@ -70,12 +70,15 @@ class DailyDigestRendererTest {
     private val cny = CurrencyCode.CNY
 
     @Test
-    fun `http commentary fallback points owner to the safe status diagnostic`() {
+    fun `official failure distinguishes missing analysis from no new trades`() {
         val rendered = DailyDigestRenderer().render(
             input(), DigestRole.OFFICIAL, Commentary.Absent(NoCommentary.HTTP_ERROR),
         ).joinToString("\n")
 
-        rendered shouldContain "Комментарий модели недоступен: ошибка HTTP. Подробности в /digest debug."
+        rendered shouldContain "Оценка покупок и продаж недоступна."
+        rendered shouldContain "ошибка HTTP"
+        rendered shouldNotContain "/digest debug"
+        rendered shouldNotContain "Новых проверенных рекомендаций нет."
     }
 
     @Test
@@ -109,7 +112,26 @@ class DailyDigestRendererTest {
 
         rendered shouldContain "<b>Рекомендации</b>"
         rendered shouldContain "Новых проверенных рекомендаций нет."
-        rendered shouldContain "/review news candidates"
+        rendered shouldNotContain "/review"
+        rendered shouldNotContain "/portfolio"
+        (rendered.indexOf("<b>Рекомендации</b>") < rendered.indexOf("Брокерский счёт")) shouldBe true
+    }
+
+    @Test
+    fun `a blocked trade and a bond reminder cannot hide the absence of an approved trade`() {
+        val reminder = RecommendationDraft(InstrumentUid("uid"), "FUND", Advice.WATCH,
+            InvestmentThesis(Stance.NEUTRAL, "Событие", null, 2), date.plusDays(2), listOf("F1"),
+            "Событие", "Риск", "Срок")
+        val blocked = reminder.copy(uid = InstrumentUid("uid2"), code = "OTHER", action = Advice.BUY,
+            blocks = setOf("CONFIDENCE"))
+        val outcome = Commentary.Valid(DecisionSet(false, listOf(EvidenceStatement("Показатель [F1]", listOf("F1"))),
+            emptyList(), emptyList()))
+        val rendered = renderer.render(input().copy(recommendations = listOf(reminder, blocked)),
+            DigestRole.OFFICIAL, outcome).joinToString("\n")
+        rendered.substringBefore("Брокерский счёт") shouldContain "Предложения не прошли проверку"
+        rendered shouldContain "Недостаточная уверенность"
+        rendered shouldNotContain "Покупка · OTHER"
+        rendered shouldNotContain "/review"
     }
 
     private fun decimalFact(
@@ -442,6 +464,7 @@ class DailyDigestRendererTest {
             Commentary.Absent(NoCommentary.DATA_OR_POLICY),
         ).joinToString("\n")
         stale shouldContain "Последний сохранённый снимок"
+        stale shouldNotContain "Обновите снимок"
         stale.substringAfter("<b>Комментарий модели</b>") shouldContain "Нет актуального снимка портфеля"
 
         val empty = renderer.render(
@@ -678,6 +701,8 @@ class DailyDigestRendererTest {
             previousRecommendations = listOf(previous), recommendations = listOf(current), tradeReviews = listOf(review),
         ), DigestRole.OFFICIAL, Commentary.Absent(NoCommentary.DISABLED)).joinToString("\n")
 
+        modified.substringBefore("Брокерский счёт") shouldContain "Покупка · TEST"
+        modified shouldNotContain "Новых проверенных рекомендаций нет."
         modified shouldContain "Прежние условия"
         modified shouldContain "1 лот."
         modified shouldContain "100,00 ₽ за шт."
@@ -691,6 +716,7 @@ class DailyDigestRendererTest {
             tradeReviews = listOf(review.copy(kind = ReviewKind.CANCELLED)),
         ), DigestRole.OFFICIAL, Commentary.Absent(NoCommentary.DISABLED)).joinToString("\n")
 
+        cancelled.substringBefore("Брокерский счёт") shouldContain "Рекомендация отменена"
         cancelled shouldContain "Прежние условия"
         cancelled shouldContain "100,00 ₽ за шт."
         cancelled shouldNotContain "Новые условия"
